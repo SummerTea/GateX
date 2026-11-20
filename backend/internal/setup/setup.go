@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	gatexbootstrap "github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap" // GATEX-HOOK
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -460,10 +461,18 @@ func bootstrapAdminUser(ctx context.Context, db *sql.DB, cfg *SetupConfig) (bool
 		return false, "", err
 	}
 
-	_, err = db.ExecContext(
+	// GATEX-HOOK: the admin row and the GateX root team / user / membership are
+	// written in one transaction; any failure rolls back everything.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var adminID int64
+	err = tx.QueryRowContext(
 		ctx,
 		`INSERT INTO users (email, password_hash, role, balance, concurrency, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, // GATEX-HOOK: RETURNING id
 		admin.Email,
 		admin.PasswordHash,
 		admin.Role,
@@ -472,8 +481,16 @@ func bootstrapAdminUser(ctx context.Context, db *sql.DB, cfg *SetupConfig) (bool
 		admin.Status,
 		admin.CreatedAt,
 		admin.UpdatedAt,
-	)
+	).Scan(&adminID)
 	if err != nil {
+		return false, "", err
+	}
+	if _, err = gatexbootstrap.CreateRoot(ctx, tx, gatexbootstrap.RootInput{ // GATEX-HOOK
+		NativeUserID: adminID, Email: admin.Email, PasswordHash: admin.PasswordHash,
+	}); err != nil {
+		return false, "", fmt.Errorf("gatex bootstrap: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
 		return false, "", err
 	}
 	return true, decision.reason, nil
@@ -511,13 +528,15 @@ func prepareAdminCredentials(admin *AdminConfig) (emailGenerated, passwordGenera
 	return emailGenerated, passwordGenerated, nil
 }
 
-// generateAdminEmail returns a random, non-guessable admin login email.
+// generateAdminEmail returns the default admin login email.
+// GATEX-HOOK: upstream returned a random admin-<hex>@sub2api.local address to
+// keep fresh installs off the well-known username brute-force scanners target
+// (issue #7850). GateX uses the fixed, documented admin@aistack.gatex so
+// operators can log in without hunting for a generated address; the password is
+// still random and login throttling (routes/auth.go rate limiter) remains.
+// ADMIN_EMAIL and an email entered in the setup wizard still win.
 func generateAdminEmail() (string, error) {
-	suffix, err := generateSecret(6)
-	if err != nil {
-		return "", fmt.Errorf("failed to generate admin email: %w", err)
-	}
-	return fmt.Sprintf("admin-%s@sub2api.local", suffix), nil
+	return "admin@aistack.gatex", nil
 }
 
 func writeConfigFile(cfg *SetupConfig) error {

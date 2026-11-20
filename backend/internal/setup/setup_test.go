@@ -414,8 +414,9 @@ func TestPrepareAdminCredentialsGeneratesMissingValues(t *testing.T) {
 	if !emailGenerated || !passwordGenerated {
 		t.Fatalf("generated flags = (%v, %v), want (true, true)", emailGenerated, passwordGenerated)
 	}
-	if !regexp.MustCompile(`^admin-[0-9a-f]{12}@sub2api\.local$`).MatchString(admin.Email) {
-		t.Fatalf("generated email = %q, want admin-<12 hex>@sub2api.local", admin.Email)
+	// GATEX-HOOK: GateX uses a fixed default admin email instead of upstream's random one.
+	if admin.Email != "admin@aistack.gatex" {
+		t.Fatalf("generated email = %q, want admin@aistack.gatex", admin.Email)
 	}
 	// 生成的邮箱必须能通过登录接口的 binding:"required,email" 校验。
 	loginReq := struct {
@@ -432,8 +433,9 @@ func TestPrepareAdminCredentialsGeneratesMissingValues(t *testing.T) {
 	if _, _, err := prepareAdminCredentials(&other); err != nil {
 		t.Fatalf("prepareAdminCredentials() second call error = %v", err)
 	}
-	if other.Email == admin.Email {
-		t.Fatalf("generated emails should be random, got %q twice", admin.Email)
+	// GATEX-HOOK: the email is no longer random; the generated password still is.
+	if other.Password == admin.Password {
+		t.Fatalf("generated passwords should be random, got %q twice", admin.Password)
 	}
 }
 
@@ -529,6 +531,25 @@ func expectAdminBootstrapCounts(mock sqlmock.Sqlmock, totalUsers, adminUsers int
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(adminUsers))
 }
 
+// GATEX-HOOK: shared sqlmock expectations for the GateX admin bootstrap.
+func expectGatexAdminInserts(mock sqlmock.Sqlmock) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO users")).
+		WithArgs(
+			sqlmock.AnyArg(), sqlmock.AnyArg(), service.RoleAdmin, sqlmock.AnyArg(),
+			sqlmock.AnyArg(), service.StatusActive, sqlmock.AnyArg(), sqlmock.AnyArg(),
+		).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT 1 FROM gatex_users")).WillReturnRows(sqlmock.NewRows([]string{"x"}))
+	mock.ExpectQuery(regexp.QuoteMeta("nextval(pg_get_serial_sequence('gatex_teams'")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO gatex_teams")).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO gatex_users")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO gatex_members")).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+}
+
 func TestBootstrapAdminUserSkipsValidationWhenNotCreating(t *testing.T) {
 	t.Parallel()
 
@@ -596,20 +617,19 @@ func TestBootstrapAdminUserCreatesAdminWithGeneratedCredentials(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	expectAdminBootstrapCounts(mock, 0, 0)
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO users")).
-		WithArgs(
-			sqlmock.AnyArg(), sqlmock.AnyArg(), service.RoleAdmin, sqlmock.AnyArg(),
-			sqlmock.AnyArg(), service.StatusActive, sqlmock.AnyArg(), sqlmock.AnyArg(),
-		).
-		WillReturnResult(sqlmock.NewResult(1, 1))
+	// GATEX-HOOK: the admin insert now runs inside a transaction, returns the id,
+	// and is followed by the GateX root team / user / membership inserts.
+	expectGatexAdminInserts(mock)
+	mock.ExpectCommit()
 
 	cfg := &SetupConfig{}
 	created, reason, err := bootstrapAdminUser(context.Background(), db, cfg)
 	if err != nil || !created || reason != adminBootstrapReasonEmptyDatabase {
 		t.Fatalf("bootstrapAdminUser() = (%v, %q, %v), want (true, %q, nil)", created, reason, err, adminBootstrapReasonEmptyDatabase)
 	}
-	if !regexp.MustCompile(`^admin-[0-9a-f]{12}@sub2api\.local$`).MatchString(cfg.Admin.Email) {
-		t.Fatalf("admin email = %q, want generated admin-<12 hex>@sub2api.local", cfg.Admin.Email)
+	// GATEX-HOOK: fixed default admin email.
+	if cfg.Admin.Email != "admin@aistack.gatex" {
+		t.Fatalf("admin email = %q, want admin@aistack.gatex", cfg.Admin.Email)
 	}
 	if len(cfg.Admin.Password) != 32 {
 		t.Fatalf("admin password length = %d, want generated 32", len(cfg.Admin.Password))

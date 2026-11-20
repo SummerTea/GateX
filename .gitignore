@@ -166,3 +166,17 @@ issues/
 .vite/
 # 本地闭源插件开发目录及构建产物不进入 Sub2API 仓库
 /plugins/
+
+# GateX 新前端嵌入产物（保留 .keep 以便 //go:embed all:gatexdist 始终有匹配）
+backend/internal/web/gatexdist/
+!backend/internal/web/gatexdist/
+backend/internal/web/gatexdist/*
+!backend/internal/web/gatexdist/.keep
+
+# GATEX-HOOK: GateX docs and scripts are tracked (upstream ignores `scripts` and `docs/*`)
+!docs/gatex/
+!docs/gatex/**
+!scripts/
+scripts/*
+!scripts/gatex/
+!scripts/gatex/**

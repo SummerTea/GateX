@@ -1,7 +1,7 @@
-# B1 交付的包接口（由 `go doc -all` 生成，B2–B6 以此为准）
+# B1 交付的包接口（由 `go doc -all` 生成，后续切片以此为准）
 
 迁移文件 `backend/migrations/gatex_0001_core.sql` 已冻结，SHA-256：
-c6448a0b86c9a709d6883d6ee9cacca6cfafd90cb34bad6b412d4416509b27b7
+3e63356294772609cd0e53417ff8aff472d8c4e78dc8ae1e1121a302d7a29927
 
 ## internal/gatex/domain
 ```
@@ -257,6 +257,14 @@ Package store holds hand-written database/sql repositories for the GateX team
 system. It never uses Ent entities, but joins an upstream Ent transaction when
 one is carried in the context (see Store.WithTx).
 
+Concurrency rules for callers:
+  - A transaction that touches several GateX users (or several members of
+    different users) should do so in ascending user id order. Opposite
+    orders can deadlock; PostgreSQL aborts one side with 40P01, mapped to
+    domain.ErrRetryable (as is 40001 under REPEATABLE READ).
+  - Wrap whole transactions in Store.WithTxRetry (or Retry) so ErrRetryable
+    re-runs the closure with a short jittered backoff.
+
 CONSTANTS
 
 const (
@@ -288,6 +296,12 @@ func MapErr(err error) error
     in the chain (Constraint still works). An outer transaction owner should
     pass its Commit error through it, because deferred-trigger violations
     surface there.
+
+func Retry(ctx context.Context, attempts int, fn func(ctx context.Context) error) error
+    Retry calls fn up to attempts times (at least once), re-running it only when
+    it fails with domain.ErrRetryable, sleeping a short jittered exponential
+    backoff in between and stopping early when ctx ends. The last error is
+    returned.
 
 
 TYPES
@@ -456,6 +470,11 @@ func (s *Store) ListNativeUserIDsByScope(ctx context.Context, scopePath string) 
     under scopePath, including disabled, removed and soft-deleted members and
     soft-deleted teams, so usage attribution stays complete.
 
+func (s *Store) ListNativeUserIDsByTeam(ctx context.Context, teamID int64) ([]int64, error)
+    ListNativeUserIDsByTeam returns the upstream user ids of every member row
+    of exactly this team (not its descendants), including disabled, removed and
+    soft-deleted members.
+
 func (s *Store) ListSubtree(ctx context.Context, scopePath string, includeDeleted bool) ([]domain.Team, error)
     ListSubtree returns the team at scopePath and all descendants ordered by
     (depth, id). Soft-deleted teams are excluded unless includeDeleted.
@@ -549,6 +568,11 @@ func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context) error) 
     the same transaction from ctx (dbent.TxFromContext), fn may call them and
     GateX repositories in one atomic unit. Deferred constraint triggers fire at
     commit, so commit errors are mapped like statement errors.
+
+func (s *Store) WithTxRetry(ctx context.Context, attempts int, fn func(ctx context.Context) error) error
+    WithTxRetry is Retry around WithTx: each attempt runs fn in a fresh
+    transaction. If ctx already carries a transaction a retry cannot help (that
+    transaction is aborted), so fn runs once, joined to it.
 
 type TransferFilter struct {
 	From *time.Time

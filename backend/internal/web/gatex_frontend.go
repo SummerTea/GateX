@@ -1,0 +1,277 @@
+//go:build embed
+
+package web
+
+import (
+	"embed"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/gin-gonic/gin"
+)
+
+// consoleGuardTag is injected before </head> of the console index.html.
+const consoleGuardTag = `<script src="/gatex/console-guard.js"></script>`
+
+var headCloseRe = regexp.MustCompile(`(?i)</head>`)
+
+//go:embed all:gatexdist
+var gatexFS embed.FS
+
+// GateXFrontendServer serves the GateX app at "/" and the upstream console under "/console/".
+type GateXFrontendServer struct {
+	console *FrontendServer
+	app     *FrontendServer // nil in degraded mode (no gatexdist/index.html)
+}
+
+// NewGateXFrontendServer builds the dual-SPA server from the embedded dist and gatexdist trees.
+func NewGateXFrontendServer(settingsProvider PublicSettingsProvider) (*GateXFrontendServer, error) {
+	consoleFS, err := fs.Sub(frontendFS, "dist")
+	if err != nil {
+		return nil, err
+	}
+	appFS, err := fs.Sub(gatexFS, "gatexdist")
+	if err != nil {
+		return nil, err
+	}
+	return newGateXFrontendServer(consoleFS, appFS, settingsProvider, filepath.Join("data", "public"))
+}
+
+func newGateXFrontendServer(consoleFS, appFS fs.FS, settings PublicSettingsProvider, overrideRoot string) (*GateXFrontendServer, error) {
+	console, err := newFrontendServerFromFS(consoleFS, settings, filepath.Join(overrideRoot, "console"), injectConsoleGuard)
+	if err != nil {
+		return nil, err
+	}
+	s := &GateXFrontendServer{console: console}
+	if _, err := fs.Stat(appFS, "index.html"); err != nil {
+		log.Printf("Warning: gatexdist/index.html not found, GateX app disabled; redirecting to /console/")
+		return s, nil
+	}
+	app, err := newFrontendServerFromFS(appFS, settings, overrideRoot, nil)
+	if err != nil {
+		return nil, err
+	}
+	s.app = app
+	return s, nil
+}
+
+func newFrontendServerFromFS(distFS fs.FS, settings PublicSettingsProvider, overrideDir string, transform func([]byte) []byte) (*FrontendServer, error) {
+	file, err := distFS.Open("index.html")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	baseHTML, err := io.ReadAll(file)
+	if err != nil {
+		return nil, err
+	}
+	if transform != nil {
+		baseHTML = transform(baseHTML)
+	}
+	cache := NewHTMLCache()
+	cache.SetBaseHTML(baseHTML)
+	return &FrontendServer{
+		distFS:      distFS,
+		fileServer:  http.FileServer(http.FS(distFS)),
+		baseHTML:    baseHTML,
+		cache:       cache,
+		settings:    settings,
+		overrideDir: overrideDir,
+	}, nil
+}
+
+// injectConsoleGuard inserts the guard script immediately before the first </head>
+// (case-insensitive); unchanged if absent.
+func injectConsoleGuard(html []byte) []byte {
+	loc := headCloseRe.FindIndex(html)
+	if loc == nil {
+		return html
+	}
+	out := make([]byte, 0, len(html)+len(consoleGuardTag))
+	out = append(out, html[:loc[0]]...)
+	out = append(out, consoleGuardTag...)
+	return append(out, html[loc[0]:]...)
+}
+
+// InvalidateCache invalidates both servers' HTML caches.
+func (s *GateXFrontendServer) InvalidateCache() {
+	if s == nil {
+		return
+	}
+	s.console.InvalidateCache()
+	s.app.InvalidateCache()
+}
+
+// Middleware returns the Gin middleware handler.
+func (s *GateXFrontendServer) Middleware() gin.HandlerFunc {
+	consoleHandler := s.console.Middleware()
+	var appHandler gin.HandlerFunc
+	if s.app != nil {
+		appHandler = s.app.Middleware()
+	}
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+
+		if shouldBypassEmbeddedFrontend(path) {
+			c.Next()
+			return
+		}
+
+		if path == consolePrefix {
+			target := "/console/"
+			if q := c.Request.URL.RawQuery; q != "" {
+				target += "?" + q
+			}
+			c.Redirect(http.StatusMovedPermanently, target)
+			c.Abort()
+			return
+		}
+
+		if isConsolePath(path) {
+			stripped := stripConsolePrefix(path)
+			// The upstream middleware would c.Next() on its API-bypass prefixes while the
+			// path is rewritten; serve the console SPA index directly instead.
+			if shouldBypassEmbeddedFrontend(stripped) {
+				s.console.serveIndexHTML(c)
+				return
+			}
+			u := c.Request.URL
+			origPath, origRaw := u.Path, u.RawPath
+			defer func() { u.Path, u.RawPath = origPath, origRaw }()
+			u.Path, u.RawPath = stripped, ""
+			consoleHandler(c)
+			return
+		}
+
+		if m := c.Request.Method; m == http.MethodGet || m == http.MethodHead {
+			if target, ok := consoleForwardTarget(path, c.Request.URL.RawQuery); ok {
+				c.Redirect(http.StatusFound, target)
+				c.Abort()
+				return
+			}
+		}
+
+		// Missing /gatex/* assets must 404 rather than fall back to an SPA index.
+		if strings.HasPrefix(path, "/gatex/") {
+			clean := strings.TrimPrefix(path, "/")
+			switch {
+			case s.app == nil:
+			case s.app.fileExists(clean):
+				appHandler(c)
+				return
+			case s.app.tryServeOverride(c, clean):
+				return
+			}
+			c.Status(http.StatusNotFound)
+			c.Abort()
+			return
+		}
+
+		if appHandler == nil {
+			// Degraded mode: keep root-level console files (favicon, logo) reachable, send the rest to the console.
+			if clean := strings.TrimPrefix(path, "/"); clean != "" && s.console.fileExists(clean) {
+				consoleHandler(c)
+				return
+			}
+			c.Redirect(http.StatusFound, "/console/")
+			c.Abort()
+			return
+		}
+		appHandler(c)
+	}
+}
+
+// ServeGateXSetupFrontend serves the first-run setup wizard: the upstream SPA (built with base
+// /console/) under /console/, and a no-store 302 to /console/setup for every other GET/HEAD path.
+//
+// Unlike normal mode it does NOT inject console-guard.js: the new app is not served during setup,
+// and the guard would bounce the anonymous installer from /console/ to /login, which setup mode
+// redirects back to /console/setup (a loop). There is no settings provider either, so index.html
+// is served as built (only the CSP nonce placeholder is replaced).
+func ServeGateXSetupFrontend() gin.HandlerFunc {
+	distFS, err := fs.Sub(frontendFS, "dist")
+	if err != nil {
+		panic("failed to get dist subdirectory: " + err.Error())
+	}
+	return newGateXSetupHandler(distFS)
+}
+
+func newGateXSetupHandler(distFS fs.FS) gin.HandlerFunc {
+	fileServer := http.FileServer(http.FS(distFS))
+
+	serveIndex := func(c *gin.Context) {
+		file, err := distFS.Open("index.html")
+		if err != nil {
+			c.String(http.StatusNotFound, "Frontend not found")
+			c.Abort()
+			return
+		}
+		defer func() { _ = file.Close() }()
+		content, err := io.ReadAll(file)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "Failed to read index.html")
+			c.Abort()
+			return
+		}
+		content = replaceNoncePlaceholder(content, middleware.GetNonceFromContext(c))
+		applyHTMLNoCacheHeaders(c.Writer.Header())
+		c.Data(http.StatusOK, "text/html; charset=utf-8", content)
+		c.Abort()
+	}
+
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if shouldBypassEmbeddedFrontend(path) {
+			c.Next()
+			return
+		}
+		if m := c.Request.Method; m != http.MethodGet && m != http.MethodHead {
+			c.Next()
+			return
+		}
+
+		if path == consolePrefix {
+			target := "/console/"
+			if q := c.Request.URL.RawQuery; q != "" {
+				target += "?" + q
+			}
+			c.Header("Cache-Control", "no-store")
+			c.Redirect(http.StatusMovedPermanently, target)
+			c.Abort()
+			return
+		}
+
+		if !isConsolePath(path) {
+			// 302 + no-store: after install the process restarts in normal mode and /login must not stay pinned here.
+			c.Header("Cache-Control", "no-store")
+			c.Redirect(http.StatusFound, "/console/setup")
+			c.Abort()
+			return
+		}
+
+		stripped := stripConsolePrefix(path)
+		clean := strings.TrimPrefix(stripped, "/")
+		if shouldBypassEmbeddedFrontend(stripped) || clean == "" || clean == "index.html" {
+			serveIndex(c)
+			return
+		}
+		if info, err := fs.Stat(distFS, clean); err != nil || info.IsDir() {
+			serveIndex(c)
+			return
+		}
+
+		u := c.Request.URL
+		origPath, origRaw := u.Path, u.RawPath
+		defer func() { u.Path, u.RawPath = origPath, origRaw }()
+		u.Path, u.RawPath = stripped, ""
+		applyStaticAssetCacheHeaders(c.Writer.Header(), clean)
+		fileServer.ServeHTTP(c.Writer, c.Request)
+		c.Abort()
+	}
+}

@@ -478,6 +478,9 @@ func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, pa
 		}
 		return nil, ErrServiceUnavailable
 	}
+	if err := checkGatexTokenGuard(ctx, user, ""); err != nil { // GATEX-HOOK (accepted oracle: a member row answers INVALID_CREDENTIALS where an inactive legacy row answers USER_NOT_ACTIVE)
+		return nil, err
+	}
 	if !user.IsActive() {
 		return nil, ErrUserNotActive
 	}
@@ -492,6 +495,9 @@ func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, pa
 func (s *AuthService) RecordSuccessfulLogin(ctx context.Context, userID int64) {
 	if s != nil && s.userRepo != nil && userID > 0 {
 		user, err := s.userRepo.GetByID(ctx, userID)
+		if err == nil && user != nil && checkGatexTokenGuard(ctx, user, "") != nil { // GATEX-HOOK
+			return
+		}
 		if err == nil && user != nil && !isReservedEmail(user.Email) {
 			s.backfillEmailIdentityOnSuccessfulLogin(ctx, user)
 		}

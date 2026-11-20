@@ -1,0 +1,553 @@
+//go:build unit
+
+package service
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Tripwires: they fail when an upstream merge adds a way to mint or forge login
+// credentials that skips the GateX member guard, or drops one of our hooks.
+// Matching is by resolved import identity (aliases are resolved from each file's
+// import table) and by identifier, so method values, aliased imports and direct
+// persistence calls are caught, not only spelled-out calls.
+
+type violation struct{ key, what string }
+
+func (v violation) String() string { return v.key + ": " + v.what }
+
+type tripRules struct {
+	// jwtAllow: "file:func" sites allowed to use the jwt package ("file:" = package level).
+	jwtAllow map[string]bool
+	// refAllow: watched identifier -> "file:func" sites allowed to reference it.
+	refAllow map[string]map[string]bool
+}
+
+var watchedIdents = []string{
+	"GenerateTokenPair", "GenerateToken", "generateAccessToken", "generateRefreshToken",
+	"StoreRefreshToken", "AddToFamilyTokenSet",
+}
+
+func sites(files ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, f := range files {
+		m[f] = true
+	}
+	return m
+}
+
+func realRules() tripRules {
+	return tripRules{
+		jwtAllow: sites(
+			"internal/service/auth_service.go:", // package level: JWTClaims embeds jwt.RegisteredClaims
+			"internal/service/auth_service.go:ValidateToken",
+			"internal/service/auth_service.go:generateAccessToken",
+			"internal/service/vertex_service_account.go:exchangeVertexServiceAccountToken", // Google assertion, not a login token
+			"internal/handler/auth_oidc_oauth.go:",                                         // package level: claims struct
+			"internal/handler/auth_oidc_oauth.go:oidcParseAndValidateIDToken",              // verifies an upstream id token
+		),
+		refAllow: map[string]map[string]bool{
+			"GenerateToken": sites(
+				"internal/service/auth_service.go:GenerateToken",
+				"internal/service/auth_service.go:Login",
+				"internal/service/auth_service.go:Register",
+				"internal/service/auth_service.go:RegisterWithVerification",
+				"internal/service/auth_service.go:LoginOrRegisterOAuth",
+				"internal/service/auth_service.go:RefreshToken",
+				"internal/handler/auth_handler.go:respondWithTokenPair",
+				// Operator CLI (separate binary, never linked into the server, runs with direct DB access
+				// and no GateX guard): issues a JWT for the first active admin for local diagnostics.
+				"cmd/jwtgen/main.go:main",
+			),
+			"GenerateTokenPair": sites(
+				"internal/service/auth_service.go:GenerateTokenPair",
+				"internal/service/auth_service.go:RefreshTokenPair",
+				"internal/service/auth_service.go:loginOrRegisterOAuthWithTokenPair",
+				"internal/service/auth_email_oauth_auto.go:loginOrRegisterVerifiedEmailOAuth",
+				"internal/service/auth_oauth_email_flow.go:RegisterOAuthEmailAccount",
+				"internal/service/auth_oauth_email_flow.go:RegisterVerifiedOAuthEmailAccount", // new users only
+				"internal/handler/auth_handler.go:respondWithTokenPair",
+				"internal/handler/auth_oauth_pending_flow.go:bindPendingOAuthLogin",
+				"internal/handler/auth_oauth_pending_flow.go:ExchangePendingOAuthCompletion",
+				"internal/gatex/authsvc/selectteam.go:SelectTeam",
+				"internal/gatex/authsvc/service.go:", // AuthAPI interface declaration
+			),
+			"generateAccessToken": sites(
+				"internal/service/auth_service.go:generateAccessToken",
+				"internal/service/auth_service.go:GenerateToken",
+				"internal/service/auth_service.go:GenerateTokenPair",
+			),
+			"generateRefreshToken": sites(
+				"internal/service/auth_service.go:generateRefreshToken",
+				"internal/service/auth_service.go:GenerateTokenPair",
+			),
+			"StoreRefreshToken": sites(
+				"internal/service/auth_service.go:generateRefreshToken",
+				"internal/service/refresh_token_cache.go:",                     // interface declaration
+				"internal/repository/refresh_token_cache.go:StoreRefreshToken", // implementation
+			),
+			"AddToFamilyTokenSet": sites(
+				"internal/service/auth_service.go:generateRefreshToken",
+				"internal/service/refresh_token_cache.go:",
+				"internal/repository/refresh_token_cache.go:AddToFamilyTokenSet",
+			),
+		},
+	}
+}
+
+var majorSuffix = regexp.MustCompile(`^v[0-9]+$`)
+
+// importAliases maps the local names a file uses for jwt packages.
+func jwtImports(f *ast.File) (aliases map[string]bool, dot bool) {
+	aliases = map[string]bool{}
+	for _, imp := range f.Imports {
+		p := strings.Trim(imp.Path.Value, `"`)
+		if !strings.HasPrefix(p, "github.com/golang-jwt/jwt") && !strings.HasPrefix(p, "github.com/dgrijalva/jwt-go") {
+			continue
+		}
+		name := ""
+		if imp.Name != nil {
+			name = imp.Name.Name
+		} else {
+			parts := strings.Split(p, "/")
+			name = parts[len(parts)-1]
+			if majorSuffix.MatchString(name) && len(parts) > 1 {
+				name = parts[len(parts)-2]
+			}
+			if name == "jwt-go" {
+				name = "jwt"
+			}
+		}
+		if name == "." {
+			dot = true
+		}
+		aliases[name] = true
+	}
+	return aliases, dot
+}
+
+func declKey(rel string, d ast.Decl) string {
+	if fd, ok := d.(*ast.FuncDecl); ok {
+		return rel + ":" + fd.Name.Name
+	}
+	return rel + ":"
+}
+
+// scanFile reports every use of the jwt package and every reference to a watched
+// identifier outside its allowlist.
+func scanFile(f *ast.File, rel string, r tripRules) []violation {
+	var out []violation
+	jwtNames, dot := jwtImports(f)
+	watched := map[string]bool{}
+	for _, w := range watchedIdents {
+		watched[w] = true
+	}
+	for _, d := range f.Decls {
+		key := declKey(rel, d)
+		if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.IMPORT {
+			continue
+		}
+		if dot && !r.jwtAllow[key] {
+			out = append(out, violation{key, "file dot-imports the jwt package"})
+		}
+		ast.Inspect(d, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				if id, ok := x.X.(*ast.Ident); ok && jwtNames[id.Name] && !r.jwtAllow[key] {
+					out = append(out, violation{key, "uses jwt." + x.Sel.Name + " (a token signer or parser outside the allowlist)"})
+				}
+			case *ast.Ident:
+				if watched[x.Name] && !r.refAllow[x.Name][key] {
+					out = append(out, violation{key, "references " + x.Name + " (call or method value) outside its allowlist"})
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func parseSnippet(t *testing.T, src string) *ast.File {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "snippet.go", src, parser.ParseComments)
+	require.NoError(t, err)
+	return f
+}
+
+func parseTree(t *testing.T, roots ...string) map[string]*ast.File {
+	t.Helper()
+	fset := token.NewFileSet()
+	out := map[string]*ast.File{}
+	for _, root := range roots {
+		require.NoError(t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == "ent" || d.Name() == "node_modules" || d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return nil
+			}
+			f, err := parser.ParseFile(fset, p, nil, parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			out[strings.TrimPrefix(filepath.ToSlash(p), "../../")] = f
+			return nil
+		}))
+	}
+	return out
+}
+
+func repoFiles(t *testing.T) map[string]*ast.File {
+	t.Helper()
+	return parseTree(t, "../../internal", "../../cmd")
+}
+
+// TestGatexTripwire_Identities runs the identity matchers over the real tree.
+func TestGatexTripwire_Identities(t *testing.T) {
+	rules := realRules()
+	for rel, f := range repoFiles(t) {
+		for _, v := range scanFile(f, rel, rules) {
+			t.Errorf("GATEX TRIPWIRE: %s\n  Login credentials must only be minted through AuthService.GenerateToken/GenerateTokenPair "+
+				"(which run the GateX member guard). A new signer, a method value of the mint functions, or a direct refresh-token "+
+				"persistence call can bypass it. Route the code through the guarded functions, or add this exact function to the "+
+				"allowlist in gatex_tripwire_test.go after review.", v)
+		}
+	}
+}
+
+// TestGatexTripwire_SelfTest proves the matchers detect the known bypasses.
+func TestGatexTripwire_SelfTest(t *testing.T) {
+	rules := realRules()
+	scan := func(rel, src string) []violation { return scanFile(parseSnippet(t, src), rel, rules) }
+
+	// 1. method-value mint
+	v := scan("internal/service/rogue.go", `package service
+func (s *AuthService) rogue(u *User) {
+	mint := s.GenerateTokenPair
+	_, _ = mint(nil, u, "fam")
+}`)
+	require.NotEmpty(t, v, "method value of GenerateTokenPair must be flagged")
+	v = scan("internal/service/rogue.go", `package service
+var mintFn = (*AuthService).generateAccessToken
+`)
+	require.NotEmpty(t, v, "method expression of generateAccessToken must be flagged")
+
+	// 2. aliased jwt import, manual signing
+	v = scan("internal/service/rogue.go", `package service
+import jwtv5 "github.com/golang-jwt/jwt/v5"
+func rogue(secret []byte) (string, error) {
+	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, jwtv5.MapClaims{})
+	return tok.SigningString()
+}`)
+	require.NotEmpty(t, v, "aliased jwt import must be flagged")
+	v = scan("internal/service/rogue.go", `package service
+import . "github.com/golang-jwt/jwt/v5"
+func rogue() { _ = NewNumericDate }`)
+	require.NotEmpty(t, v, "dot-import of jwt must be flagged")
+	v = scan("internal/service/rogue.go", `package service
+import "github.com/golang-jwt/jwt/v5"
+func rogue() *jwt.Token { return nil }`)
+	require.NotEmpty(t, v, "even a type reference to jwt in a non-allowlisted function is flagged")
+
+	// 3. forging a family by direct persistence
+	v = scan("internal/service/rogue.go", `package service
+func (s *AuthService) rogue() {
+	_ = s.refreshTokenCache.StoreRefreshToken(nil, "h", nil, 0)
+	_, _ = s.generateRefreshToken(nil, nil, "fam")
+	_ = s.refreshTokenCache.AddToFamilyTokenSet(nil, "fam", "h", 0)
+}`)
+	require.Len(t, v, 3)
+
+	// 4. allowlist is per function, not per file
+	require.Empty(t, scan("internal/service/auth_service.go", `package service
+import "github.com/golang-jwt/jwt/v5"
+func (s *AuthService) generateAccessToken() { _ = jwt.NewWithClaims }`))
+	require.NotEmpty(t, scan("internal/service/auth_service.go", `package service
+import "github.com/golang-jwt/jwt/v5"
+func (s *AuthService) somethingElse() { _ = jwt.NewWithClaims }`))
+	require.NotEmpty(t, scan("internal/service/vertex_service_account.go", `package service
+import "github.com/golang-jwt/jwt/v5"
+func otherVertexHelper() { _ = jwt.NewWithClaims }`), "vertex allowlist is tied to its function")
+	require.Empty(t, scan("internal/service/vertex_service_account.go", `package service
+import "github.com/golang-jwt/jwt/v5"
+func exchangeVertexServiceAccountToken() { _ = jwt.NewWithClaims }`))
+
+	// 5. top-level guard detection
+	guards := guardNames
+	top := func(body string) bool {
+		f := parseSnippet(t, "package p\nfunc f() {\n"+body+"\n}")
+		fd, ok := f.Decls[0].(*ast.FuncDecl)
+		require.True(t, ok)
+		return topLevelGuardPos(fd.Body, guards) != 0
+	}
+	require.True(t, top(`if err := checkGatexTokenGuard(ctx, u, ""); err != nil { return }`))
+	require.True(t, top(`if checkGatexTokenGuard(ctx, u, "") != nil { return }`))
+	require.True(t, top(`h := func() { if checkGatexTokenGuard(ctx, u, "") != nil { return } }`))
+	require.False(t, top(`if cond { if checkGatexTokenGuard(ctx, u, "") != nil { return } }`), "nested in a conditional")
+	require.False(t, top(`for { if checkGatexTokenGuard(ctx, u, "") != nil { return } }`), "nested in a loop")
+	require.False(t, top(`if cond { _ = 1 } else if checkGatexTokenGuard(ctx, u, "") != nil { return }`), "else branch can be skipped")
+	require.False(t, top(`if true { return }; x := func() { if cond { checkGatexTokenGuard(ctx, u, "") } }`), "nested inside a closure's conditional")
+}
+
+var guardNames = map[string]bool{
+	"checkGatexTokenGuard": true, "CheckGatexTokenGuard": true, "GatexGuardUserID": true, "GatexGuardTargetUser": true,
+}
+
+func calleeName(c *ast.CallExpr) string {
+	switch fn := c.Fun.(type) {
+	case *ast.SelectorExpr:
+		return fn.Sel.Name
+	case *ast.Ident:
+		return fn.Name
+	}
+	return ""
+}
+
+// guardIn finds a guard call in n without descending into nested blocks or
+// closures (those are the parts that can be skipped).
+func guardIn(n ast.Node, guards map[string]bool) token.Pos {
+	var pos token.Pos
+	if n == nil {
+		return 0
+	}
+	ast.Inspect(n, func(x ast.Node) bool {
+		switch c := x.(type) {
+		case *ast.FuncLit, *ast.BlockStmt:
+			return false
+		case *ast.CallExpr:
+			if guards[calleeName(c)] && pos == 0 {
+				pos = c.Pos()
+			}
+		}
+		return true
+	})
+	return pos
+}
+
+// topLevelGuardPos returns the position of a guard call that executes
+// unconditionally: in a top-level statement of the body (for an if statement,
+// its init or condition, never its branches), or likewise inside a closure
+// defined by a top-level statement.
+func topLevelGuardPos(body *ast.BlockStmt, guards map[string]bool) token.Pos {
+	for _, st := range body.List {
+		if ifs, ok := st.(*ast.IfStmt); ok {
+			if p := guardIn(ifs.Init, guards); p != 0 {
+				return p
+			}
+			if p := guardIn(ifs.Cond, guards); p != 0 {
+				return p
+			}
+			continue
+		}
+		if p := guardIn(st, guards); p != 0 {
+			return p
+		}
+		var found token.Pos
+		ast.Inspect(st, func(x ast.Node) bool {
+			if lit, ok := x.(*ast.FuncLit); ok {
+				if p := topLevelGuardPos(lit.Body, guards); p != 0 && found == 0 {
+					found = p
+				}
+				return false
+			}
+			return found == 0
+		})
+		if found != 0 {
+			return found
+		}
+	}
+	return 0
+}
+
+// TestGatexTripwire_GenerateTokenPairFamilyArgument: a non-empty family argument
+// bypasses the guard, so only the refresh path and select-team may pass one.
+func TestGatexTripwire_GenerateTokenPairFamilyArgument(t *testing.T) {
+	allowed := sites(
+		"internal/service/auth_service.go:RefreshTokenPair", // upstream refresh keeps the stored family
+		"internal/gatex/authsvc/selectteam.go:SelectTeam",   // GateX mints with its own family
+	)
+	for rel, f := range repoFiles(t) {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				c, ok := n.(*ast.CallExpr)
+				if !ok || calleeName(c) != "GenerateTokenPair" || len(c.Args) != 3 {
+					return true
+				}
+				if lit, ok := c.Args[2].(*ast.BasicLit); ok && lit.Value == `""` {
+					return true
+				}
+				if key := rel + ":" + fd.Name.Name; !allowed[key] {
+					t.Errorf("GATEX TRIPWIRE: %s calls GenerateTokenPair with a non-empty family argument, which bypasses the "+
+						"GateX member guard. Pass the literal \"\" for logins, or allowlist this site after review.", key)
+				}
+				return true
+			})
+		}
+	}
+}
+
+// TestGatexTripwire_GuardRequiredFlagWrites: only gatex_hook.go (and the
+// test-build-only helper) may write the fail-closed flag.
+func TestGatexTripwire_GuardRequiredFlagWrites(t *testing.T) {
+	allowed := sites("internal/service/gatex_hook.go", "internal/service/gatex_hook_testonly.go")
+	for rel, f := range repoFiles(t) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := c.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "gatexGuardRequired" && sel.Sel.Name != "Load" && !allowed[rel] {
+				t.Errorf("GATEX TRIPWIRE: %s writes gatexGuardRequired; only gatex_hook.go may switch the fail-closed flag", rel)
+			}
+			return true
+		})
+	}
+	src, err := os.ReadFile("gatex_hook_testonly.go")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(src), "//go:build unit || integration"), "the flag reset helper must only compile into test builds")
+	prod, err := os.ReadFile("gatex_hook.go")
+	require.NoError(t, err)
+	require.NotContains(t, string(prod), "SetGatexTokenGuardRequired", "no exported way to clear the flag in production")
+}
+
+func TestGatexTripwire_HookMarkerTable(t *testing.T) {
+	want := map[string]int{
+		"internal/service/auth_service.go":            6, // GenerateToken, GenerateTokenPair, preparePasswordReset, LoginOrRegisterOAuth, loginOrRegisterOAuthWithTokenPair, ResetPassword
+		"internal/service/auth_email_oauth_auto.go":   1,
+		"internal/service/auth_oauth_email_flow.go":   2, // ValidatePasswordCredentials, RecordSuccessfulLogin
+		"internal/service/passkey.go":                 1,
+		"internal/handler/auth_handler.go":            1,
+		"internal/handler/auth_oauth_pending_flow.go": 2,
+		"internal/handler/auth_wechat_oauth.go":       1,
+	}
+	got := map[string]int{}
+	for rel, f := range repoFiles(t) {
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				if strings.Contains(c.Text, "GATEX-HOOK") {
+					got[rel]++
+				}
+			}
+		}
+	}
+	for file, n := range want {
+		require.Equal(t, n, got[file], "%s: expected %d GATEX-HOOK markers (an upstream merge dropped or duplicated one)", file, n)
+	}
+	for file := range got {
+		inAuth := strings.HasPrefix(file, "internal/service/") || strings.HasPrefix(file, "internal/handler/")
+		if _, ok := want[file]; !ok && inAuth && path.Base(file) != "gatex_hook.go" {
+			t.Errorf("%s carries an unexpected GATEX-HOOK marker; add it to the table deliberately", file)
+		}
+	}
+}
+
+// TestGatexTripwire_GuardPlacement checks, per upstream function, that the guard
+// executes unconditionally (top-level control flow) and before the first write.
+// This is how the OAuth, passkey, pending-flow and WeChat paths are verified
+// where they cannot be driven without a browser or an authenticator.
+func TestGatexTripwire_GuardPlacement(t *testing.T) {
+	type rule struct {
+		file, fn string
+		before   func(name string) bool // callee names the guard must precede
+		// nestedOK allows the guard inside a conditional block; only used where
+		// the upstream function wraps its whole body in a nil check (justified).
+		nestedOK bool
+	}
+	in := func(names ...string) func(string) bool {
+		return func(n string) bool {
+			for _, x := range names {
+				if n == x {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	writePrefix := func(n string) bool {
+		for _, p := range []string{"Update", "Create", "Set", "Apply", "Save", "Delete", "ensure"} {
+			if strings.HasPrefix(n, p) {
+				return true
+			}
+		}
+		return false
+	}
+	rules := []rule{
+		{"internal/service/auth_email_oauth_auto.go", "loginOrRegisterVerifiedEmailOAuth", in("ensureEmailOAuthIdentity", "ApplyProviderDefaultSettingsOnFirstBind", "RecordSuccessfulLogin", "Update", "GenerateTokenPair"), false},
+		{"internal/service/auth_service.go", "LoginOrRegisterOAuth", in("Update", "GenerateToken"), false},
+		{"internal/service/auth_service.go", "loginOrRegisterOAuthWithTokenPair", in("Update", "applyOAuthSignupPromoCode", "GenerateTokenPair"), false},
+		{"internal/service/auth_service.go", "ResetPassword", in("HashPassword", "Update", "RevokeAllUserSessions"), false},
+		{"internal/service/auth_service.go", "GenerateToken", in("generateAccessToken", "randomHexString"), false},
+		{"internal/service/auth_service.go", "GenerateTokenPair", in("generateAccessToken", "generateRefreshToken"), false},
+		{"internal/service/auth_oauth_email_flow.go", "ValidatePasswordCredentials", in("CheckPassword"), false},
+		// RecordSuccessfulLogin wraps its user load in `if s != nil && s.userRepo != nil`; the guard
+		// needs the loaded user, so it is necessarily inside that block. Without a repo there is no
+		// user to guard and touchUserLogin has nothing to touch.
+		{"internal/service/auth_oauth_email_flow.go", "RecordSuccessfulLogin", in("backfillEmailIdentityOnSuccessfulLogin", "touchUserLogin"), true},
+		{"internal/service/passkey.go", "FinishLogin", in("UpdateCredential", "loadWebAuthnUser"), false},
+		{"internal/handler/auth_handler.go", "respondWithTokenPair", in("GenerateTokenPair", "GenerateToken"), false},
+		{"internal/handler/auth_oauth_pending_flow.go", "applyPendingOAuthBindingTx", func(n string) bool { return writePrefix(n) || n == "ensurePendingOAuthIdentityForUser" }, false},
+		{"internal/handler/auth_oauth_pending_flow.go", "ExchangePendingOAuthCompletion", in("applyPendingOAuthAdoption", "upsertPendingOAuthAdoptionDecision", "ConsumeBrowserSession", "GenerateTokenPair", "RecordSuccessfulLogin"), false},
+		// The guard sits in the one branch (existing identity user) that writes identity metadata,
+		// directly before the write, so it is necessarily inside that branch.
+		{"internal/handler/auth_wechat_oauth.go", "WeChatOAuthCallback", in("ensureWeChatRuntimeIdentityBinding", "createWeChatPendingSession"), true},
+	}
+	files := repoFiles(t)
+	for _, r := range rules {
+		f := files[r.file]
+		require.NotNil(t, f, r.file)
+		var fd *ast.FuncDecl
+		for _, d := range f.Decls {
+			if x, ok := d.(*ast.FuncDecl); ok && x.Name.Name == r.fn {
+				fd = x
+			}
+		}
+		require.NotNil(t, fd, "%s:%s not found", r.file, r.fn)
+
+		var guard token.Pos
+		if r.nestedOK {
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok && guardNames[calleeName(c)] && (guard == 0 || c.Pos() < guard) {
+					guard = c.Pos()
+				}
+				return true
+			})
+		} else {
+			guard = topLevelGuardPos(fd.Body, guardNames)
+		}
+		require.NotZero(t, guard, "%s:%s lost its GateX guard call, or it is no longer on the unconditional path", r.file, r.fn)
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || guardNames[calleeName(c)] {
+				return true
+			}
+			if r.before(calleeName(c)) {
+				require.Less(t, int(guard), int(c.Pos()), "%s:%s: guard must run before %s", r.file, r.fn, calleeName(c))
+			}
+			return true
+		})
+	}
+}

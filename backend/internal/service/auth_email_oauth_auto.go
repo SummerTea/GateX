@@ -116,6 +116,9 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 		}
 	}
 
+	if err := checkGatexTokenGuard(ctx, user, ""); err != nil { // GATEX-HOOK
+		return nil, nil, err
+	}
 	if !user.IsActive() {
 		return nil, nil, ErrUserNotActive
 	}

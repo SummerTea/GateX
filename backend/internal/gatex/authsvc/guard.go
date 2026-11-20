@@ -1,0 +1,118 @@
+package authsvc
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// MemberLookup is the slice of store.Store the guard and the platform-admin
+// predicate need.
+type MemberLookup interface {
+	GetMemberByNativeUserIDRaw(ctx context.Context, nativeUserID int64) (*domain.Member, error)
+	GetTeamByIDRaw(ctx context.Context, id int64) (*domain.Team, error)
+	GetUserByIDRaw(ctx context.Context, id int64) (*domain.User, error)
+}
+
+// rowClass says how an upstream row relates to GateX.
+type rowClass int
+
+const (
+	rowUnmapped      rowClass = iota // no gatex_members record: legacy / unmapped upstream row
+	rowMember                        // synthetic member row (or a promoted one): never loginable upstream
+	rowPlatformAdmin                 // the genuine platform-admin row
+)
+
+// classify is the single decision function behind the guard, select-team,
+// hash sync and force-logout.
+func classify(ctx context.Context, lk MemberLookup, native *service.User) (rowClass, error) {
+	m, err := lk.GetMemberByNativeUserIDRaw(ctx, native.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return rowUnmapped, nil
+	}
+	if err != nil {
+		return rowMember, err
+	}
+	if native.Role != service.RoleAdmin || m.Status != domain.StatusActive || m.DeletedAt != nil {
+		return rowMember, nil
+	}
+	team, err := lk.GetTeamByIDRaw(ctx, m.TeamID)
+	if err != nil {
+		return rowMember, err
+	}
+	if team.Kind != domain.KindRoot || team.Status != domain.StatusActive || team.DeletedAt != nil {
+		return rowMember, nil
+	}
+	person, err := lk.GetUserByIDRaw(ctx, m.GatexUserID)
+	if err != nil {
+		return rowMember, err
+	}
+	if person.Status != domain.StatusActive || person.DeletedAt != nil ||
+		domain.NormalizeEmail(native.Email) != domain.NormalizeEmail(person.Email) {
+		return rowMember, nil
+	}
+	return rowPlatformAdmin, nil
+}
+
+// IsPlatformAdminRow reports whether native is a genuine platform-admin row: it
+// has a gatex_members record, upstream role is admin, the member's team is the
+// root team, the row's email equals the GateX person's real email, and
+// everything is live: member active and not deleted, person active and not
+// deleted, root team active and not deleted. A row failing any of these is a
+// plain member row (the guard denies it). A synthetic-address row (even one promoted to admin upstream) is never
+// a platform-admin row. Rows without any member record are not platform-admin
+// rows either (they are upstream's business). A lookup error is returned; treat
+// it as "no".
+func IsPlatformAdminRow(ctx context.Context, lk MemberLookup, native *service.User) (bool, error) {
+	if native == nil {
+		return false, nil
+	}
+	c, err := classify(ctx, lk, native)
+	return c == rowPlatformAdmin, err
+}
+
+// NewGuard builds the token-issue guard for service.SetGatexTokenGuard.
+//
+// Upstream login paths must never mint tokens for a team-member row: its email
+// is a guessable synthetic address and its password is unusable by design.
+// Rule: a row with no gatex_members record is allowed (legacy rows, unmapped
+// upstream admins); a row with one (any status, including removed or deleted)
+// is allowed only if it is the genuine platform-admin row (IsPlatformAdminRow);
+// everything else, and any lookup failure, is denied with the same error as a
+// wrong password.
+func NewGuard(lk MemberLookup) service.GatexTokenGuard {
+	return func(ctx context.Context, user *service.User) error {
+		if user == nil {
+			return ErrInvalidCredentials
+		}
+		c, err := classify(ctx, lk, user)
+		if err != nil {
+			slog.Error("gatex token guard lookup failed, denying", "user_id", user.ID, "error", err)
+			return ErrInvalidCredentials
+		}
+		if c == rowMember {
+			return ErrInvalidCredentials
+		}
+		return nil
+	}
+}
+
+// InstallGuard installs the guard into the upstream auth service.
+func InstallGuard(lk MemberLookup) {
+	service.SetGatexTokenGuard(NewGuard(lk))
+}
+
+// MustInstallGuard is what the wiring slice calls at startup: it marks the
+// process as a GateX build (an uninstalled guard then denies every login) and
+// installs the guard. Call service.RequireGatexTokenGuard() first thing in main
+// as well, so even code that runs before this point is covered.
+func MustInstallGuard(lk MemberLookup) {
+	if lk == nil {
+		panic("authsvc: MustInstallGuard needs a member lookup")
+	}
+	service.RequireGatexTokenGuard()
+	InstallGuard(lk)
+}

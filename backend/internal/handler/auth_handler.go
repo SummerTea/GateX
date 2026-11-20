@@ -120,6 +120,10 @@ func respondWithTokenPair(c *gin.Context, authService *service.AuthService, user
 		response.ErrorFrom(c, err)
 		return
 	}
+	if err := service.CheckGatexTokenGuard(c.Request.Context(), user); err != nil { // GATEX-HOOK
+		response.ErrorFrom(c, err)
+		return
+	}
 
 	tokenPair, err := authService.GenerateTokenPair(c.Request.Context(), user, "")
 	if err != nil {

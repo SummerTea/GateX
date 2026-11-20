@@ -1190,6 +1190,9 @@ func applyPendingOAuthBindingTx(
 		}
 		targetUserID = resolvedUserID
 	}
+	if err := authService.GatexGuardUserID(ctx, targetUserID); err != nil { // GATEX-HOOK
+		return err
+	}
 
 	adoptedDisplayName := ""
 	if decision != nil && decision.AdoptDisplayName {
@@ -1949,6 +1952,11 @@ func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 	applySuggestedProfileToCompletionResponse(payload, session.UpstreamIdentityClaims)
 
 	canIssueTokenPair := pendingOAuthCompletionCanIssueTokenPair(session, payload)
+	if err := h.authService.GatexGuardTargetUser(c.Request.Context(), session.TargetUserID); err != nil { // GATEX-HOOK
+		clearCookies()
+		response.ErrorFrom(c, err)
+		return
+	}
 	var loginUser *service.User
 	if canIssueTokenPair {
 		loginUser, err = h.userService.GetByID(c.Request.Context(), *session.TargetUserID)

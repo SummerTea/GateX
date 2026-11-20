@@ -309,6 +309,9 @@ func (s *PasskeyService) FinishLogin(
 		if lookupErr != nil || account == nil || !account.IsActive() {
 			return nil, ErrPasskeyVerify
 		}
+		if checkGatexTokenGuard(ctx, account, "") != nil { // GATEX-HOOK
+			return nil, ErrPasskeyVerify
+		}
 		return s.loadWebAuthnUser(ctx, account, record.UserHandle)
 	}
 

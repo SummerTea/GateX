@@ -111,19 +111,22 @@ func (f *fakeStats) GetBatchUserUsageStats(_ context.Context, ids []int64, _, _ 
 }
 
 type fakeCaptcha struct {
-	provider string
-	accept   atomic.Bool
-	verified atomic.Int32
+	provider  string
+	extra     map[string]string
+	lastProof atomic.Pointer[service.CaptchaProof]
+	accept    atomic.Bool
+	verified  atomic.Int32
 }
 
 func (f *fakeCaptcha) Info(context.Context) httpapi.CaptchaInfo {
 	if f.provider == "" {
 		return httpapi.CaptchaInfo{}
 	}
-	return httpapi.CaptchaInfo{Provider: f.provider, SiteKey: "site-key-1"}
+	return httpapi.CaptchaInfo{Provider: f.provider, SiteKey: "site-key-1", Extra: f.extra}
 }
 
-func (f *fakeCaptcha) Verify(context.Context, service.CaptchaProof, string) error {
+func (f *fakeCaptcha) Verify(_ context.Context, p service.CaptchaProof, _ string) error {
+	f.lastProof.Store(&p)
 	f.verified.Add(1)
 	if f.accept.Load() {
 		return nil

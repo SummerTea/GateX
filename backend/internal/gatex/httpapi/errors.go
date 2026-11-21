@@ -208,6 +208,16 @@ func fail(c *gin.Context, err error, data any) {
 	case kindRetryable:
 		c.Header("Retry-After", "1")
 	}
+	if errors.Is(err, authsvc.ErrTooManyAttempts) {
+		// The throttle reports when the window allows another attempt.
+		var ae *infraerrors.ApplicationError
+		if errors.As(err, &ae) {
+			if secs := ae.Metadata[authsvc.RetryAfterMetadataKey]; secs != "" {
+				c.Header("Retry-After", secs)
+				body.Metadata = map[string]string{authsvc.RetryAfterMetadataKey: secs}
+			}
+		}
+	}
 	if !m.Known {
 		rid := requestID(c)
 		slog.Error("gatex: unhandled error", "request_id", rid, "method", c.Request.Method, "route", c.FullPath(), "error", logredact.RedactText(err.Error()))

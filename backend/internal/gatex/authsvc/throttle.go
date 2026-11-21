@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,19 +133,40 @@ func (t *throttle) count(ctx context.Context, key string) (int, error) {
 	return n, nil
 }
 
-// blocked reports whether any counter reached its limit. Redis errors are
-// returned: login cannot work without Redis anyway, so the throttle fails closed.
-func (t *throttle) blocked(ctx context.Context, ls []limit) (bool, error) {
+// blockedFor returns how long until every reached counter has expired (the
+// moment another attempt is allowed), or 0 when no counter reached its limit.
+// A blocked counter without a TTL reports one second so the result stays > 0.
+func (t *throttle) blockedFor(ctx context.Context, ls []limit) (time.Duration, error) {
+	var wait time.Duration
 	for _, l := range ls {
 		n, err := t.count(ctx, l.key)
 		if err != nil {
-			return false, err
+			return 0, err
 		}
-		if n >= l.max {
-			return true, nil
+		if n < l.max {
+			continue
 		}
+		ttl, err := t.rdb.PTTL(ctx, l.key).Result()
+		if err != nil {
+			return 0, fmt.Errorf("throttle: %w", err)
+		}
+		if ttl <= 0 {
+			ttl = time.Second
+		}
+		wait = max(wait, ttl)
 	}
-	return false, nil
+	return wait, nil
+}
+
+// tooManyAttempts is ErrTooManyAttempts carrying the wait as metadata
+// "retry_after_seconds". errors.Is(err, ErrTooManyAttempts) keeps matching
+// (upstream's ApplicationError.Is compares code and reason).
+func tooManyAttempts(wait time.Duration) error {
+	secs := int64((wait + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return ErrTooManyAttempts.WithMetadata(map[string]string{RetryAfterMetadataKey: strconv.FormatInt(secs, 10)})
 }
 
 func (t *throttle) fail(ctx context.Context, keys ...string) error {

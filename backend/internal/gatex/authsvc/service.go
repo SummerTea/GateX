@@ -249,7 +249,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error
 			return nil, err
 		}
 		if !ok {
-			return nil, ErrTooManyAttempts
+			return nil, tooManyAttempts(s.thrCfg.EmailDelay)
 		}
 		defer release()
 		if err := sleepCtx(ctx, s.thrCfg.EmailDelay); err != nil {
@@ -257,12 +257,12 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error
 		}
 	}
 	limits := loginLimits(s.thrCfg, email, ip)
-	blocked, err := s.thr.blocked(ctx, limits)
+	wait, err := s.thr.blockedFor(ctx, limits)
 	if err != nil {
 		return nil, err
 	}
-	if blocked {
-		return nil, ErrTooManyAttempts
+	if wait > 0 {
+		return nil, tooManyAttempts(wait)
 	}
 
 	user, err := s.Store.GetUserByEmail(ctx, email)

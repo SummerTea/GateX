@@ -62,3 +62,10 @@
 - 腾讯验证码的 `region` 没有下发给前端；登录 429 `GATEX_TOO_MANY_ATTEMPTS` 没有 `Retry-After`。
 - 合规确认的测试加强：在 bootstrap 测试里用上游的读取方法回读整行并逐字段断言；补"被跳过的管理员不写确认""回滚时确认一并撤销""旧版本确认保留"三个用例。
 - 5000 人团队 93 天用量有一次 9.2 秒的离群值，未查明。
+
+### 2026-11-21 B8 后更新
+
+- 已完成：腾讯验证码 `region` 下发；登录 429 带 `Retry-After` 和 `metadata.retry_after_seconds`；合规确认测试加强。
+- 阿里云验证码：后端已能接收（前端把 `captchaVerifyParam` 放在 `turnstile_token` 字段里发送，挑战体带 `scene_id`、`region`、`prefix`）。新前端的阿里云挑战组件还没做，启用阿里云的现场仍无法在被要求验证时登录。
+- `FastPathCrashWindow` 用例未补：评审当时的调度描述不在仓库里，无法照原样重建。提交后崩溃的收敛已有 `TestDrainPendingConvergesAfterCrash` 和 `queue_test.go` 覆盖。
+- 前端待接：登录限流提示里显示等待秒数；腾讯验证码按 `region` 选 SDK（前端已支持该字段）。

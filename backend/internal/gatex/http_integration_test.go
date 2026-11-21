@@ -5,6 +5,7 @@ package gatex_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -640,4 +641,51 @@ VALUES ($1,$2,$3,'m',$4,$5,$6,$7,1,1)`, native, kid, acct, in, out, cc, cr)
 	require.EqualValues(t, 9, raw["cache_creation_tokens"])
 	require.EqualValues(t, 12, raw["cache_read_tokens"])
 	require.EqualValues(t, 57, raw["total_tokens"], "team B's usage is not included")
+}
+
+func TestTooManyAttemptsHasRetryAfter(t *testing.T) {
+	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
+		Window: 90 * time.Second, PerPair: 2, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 1000, MaxInFlight: 8}}})
+	e.admin()
+	for i := 0; i < 2; i++ {
+		require.Equal(t, 401, e.login(adminEmail, "wrong-password-1").Status)
+	}
+	r := e.login(adminEmail, adminPW)
+	require.Equal(t, 429, r.Status, r.raw)
+	require.Equal(t, "GATEX_TOO_MANY_ATTEMPTS", r.Reason)
+	secs, err := strconv.Atoi(r.Header.Get("Retry-After"))
+	require.NoError(t, err)
+	require.True(t, secs >= 1 && secs <= 90, "Retry-After %d within the window", secs)
+	require.Equal(t, strconv.Itoa(secs), r.Meta["retry_after_seconds"])
+}
+
+// Aliyun's captchaVerifyParam travels in turnstile_token (upstream's contract);
+// Tencent's ticket and randstr in their own fields. The challenge body carries
+// the provider's public values, including the Tencent region.
+func TestCaptchaProofFieldsAndChallengeBody(t *testing.T) {
+	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 2, MaxInFlight: 8}}})
+	e.admin()
+	e.captcha.provider = "tencent"
+	e.captcha.extra = map[string]string{"region": "intl"}
+	for i := 0; i < 4; i++ {
+		_ = e.login(adminEmail, "wrong-password-1")
+	}
+	r := e.login(adminEmail, adminPW)
+	require.Equal(t, 403, r.Status, r.raw)
+	require.Equal(t, "intl", r.Meta["region"])
+	require.Equal(t, "intl", r.field(t, "region"))
+	require.Equal(t, "site-key-1", r.Meta["site_key"])
+
+	e.captcha.accept.Store(true)
+	r = e.do("POST", base+"/auth/login", "", gin.H{"email": adminEmail, "password": adminPW, "tencent_captcha_ticket": "tk", "tencent_captcha_randstr": "rs"})
+	require.Equal(t, 200, r.Status, r.raw)
+	p := e.captcha.lastProof.Load()
+	require.Equal(t, service.CaptchaProof{TencentTicket: "tk", TencentRandstr: "rs"}, *p)
+
+	e.captcha.provider = "aliyun"
+	param := `{"sceneId":"x","certifyId":"y","deviceToken":"` + strings.Repeat("z", 1500) + `"}`
+	r = e.do("POST", base+"/auth/login", "", gin.H{"email": adminEmail, "password": adminPW, "turnstile_token": param})
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Equal(t, service.CaptchaProof{TurnstileToken: param}, *e.captcha.lastProof.Load(), "aliyun proof reaches upstream's verifier through turnstile_token")
 }

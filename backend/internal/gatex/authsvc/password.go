@@ -28,12 +28,12 @@ func (s *Service) ChangePassword(ctx context.Context, token, oldPassword, newPas
 	}
 	key := "gatex:thr:chg:" + sum(fmt.Sprint(p.Person.ID))
 	limits := []limit{{key, changePwMax}}
-	blocked, err := s.thr.blocked(ctx, limits)
+	wait, err := s.thr.blockedFor(ctx, limits)
 	if err != nil {
 		return err
 	}
-	if blocked {
-		return ErrTooManyAttempts
+	if wait > 0 {
+		return tooManyAttempts(wait)
 	}
 	if len(oldPassword) > maxPasswordBytes || !s.Auth.CheckPassword(oldPassword, p.user.PasswordHash) {
 		if err := s.thr.fail(ctx, key); err != nil {

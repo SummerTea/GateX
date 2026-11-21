@@ -7,6 +7,10 @@ import (
 
 // Typed errors. All are *infraerrors.ApplicationError, so the existing
 // response layer maps them to HTTP status + reason without a switch.
+// RetryAfterMetadataKey is the metadata key of ErrTooManyAttempts carrying the
+// seconds until another attempt is allowed.
+const RetryAfterMetadataKey = "retry_after_seconds"
+
 var (
 	// ErrInvalidCredentials is upstream's own error: wrong password, unknown
 	// email, disabled or deleted person are all indistinguishable.

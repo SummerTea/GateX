@@ -119,7 +119,7 @@ func (a *captchaAdapter) Info(ctx context.Context) httpapi.CaptchaInfo {
 	}
 	switch {
 	case cfg.Tencent.Enabled:
-		return httpapi.CaptchaInfo{Provider: "tencent", SiteKey: cfg.Tencent.AppID}
+		return httpapi.CaptchaInfo{Provider: "tencent", SiteKey: cfg.Tencent.AppID, Extra: map[string]string{"region": cfg.Tencent.Region}}
 	case cfg.Aliyun.Enabled:
 		info := httpapi.CaptchaInfo{Provider: "aliyun", Extra: map[string]string{"scene_id": cfg.Aliyun.SceneID, "region": cfg.Aliyun.Region}}
 		if ps, err := a.settings.GetPublicSettings(ctx); err == nil && ps != nil {

@@ -202,3 +202,18 @@ func TestTypedUpstreamErrorUsesOwnMessageOnly(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "10.0.0.9")
 	require.Contains(t, w.Body.String(), "email already exists")
 }
+
+func TestTooManyAttemptsCarriesRetryAfter(t *testing.T) {
+	err := fmt.Errorf("x: %w", authsvc.ErrTooManyAttempts.WithMetadata(map[string]string{authsvc.RetryAfterMetadataKey: "42", "other": "leak"}))
+	w := runFail(err, nil)
+	require.Equal(t, 429, w.Code)
+	require.Equal(t, "42", w.Header().Get("Retry-After"))
+	var body response.Response
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Equal(t, "GATEX_TOO_MANY_ATTEMPTS", body.Reason)
+	require.Equal(t, map[string]string{"retry_after_seconds": "42"}, body.Metadata, "only the retry hint is exposed")
+	// the bare sentinel stays a plain 429 without a hint
+	w = runFail(authsvc.ErrTooManyAttempts, nil)
+	require.Equal(t, 429, w.Code)
+	require.Empty(t, w.Header().Get("Retry-After"))
+}

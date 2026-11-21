@@ -2,14 +2,19 @@ import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  // `pnpm dev` talks to a real backend through the proxy below (same-origin /api/v1 in the browser).
   const backendUrl = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8080'
   const devPort = Number(env.VITE_DEV_PORT || 3000)
+  // The in-browser mock exists only in the dev server and only on request (VITE_GATEX_MOCK=1).
+  // `vite build` always compiles the flag to `false`, so the mock is removed from production bundles.
+  const mock = command === 'serve' && env.VITE_GATEX_MOCK === '1'
 
   return {
     base: '/',
     plugins: [vue()],
+    define: { __GATEX_MOCK__: JSON.stringify(mock) },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src'),

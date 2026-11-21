@@ -4,6 +4,8 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
+  // Tests install the mock explicitly (installMock); main.ts is never loaded.
+  define: { __GATEX_MOCK__: 'false' },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

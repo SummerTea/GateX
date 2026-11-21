@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import * as gatexAuth from '@/api/gatexAuth'
 import { refreshAuthTokens } from '@/api/tokenRefresh'
-import type { CurrentMember, Membership, Role, UpstreamUser } from '@/api/types'
+import { i18n } from '@/i18n'
+import type { CaptchaProof, CurrentMember, Membership, Role, UpstreamUser } from '@/api/types'
 import * as storage from '@/session/storage'
 import type { GatexSessionState } from '@/session/storage'
 
@@ -41,11 +42,12 @@ export const useSessionStore = defineStore('session', () => {
       member.value.native_user_id === upstreamUser.value.id
   )
   const hasMember = verified
-  const isPlatformAdmin = computed(() => verified.value && upstreamUser.value?.role === 'admin')
+  /** `platform` of /gatex/team/context. The member role is team_admin for the platform admin too. */
+  const isPlatformAdmin = computed(() => verified.value && member.value?.platform === true)
   const memberships = computed<Membership[]>(() => gatex.value?.memberships ?? [])
   const mustChangePassword = computed(() => gatex.value?.user.must_change_password === true)
   const displayName = computed(() => gatex.value?.user.display_name || gatex.value?.user.email || '')
-  /** platform_admin comes from the upstream user row; team roles from the current member. */
+  /** platform_admin comes from the team context's `platform` flag; team roles from the current member. */
   const roles = computed<Role[]>(() => {
     const r: Role[] = []
     if (!verified.value) return r
@@ -112,6 +114,13 @@ export const useSessionStore = defineStore('session', () => {
     syncFromStorage()
   }
 
+  /** Before a full page reload: in-flight polls and timers of this page must not write any more. */
+  function prepareReload(): void {
+    epoch++
+    stopRefreshTimer()
+    stopUserPolling()
+  }
+
   function clearLocal(): void {
     epoch++
     stopRefreshTimer()
@@ -123,8 +132,8 @@ export const useSessionStore = defineStore('session', () => {
     hasUpstreamToken.value = false
   }
 
-  async function login(email: string, password: string): Promise<void> {
-    const resp = await gatexAuth.login(email, password)
+  async function login(email: string, password: string, proof?: CaptchaProof): Promise<void> {
+    const resp = await gatexAuth.login(email, password, proof)
     // A previous session's upstream refresh token is revoked best-effort before it is dropped.
     const previousRefresh = storage.getRefreshToken()
     if (previousRefresh) {
@@ -160,14 +169,44 @@ export const useSessionStore = defineStore('session', () => {
       }
       throw e
     }
-    const user = await gatexAuth.fetchUpstreamMe(resp.access_token)
-    // Logged out / identity changed while the request was in flight: discard the result.
-    if (epoch !== startEpoch || !storage.readGatexSession()) throw new Error('session changed during team selection')
+    let user, context
+    try {
+      // Both with the new, not yet stored token: the upstream row and the caller's team scope.
+      const answers = await Promise.all([
+        gatexAuth.fetchUpstreamMe(resp.access_token),
+        gatexAuth.getTeamContext(resp.access_token)
+      ])
+      user = answers[0]
+      context = answers[1]
+      // Logged out / identity changed while the request was in flight: discard the result.
+      if (epoch !== startEpoch || !storage.readGatexSession()) throw new Error('session changed during team selection')
+      // The token must belong to the member that was asked for; anything else is never stored.
+      if (
+        resp.member.id !== memberId ||
+        user.id !== resp.member.native_user_id ||
+        context.member.id !== resp.member.id ||
+        context.member.native_user_id !== resp.member.native_user_id
+      ) {
+        throw { status: 0, code: 'GATEX_IDENTITY_MISMATCH', reason: 'GATEX_IDENTITY_MISMATCH', message: i18n.global.t('apiError.GATEX_IDENTITY_MISMATCH') }
+      }
+    } catch (e) {
+      // The server already minted this pair; it is being discarded, so revoke it (best effort).
+      if (resp.refresh_token) {
+        try {
+          await gatexAuth.revokeUpstreamRefreshToken(resp.refresh_token)
+        } catch {
+          // best effort
+        }
+      }
+      throw e
+    }
     const current: CurrentMember = {
       member_id: resp.member.id,
-      role: resp.member.role,
+      role: context.role,
       team: resp.team,
-      native_user_id: resp.user.id
+      native_user_id: resp.member.native_user_id,
+      platform: context.platform === true,
+      scope_root: context.scope_root
     }
     // Same synchronous block so other tabs see a consistent pair when their events fire.
     storage.writeUpstreamSession(resp, user)
@@ -232,18 +271,64 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  /**
+   * GET /gatex/team/context for the stored token: role, platform flag and team name follow the
+   * backend (a demotion takes effect without a new login). A context that is not the stored
+   * member's, or 403 GATEX_NOT_A_MEMBER, drops the upstream pair.
+   */
+  async function refreshTeamContext(): Promise<void> {
+    if (!verified.value) return
+    // The answer is only meaningful for the identity it was asked for: pin the token, and after the
+    // await touch nothing (no write, no drop) unless that identity is still the stored one. Another
+    // tab may have committed a different team meanwhile.
+    const token = storage.getAuthToken()
+    const startEpoch = epoch
+    if (!token) return
+    const current = (): boolean => epoch === startEpoch && storage.getAuthToken() === token
+    try {
+      const context = await gatexAuth.getTeamContext(token, { recover: true })
+      if (!current() || !member.value) return
+      if (context.member.id !== member.value.member_id || context.member.native_user_id !== member.value.native_user_id) {
+        dropUpstreamIdentity()
+        return
+      }
+      const next: CurrentMember = {
+        ...member.value,
+        role: context.role,
+        team: { ...member.value.team, ...context.team },
+        platform: context.platform === true,
+        scope_root: context.scope_root
+      }
+      if (JSON.stringify(next) !== JSON.stringify(member.value)) {
+        storage.writeMember(next)
+        member.value = next
+      }
+    } catch (e) {
+      // No longer a member, or no longer a genuine platform admin (middleware.go resolve): the
+      // upstream identity may not be used for this team any more.
+      const reason = (e as { reason?: string }).reason
+      if (current() && (reason === 'GATEX_NOT_A_MEMBER' || reason === 'GATEX_FORBIDDEN')) dropUpstreamIdentity()
+      // anything else: keep the stored role; http.ts already handled auth failures
+    }
+  }
+
   /** One poll of upstream /auth/me; a changed identity drops the upstream pair. */
   async function pollUpstreamUser(): Promise<void> {
     if (!verified.value) return
+    // Same rule as refreshTeamContext: pinned token, and a stale answer changes nothing.
+    const token = storage.getAuthToken()
+    const startEpoch = epoch
+    if (!token) return
     try {
-      const user = await gatexAuth.fetchCurrentUpstreamUser()
-      if (!member.value || !storage.getAuthToken()) return
+      const user = await gatexAuth.fetchCurrentUpstreamUser(token)
+      if (epoch !== startEpoch || storage.getAuthToken() !== token || !member.value) return
       if (user.id !== member.value.native_user_id) {
         dropUpstreamIdentity()
         return
       }
       storage.writeUpstreamUser(user)
       upstreamUser.value = user
+      await refreshTeamContext()
     } catch {
       // keep the session; http.ts already handled auth failures
     }
@@ -298,12 +383,14 @@ export const useSessionStore = defineStore('session', () => {
     restore,
     resync,
     dropUpstreamIdentity,
+    prepareReload,
     clearLocal,
     login,
     selectTeam,
     recoverUpstreamSession,
     changePassword,
     refreshProfile,
+    refreshTeamContext,
     pollUpstreamUser,
     startUserPolling,
     stopUserPolling,

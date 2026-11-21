@@ -4,6 +4,7 @@ import { GATEX_MEMBER_KEY, GATEX_SESSION_KEY, UPSTREAM_KEYS } from './storage'
  * Cross-tab `storage` listener (upstream has none). Storage events fire only in OTHER tabs.
  * - upstream identity not matching gatex:member.native_user_id -> drop the upstream keys, /select-team.
  * - auth_user.id or gatex:member changed -> reload.
+ * - gatex:member rewritten for the SAME member (role / platform refreshed by a peer) -> resync.
  * - gatex:session removed, or a storage clear() (key === null) -> /login.
  * - gatex:session replaced (other user or token) -> reload.
  * - the four upstream keys vanished (console logout) -> /select-team, after a grace period so a
@@ -19,6 +20,8 @@ export interface CrossTabDeps {
   hasUpstreamKeys: () => boolean
   hasGatexSession: () => boolean
   reload: () => void
+  /** Re-read storage in place (same identity, changed role / platform). */
+  resync?: () => void
   goLogin: () => void
   goSelectTeam: () => void
   /** Clear the four upstream keys (mismatch recovery); the caller then goes to /select-team. */
@@ -86,6 +89,7 @@ export function installCrossTabSync(deps: CrossTabDeps, target: Window = window)
     if (e.key === GATEX_MEMBER_KEY && e.newValue) {
       const next = num(parse(e.newValue)?.member_id)
       if (next !== null && next !== deps.getMemberId()) reload()
+      else if (next !== null) deps.resync?.()
       return
     }
 

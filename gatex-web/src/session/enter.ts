@@ -4,7 +4,8 @@ import { useSessionStore } from '@/stores/session'
 
 /** Indirection so tests can observe full-page navigations. */
 export const pageNav = {
-  assign: (url: string): void => window.location.assign(url)
+  assign: (url: string): void => window.location.assign(url),
+  reload: (): void => window.location.reload()
 }
 
 function queryRedirect(router: Router): unknown {

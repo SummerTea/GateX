@@ -1,10 +1,12 @@
 import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { errorMessage } from '@/api/errors'
 import { http } from '@/api/http'
 import { resolveAccess } from '@/router/guards'
 import { routes } from '@/router/routes'
 import * as storage from '@/session/storage'
+import { currentMember, gatexUser, membership, selectTeamResp, team as fixtureTeam, teamContext } from '@/api/__tests__/fixtures'
 import { USER_POLL_INTERVAL_MS, useSessionStore } from '../session'
 
 type Reply = { status?: number; data?: unknown }
@@ -25,33 +27,31 @@ const adapter: AxiosAdapter = async (config) => {
 }
 const callsTo = (key: string) => calls.filter((c) => c.key === key)
 
-const team = { id: 1, code: 'c', name: 'n', path: '/1/' }
+const team = fixtureTeam()
 const gatexSession = (extra: Record<string, unknown> = {}) => ({
   session_token: 'gxs_1',
   expires_at: new Date(Date.now() + 3600_000).toISOString(),
-  user: { id: 1, email: 'a@b', display_name: 'A', must_change_password: false },
-  memberships: [{ member_id: 9, role: 'team_member' as const, status: 'active', team }],
+  user: gatexUser(),
+  memberships: [membership(9, 'team_member', team, 11)],
   ...extra
 })
-const selectResp = (userId: number, role = 'user') => ({
-  access_token: 'at', refresh_token: 'rt', expires_in: 3600, token_type: 'Bearer',
-  user: { id: userId, role }, member: { id: 9, role: 'team_member', status: 'active' }, team
-})
+const selectResp = (userId: number, role = 'user') => selectTeamResp({ nativeUserId: userId, upstreamRole: role })
 
 beforeEach(() => {
   localStorage.clear()
   calls.length = 0
-  handlers = {}
+  // The caller's team context is read with the fresh token of every selection.
+  handlers = { 'GET /gatex/team/context': () => ok(teamContext()) }
   http.defaults.adapter = adapter
   setActivePinia(createPinia())
 })
 afterEach(() => vi.useRealTimers())
 
 describe('identity verification', () => {
-  const seed = (authUserId: number) => {
+  const seed = (authUserId: number, platform = true) => {
     storage.writeGatexSession(gatexSession())
     storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: authUserId, role: 'admin' })
-    storage.writeMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_admin', team, native_user_id: 11, platform }))
   }
 
   it('restore: a foreign upstream identity is dropped and the shell is not rendered (no admin menu)', () => {
@@ -74,7 +74,25 @@ describe('identity verification', () => {
     const s = useSessionStore()
     s.restore()
     expect(s.hasMember).toBe(true)
-    expect(s.roles).toEqual(['platform_admin', 'team_member'])
+    expect(s.roles).toEqual(['platform_admin', 'team_admin'])
+  })
+
+  it('restore: an upstream admin row without the platform flag is NOT a platform admin', () => {
+    seed(11, false)
+    const s = useSessionStore()
+    s.restore()
+    expect(s.hasMember).toBe(true)
+    expect(s.isPlatformAdmin).toBe(false)
+    expect(s.roles).toEqual(['team_admin'])
+  })
+
+  it('restore: a gatex:member written before the platform flag existed has no platform role', () => {
+    storage.writeGatexSession(gatexSession())
+    storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: 'admin' })
+    localStorage.setItem('gatex:member', JSON.stringify({ member_id: 9, role: 'team_admin', team, native_user_id: 11 }))
+    const s = useSessionStore()
+    s.restore()
+    expect(s.roles).toEqual(['team_admin'])
   })
 
   it('restore: upstream identity without any member record is dropped', () => {
@@ -86,23 +104,108 @@ describe('identity verification', () => {
     expect(storage.getAuthToken()).toBeNull()
   })
 
-  it('selectTeam persists native_user_id from the select-team response user.id', async () => {
+  it('selectTeam persists member.native_user_id and the team context (role, platform, scope_root)', async () => {
     storage.writeGatexSession(gatexSession())
     handlers['POST /gatex/auth/select-team'] = () => ok(selectResp(11))
     handlers['GET /auth/me'] = () => ok({ id: 11, role: 'user' })
     const s = useSessionStore()
     s.restore()
     await s.selectTeam(9)
-    expect(storage.readMember()!.native_user_id).toBe(11)
+    expect(storage.readMember()).toEqual({ member_id: 9, role: 'team_member', team, native_user_id: 11, platform: false, scope_root: 1 })
     expect(s.hasMember).toBe(true)
+    expect(s.roles).toEqual(['team_member'])
+    // Both follow-up calls carry the NEW token, which is not stored until they succeed.
+    expect(callsTo('GET /auth/me')[0].auth).toBe('Bearer at')
+    expect(callsTo('GET /gatex/team/context')[0].auth).toBe('Bearer at')
+  })
+
+  it('selectTeam as the platform admin: role stays team_admin, platform comes from the context', async () => {
+    storage.writeGatexSession(gatexSession())
+    handlers['POST /gatex/auth/select-team'] = () => ok(selectTeamResp({ nativeUserId: 11, role: 'team_admin', upstreamRole: 'admin' }))
+    handlers['GET /auth/me'] = () => ok({ id: 11, role: 'admin' })
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ role: 'team_admin', platform: true }))
+    const s = useSessionStore()
+    s.restore()
+    await s.selectTeam(9)
+    expect(s.isPlatformAdmin).toBe(true)
+    expect(s.roles).toEqual(['platform_admin', 'team_admin'])
+    expect(storage.readMember()).toMatchObject({ role: 'team_admin', platform: true, scope_root: 1 })
+  })
+
+  it('selectTeam: an upstream admin row is not a platform admin unless the context says so', async () => {
+    storage.writeGatexSession(gatexSession())
+    handlers['POST /gatex/auth/select-team'] = () => ok(selectTeamResp({ nativeUserId: 11, role: 'team_admin', upstreamRole: 'admin' }))
+    handlers['GET /auth/me'] = () => ok({ id: 11, role: 'admin' })
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ role: 'team_admin', platform: false }))
+    const s = useSessionStore()
+    s.restore()
+    await s.selectTeam(9)
+    expect(s.isPlatformAdmin).toBe(false)
+    expect(s.roles).toEqual(['team_admin'])
+  })
+
+  it.each([
+    ['a different member id', () => ok(selectTeamResp({ memberId: 8, nativeUserId: 11 })), { id: 11 }, teamContext()],
+    ['an upstream user that is not the member row', () => ok(selectResp(11)), { id: 12 }, teamContext()],
+    ['a context whose native_user_id is not the member row', () => ok(selectResp(11)), { id: 11 }, teamContext({ nativeUserId: 12 })]
+  ])('selectTeam stores nothing when the response is for %s; the error is translated and the new pair revoked', async (_n, select, me, ctx) => {
+    storage.writeGatexSession(gatexSession())
+    handlers['POST /gatex/auth/select-team'] = select
+    handlers['GET /auth/me'] = () => ok({ ...me, role: 'user' })
+    handlers['GET /gatex/team/context'] = () => ok(ctx)
+    handlers['POST /auth/logout'] = () => ok({ message: 'Logged out successfully' })
+    const s = useSessionStore()
+    s.restore()
+    const err = await s.selectTeam(9).catch((e) => e)
+    expect(err).toMatchObject({ reason: 'GATEX_IDENTITY_MISMATCH', message: '进入团队失败：服务返回的身份与所选团队不一致，请重试或重新登录' })
+    expect(errorMessage(err)).toBe(err.message)
+    expect(storage.getAuthToken()).toBeNull()
+    expect(storage.readMember()).toBeNull()
+    expect(callsTo('POST /auth/logout').map((c) => c.body)).toEqual([{ refresh_token: 'rt' }])
+  })
+
+  it('a selection discarded because the session changed meanwhile revokes its new pair', async () => {
+    storage.writeGatexSession(gatexSession())
+    const s = useSessionStore()
+    handlers['POST /gatex/auth/select-team'] = () => ok(selectResp(11))
+    handlers['GET /auth/me'] = () => (s.clearLocal(), ok({ id: 11, role: 'user' }))
+    handlers['POST /auth/logout'] = () => fail(500)
+    s.restore()
+    await expect(s.selectTeam(9)).rejects.toThrow('session changed')
+    expect(callsTo('POST /auth/logout').map((c) => c.body)).toEqual([{ refresh_token: 'rt' }])
+    expect(storage.getAuthToken()).toBeNull()
+  })
+
+  it('a select-team that fails on the server has nothing to revoke', async () => {
+    storage.writeGatexSession(gatexSession())
+    handlers['POST /gatex/auth/select-team'] = () => fail(409, { reason: 'GATEX_BACKEND_MODE' })
+    const s = useSessionStore()
+    s.restore()
+    await expect(s.selectTeam(9)).rejects.toMatchObject({ reason: 'GATEX_BACKEND_MODE' })
+    expect(callsTo('POST /auth/logout')).toHaveLength(0)
+  })
+
+  it('selectTeam fails (and stores nothing) when the team context cannot be read', async () => {
+    storage.writeGatexSession(gatexSession())
+    handlers['POST /gatex/auth/select-team'] = () => ok(selectResp(11))
+    handlers['GET /auth/me'] = () => ok({ id: 11, role: 'user' })
+    handlers['GET /gatex/team/context'] = () => fail(403, { reason: 'GATEX_NOT_A_MEMBER' })
+    const s = useSessionStore()
+    s.restore()
+    await expect(s.selectTeam(9)).rejects.toMatchObject({ status: 403, reason: 'GATEX_NOT_A_MEMBER' })
+    expect(storage.getAuthToken()).toBeNull()
+    expect(s.hasMember).toBe(false)
+    // the pair the server minted is revoked (best effort; the 404 of this adapter is ignored)
+    expect(callsTo('POST /auth/logout').map((c) => c.body)).toEqual([{ refresh_token: 'rt' }])
   })
 
   it('selectTeam sends the current upstream refresh token as previous_refresh_token', async () => {
     storage.writeGatexSession(gatexSession())
     storage.writeUpstreamSession({ access_token: 'old', refresh_token: 'r-old', expires_in: 3600 }, { id: 11, role: 'user' })
-    storage.writeMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 }))
     handlers['POST /gatex/auth/select-team'] = () => ok(selectResp(12))
     handlers['GET /auth/me'] = () => ok({ id: 12, role: 'user' })
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ nativeUserId: 12 }))
     const s = useSessionStore()
     s.restore()
     await s.selectTeam(9)
@@ -123,7 +226,7 @@ describe('identity verification', () => {
 describe('login', () => {
   it('best-effort revokes the previous session upstream refresh token before clearing it', async () => {
     storage.writeUpstreamSession({ access_token: 'old', refresh_token: 'r-old', expires_in: 3600 }, { id: 11, role: 'admin' })
-    storage.writeMember({ member_id: 9, role: 'team_admin', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_admin', team, native_user_id: 11 }))
     handlers['POST /gatex/auth/login'] = () => ok({ ...gatexSession(), session_token: 'gxs_2' })
     handlers['POST /auth/logout'] = () => fail(500)
     const s = useSessionStore()
@@ -149,8 +252,8 @@ describe('login', () => {
 describe('profile freshness', () => {
   it('refreshProfile updates display name and memberships from the backend', async () => {
     storage.writeGatexSession(gatexSession())
-    handlers['GET /gatex/auth/me'] = () => ok({ id: 1, email: 'a@b', display_name: 'Renamed', must_change_password: false })
-    handlers['GET /gatex/auth/memberships'] = () => ok([{ member_id: 9, role: 'team_member', status: 'active', team }, { member_id: 10, role: 'team_admin', status: 'active', team: { ...team, id: 2, path: '/1/2/' } }])
+    handlers['GET /gatex/auth/me'] = () => ok(gatexUser({ display_name: 'Renamed' }))
+    handlers['GET /gatex/auth/memberships'] = () => ok([membership(9, 'team_member', team, 11), membership(10, 'team_admin', fixtureTeam({ id: 2, path: '/1/2/' }))])
     const s = useSessionStore()
     s.restore()
     await s.refreshProfile()
@@ -159,13 +262,14 @@ describe('profile freshness', () => {
     expect(storage.readGatexSession()!.memberships).toHaveLength(2)
   })
 
-  it('polls upstream /auth/me every 60s, updating auth_user and the role', async () => {
+  it('polls upstream /auth/me and the team context every 60s, updating auth_user and the roles', async () => {
     vi.useFakeTimers()
     storage.writeGatexSession(gatexSession())
     storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: 'user' })
-    storage.writeMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 }))
     let role = 'user'
     handlers['GET /auth/me'] = () => ok({ id: 11, role })
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ role: role === 'admin' ? 'team_admin' : 'team_member', platform: role === 'admin' }))
     const s = useSessionStore()
     s.restore()
     expect(s.isPlatformAdmin).toBe(false)
@@ -175,6 +279,8 @@ describe('profile freshness', () => {
     expect(callsTo('GET /auth/me')).toHaveLength(1)
     expect(storage.getUpstreamUser()!.role).toBe('admin')
     expect(s.isPlatformAdmin).toBe(true)
+    expect(s.roles).toEqual(['platform_admin', 'team_admin'])
+    expect(storage.readMember()).toMatchObject({ role: 'team_admin', platform: true })
     s.stopUserPolling()
     await vi.advanceTimersByTimeAsync(USER_POLL_INTERVAL_MS * 2)
     expect(callsTo('GET /auth/me')).toHaveLength(1)
@@ -183,7 +289,7 @@ describe('profile freshness', () => {
   it('a polled identity that is not the member drops the upstream pair (guards then bounce to /select-team)', async () => {
     storage.writeGatexSession(gatexSession())
     storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: 'user' })
-    storage.writeMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 }))
     handlers['GET /auth/me'] = () => ok({ id: 77, role: 'admin' })
     const s = useSessionStore()
     s.restore()
@@ -194,11 +300,57 @@ describe('profile freshness', () => {
   })
 })
 
+describe('team context freshness', () => {
+  const seed = () => {
+    storage.writeGatexSession(gatexSession())
+    storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: 'user' })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_admin', team, native_user_id: 11 }))
+  }
+
+  it('a demotion reported by the context takes effect without a new login', async () => {
+    seed()
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ role: 'team_member', team: fixtureTeam({ name: 'Renamed' }) }))
+    const s = useSessionStore()
+    s.restore()
+    expect(s.roles).toEqual(['team_admin'])
+    await s.refreshTeamContext()
+    expect(s.roles).toEqual(['team_member'])
+    expect(s.member!.team.name).toBe('Renamed')
+    expect(storage.readMember()!.role).toBe('team_member')
+    expect(callsTo('GET /gatex/team/context')[0].auth).toBe('Bearer t')
+  })
+
+  it.each([
+    ['403 GATEX_NOT_A_MEMBER', () => fail(403, { reason: 'GATEX_NOT_A_MEMBER' })],
+    ['403 GATEX_FORBIDDEN (no longer a genuine platform admin)', () => fail(403, { reason: 'GATEX_FORBIDDEN' })],
+    ['a context of another member', () => ok(teamContext({ memberId: 10 }))]
+  ])('%s drops the upstream pair (guards then bounce to /select-team)', async (_n, reply) => {
+    seed()
+    handlers['GET /gatex/team/context'] = reply
+    const s = useSessionStore()
+    s.restore()
+    await s.refreshTeamContext()
+    expect(s.hasMember).toBe(false)
+    expect(storage.getAuthToken()).toBeNull()
+    expect(storage.readGatexSession()).not.toBeNull()
+  })
+
+  it('a transient failure keeps the stored role', async () => {
+    seed()
+    handlers['GET /gatex/team/context'] = () => fail(503, { reason: 'GATEX_UNAVAILABLE' })
+    const s = useSessionStore()
+    s.restore()
+    await s.refreshTeamContext()
+    expect(s.roles).toEqual(['team_admin'])
+    expect(storage.getAuthToken()).toBe('t')
+  })
+})
+
 describe('silent recovery', () => {
   it('keeps the shell state stable while re-selecting (no flicker, no guard bounce)', async () => {
     storage.writeGatexSession(gatexSession())
     storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: 'user' })
-    storage.writeMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 })
+    storage.writeMember(currentMember({ member_id: 9, role: 'team_member', team, native_user_id: 11 }))
     let during: boolean | null = null
     const s = useSessionStore()
     handlers['POST /gatex/auth/select-team'] = () => {

@@ -6,6 +6,7 @@ import * as storage from '@/session/storage'
 import { createAppRouter } from '../index'
 import { resolveAccess, type AccessState } from '../guards'
 import { routes } from '../routes'
+import { currentMember } from '@/api/__tests__/fixtures'
 
 const meta = (name: string) => routes.find((r) => r.name === name)!.meta!
 
@@ -53,7 +54,7 @@ describe('router integration', () => {
     setActivePinia(createPinia())
   })
 
-  const seed = (opts: { upstreamRole?: string; memberRole?: 'team_admin' | 'team_member' | null }) => {
+  const seed = (opts: { platform?: boolean; memberRole?: 'team_admin' | 'team_member' | null }) => {
     storage.writeGatexSession({
       session_token: 'gxs_1',
       expires_at: new Date(Date.now() + 3600_000).toISOString(),
@@ -61,8 +62,8 @@ describe('router integration', () => {
       memberships: []
     })
     if (opts.memberRole) {
-      storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: opts.upstreamRole ?? 'user' })
-      storage.writeMember({ member_id: 1, role: opts.memberRole, team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 11 })
+      storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: opts.platform ? 'admin' : 'user' })
+      storage.writeMember(currentMember({ member_id: 1, role: opts.memberRole, team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 11, platform: opts.platform === true }))
     }
   }
 
@@ -90,7 +91,7 @@ describe('router integration', () => {
   })
 
   it('lets a platform admin into team routes', async () => {
-    seed({ memberRole: 'team_admin', upstreamRole: 'admin' })
+    seed({ memberRole: 'team_admin', platform: true })
     const r = createAppRouter(createMemoryHistory())
     await r.push('/team/usage')
     expect(r.currentRoute.value.name).toBe('team-usage')

@@ -3,6 +3,7 @@ import { setHttpHooks } from '@/api/http'
 import { redirectQuery } from '@/router/guards'
 import { getEpoch, useSessionStore } from '@/stores/session'
 import { installCrossTabSync } from './crossTab'
+import { pageNav } from './enter'
 import * as storage from './storage'
 
 /** Wire http.ts 401 handling to the session store and router. */
@@ -41,7 +42,11 @@ export function installCrossTab(router: Router): () => void {
     isPairMismatched: () => storage.readGatexSession() !== null && storage.isIdentityMismatched(),
     hasUpstreamKeys: storage.hasUpstreamKeys,
     hasGatexSession: () => storage.readGatexSession() !== null,
-    reload: () => window.location.reload(),
+    reload: () => {
+      session.prepareReload()
+      pageNav.reload()
+    },
+    resync: () => session.resync(),
     goLogin: () => {
       session.clearLocal()
       void router.replace({ name: 'login' })

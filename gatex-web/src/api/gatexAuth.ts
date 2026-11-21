@@ -1,9 +1,25 @@
-/** The ONLY module that knows the GateX auth contract (p1-team-backend.md section 6). */
+/**
+ * The ONLY module that knows the GateX auth contract. Source of truth:
+ * backend/internal/gatex/httpapi (api.go route table, handlers_auth.go, handlers_team.go, errors.go).
+ */
 import { http } from './http'
-import type { GatexLoginResponse, GatexUser, Membership, SelectTeamResponse, TeamContext, UpstreamUser } from './types'
+import type {
+  CaptchaProof,
+  GatexLoginResponse,
+  GatexUser,
+  Membership,
+  SelectTeamResponse,
+  TeamContext,
+  UpstreamUser
+} from './types'
 
-export async function login(email: string, password: string): Promise<GatexLoginResponse> {
-  return (await http.post<GatexLoginResponse>('/gatex/auth/login', { email, password })).data
+/**
+ * Errors: 401 INVALID_CREDENTIALS; 403 GATEX_CHALLENGE_REQUIRED (`data` = CaptchaChallenge: resend with
+ * a proof); 429 GATEX_TOO_MANY_ATTEMPTS; 429 without code/reason from the route limiter (Retry-After);
+ * a rejected proof answers with upstream's own reason (e.g. 400 TURNSTILE_VERIFICATION_FAILED).
+ */
+export async function login(email: string, password: string, proof: CaptchaProof = {}): Promise<GatexLoginResponse> {
+  return (await http.post<GatexLoginResponse>('/gatex/auth/login', { email, password, ...proof })).data
 }
 
 export async function listMemberships(): Promise<Membership[]> {
@@ -11,8 +27,9 @@ export async function listMemberships(): Promise<Membership[]> {
 }
 
 /**
- * Errors: 403 PASSWORD_CHANGE_REQUIRED, 409 GATEX_BACKEND_MODE,
- * 400 TOTP_REQUIRED (code needed) / 400 TOTP_INVALID (wrong code); 401 is tolerated for both.
+ * Errors: 403 PASSWORD_CHANGE_REQUIRED, 409 GATEX_BACKEND_MODE, 400 TOTP_REQUIRED (code needed),
+ * 400 TOTP_INVALID (wrong code), 429 TOTP_TOO_MANY_ATTEMPTS, 429 GATEX_TOO_MANY_SESSIONS,
+ * 404 GATEX_MEMBER_NOT_FOUND, 401 GATEX_SESSION_INVALID.
  */
 export async function selectTeam(
   memberId: number,
@@ -29,6 +46,7 @@ export async function logout(): Promise<void> {
   await http.post('/gatex/auth/logout', {})
 }
 
+/** Errors (all 400): INVALID_OLD_PASSWORD, INVALID_PASSWORD (new one is not 8..72 bytes), PASSWORD_UNCHANGED. */
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
   await http.post('/gatex/auth/change-password', { old: oldPassword, new: newPassword })
 }
@@ -41,8 +59,14 @@ export async function patchMe(patch: { display_name: string }): Promise<GatexUse
   return (await http.patch<GatexUser>('/gatex/auth/me', patch)).data
 }
 
-export async function getTeamContext(): Promise<TeamContext> {
-  return (await http.get<TeamContext>('/gatex/team/context')).data
+/**
+ * GET /gatex/team/context (upstream JWT). With `accessToken` the call is pinned to that token.
+ * `recover: false` (default with a token) also skips the 401 recovery: the token of a selection that
+ * is not stored yet. `recover: true` pins the token but keeps the normal 401 handling (polls).
+ */
+export async function getTeamContext(accessToken?: string, opts: { recover?: boolean } = {}): Promise<TeamContext> {
+  const config = accessToken ? { headers: { Authorization: `Bearer ${accessToken}` }, skipAuthHandling: !opts.recover } : undefined
+  return (await http.get<TeamContext>('/gatex/team/context', config)).data
 }
 
 // ---- existing upstream endpoints (mirrors frontend/src/api/auth.ts) ----
@@ -57,9 +81,13 @@ export async function fetchUpstreamMe(accessToken: string): Promise<UpstreamUser
   return user as UpstreamUser
 }
 
-/** GET /auth/me with the stored token (periodic freshness poll; goes through 401 handling). */
-export async function fetchCurrentUpstreamUser(): Promise<UpstreamUser> {
-  const res = await http.get<UpstreamUser & { run_mode?: string }>('/auth/me')
+/**
+ * GET /auth/me for the periodic freshness poll (goes through 401 handling). The caller pins the
+ * token it read, so the answer is known to describe that token and not one stored meanwhile.
+ */
+export async function fetchCurrentUpstreamUser(accessToken?: string): Promise<UpstreamUser> {
+  const config = accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : undefined
+  const res = await http.get<UpstreamUser & { run_mode?: string }>('/auth/me', config)
   const { run_mode: _runMode, ...user } = res.data
   return user as UpstreamUser
 }

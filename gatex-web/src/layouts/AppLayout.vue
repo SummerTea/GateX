@@ -33,6 +33,7 @@ watch(
 
 onMounted(() => {
   void session.refreshProfile()
+  void session.refreshTeamContext()
   session.startUserPolling()
 })
 onBeforeUnmount(() => session.stopUserPolling())

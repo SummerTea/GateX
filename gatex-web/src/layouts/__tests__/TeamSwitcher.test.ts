@@ -7,11 +7,12 @@ import { pageNav } from '@/session/enter'
 import * as storage from '@/session/storage'
 import { useSessionStore } from '@/stores/session'
 import TeamSwitcher from '../TeamSwitcher.vue'
+import { currentMember } from '@/api/__tests__/fixtures'
 
 const t = (id: number, path: string, name: string) => ({ id, code: name.toLowerCase(), name, path })
 const memberships = [
-  { member_id: 3, role: 'team_admin' as const, status: 'active', team: t(3, '/1/2/3/', 'Child') },
-  { member_id: 2, role: 'team_admin' as const, status: 'active', team: t(2, '/1/2/', 'Parent') }
+  { member_id: 3, role: 'team_admin' as const, status: 'active', native_user_id: 1003, team: t(3, '/1/2/3/', 'Child') },
+  { member_id: 2, role: 'team_admin' as const, status: 'active', native_user_id: 1002, team: t(2, '/1/2/', 'Parent') }
 ]
 
 async function setup() {
@@ -23,7 +24,7 @@ async function setup() {
     memberships
   })
   storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 12, role: 'user' })
-  storage.writeMember({ member_id: 2, role: 'team_admin', team: memberships[1].team, native_user_id: 12 })
+  storage.writeMember(currentMember({ member_id: 2, role: 'team_admin', team: memberships[1].team, native_user_id: 12 }))
   const router = createAppRouter(createMemoryHistory())
   await router.push('/dashboard')
   const wrapper = mount(TeamSwitcher, { global: { plugins: [router] } })

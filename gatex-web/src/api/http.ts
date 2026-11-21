@@ -7,7 +7,7 @@ import { i18n } from '@/i18n'
 import { getAuthToken, getGatexSessionToken, getRefreshToken, getUpstreamUser } from '@/session/storage'
 import { refreshAuthTokens } from './tokenRefresh'
 import { getAPIBaseURL } from './url'
-import type { ApiResponse } from './types'
+import type { ApiResponse, ApiWarning } from './types'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -17,8 +17,17 @@ declare module 'axios' {
     _epoch?: number
     /** Skip all 401 recovery (caller manages auth, e.g. /auth/me with a fresh token). */
     skipAuthHandling?: boolean
+    /** Internal: request already replayed once after a 503 GATEX_RETRY. */
+    _gatexRetried?: boolean
+  }
+  interface AxiosResponse {
+    /** Set for 202 GATEX_PROJECTION_PENDING: success, the data is present, the change converges later. */
+    warning?: ApiWarning
   }
 }
+
+/** Longest automatic wait before replaying a 503 GATEX_RETRY. */
+const MAX_RETRY_WAIT_MS = 3000
 
 export interface HttpHooks {
   /**
@@ -91,15 +100,23 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 const isTotpReason = (reason: unknown): boolean => reason === 'TOTP_REQUIRED' || reason === 'TOTP_INVALID'
 
 const parseRetryAfterSeconds = (headers: unknown): number | undefined => {
-  const raw = (headers as Record<string, unknown> | undefined)?.['retry-after']
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) return undefined
-  return Number(raw.trim())
+  const h = headers as (Record<string, unknown> & { get?: (name: string) => unknown }) | undefined
+  const raw = String((typeof h?.get === 'function' ? h.get('retry-after') : undefined) ?? h?.['retry-after'] ?? '').trim()
+  return /^\d+$/.test(raw) ? Number(raw) : undefined
 }
 
 function bearerOf(config: InternalAxiosRequestConfig): string | null {
   const headers = config.headers as Record<string, unknown> | undefined
   const auth = headers?.Authorization ?? headers?.authorization
   return typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : null
+}
+
+function isSafeToReplay(config: InternalAxiosRequestConfig): boolean {
+  const method = String(config.method || 'get').toLowerCase()
+  if (method === 'get' || method === 'head') return true
+  const headers = config.headers as (Record<string, unknown> & { get?: (name: string) => unknown }) | undefined
+  const key = (typeof headers?.get === 'function' ? headers.get('Idempotency-Key') : undefined) ?? headers?.['Idempotency-Key'] ?? headers?.['idempotency-key']
+  return typeof key === 'string' && key.trim() !== ''
 }
 
 const sessionChanged = () =>
@@ -158,6 +175,10 @@ http.interceptors.response.use(
       return Promise.reject({ status: response.status, code: 'INVALID_RESPONSE', message: tr('http.invalidResponse') })
     }
     if (body.code === 0) {
+      // 202 GATEX_PROJECTION_PENDING (httpapi/errors.go:196): code 0, data present, reason set.
+      if (typeof body.reason === 'string' && body.reason) {
+        response.warning = { reason: body.reason, message: body.message }
+      }
       response.data = body.data
       return response
     }
@@ -188,13 +209,29 @@ http.interceptors.response.use(
         }
       }
 
+      const retryAfter = parseRetryAfterSeconds(error.response.headers)
+
+      // 503 GATEX_RETRY (domain.ErrRetryable): a serialisation conflict. Replayed once after
+      // Retry-After, but only when a replay cannot apply a change twice: GET/HEAD, or a request that
+      // carries an Idempotency-Key. Any other mutation is reported with `retryable: true` so the
+      // caller can offer the retry; so is a second conflict.
+      const isRetry = status === 503 && apiData.reason === 'GATEX_RETRY'
+      if (isRetry && config && !config._gatexRetried && isSafeToReplay(config)) {
+        config._gatexRetried = true
+        await new Promise((resolve) => setTimeout(resolve, Math.min((retryAfter ?? 1) * 1000, MAX_RETRY_WAIT_MS)))
+        if (config._epoch !== hooks.getEpoch()) return sessionChanged()
+        return http(config)
+      }
+
       return Promise.reject({
         status,
         code: apiData.code,
-        reason: apiData.reason,
+        reason: typeof apiData.reason === 'string' && apiData.reason ? apiData.reason : undefined,
         message: apiData.message || apiData.detail || tr('http.requestFailed'),
         metadata: apiData.metadata,
-        retry_after_seconds: parseRetryAfterSeconds(error.response.headers)
+        data: apiData.data,
+        retry_after_seconds: retryAfter,
+        retryable: isRetry || undefined
       })
     }
 

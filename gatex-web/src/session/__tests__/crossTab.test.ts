@@ -43,6 +43,14 @@ describe('cross-tab sync', () => {
     expect(deps.reload).not.toHaveBeenCalled()
   })
 
+  it('resyncs (no reload) when gatex:member is rewritten for the same member', () => {
+    const resync = vi.fn()
+    const { deps, fire } = setup({ resync })
+    fire('gatex:member', JSON.stringify({ member_id: 10, role: 'team_admin', platform: true }))
+    expect(resync).toHaveBeenCalledTimes(1)
+    expect(deps.reload).not.toHaveBeenCalled()
+  })
+
   it('reloads when gatex:member changes', () => {
     const { deps, fire } = setup()
     fire('gatex:member', JSON.stringify({ member_id: 11 }))

@@ -1,11 +1,13 @@
 import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { errorKey, errorMessage } from '../errors'
 import { http, setHttpHooks } from '../http'
 import * as storage from '@/session/storage'
 import { getEpoch, useSessionStore } from '@/stores/session'
+import { currentMember, selectTeamResp, teamContext } from './fixtures'
 
-type Reply = { status?: number; data?: unknown }
+type Reply = { status?: number; data?: unknown; headers?: Record<string, string> }
 type Handler = (config: InternalAxiosRequestConfig) => Reply
 const ok = (data: unknown): Reply => ({ status: 200, data: { code: 0, message: 'success', data } })
 const fail = (status: number, extra: Record<string, unknown> = {}): Reply => ({ status, data: { code: status, message: `e${status}`, ...extra } })
@@ -18,7 +20,7 @@ const adapter: AxiosAdapter = async (config) => {
   calls.push(key)
   const h = handlers[key]
   const reply = h ? h(config) : fail(404)
-  const response = { data: reply.data, status: reply.status ?? 200, statusText: '', headers: {}, config }
+  const response = { data: reply.data, status: reply.status ?? 200, statusText: '', headers: reply.headers ?? {}, config }
   if (response.status >= 400) throw new AxiosError('x', String(response.status), config, null, response)
   return response
 }
@@ -37,7 +39,7 @@ const hooks = {
 
 function seedSession() {
   storage.writeUpstreamSession({ access_token: 'old', refresh_token: 'r1', expires_in: 3600 }, { id: 5, role: 'user' })
-  storage.writeMember({ member_id: 9, role: 'team_member', team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 5 })
+  storage.writeMember(currentMember({ member_id: 9, role: 'team_member', team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 5 }))
   storage.writeGatexSession({
     session_token: 'gxs_1',
     expires_at: new Date(Date.now() + 3600_000).toISOString(),
@@ -130,9 +132,10 @@ describe('401 handling', () => {
     handlers['POST /auth/refresh'] = () => fail(401)
     handlers['POST /gatex/auth/select-team'] = (c) => {
       expect(JSON.parse(c.data)).toEqual({ member_id: 9 })
-      return ok({ ...pair('fresh', 'r9'), user: { id: 5, role: 'user' }, member: { id: 9, role: 'team_member', status: 'active' }, team: { id: 1, code: 'c', name: 'n', path: '/1/' } })
+      return ok(selectTeamResp({ access: 'fresh', refresh: 'r9', nativeUserId: 5 }))
     }
     handlers['GET /auth/me'] = (c) => (expect(bearer(c)).toBe('Bearer fresh'), ok({ id: 5, role: 'user', run_mode: 'standard' }))
+    handlers['GET /gatex/team/context'] = (c) => (expect(bearer(c)).toBe('Bearer fresh'), ok(teamContext({ nativeUserId: 5 })))
     const res = await http.get('/keys')
     expect(res.data).toEqual({ ok: true })
     expect(count('POST /gatex/auth/select-team')).toBe(1)
@@ -156,7 +159,7 @@ describe('401 handling', () => {
   })
 
   it('401 from /gatex/auth/* invalidates the GateX session without refreshing', async () => {
-    handlers['GET /gatex/auth/memberships'] = () => fail(401)
+    handlers['GET /gatex/auth/memberships'] = () => fail(401, { reason: 'GATEX_SESSION_INVALID' })
     await expect(http.get('/gatex/auth/memberships')).rejects.toMatchObject({ status: 401 })
     expect(hooks.onGatexSessionInvalid).toHaveBeenCalledTimes(1)
     expect(count('POST /auth/refresh')).toBe(0)
@@ -164,9 +167,9 @@ describe('401 handling', () => {
 
   it('does not invalidate the session for a failed login or a TOTP prompt', async () => {
     handlers['POST /gatex/auth/login'] = () => fail(401, { reason: 'INVALID_CREDENTIALS' })
-    handlers['POST /gatex/auth/select-team'] = () => fail(401, { reason: 'TOTP_REQUIRED' })
+    handlers['POST /gatex/auth/select-team'] = () => fail(400, { reason: 'TOTP_REQUIRED' })
     await expect(http.post('/gatex/auth/login', {})).rejects.toMatchObject({ reason: 'INVALID_CREDENTIALS' })
-    await expect(http.post('/gatex/auth/select-team', {})).rejects.toMatchObject({ reason: 'TOTP_REQUIRED' })
+    await expect(http.post('/gatex/auth/select-team', {})).rejects.toMatchObject({ status: 400, reason: 'TOTP_REQUIRED' })
     expect(hooks.onGatexSessionInvalid).not.toHaveBeenCalled()
   })
 
@@ -181,7 +184,7 @@ describe('401 handling', () => {
 
 describe('concurrent 401s share one recovery', () => {
   const selectTeamOk = () =>
-    ok({ ...pair('fresh', 'r9'), user: { id: 5, role: 'user' }, member: { id: 9, role: 'team_member', status: 'active' }, team: { id: 1, code: 'c', name: 'n', path: '/1/' } })
+    ok(selectTeamResp({ access: 'fresh', refresh: 'r9', nativeUserId: 5 }))
 
   beforeEach(() => {
     setHttpHooks({ ...hooks, getEpoch, recoverUpstreamSession: () => useSessionStore().recoverUpstreamSession() })
@@ -189,6 +192,7 @@ describe('concurrent 401s share one recovery', () => {
     handlers['POST /auth/refresh'] = () => fail(401)
     handlers['POST /gatex/auth/select-team'] = selectTeamOk
     handlers['GET /auth/me'] = () => ok({ id: 5, role: 'user' })
+    handlers['GET /gatex/team/context'] = () => ok(teamContext({ nativeUserId: 5 }))
   })
 
   it('N parallel 401s: one refresh, one select-team, N successes', async () => {
@@ -202,7 +206,7 @@ describe('concurrent 401s share one recovery', () => {
   it('a request of an older epoch (team switched meanwhile) is rejected and never retried', async () => {
     handlers['GET /slow'] = () => {
       // The user switches team while this request is in flight.
-      storage.writeMember({ member_id: 10, role: 'team_member', team: { id: 2, code: 'd', name: 'm', path: '/1/2/' }, native_user_id: 6 })
+      storage.writeMember(currentMember({ member_id: 10, role: 'team_member', team: { id: 2, code: 'd', name: 'm', path: '/1/2/' }, native_user_id: 6 }))
       storage.writeUpstreamSession({ access_token: 'teamB', refresh_token: 'rB', expires_in: 3600 }, { id: 6, role: 'user' })
       useSessionStore().resync()
       return fail(401)
@@ -269,5 +273,170 @@ describe('request routing and responses', () => {
   it('uses translated fallbacks when the backend sends no message', async () => {
     handlers['GET /a'] = () => ({ status: 500, data: { code: 500 } })
     await expect(http.get('/a')).rejects.toMatchObject({ message: '请求失败' })
+  })
+})
+
+/** Bodies copied from the Go code paths named in each test. */
+describe('backend error contract', () => {
+  it('GateX error (httpapi/errors.go fail): numeric code + reason', async () => {
+    handlers['GET /gatex/team/teams'] = () => ({ status: 403, data: { code: 403, message: 'team administrator required', reason: 'GATEX_NOT_TEAM_ADMIN' } })
+    await expect(http.get('/gatex/team/teams')).rejects.toMatchObject({
+      status: 403, code: 403, reason: 'GATEX_NOT_TEAM_ADMIN', message: 'team administrator required'
+    })
+  })
+
+  it('upstream middleware error (middleware.go AbortWithError): string code, no reason', async () => {
+    handlers['GET /keys'] = () => ({ status: 401, data: { code: 'TOKEN_EXPIRED', message: 'Token has expired' } })
+    handlers['POST /auth/refresh'] = () => ({ status: 401, data: { code: 401, message: 'invalid refresh token', reason: 'REFRESH_TOKEN_INVALID' } })
+    await expect(http.get('/keys', { skipAuthHandling: true })).rejects.toEqual({
+      status: 401, code: 'TOKEN_EXPIRED', reason: undefined, message: 'Token has expired', metadata: undefined, data: undefined, retry_after_seconds: undefined, retryable: undefined
+    })
+  })
+
+  it('upstream handler error without a reason: an empty reason is not reported', async () => {
+    handlers['POST /keys'] = () => ({ status: 400, data: { code: 400, message: 'Invalid request: name', reason: '' } })
+    const err = await http.post('/keys', {}).catch((e) => e)
+    expect(err).toMatchObject({ status: 400, code: 400, message: 'Invalid request: name' })
+    expect(err.reason).toBeUndefined()
+  })
+
+  it('202 GATEX_PROJECTION_PENDING is a success with data and a warning', async () => {
+    handlers['PATCH /gatex/team/teams/7'] = () => ({
+      status: 202,
+      data: { code: 0, message: 'the change is recorded and will converge', reason: 'GATEX_PROJECTION_PENDING', data: { id: 7, status: 'disabled' } }
+    })
+    const res = await http.patch('/gatex/team/teams/7', { status: 'disabled' })
+    expect(res.status).toBe(202)
+    expect(res.data).toEqual({ id: 7, status: 'disabled' })
+    expect(res.warning).toEqual({ reason: 'GATEX_PROJECTION_PENDING', message: 'the change is recorded and will converge' })
+  })
+
+  it('a plain success carries no warning', async () => {
+    handlers['GET /a'] = () => ok({ v: 1 })
+    expect((await http.get('/a')).warning).toBeUndefined()
+  })
+
+  it('503 GATEX_UNAVAILABLE (Gate) is reported and not retried', async () => {
+    handlers['GET /gatex/auth/me'] = () => ({ status: 503, data: { code: 503, message: 'the team system is not available', reason: 'GATEX_UNAVAILABLE' } })
+    await expect(http.get('/gatex/auth/me')).rejects.toMatchObject({ status: 503, reason: 'GATEX_UNAVAILABLE' })
+    expect(count('GET /gatex/auth/me')).toBe(1)
+    expect(hooks.onGatexSessionInvalid).not.toHaveBeenCalled()
+  })
+
+  describe('503 GATEX_RETRY (Retry-After: 1)', () => {
+    const retry = (): Reply => ({ status: 503, headers: { 'retry-after': '1' }, data: { code: 503, message: 'concurrent update, please retry', reason: 'GATEX_RETRY' } })
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    const idem = { headers: { 'Idempotency-Key': 'k-1' } }
+
+    it.each(['get', 'head'] as const)('%s is replayed once after Retry-After and then succeeds', async (method) => {
+      let n = 0
+      const key = `${method.toUpperCase()} /gatex/team/teams`
+      handlers[key] = () => (++n === 1 ? retry() : ok([{ id: 3 }]))
+      const pending = http[method]('/gatex/team/teams')
+      await vi.advanceTimersByTimeAsync(900)
+      expect(count(key)).toBe(1)
+      await vi.advanceTimersByTimeAsync(200)
+      expect((await pending).data).toEqual([{ id: 3 }])
+      expect(count(key)).toBe(2)
+    })
+
+    it('a mutation with an Idempotency-Key is replayed once, with the same key', async () => {
+      const keys: string[] = []
+      handlers['POST /gatex/team/members/4/balance'] = (c) => (keys.push(String(c.headers['Idempotency-Key'])), keys.length === 1 ? retry() : ok({ id: 9 }))
+      const pending = http.post('/gatex/team/members/4/balance', { amount: 1 }, idem)
+      await vi.advanceTimersByTimeAsync(1100)
+      expect((await pending).data).toEqual({ id: 9 })
+      expect(keys).toEqual(['k-1', 'k-1'])
+    })
+
+    it.each(['post', 'put', 'patch', 'delete'] as const)('%s without an Idempotency-Key is NOT replayed: the error is retryable', async (method) => {
+      const key = `${method.toUpperCase()} /gatex/team/teams/7`
+      handlers[key] = retry
+      const pending = (method === 'delete' ? http.delete('/gatex/team/teams/7') : http[method]('/gatex/team/teams/7', {})).catch((e) => e)
+      await vi.advanceTimersByTimeAsync(5000)
+      const err = await pending
+      expect(err).toMatchObject({ status: 503, reason: 'GATEX_RETRY', retry_after_seconds: 1, retryable: true })
+      expect(errorMessage(err)).toBe('有其他操作同时在修改，本次未生效，请重试')
+      expect(count(key)).toBe(1)
+    })
+
+    it('an empty Idempotency-Key does not make a mutation replayable', async () => {
+      handlers['POST /gatex/team/teams'] = retry
+      const pending = http.post('/gatex/team/teams', {}, { headers: { 'Idempotency-Key': ' ' } }).catch((e) => e)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await pending).toMatchObject({ reason: 'GATEX_RETRY', retryable: true })
+      expect(count('POST /gatex/team/teams')).toBe(1)
+    })
+
+    it('a second conflict is reported as retryable with retry_after_seconds', async () => {
+      handlers['GET /gatex/team/teams'] = retry
+      const pending = http.get('/gatex/team/teams').catch((e) => e)
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(await pending).toMatchObject({ status: 503, reason: 'GATEX_RETRY', retry_after_seconds: 1, retryable: true })
+      expect(count('GET /gatex/team/teams')).toBe(2)
+    })
+
+    it('is not replayed when the identity changed while waiting', async () => {
+      handlers['GET /gatex/team/teams'] = retry
+      const pending = http.get('/gatex/team/teams').catch((e) => e)
+      await vi.advanceTimersByTimeAsync(10)
+      epoch++
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(await pending).toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(count('GET /gatex/team/teams')).toBe(1)
+    })
+
+    it('other 503s are not marked retryable', async () => {
+      handlers['GET /gatex/auth/me'] = () => ({ status: 503, data: { code: 503, message: 'x', reason: 'GATEX_UNAVAILABLE' } })
+      const err = await http.get('/gatex/auth/me').catch((e) => e)
+      expect(err.retryable).toBeUndefined()
+    })
+  })
+
+  it('429 with a reason (GateX): reason and status are kept', async () => {
+    handlers['POST /gatex/auth/login'] = () => ({ status: 429, data: { code: 429, message: 'too many attempts, please try again later', reason: 'GATEX_TOO_MANY_ATTEMPTS' } })
+    const err = await http.post('/gatex/auth/login', {}).catch((e) => e)
+    expect(err).toMatchObject({ status: 429, code: 429, reason: 'GATEX_TOO_MANY_ATTEMPTS' })
+    expect(errorKey(err)).toBe('GATEX_TOO_MANY_ATTEMPTS')
+    expect(errorMessage(err)).toBe('尝试次数过多，请稍后再试')
+  })
+
+  it('429 from the login route limiter (rate_limiter.go abortRateLimit): no code, no reason, Retry-After', async () => {
+    handlers['POST /gatex/auth/login'] = () => ({
+      status: 429, headers: { 'retry-after': '42' }, data: { error: 'rate limit exceeded', message: 'Too many requests, please try again later' }
+    })
+    const err = await http.post('/gatex/auth/login', {}).catch((e) => e)
+    expect(err).toMatchObject({ status: 429, message: 'Too many requests, please try again later', retry_after_seconds: 42 })
+    expect(err.code).toBeUndefined()
+    expect(err.reason).toBeUndefined()
+    expect(errorKey(err)).toBe('RATE_LIMITED')
+    expect(errorMessage(err)).toBe('请求过于频繁，请 42 秒后再试')
+  })
+
+  it('429 from the panel limiter (panel_rate_limit.go): string code RATE_LIMITED', async () => {
+    handlers['GET /usage/dashboard/stats'] = () => ({ status: 429, headers: { 'retry-after': '60' }, data: { code: 'RATE_LIMITED', message: 'Too many requests, please slow down and try again later' } })
+    const err = await http.get('/usage/dashboard/stats').catch((e) => e)
+    expect(err).toMatchObject({ status: 429, code: 'RATE_LIMITED', retry_after_seconds: 60 })
+    expect(errorKey(err)).toBe('RATE_LIMITED')
+  })
+
+  it('403 GATEX_CHALLENGE_REQUIRED carries the provider in data and metadata', async () => {
+    const meta = { challenge_required: 'true', provider: 'turnstile', site_key: '0x4AAA' }
+    handlers['POST /gatex/auth/login'] = () => ({
+      status: 403,
+      data: { code: 403, message: 'verification challenge required', reason: 'GATEX_CHALLENGE_REQUIRED', metadata: meta, data: { ...meta, challenge_required: true } }
+    })
+    await expect(http.post('/gatex/auth/login', {})).rejects.toMatchObject({
+      status: 403, reason: 'GATEX_CHALLENGE_REQUIRED', metadata: meta, data: { provider: 'turnstile', site_key: '0x4AAA', challenge_required: true }
+    })
+    expect(hooks.onGatexSessionInvalid).not.toHaveBeenCalled()
+  })
+
+  it('unknown codes fall back to the server message', () => {
+    expect(errorMessage({ status: 409, code: 409, reason: 'GATEX_HAS_MEMBERS', message: 'the team has members' })).toBe('the team has members')
+    expect(errorMessage({ status: 500 }, '保存失败')).toBe('保存失败')
+    expect(errorMessage(undefined)).toBe('请求失败')
   })
 })

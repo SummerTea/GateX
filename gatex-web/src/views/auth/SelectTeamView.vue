@@ -12,6 +12,8 @@
       :label="t('auth.totpCode')"
       :hint="t('auth.totpRequired')"
       :error="error"
+      name="totp"
+      inputmode="numeric"
       autocomplete="one-time-code"
       @enter="select(pending, totp)"
     />
@@ -48,6 +50,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { errorMessage } from '@/api/errors'
 import type { Membership } from '@/api/types'
 import { GxButton, GxEmptyState, GxInput, GxTag } from '@/components/base'
 import { enterApp, selectTeamAndEnter } from '@/session/enter'
@@ -88,10 +91,12 @@ async function select(m: Membership, totpCode?: string): Promise<void> {
     if (err.reason === 'TOTP_REQUIRED' || err.reason === 'TOTP_INVALID') {
       if (err.reason === 'TOTP_INVALID') error.value = t('auth.totpInvalid')
       pending.value = m
-    } else if (err.reason === 'GATEX_BACKEND_MODE') {
-      error.value = t('auth.backendMode')
+    } else if (err.reason === 'TOTP_TOO_MANY_ATTEMPTS') {
+      // 429: stay on the code step (when there) and say why further codes are refused.
+      error.value = errorMessage(e)
     } else if (err.reason !== 'PASSWORD_CHANGE_REQUIRED') {
-      error.value = err.message || t('auth.selectTeamFailed')
+      // PASSWORD_CHANGE_REQUIRED flips session.mustChangePassword: the form above takes over.
+      error.value = errorMessage(e, t('auth.selectTeamFailed'))
     }
   } finally {
     loading.value = false

@@ -1,25 +1,67 @@
 /**
- * In-memory backend for dev (`VITE_GATEX_MOCK=1`). Stateless tokens so a page reload keeps working.
- * Answers the GateX auth contract and the upstream endpoints the shell calls.
+ * In-memory backend for vitest and for `pnpm dev` with `VITE_GATEX_MOCK=1` (never part of a production
+ * build: main.ts imports it behind the compile-time `__GATEX_MOCK__` flag). Stateless tokens so a page
+ * reload keeps working. Shapes, reasons and status codes mirror backend/internal/gatex/httpapi
+ * (handlers_auth.go, handlers_team.go, errors.go) and the upstream middleware.
  */
 import axios, { AxiosError, CanceledError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { http } from '../http'
-import type { Membership } from '../types'
+import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { resetUserData, userRoutes } from './userData'
 
 const ACCESS_TTL_S = Number(import.meta.env.VITE_GATEX_MOCK_TTL) || 1800
 const SESSION_TTL_MS = 12 * 3600 * 1000
 
+/**
+ * How an error is put on the wire:
+ * - `envelope`: handler errors, GateX and upstream alike (pkg/response/response.go): numeric `code`
+ *   (= HTTP status) + `reason` (omitted when empty) [+ metadata, data];
+ * - `middleware`: upstream JWT middleware / panel limiter (server/middleware/middleware.go:78): the
+ *   machine code is the STRING `code`, there is no `reason`;
+ * - `limiter`: the login route limiter (internal/middleware/rate_limiter.go:196): `{error, message}`.
+ */
+type ErrorShape = 'envelope' | 'middleware' | 'limiter'
+
+interface ErrorExtra {
+  shape?: ErrorShape
+  metadata?: Record<string, string>
+  data?: unknown
+  headers?: Record<string, string>
+}
+
 class MockHttpError extends Error {
   constructor(
     readonly status: number,
     readonly reason: string,
-    message: string
+    message: string,
+    readonly extra: ErrorExtra = {}
   ) {
     super(message)
   }
+
+  body(): Record<string, unknown> {
+    if (this.extra.shape === 'middleware') return { code: this.reason, message: this.message }
+    if (this.extra.shape === 'limiter') return { error: 'rate limit exceeded', message: this.message }
+    const body: Record<string, unknown> = { code: this.status, message: this.message }
+    if (this.reason) body.reason = this.reason
+    if (this.extra.metadata) body.metadata = this.extra.metadata
+    if (this.extra.data !== undefined) body.data = this.extra.data
+    return body
+  }
 }
+
+const sessionInvalid = () => new MockHttpError(401, 'GATEX_SESSION_INVALID', 'session is invalid or expired')
+const jwtError = (code: string, message: string) => new MockHttpError(401, code, message, { shape: 'middleware' })
+
+/** The proof the mock CAPTCHA verifier accepts. */
+export const MOCK_CAPTCHA_PROOF = 'mock-captcha-ok'
+/** Failed logins of one email after which a proof is demanded (authsvc default: 50). */
+export const MOCK_CHALLENGE_AFTER = 2
+
+/** Configured CAPTCHA provider (null = none: the threshold is then a lockout). */
+let captcha: CaptchaChallenge | null = null
+const loginFailures = new Map<string, number>()
 
 /** `?mock=backend-mode` on the page URL (read once at install) or VITE_GATEX_MOCK_BACKEND_MODE=1. */
 let backendMode = import.meta.env.VITE_GATEX_MOCK_BACKEND_MODE === '1'
@@ -29,22 +71,26 @@ const state = seedState()
 
 function person(id: number): SeedPerson {
   const p = people.find((x) => x.id === id)
-  if (!p) throw new MockHttpError(401, 'INVALID_TOKEN', 'invalid token')
+  if (!p) throw sessionInvalid()
   return p
 }
 
+const nativeId = (m: SeedMember): number => 1000 + m.member_id
+
 function toMembership(m: SeedMember): Membership {
-  return { member_id: m.member_id, role: m.role, status: 'active', team: teams[m.team_id] }
+  return { member_id: m.member_id, role: m.role, status: 'active', native_user_id: nativeId(m), team: teams[m.team_id] }
 }
+
+const selectedMember = (m: SeedMember) => ({ id: m.member_id, role: m.role, status: 'active', native_user_id: nativeId(m) })
 
 function gatexUser(p: SeedPerson) {
   const s = state.get(p.id)!
-  return { id: p.id, email: p.email, display_name: s.name, must_change_password: s.mustChange }
+  return { id: p.id, email: p.email, display_name: s.name, must_change_password: s.mustChange, last_login_at: new Date().toISOString() }
 }
 
 function nativeUser(p: SeedPerson, m: SeedMember) {
   return {
-    id: 1000 + m.member_id,
+    id: nativeId(m),
     email: p.upstream_role === 'admin' ? p.email : `${teams[m.team_id].code}-${p.email}`,
     username: s(p).name,
     role: p.upstream_role,
@@ -61,23 +107,25 @@ function bearer(config: InternalAxiosRequestConfig): string {
 
 function gxsPerson(config: InternalAxiosRequestConfig): SeedPerson {
   const m = /^gxs_mock_(\d+)$/.exec(bearer(config))
-  if (!m) throw new MockHttpError(401, 'INVALID_SESSION', 'invalid session')
+  if (!m) throw sessionInvalid()
   return person(Number(m[1]))
 }
 
 function memberOf(p: SeedPerson, memberId: number): SeedMember {
   const m = p.members.find((x) => x.member_id === memberId)
-  if (!m) throw new MockHttpError(403, 'FORBIDDEN', 'not a member of this team')
+  if (!m) throw new MockHttpError(404, 'GATEX_MEMBER_NOT_FOUND', 'membership not found')
   return m
 }
 
 function accessMember(config: InternalAxiosRequestConfig): { p: SeedPerson; m: SeedMember } {
   const t = /^mockat\.(\d+)\.(\d+)\.(\d+)$/.exec(bearer(config))
-  if (!t || Number(t[3]) <= Date.now()) throw new MockHttpError(401, 'TOKEN_EXPIRED', 'token expired')
+  if (!t) throw jwtError(bearer(config) ? 'INVALID_TOKEN' : 'UNAUTHORIZED', bearer(config) ? 'Invalid token' : 'Authorization header is required')
+  if (Number(t[3]) <= Date.now()) throw jwtError('TOKEN_EXPIRED', 'Token has expired')
   const native = Number(t[1])
-  const p = people.find((x) => x.members.some((m) => 1000 + m.member_id === native))
-  if (!p) throw new MockHttpError(401, 'INVALID_TOKEN', 'invalid token')
-  return { p, m: memberOf(p, Number(t[2])) }
+  const p = people.find((x) => x.members.some((m) => nativeId(m) === native))
+  const m = p?.members.find((x) => x.member_id === Number(t[2]))
+  if (!p || !m) throw jwtError('USER_NOT_FOUND', 'User not found')
+  return { p, m }
 }
 
 function mintPair(member: SeedMember) {
@@ -94,8 +142,32 @@ type Handler = (config: InternalAxiosRequestConfig, body: any) => unknown
 
 const routes: Record<string, Handler> = {
   'POST /gatex/auth/login': (_c, body) => {
-    const p = people.find((x) => x.email.toLowerCase() === String(body?.email ?? '').toLowerCase())
-    if (!p || s(p).password !== body?.password) throw new MockHttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码错误')
+    const email = String(body?.email ?? '').trim().toLowerCase()
+    // handlers_auth.go login: a supplied proof is verified first (upstream's verifier and reasons).
+    const proofs = [body?.turnstile_token, body?.tencent_captcha_ticket].filter(Boolean)
+    let passed = false
+    if (captcha && proofs.length > 0) {
+      if (proofs[0] !== MOCK_CAPTCHA_PROOF || (captcha.provider === 'tencent' && !body?.tencent_captcha_randstr)) {
+        throw captcha.provider === 'tencent'
+          ? new MockHttpError(400, 'TENCENT_CAPTCHA_VERIFICATION_FAILED', 'tencent captcha verification failed')
+          : new MockHttpError(400, 'TURNSTILE_VERIFICATION_FAILED', 'turnstile verification failed')
+      }
+      passed = true
+    }
+    if ((loginFailures.get(email) ?? 0) > MOCK_CHALLENGE_AFTER && !passed) {
+      // challengeRequired (handlers_auth.go:76): the public values are in `metadata` AND `data`.
+      const meta: Record<string, string> = { challenge_required: 'true', provider: captcha?.provider ?? 'none' }
+      if (captcha?.site_key) meta.site_key = captcha.site_key
+      throw new MockHttpError(403, 'GATEX_CHALLENGE_REQUIRED', 'verification challenge required', {
+        metadata: meta,
+        data: { ...meta, challenge_required: true }
+      })
+    }
+    const p = people.find((x) => x.email.toLowerCase() === email)
+    if (!p || s(p).password !== body?.password) {
+      loginFailures.set(email, (loginFailures.get(email) ?? 0) + 1)
+      throw new MockHttpError(401, 'INVALID_CREDENTIALS', 'invalid email or password')
+    }
     return {
       session_token: `gxs_mock_${p.id}`,
       expires_at: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
@@ -107,13 +179,18 @@ const routes: Record<string, Handler> = {
   'POST /gatex/auth/select-team': (c, body) => {
     const p = gxsPerson(c)
     const m = memberOf(p, Number(body?.member_id))
-    if (s(p).mustChange) throw new MockHttpError(403, 'PASSWORD_CHANGE_REQUIRED', '请先修改密码')
-    if (backendMode && p.upstream_role !== 'admin') throw new MockHttpError(409, 'GATEX_BACKEND_MODE', 'backend mode is enabled')
+    if (s(p).mustChange) throw new MockHttpError(403, 'PASSWORD_CHANGE_REQUIRED', 'password change required')
+    if (backendMode && p.upstream_role !== 'admin') {
+      throw new MockHttpError(409, 'GATEX_BACKEND_MODE', 'backend mode is enabled; team login is unavailable')
+    }
     if (p.totp) {
       if (!body?.totp_code) throw new MockHttpError(400, 'TOTP_REQUIRED', 'totp code required')
+      if (totpLocked) {
+        throw new MockHttpError(429, 'TOTP_TOO_MANY_ATTEMPTS', 'too many verification attempts, please try again later')
+      }
       if (body.totp_code !== MOCK_TOTP_CODE) throw new MockHttpError(400, 'TOTP_INVALID', 'invalid totp code')
     }
-    return { ...mintPair(m), user: nativeUser(p, m), member: { id: m.member_id, role: m.role, status: 'active' }, team: teams[m.team_id] }
+    return { ...mintPair(m), user: nativeUser(p, m), member: selectedMember(m), team: teams[m.team_id] }
   },
   'POST /gatex/auth/logout': (c) => {
     gxsPerson(c)
@@ -121,9 +198,12 @@ const routes: Record<string, Handler> = {
   },
   'POST /gatex/auth/change-password': (c, body) => {
     const p = gxsPerson(c)
-    if (s(p).password !== body?.old) throw new MockHttpError(400, 'INVALID_PASSWORD', '当前密码错误')
+    // Same order as authsvc.ChangePassword (password.go): new password first, then the old one.
     const next = String(body?.new ?? '')
-    if (next.length < 8 || next.length > 72) throw new MockHttpError(400, 'WEAK_PASSWORD', '密码长度需为 8 至 72 位')
+    const bytes = new TextEncoder().encode(next).length
+    if (bytes < 8 || bytes > 72) throw new MockHttpError(400, 'INVALID_PASSWORD', 'password must be 8 to 72 bytes')
+    if (s(p).password !== body?.old) throw new MockHttpError(400, 'INVALID_OLD_PASSWORD', 'old password is incorrect')
+    if (next === body?.old) throw new MockHttpError(400, 'PASSWORD_UNCHANGED', 'new password must differ from the old one')
     s(p).password = next
     s(p).mustChange = false
     return {}
@@ -135,14 +215,12 @@ const routes: Record<string, Handler> = {
     return gatexUser(p)
   },
   'GET /gatex/team/context': (c) => {
-    const { m } = accessMember(c)
+    // contextResp (handlers_team.go:19). `role` is the member role for the platform admin too;
+    // `scope_root` is where the caller's scope starts: the own team (the root team for the platform
+    // admin, whose row lives there).
+    const { p, m } = accessMember(c)
     const team = teams[m.team_id]
-    return {
-      member: { id: m.member_id, role: m.role, status: 'active' },
-      team,
-      role: m.role,
-      scope_root: Number(team.path.split('/').filter(Boolean)[0])
-    }
+    return { member: selectedMember(m), team, role: m.role, platform: p.upstream_role === 'admin', scope_root: team.id }
   },
   'GET /auth/me': (c) => {
     const { p, m } = accessMember(c)
@@ -150,9 +228,9 @@ const routes: Record<string, Handler> = {
   },
   'POST /auth/refresh': (_c, body) => {
     const t = /^mockrt\.(\d+)\.(\d+)\.\w+$/.exec(String(body?.refresh_token ?? ''))
-    if (!t) throw new MockHttpError(401, 'INVALID_REFRESH_TOKEN', 'invalid refresh token')
+    if (!t) throw new MockHttpError(401, 'REFRESH_TOKEN_INVALID', 'invalid refresh token')
     const p = people.find((x) => x.members.some((m) => m.member_id === Number(t[2])))
-    if (!p) throw new MockHttpError(401, 'INVALID_REFRESH_TOKEN', 'invalid refresh token')
+    if (!p) throw new MockHttpError(401, 'REFRESH_TOKEN_INVALID', 'invalid refresh token')
     return mintPair(memberOf(p, Number(t[2])))
   },
   'POST /auth/logout': () => ({}),
@@ -164,8 +242,8 @@ const routes: Record<string, Handler> = {
   })
 }
 
-function respond(config: InternalAxiosRequestConfig, status: number, data: unknown): AxiosResponse {
-  return { data, status, statusText: String(status), headers: {}, config }
+function respond(config: InternalAxiosRequestConfig, status: number, data: unknown, headers: Record<string, string> = {}): AxiosResponse {
+  return { data, status, statusText: String(status), headers, config }
 }
 
 export interface MockFault {
@@ -177,6 +255,8 @@ export interface MockFault {
   status?: number
   /** Replaces the response body (the full `{code,message,...}` envelope). */
   body?: Record<string, unknown>
+  /** Response headers (lower-case names), e.g. `{ 'retry-after': '1' }`. */
+  headers?: Record<string, string>
   /** Extra delay before the response (or before falling through to the real handler). */
   delayMs?: number
   /** How many matching requests the fault applies to (default: unlimited). */
@@ -220,6 +300,17 @@ function wait(ms: number, config: InternalAxiosRequestConfig): Promise<void> {
 
 const normalisePath = (path: string): string => path.replace(/^\/keys\/\d+$/, '/keys/:id')
 
+/** `fail()` of httpapi/errors.go: a 202 GATEX_PROJECTION_PENDING is a success with `code` 0, `reason` and data. */
+export function pendingBody(data: unknown = {}): Record<string, unknown> {
+  return { code: 0, message: 'the change is recorded and will converge', reason: 'GATEX_PROJECTION_PENDING', data }
+}
+
+/** Gate() of httpapi/middleware.go while the team system is not ready (every /gatex route). */
+let unavailable = false
+export function setMockUnavailable(on: boolean): void {
+  unavailable = on
+}
+
 export const mockAdapter: AxiosAdapter = async (config) => {
   const method = String(config.method || 'get').toUpperCase()
   const path = String(config.url || '').replace(/^\/api\/v1/, '').split('?')[0]
@@ -232,9 +323,13 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (fault && (fault.status !== undefined || fault.body !== undefined)) {
     const status = fault.status ?? 200
     const data = fault.body ?? { code: status, message: 'mock fault', reason: 'MOCK_FAULT' }
-    const res = respond(config, status, data)
+    const res = respond(config, status, data, fault.headers)
     if (status >= 400) throw new AxiosError(String(data.message ?? 'mock fault'), String(status), config, null, res)
     return res
+  }
+  if (unavailable && route.startsWith('/gatex/')) {
+    const res = respond(config, 503, { code: 503, message: 'the team system is not available', reason: 'GATEX_UNAVAILABLE' })
+    throw new AxiosError('the team system is not available', '503', config, null, res)
   }
   const handler = routes[`${method} ${route}`]
   let body: unknown = config.data
@@ -250,8 +345,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     return respond(config, 200, { code: 0, message: 'success', data: handler(config, body) })
   } catch (e) {
     if (!(e instanceof MockHttpError)) throw e
-    // Like the Go envelope: `code` is the HTTP status, `reason` the machine-readable error.
-    const res = respond(config, e.status, { code: e.status, message: e.message, reason: e.reason })
+    const res = respond(config, e.status, e.body(), e.extra.headers)
     throw new AxiosError(e.message, String(e.status), config, null, res)
   }
 }
@@ -264,6 +358,21 @@ export function resetMockState(): void {
   clearMockFaults()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false
+  captcha = null
+  loginFailures.clear()
+  totpLocked = false
+  unavailable = false
+}
+
+/** Configure the CAPTCHA provider the login challenge reports (null = none configured). */
+export function setMockCaptcha(next: CaptchaChallenge | null): void {
+  captcha = next
+}
+
+/** Make TOTP verification answer 429 TOTP_TOO_MANY_ATTEMPTS. */
+let totpLocked = false
+export function setMockTotpLocked(on: boolean): void {
+  totpLocked = on
 }
 
 /** Test/dev switch for the 409 GATEX_BACKEND_MODE branch of select-team (non-admin rows). */

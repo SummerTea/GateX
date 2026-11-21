@@ -1,19 +1,62 @@
 /** Shared API types. Only gatexAuth.ts and the session layer know the GateX auth contract. */
 
+/**
+ * Success / handler-error envelope (backend/internal/pkg/response/response.go:16). `code` is 0 on
+ * success and the HTTP status on errors; GateX errors always carry `reason`.
+ */
 export interface ApiResponse<T = unknown> {
   code: number
   message: string
+  reason?: string
+  metadata?: Record<string, string>
   data?: T
 }
 
-/** Rejection shape produced by http.ts (mirrors upstream frontend/src/api/client.ts). */
+/**
+ * Rejection shape produced by http.ts (mirrors upstream frontend/src/api/client.ts).
+ *
+ * Three wire shapes end up here:
+ * - handler / GateX errors: numeric `code` (= HTTP status) + `reason`;
+ * - upstream middleware errors (JWT auth, panel limiter; server/middleware/middleware.go:78):
+ *   string `code` such as `TOKEN_EXPIRED`, no `reason`;
+ * - the login rate limiter (internal/middleware/rate_limiter.go:196): `{error, message}`, no `code`.
+ */
 export interface ApiError {
   status: number
-  code: number | string
+  code?: number | string
   message: string
   reason?: string
   metadata?: Record<string, unknown>
+  /** Error bodies that carry data (403 GATEX_CHALLENGE_REQUIRED, 500 reports). */
+  data?: unknown
+  /** From the `Retry-After` header (429, 503 GATEX_RETRY). */
   retry_after_seconds?: number
+  /** 503 GATEX_RETRY: nothing was applied; sending the same request again is expected to work. */
+  retryable?: boolean
+}
+
+/** Attached to a 202 GATEX_PROJECTION_PENDING response: the change is recorded and will converge. */
+export interface ApiWarning {
+  reason: string
+  message: string
+}
+
+export type CaptchaProvider = 'turnstile' | 'tencent' | 'aliyun' | 'none'
+
+/** Body (`data`, mirrored in `metadata`) of 403 GATEX_CHALLENGE_REQUIRED (handlers_auth.go:76). */
+export interface CaptchaChallenge {
+  provider: CaptchaProvider | string
+  /** Turnstile site key / Tencent CaptchaAppId. */
+  site_key?: string
+  /** Not sent by the backend today (Tencent defaults to the mainland site). */
+  region?: string
+}
+
+/** Proof sent with the next login attempt (handlers_auth.go:18 loginReq). */
+export interface CaptchaProof {
+  turnstile_token?: string
+  tencent_captcha_ticket?: string
+  tencent_captcha_randstr?: string
 }
 
 export type Role = 'platform_admin' | 'team_admin' | 'team_member'
@@ -27,18 +70,23 @@ export interface Team {
   path: string
 }
 
+/** authsvc.MembershipView (authsvc/service.go:138). */
 export interface Membership {
   member_id: number
   role: MemberRole
   status: string
+  /** Upstream user row of this membership. */
+  native_user_id: number
   team: Team
 }
 
+/** authsvc.PersonView (authsvc/service.go:121). */
 export interface GatexUser {
   id: number
   email: string
   display_name: string
   must_change_password: boolean
+  last_login_at?: string
 }
 
 export interface GatexLoginResponse {
@@ -64,16 +112,30 @@ export interface TokenPair {
   token_type: string
 }
 
+/** selectedMember (handlers_auth.go:113) and selectedMemberCtx (handlers_team.go:27). */
+export interface SelectedMember {
+  id: number
+  role: MemberRole
+  status: string
+  native_user_id: number
+}
+
+/** selectTeamResp (handlers_auth.go:120). */
 export interface SelectTeamResponse extends TokenPair {
   user: UpstreamUser
-  member: { id: number; role: MemberRole; status: string }
+  member: SelectedMember
   team: Team
 }
 
+/** contextResp of GET /gatex/team/context (handlers_team.go:19). */
 export interface TeamContext {
-  member: { id: number; role: MemberRole; status: string }
+  member: SelectedMember
   team: Team
+  /** The MEMBER role, also for the platform admin (whose row is a root-team admin). Use `platform`. */
   role: MemberRole
+  /** The caller is a genuine platform administrator. */
+  platform: boolean
+  /** Id of the team where the caller's scope starts (own team; the root team for the platform admin). */
   scope_root: number
 }
 
@@ -82,8 +144,12 @@ export interface CurrentMember {
   member_id: number
   role: MemberRole
   team: Team
-  /** Upstream user row this member maps to (select-team `user.id`); must equal `auth_user.id`. */
+  /** Upstream user row this member maps to (select-team `member.native_user_id`); must equal `auth_user.id`. */
   native_user_id: number
+  /** `platform` of /gatex/team/context: the only source of the platform_admin role. */
+  platform: boolean
+  /** `scope_root` of /gatex/team/context. */
+  scope_root: number
 }
 
 /* ---- Upstream user-facing types (copied from frontend/src/types/index.ts and api/usage.ts) ---- */

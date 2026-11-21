@@ -7,7 +7,8 @@ import { installCrossTab, installHttpHooks } from './session/hooks'
 import './styles/index.css'
 
 async function bootstrap(): Promise<void> {
-  if (import.meta.env.VITE_GATEX_MOCK === '1') {
+  // Compile-time flag: `vite build` replaces it with `false` and drops the mock chunk entirely.
+  if (__GATEX_MOCK__) {
     const { installMock } = await import('./api/mock')
     installMock()
   }

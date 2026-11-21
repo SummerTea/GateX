@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as storage from '../storage'
+import { currentMember } from '@/api/__tests__/fixtures'
 
 const user = { id: 7, role: 'user' }
 
@@ -45,7 +46,7 @@ describe('session storage', () => {
 
   it('clearAll removes all six keys but leaves foreign keys', () => {
     storage.writeUpstreamSession({ access_token: 'a', refresh_token: 'r', expires_in: 60 }, user)
-    storage.writeMember({ member_id: 1, role: 'team_admin', team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 7 })
+    storage.writeMember(currentMember({ member_id: 1, role: 'team_admin', team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 7 }))
     localStorage.setItem('gatex:session', JSON.stringify({ session_token: 'gxs_1' }))
     localStorage.setItem('sub2api_locale', 'zh')
     storage.clearAll()

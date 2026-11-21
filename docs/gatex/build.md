@@ -23,6 +23,28 @@ cd backend && go build -tags embed -o ../sub2api ./cmd/server
   `make test-gatex-web` 跑 gatex-web 的 lint/类型检查/vitest；`make test` 两者都跑。
 - `make build`（上游原有）先编译后端、且不带 `-tags embed`，之后才构建前端；发布请用 `-tags embed`。
 
+## gatex-web 本地开发
+
+gatex-web 默认连接真实后端，所有请求走同源的 `/api/v1/...`。
+
+```sh
+# 1. 连真实后端（默认）：Vite 把 /api、/v1、/setup 代理到后端
+VITE_DEV_PROXY_TARGET=http://127.0.0.1:8080 pnpm --dir gatex-web dev     # 不设置时默认 http://localhost:8080
+
+# 2. 不起后端，用浏览器内的模拟后端
+VITE_GATEX_MOCK=1 pnpm --dir gatex-web dev
+```
+
+- 模拟后端（`gatex-web/src/api/mock`）只在开发服务器里、且显式设置 `VITE_GATEX_MOCK=1` 时启用。
+  `vite build` 把编译期开关 `__GATEX_MOCK__` 固定为 `false`，模拟代码不会进入生产包
+  （`grep -rE "gxs_mock_|gatex\.dev" backend/internal/web/gatexdist` 应无输出）。vitest 里由测试显式安装。
+- 模拟后端的账号见 `gatex-web/src/api/mock/seed.ts`（密码 `gatex123`）。它的响应结构、错误码和状态码与
+  `backend/internal/gatex/httpapi` 保持一致；改后端契约时要同步改 `src/api/types.ts`、模拟后端和
+  `src/api/__tests__/fixtures.ts`。
+- 开发服务器只提供新前端。`/console/` 需要用嵌入构建的后端访问（见上）。
+- 可选变量：`VITE_DEV_PORT`（默认 3000）、`VITE_GATEX_MOCK_TTL`（模拟的访问令牌有效期，秒）、
+  `VITE_GATEX_MOCK_BACKEND_MODE=1`（模拟后端模式）。
+
 ## 真实嵌入测试与降级模式
 
 - 若 `gatexdist/index.html` 缺失，服务器启动时打印 `gatexdist/index.html not found, GateX app disabled`，

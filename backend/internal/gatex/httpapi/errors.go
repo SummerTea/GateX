@@ -23,18 +23,19 @@ import (
 
 // Reasons that are not carried by a service error.
 const (
-	ReasonNotFound        = "GATEX_NOT_FOUND"
-	ReasonUnavailable     = "GATEX_UNAVAILABLE"
-	ReasonInvalidRequest  = "GATEX_INVALID_REQUEST"
-	ReasonBodyTooLarge    = "GATEX_BODY_TOO_LARGE"
-	ReasonSessionInvalid  = "GATEX_SESSION_INVALID"
-	ReasonForbidden       = "GATEX_FORBIDDEN"
-	ReasonNotMember       = "GATEX_NOT_A_MEMBER"
-	ReasonJWTRequired     = "GATEX_JWT_REQUIRED"
-	ReasonPending         = "GATEX_PROJECTION_PENDING"
-	ReasonRevocationOpen  = "GATEX_REVOCATION_OPEN"
-	ReasonPurgeIncomplete = "GATEX_PURGE_INCOMPLETE"
-	reasonInternal        = "INTERNAL_ERROR"
+	ReasonNotFound         = "GATEX_NOT_FOUND"
+	ReasonUnavailable      = "GATEX_UNAVAILABLE"
+	ReasonInvalidRequest   = "GATEX_INVALID_REQUEST"
+	ReasonBodyTooLarge     = "GATEX_BODY_TOO_LARGE"
+	ReasonSessionInvalid   = "GATEX_SESSION_INVALID"
+	ReasonForbidden        = "GATEX_FORBIDDEN"
+	ReasonNotMember        = "GATEX_NOT_A_MEMBER"
+	ReasonJWTRequired      = "GATEX_JWT_REQUIRED"
+	ReasonPending          = "GATEX_PROJECTION_PENDING"
+	ReasonRevocationOpen   = "GATEX_REVOCATION_OPEN"
+	ReasonPurgeIncomplete  = "GATEX_PURGE_INCOMPLETE"
+	ReasonLogoutIncomplete = "GATEX_LOGOUT_INCOMPLETE"
+	reasonInternal         = "INTERNAL_ERROR"
 )
 
 // errKind selects how an entry is rendered.
@@ -65,6 +66,7 @@ var errTable = []errEntry{
 	// --- teamsvc: projection outcomes (before the generic ones they also match)
 	{err: teamsvc.ErrRevocationOpen, status: http.StatusInternalServerError, reason: ReasonRevocationOpen, msg: "a revoked grant is still active on some rows; see the report", kind: kindWithReport},
 	{err: teamsvc.ErrPurgeIncomplete, status: http.StatusInternalServerError, reason: ReasonPurgeIncomplete, msg: "the team purge is incomplete; run it again or reconcile", kind: kindWithReport},
+	{err: teamsvc.ErrLogoutIncomplete, status: http.StatusInternalServerError, reason: ReasonLogoutIncomplete, msg: "the forced logout is incomplete; run it again", kind: kindWithReport},
 	{err: teamsvc.ErrProjectionPending, status: http.StatusAccepted, reason: ReasonPending, msg: "the change is recorded and will converge", kind: kindPending},
 	{err: teamsvc.ErrProjectionIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROJECTION_INCOMPLETE", msg: "the change is recorded but could not be applied to every row; reconcile"},
 

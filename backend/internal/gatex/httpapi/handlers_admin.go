@@ -35,7 +35,36 @@ func (a *API) listUsers(c *gin.Context) {
 		fail(c, err, nil)
 		return
 	}
-	response.Paginated(c, mapSlice(ps, toPerson), int64(total), pg.Page, pg.Size)
+	response.Paginated(c, mapSlice(ps, toPersonListItem), int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) userMemberships(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	vs, err := a.d.Team.ListPersonMemberships(c.Request.Context(), scopeOf(c).Actor, id)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, mapSlice(vs, toMemberView))
+}
+
+func (a *API) forceLogoutUser(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	res, err := a.d.Team.ForceLogoutPerson(c.Request.Context(), scopeOf(c).Actor, id)
+	if res != nil {
+		logRowFailures(c, res.Failed)
+	}
+	if err != nil {
+		fail(c, err, toPersonLogout(res))
+		return
+	}
+	response.Success(c, toPersonLogout(res))
 }
 
 type patchUserReq struct {

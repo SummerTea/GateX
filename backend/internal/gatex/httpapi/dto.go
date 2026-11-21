@@ -72,6 +72,16 @@ func toPerson(p teamsvc.PersonInfo) personDTO {
 		DisabledReason: p.DisabledReason, MustChangePassword: p.MustChangePassword, LastLoginAt: p.LastLoginAt}
 }
 
+// personListItemDTO is a person in the /admin/users listing.
+type personListItemDTO struct {
+	personDTO
+	MembershipCount int `json:"membership_count"`
+}
+
+func toPersonListItem(p teamsvc.PersonSummary) personListItemDTO {
+	return personListItemDTO{personDTO: toPerson(p.PersonInfo), MembershipCount: p.MembershipCount}
+}
+
 type memberDTO struct {
 	ID           int64     `json:"id"`
 	TeamID       int64     `json:"team_id"`
@@ -270,6 +280,27 @@ type removeResultDTO struct {
 type personStatusDTO struct {
 	AdminRowUntouched bool `json:"admin_row_untouched"`
 	SkippedProtected  int  `json:"skipped_protected"`
+}
+
+// FailureLogout is the code of a membership whose upstream credentials a forced
+// logout could not revoke (the raw text is logged, see logRowFailures).
+const FailureLogout = "LOGOUT_FAILED"
+
+type personLogoutDTO struct {
+	SessionsRevoked   bool            `json:"sessions_revoked"`
+	Memberships       int             `json:"memberships"`
+	AdminRowUntouched bool            `json:"admin_row_untouched"`
+	Failed            []rowFailureDTO `json:"failed"`
+}
+
+func toPersonLogout(r *teamsvc.PersonLogoutResult) any {
+	if r == nil {
+		return nil
+	}
+	return personLogoutDTO{SessionsRevoked: r.SessionsRevoked, Memberships: r.Memberships, AdminRowUntouched: r.AdminRowUntouched,
+		Failed: mapSlice(r.Failed, func(f teamsvc.RowFailure) rowFailureDTO {
+			return rowFailureDTO{MemberID: f.MemberID, NativeUserID: f.NativeUserID, Reason: FailureLogout}
+		})}
 }
 
 type containDTO struct {

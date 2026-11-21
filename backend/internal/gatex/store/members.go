@@ -589,6 +589,33 @@ GROUP BY m.team_id`, scopePath)
 	return out, nil
 }
 
+// CountMembershipsByUsers counts, per person, the non-removed memberships in
+// live teams (the set ListMembersByUser returns for NonRemoved) with one grouped
+// query. People without such a membership are absent from the map.
+func (s *Store) CountMembershipsByUsers(ctx context.Context, gatexUserIDs []int64) (map[int64]int, error) {
+	out := make(map[int64]int, len(gatexUserIDs))
+	if len(gatexUserIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		user int64
+		n    int
+	}
+	rows, err := queryAll(ctx, s.ex(ctx), func(r scanner) (row, error) {
+		var x row
+		return x, r.Scan(&x.user, &x.n)
+	}, `SELECT m.gatex_user_id, COUNT(*) FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
+WHERE m.gatex_user_id = ANY($1::bigint[]) AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND m.status <> 'removed'
+GROUP BY m.gatex_user_id`, pq.Array(gatexUserIDs))
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		out[x.user] = x.n
+	}
+	return out, nil
+}
+
 // NativeBalances returns the balance of the given upstream users rows in one
 // query. Ids without a row are absent from the map.
 func (s *Store) NativeBalances(ctx context.Context, nativeUserIDs []int64) (map[int64]float64, error) {

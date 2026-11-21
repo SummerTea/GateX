@@ -587,6 +587,14 @@ func (s *Service) ForceLogoutMember(ctx context.Context, a Actor, id int64) erro
 	}); err != nil {
 		return err
 	}
+	return s.logoutRow(ctx, a, id, nativeID)
+}
+
+// logoutRow is the locked part of ForceLogoutMember (also run per membership by
+// ForceLogoutPerson): under the row lock it re-checks scope, liveness and the
+// admin-row rule from fresh reads and rotates the password; after the lock it
+// revokes the row's refresh sessions. The caller has authorised the actor.
+func (s *Service) logoutRow(ctx context.Context, a Actor, id, nativeID int64) error {
 	err := s.withRowLock(ctx, nativeID, func(lk *rowLock) error {
 		tr, err := s.readTruth(ctx, lk, nativeID)
 		if err != nil {

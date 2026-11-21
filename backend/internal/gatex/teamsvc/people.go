@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -13,8 +14,16 @@ import (
 // Person-level operations are platform only and have no target scope, so a
 // team admin gets ErrPlatformOnly rather than ErrNotFound.
 
-// ListPeople pages all humans.
-func (s *Service) ListPeople(ctx context.Context, a Actor, f store.ListUsersFilter, p store.Page) ([]PersonInfo, int, error) {
+// PersonSummary is a human in the platform listing.
+type PersonSummary struct {
+	PersonInfo
+	// MembershipCount counts the person's non-removed memberships in live teams.
+	MembershipCount int
+}
+
+// ListPeople pages all humans, each with its membership count (one grouped
+// query for the page).
+func (s *Service) ListPeople(ctx context.Context, a Actor, f store.ListUsersFilter, p store.Page) ([]PersonSummary, int, error) {
 	if err := a.requirePlatform(); err != nil {
 		return nil, 0, err
 	}
@@ -22,11 +31,138 @@ func (s *Service) ListPeople(ctx context.Context, a Actor, f store.ListUsersFilt
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make([]PersonInfo, len(rows))
+	ids := make([]int64, len(rows))
 	for i, u := range rows {
-		out[i] = personInfo(u)
+		ids[i] = u.ID
+	}
+	counts, err := s.st.CountMembershipsByUsers(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]PersonSummary, len(rows))
+	for i, u := range rows {
+		out[i] = PersonSummary{PersonInfo: personInfo(u), MembershipCount: counts[u.ID]}
 	}
 	return out, total, nil
+}
+
+// ListPersonMemberships lists every membership of one human in live teams, in
+// every status (removed included), ordered by team path. Each row carries the
+// effective status and the upstream balance, like ListMembers.
+func (s *Service) ListPersonMemberships(ctx context.Context, a Actor, userID int64) ([]MemberView, error) {
+	if err := a.requirePlatform(); err != nil {
+		return nil, err
+	}
+	u, err := s.livePerson(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.ListMembersByUser(ctx, u.ID, store.AllStatuses)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Team.Path != rows[j].Team.Path {
+			return rows[i].Team.Path < rows[j].Team.Path
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	nativeIDs := make([]int64, len(rows))
+	for i, r := range rows {
+		nativeIDs[i] = r.NativeUserID
+	}
+	balances, err := s.st.NativeBalances(ctx, nativeIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MemberView, len(rows))
+	for i, r := range rows {
+		chain, err := s.teamChainActive(ctx, &rows[i].Team)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = MemberView{Member: r.Member, Person: personInfo(r.User), Team: r.Team,
+			EffectiveStatus: desiredStatus(r.Member, r.User, chain), Balance: balances[r.NativeUserID]}
+	}
+	return out, nil
+}
+
+// PersonLogoutResult is the outcome of ForceLogoutPerson.
+type PersonLogoutResult struct {
+	// SessionsRevoked: PersonCredentials.ForceLogout reported no error, so every
+	// GateX session of the person and the upstream token families minted through
+	// them are gone. False is conservative: it also covers a failure on one row.
+	SessionsRevoked bool
+	// Memberships counts the rows whose upstream credentials were revoked here.
+	Memberships int
+	// AdminRowUntouched: the person holds a platform-admin row. Its password is
+	// never rotated, so access tokens already issued for it stay valid until they
+	// expire; its refresh sessions are revoked.
+	AdminRowUntouched bool
+	// Failed lists the memberships whose upstream credentials could not be revoked.
+	Failed []RowFailure
+}
+
+// ErrLogoutIncomplete: a forced logout could not end everything; the result says
+// what is left and the call can simply be repeated.
+var ErrLogoutIncomplete = errors.New("teamsvc: forced logout incomplete")
+
+// ForceLogoutPerson ends everything a human has (platform only):
+// PersonCredentials.ForceLogout revokes all GateX sessions and the upstream token
+// families minted through them, and then every membership (any status) gets what
+// ForceLogoutMember does to one row: a new unusable upstream password under the
+// row lock (issued access tokens die with the fingerprint change), a tampered
+// admin row demoted first, and its refresh sessions revoked.
+//
+// Nothing is disabled: the person can log in again at once, and API keys keep
+// working (see ForceLogoutMember). The call is idempotent.
+//
+// A platform-admin row is handled like ResetPersonPassword handles it, not
+// refused like ForceLogoutMember does: the person's GateX sessions and the row's
+// refresh sessions end, the row's password stays, and AdminRowUntouched reports
+// it. That includes the calling platform admin's own person.
+//
+// Failures never stop the pass: each failed row is listed in Failed and the
+// error matches ErrLogoutIncomplete.
+func (s *Service) ForceLogoutPerson(ctx context.Context, a Actor, userID int64) (*PersonLogoutResult, error) {
+	if err := a.requirePlatform(); err != nil {
+		return nil, err
+	}
+	u, err := s.livePerson(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := &PersonLogoutResult{}
+	fl, ferr := s.d.PersonSessions.ForceLogout(ctx, u.ID)
+	out.SessionsRevoked, out.AdminRowUntouched = ferr == nil, fl.AdminRowUntouched
+	ms, err := s.st.ListMembersByUser(ctx, u.ID, store.AllStatuses)
+	if err != nil {
+		return out, fmt.Errorf("%w: list memberships: %v", ErrLogoutIncomplete, err)
+	}
+	for i := range ms {
+		m := &ms[i]
+		err := s.logoutRow(ctx, a, m.ID, m.NativeUserID)
+		switch {
+		case errors.Is(err, ErrPlatformAdminHolder):
+			out.AdminRowUntouched = true
+			if rerr := s.d.Sessions.RevokeAllUserSessions(ctx, m.NativeUserID); rerr != nil {
+				out.Failed = append(out.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: rerr.Error()})
+			}
+		case errors.Is(err, service.ErrUserNotFound):
+			// no upstream row, nothing to revoke
+		case err != nil:
+			out.Failed = append(out.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: err.Error()})
+		default:
+			out.Memberships++
+		}
+	}
+	switch {
+	case ferr != nil:
+		return out, fmt.Errorf("%w: %d row(s) failed, person sessions: %v", ErrLogoutIncomplete, len(out.Failed), ferr)
+	case len(out.Failed) > 0:
+		return out, fmt.Errorf("%w: %d row(s) failed, first: %s", ErrLogoutIncomplete, len(out.Failed), out.Failed[0].Reason)
+	}
+	return out, nil
 }
 
 func (s *Service) livePerson(ctx context.Context, id int64) (*domain.User, error) {

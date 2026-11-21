@@ -93,7 +93,11 @@ type Options struct {
 	BodyLimit int64
 	// Throttle overrides the login throttle (zero value = authsvc.DefaultThrottle).
 	Throttle authsvc.ThrottleConfig
-	Logger   *slog.Logger
+	// LoginChallenge turns the CAPTCHA step of the GateX login on. Off (the
+	// default): no challenge is demanded and no proof is verified, whatever
+	// provider upstream has configured.
+	LoginChallenge bool
+	Logger         *slog.Logger
 }
 
 func (o *Options) defaults() {
@@ -188,7 +192,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, fmt.Errorf("gatex: session store: %w", err)
 	}
 	auth, err := authsvc.New(authsvc.Deps{Store: st, Sessions: sessions, Redis: d.Redis, Auth: d.Auth, Users: d.Users,
-		Settings: d.Settings, Totp: d.Totp, RefreshTokens: d.RefreshTokens, Throttle: o.Throttle})
+		Settings: d.Settings, Totp: d.Totp, RefreshTokens: d.RefreshTokens, Throttle: o.Throttle,
+		ChallengeDisabled: !o.LoginChallenge})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: auth service: %w", err)
 	}
@@ -200,8 +205,12 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 
 	m := &Module{cfg: d.Config, opt: o, log: o.Logger, deps: d, Store: st, Auth: auth, Team: team,
 		Usage: usage.New(st, d.Dashboard), done: make(chan struct{})}
+	captcha := d.Captcha
+	if !o.LoginChallenge {
+		captcha = noCaptcha{}
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
-		Captcha: d.Captcha, Ready: m.ready, Preflight: m.preflight,
+		Captcha: captcha, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit})
@@ -424,3 +433,10 @@ func (m *Module) Stop(ctx context.Context) {
 		m.log.Warn("gatex: the drain loop did not stop in time")
 	}
 }
+
+// noCaptcha is the Captcha used while Options.LoginChallenge is off.
+type noCaptcha struct{}
+
+func (noCaptcha) Info(context.Context) httpapi.CaptchaInfo { return httpapi.CaptchaInfo{} }
+
+func (noCaptcha) Verify(context.Context, service.CaptchaProof, string) error { return nil }

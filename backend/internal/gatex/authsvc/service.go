@@ -63,6 +63,10 @@ type Deps struct {
 	RefreshTokens RefreshTokens
 	// Throttle is optional; the zero value selects DefaultThrottle.
 	Throttle ThrottleConfig
+	// ChallengeDisabled turns the CAPTCHA step off: Login never returns
+	// ErrChallengeRequired. The hard blocks, the per-email delay and the
+	// in-flight cap still apply.
+	ChallengeDisabled bool
 }
 
 // Service is the GateX authentication service.
@@ -240,7 +244,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error
 	if err != nil {
 		return nil, err
 	}
-	if n > s.thrCfg.ChallengeAfter && !in.ChallengePassed {
+	if !s.ChallengeDisabled && n > s.thrCfg.ChallengeAfter && !in.ChallengePassed {
 		return nil, ErrChallengeRequired
 	}
 	if n > s.thrCfg.EmailDelayAfter {
@@ -312,7 +316,7 @@ func (s *Service) LoginPressure(ctx context.Context, email string) (Pressure, er
 	if err != nil {
 		return Pressure{}, err
 	}
-	return Pressure{EmailFailures: n, Delayed: n > s.thrCfg.EmailDelayAfter, ChallengeRequired: n > s.thrCfg.ChallengeAfter}, nil
+	return Pressure{EmailFailures: n, Delayed: n > s.thrCfg.EmailDelayAfter, ChallengeRequired: !s.ChallengeDisabled && n > s.thrCfg.ChallengeAfter}, nil
 }
 
 // PasswordEpoch fingerprints a GateX password hash. A session records it at

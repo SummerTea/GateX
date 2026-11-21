@@ -454,7 +454,7 @@ func TestLoginBehaviour(t *testing.T) {
 
 func TestChallengeFlow(t *testing.T) {
 	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
-		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 3, MaxInFlight: 8}}})
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 3, MaxInFlight: 8}, LoginChallenge: true}})
 	e.admin()
 	e.captcha.provider = "turnstile"
 
@@ -659,12 +659,29 @@ func TestTooManyAttemptsHasRetryAfter(t *testing.T) {
 	require.Equal(t, strconv.Itoa(secs), r.Meta["retry_after_seconds"])
 }
 
+// With the switch off (the default) no challenge is demanded and no proof is
+// verified, even under pressure and with a provider configured upstream.
+func TestChallengeSwitchOff(t *testing.T) {
+	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 3, MaxInFlight: 8}}})
+	e.admin()
+	e.captcha.provider = "aliyun"
+	for i := 0; i < 5; i++ {
+		e.rdbPressure(adminEmail)
+	}
+	r := e.do("POST", base+"/auth/login", "", gin.H{"email": adminEmail, "password": "wrong-password-1"})
+	require.Equal(t, 401, r.Status, r.raw)
+	r = e.do("POST", base+"/auth/login", "", gin.H{"email": adminEmail, "password": adminPW, "turnstile_token": "tok"})
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Zero(t, e.captcha.verified.Load(), "a proof is not verified while the switch is off")
+}
+
 // Aliyun's captchaVerifyParam travels in turnstile_token (upstream's contract);
 // Tencent's ticket and randstr in their own fields. The challenge body carries
 // the provider's public values, including the Tencent region.
 func TestCaptchaProofFieldsAndChallengeBody(t *testing.T) {
 	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
-		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 2, MaxInFlight: 8}}})
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 2, MaxInFlight: 8}, LoginChallenge: true}})
 	e.admin()
 	e.captcha.provider = "tencent"
 	e.captcha.extra = map[string]string{"region": "intl"}

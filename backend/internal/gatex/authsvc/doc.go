@@ -20,6 +20,7 @@
 //     CAPTCHA provider ChallengePassed is never set, which turns
 //     ThrottleConfig.ChallengeAfter into a per-email lockout for the rest of the
 //     window (accepted trade-off; the threshold is configurable).
+//     Deps.ChallengeDisabled switches the whole step off.
 //   - Map ErrChallengeRequired to 403 GATEX_CHALLENGE_REQUIRED.
 //
 // # Credentials that outlive a GateX logout

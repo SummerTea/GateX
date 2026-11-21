@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
+	"github.com/spf13/viper"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
@@ -26,6 +27,11 @@ var ServerProviderSet = wire.NewSet(
 	ProvideRouter,
 	server.ProvideHTTPServer,
 )
+
+// LoginCaptchaKey is the config key of the login CAPTCHA switch (config.yaml
+// gatex.login_captcha, or env GATEX_LOGIN_CAPTCHA). Default off; read once at
+// startup from the process-wide viper that config.Load populates.
+const LoginCaptchaKey = "gatex.login_captcha"
 
 // moduleStartTimeout bounds the construction-time database work (backfill).
 const moduleStartTimeout = 2 * time.Minute
@@ -71,7 +77,7 @@ func ProvideModule(
 		AdminCompliance:  servermiddleware.AdminComplianceGuard(settings),
 		Global:           panel.Global(),
 		BackendModeGuard: servermiddleware.BackendModeUserGuard(settings),
-	}, Options{})
+	}, Options{LoginChallenge: viper.GetBool(LoginCaptchaKey)})
 }
 
 // ProvideRouter is server.ProvideRouter plus the GateX routes. Depending on the

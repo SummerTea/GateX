@@ -67,5 +67,6 @@
 
 - 已完成：腾讯验证码 `region` 下发；登录 429 带 `Retry-After` 和 `metadata.retry_after_seconds`；合规确认测试加强。
 - 阿里云验证码：后端已能接收（前端把 `captchaVerifyParam` 放在 `turnstile_token` 字段里发送，挑战体带 `scene_id`、`region`、`prefix`）。新前端的阿里云挑战组件还没做，启用阿里云的现场仍无法在被要求验证时登录。
+- 登录验证码开关：`config.yaml` 的 `gatex.login_captcha`（或环境变量 `GATEX_LOGIN_CAPTCHA=true`），默认关，改后需重启。关闭时 GateX 登录不要求也不校验验证码，不管上游配了哪家；逐 IP、逐（邮箱, IP）封禁、逐邮箱延迟和并发上限照常生效，也不再有"同一邮箱失败超过 50 次后整窗锁死"。打开后沿用上游配置的验证码（Turnstile、腾讯可用；阿里云前端组件未做，不要在启用阿里云的现场打开）。只影响 GateX 登录，上游控制台登录不受影响。
 - `FastPathCrashWindow` 用例未补：评审当时的调度描述不在仓库里，无法照原样重建。提交后崩溃的收敛已有 `TestDrainPendingConvergesAfterCrash` 和 `queue_test.go` 覆盖。
 - 前端待接：登录限流提示里显示等待秒数；腾讯验证码按 `region` 选 SDK（前端已支持该字段）。

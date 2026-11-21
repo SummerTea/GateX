@@ -94,15 +94,30 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          # GATEX-HOOK: also key the cache on gatex-web's lockfile
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            gatex-web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: pnpm run build
+      # GATEX-HOOK: console is served under /console/, so the upstream SPA must be built with that base
+      - run: pnpm run build --base=/console/
         working-directory: frontend
+      - run: sh scripts/gatex/check-console-base.sh backend/internal/web/dist/index.html # GATEX-HOOK
       - uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: backend/internal/web/dist/
+          retention-days: 1
+      # GATEX-HOOK: new app (gatex-web) -> backend/internal/web/gatexdist, embedded next to dist
+      - run: pnpm install --frozen-lockfile
+        working-directory: gatex-web
+      - run: pnpm run build
+        working-directory: gatex-web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gatex-web-dist
+          path: backend/internal/web/gatexdist/
           retention-days: 1
 
   build-binaries:
@@ -131,6 +146,11 @@ jobs:
         with:
           name: frontend-dist
           path: backend/internal/web/dist/
+      # GATEX-HOOK
+      - uses: actions/download-artifact@v8
+        with:
+          name: gatex-web-dist
+          path: backend/internal/web/gatexdist/
       - uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod
@@ -138,6 +158,11 @@ jobs:
           cache: false
       - name: Verify Go version
         run: go version | grep -q 'go1.27.4'
+      # GATEX-HOOK: refuse to embed a degraded or mis-based frontend
+      - name: Check both SPA outputs before embedding
+        run: |
+          test -f backend/internal/web/gatexdist/index.html
+          sh scripts/gatex/check-console-base.sh backend/internal/web/dist/index.html
       - name: Restore target-specific Go cache
         id: go-cache
         uses: actions/cache/restore@v6

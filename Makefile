@@ -1,4 +1,5 @@
 .PHONY: build build-backend build-frontend test test-backend test-frontend test-frontend-critical
+.PHONY: build-console build-gatex-web test-gatex-web # GATEX-HOOK
 
 FRONTEND_CRITICAL_VITEST := \
 	src/i18n/__tests__/localeKeyCompleteness.spec.ts \
@@ -41,11 +42,20 @@ build-backend:
 	@$(MAKE) -C backend build
 
 # 编译前端（需要已安装依赖）
-build-frontend:
-	@pnpm --dir frontend run build
+# GATEX-HOOK: build-frontend = 上游控制台(base=/console/) + gatex-web，两者输出目录互相独立
+build-frontend: build-console build-gatex-web
+
+# GATEX-HOOK: 上游前端必须以 /console/ 为 base 构建，否则挂在 /console/ 下不可用
+build-console:
+	@pnpm --dir frontend run build --base=/console/
+	@sh scripts/gatex/check-console-base.sh backend/internal/web/dist/index.html
+
+# GATEX-HOOK: 新前端 -> backend/internal/web/gatexdist
+build-gatex-web:
+	@pnpm --dir gatex-web run build
 
 # 运行测试（后端 + 前端）
-test: test-backend test-frontend
+test: test-backend test-frontend test-gatex-web # GATEX-HOOK: + test-gatex-web
 
 test-backend:
 	@$(MAKE) -C backend test
@@ -57,3 +67,11 @@ test-frontend:
 
 test-frontend-critical:
 	@pnpm --dir frontend exec vitest run $(FRONTEND_CRITICAL_VITEST)
+
+# GATEX-HOOK: gatex-web lint + typecheck + vitest. Installs deps if missing; gatex-web-ci.yml installs first.
+# Deliberately NOT part of test-frontend: upstream's backend-ci.yml `frontend` job only installs frontend/.
+test-gatex-web:
+	@test -d gatex-web/node_modules || pnpm --dir gatex-web install --frozen-lockfile
+	@pnpm --dir gatex-web run lint:check
+	@pnpm --dir gatex-web run typecheck
+	@pnpm --dir gatex-web run test

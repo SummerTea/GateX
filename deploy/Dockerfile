@@ -18,7 +18,9 @@ ARG GOSUMDB=sum.golang.google.cn
 FROM ${NODE_IMAGE} AS frontend-builder
 
 WORKDIR /app/frontend
-ENV NODE_OPTIONS=--max-old-space-size=1536
+# GATEX-HOOK: heap cap as build arg; upstream's fixed 1536 MB OOMs during vue-tsc -b
+ARG FRONTEND_NODE_HEAP_MB=4096
+ENV NODE_OPTIONS=--max-old-space-size=${FRONTEND_NODE_HEAP_MB}
 
 # Install pnpm. Keep this pinned to the lockfile-compatible major version so
 # Docker builds remain reproducible when pnpm changes config validation rules.
@@ -35,7 +37,29 @@ RUN pnpm install --frozen-lockfile
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
-RUN pnpm run build
+# GATEX-HOOK: fail the image build if the console was not built with base /console/
+COPY scripts/gatex/check-console-base.sh /app/scripts/gatex/check-console-base.sh
+# GATEX-HOOK: console is served under /console/, so the upstream SPA must be built with that base
+RUN pnpm run build --base=/console/ && \
+    sh /app/scripts/gatex/check-console-base.sh /app/backend/internal/web/dist/index.html
+
+# -----------------------------------------------------------------------------
+# GATEX-HOOK: Stage 1b: gatex-web Builder (new app -> /app/backend/internal/web/gatexdist)
+# -----------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS gatex-web-builder
+
+# Vite outDir is ../backend/internal/web/gatexdist, relative to the app dir.
+WORKDIR /app/gatex-web
+ARG FRONTEND_NODE_HEAP_MB=4096
+ENV NODE_OPTIONS=--max-old-space-size=${FRONTEND_NODE_HEAP_MB}
+
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
+
+COPY gatex-web/package.json gatex-web/pnpm-lock.yaml gatex-web/.npmrc ./
+RUN pnpm install --frozen-lockfile
+
+COPY gatex-web/ ./
+RUN pnpm run build # GATEX-HOOK: gatex-web
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
@@ -66,6 +90,11 @@ COPY backend/ ./
 
 # Copy frontend dist from previous stage (must be after backend copy to avoid being overwritten)
 COPY --from=frontend-builder /app/backend/internal/web/dist ./internal/web/dist
+# GATEX-HOOK: new app bundle, embedded next to dist
+COPY --from=gatex-web-builder /app/backend/internal/web/gatexdist ./internal/web/gatexdist
+# GATEX-HOOK: refuse to embed a degraded/mis-based frontend
+COPY scripts/gatex/check-console-base.sh /tmp/check-console-base.sh
+RUN test -f internal/web/gatexdist/index.html && sh /tmp/check-console-base.sh internal/web/dist/index.html
 
 # Build the binary (BuildType=release for CI builds, embed frontend)
 # Version precedence: build arg VERSION > exact git tag > cmd/server/VERSION

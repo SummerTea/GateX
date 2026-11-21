@@ -1,0 +1,139 @@
+name: GateX Web CI
+
+on:
+  push:
+    paths:
+      - 'frontend/src/router/**'
+      - 'frontend/package.json'
+      - 'frontend/vite.config.ts'
+      - 'frontend/index.html'
+      - 'Makefile'
+      - 'Dockerfile'
+      - 'deploy/Dockerfile'
+      - '.github/workflows/release.yml'
+      - 'backend/internal/web/**'
+      - 'backend/cmd/server/main.go'
+      - 'scripts/gatex/**'
+      - 'gatex-web/**'
+      - '.github/workflows/gatex-web-ci.yml'
+  pull_request:
+    paths:
+      - 'frontend/src/router/**'
+      - 'frontend/package.json'
+      - 'frontend/vite.config.ts'
+      - 'frontend/index.html'
+      - 'Makefile'
+      - 'Dockerfile'
+      - 'deploy/Dockerfile'
+      - '.github/workflows/release.yml'
+      - 'backend/internal/web/**'
+      - 'backend/cmd/server/main.go'
+      - 'scripts/gatex/**'
+      - 'gatex-web/**'
+      - '.github/workflows/gatex-web-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gatex-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: gatex-web/pnpm-lock.yaml
+      - name: Install gatex-web dependencies
+        working-directory: gatex-web
+        run: pnpm install --frozen-lockfile
+      - name: Lint, typecheck, unit tests
+        run: make test-gatex-web
+      - name: Build
+        working-directory: gatex-web
+        run: pnpm run build
+      - name: Check gatexdist output
+        run: test -f backend/internal/web/gatexdist/index.html
+
+  route-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: gatex-web/pnpm-lock.yaml
+      # The drift check parses the routers with the TypeScript compiler API from gatex-web's node_modules.
+      - name: Install gatex-web dependencies
+        working-directory: gatex-web
+        run: pnpm install --frozen-lockfile
+      - name: Self-tests
+        run: |
+          sh scripts/gatex/check-console-base.sh --self-test
+          node scripts/gatex/check-route-drift.mjs --self-test
+          node scripts/gatex/check-ci-paths.mjs
+      - name: Route drift check
+        run: node scripts/gatex/check-route-drift.mjs
+
+  embed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            gatex-web/pnpm-lock.yaml
+      - name: Install console (upstream frontend) dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Build console with base /console/
+        working-directory: frontend
+        run: pnpm run build --base=/console/
+      - name: Check console base
+        run: sh scripts/gatex/check-console-base.sh backend/internal/web/dist/index.html
+      - name: Install gatex-web dependencies
+        working-directory: gatex-web
+        run: pnpm install --frozen-lockfile
+      - name: Build gatex-web
+        working-directory: gatex-web
+        run: pnpm run build
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: Verify Go version
+        run: |
+          go version | grep -q 'go1.27.4'
+      - name: Check both SPA outputs before embedding
+        run: |
+          test -f backend/internal/web/gatexdist/index.html
+          sh scripts/gatex/check-console-base.sh backend/internal/web/dist/index.html
+      - name: Build server with embedded SPAs
+        working-directory: backend
+        run: go build -tags embed -o /dev/null ./cmd/server
+      # No GATEX_ALLOW_FIXTURE_EMBED here: gatex_embed_real_test.go must see the real builds.
+      - name: Test web package against real build output
+        working-directory: backend
+        run: go test -tags embed ./internal/web/...

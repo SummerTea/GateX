@@ -34,6 +34,11 @@ build/
 # Node modules (will be installed in container)
 frontend/node_modules/
 node_modules/
+# GATEX-HOOK: the new app's deps (root `node_modules/` pattern does not match nested dirs)
+gatex-web/node_modules/
+# GATEX-HOOK: never send stale local build outputs; the builder stages produce them (COPY --from)
+backend/internal/web/dist/
+backend/internal/web/gatexdist/
 
 # Go build cache (will be built in container)
 backend/vendor/

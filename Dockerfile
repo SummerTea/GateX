@@ -41,7 +41,30 @@ RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/stor
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
-RUN pnpm run build
+# GATEX-HOOK: fail the image build if the console was not built with base /console/
+COPY scripts/gatex/check-console-base.sh /app/scripts/gatex/check-console-base.sh
+# GATEX-HOOK: console is served under /console/, so the upstream SPA must be built with that base
+RUN pnpm run build --base=/console/ && \
+    sh /app/scripts/gatex/check-console-base.sh /app/backend/internal/web/dist/index.html
+
+# -----------------------------------------------------------------------------
+# GATEX-HOOK: Stage 1b: gatex-web Builder (new app -> /app/backend/internal/web/gatexdist)
+# -----------------------------------------------------------------------------
+FROM --platform=${BUILDPLATFORM} ${NODE_IMAGE} AS gatex-web-builder
+ARG NPM_CONFIG_REGISTRY
+
+# Vite outDir is ../backend/internal/web/gatexdist, relative to the app dir.
+WORKDIR /app/gatex-web
+
+RUN corepack enable && corepack prepare pnpm@9 --activate
+
+COPY gatex-web/package.json gatex-web/pnpm-lock.yaml gatex-web/.npmrc ./
+RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/store \
+    if [ -n "${NPM_CONFIG_REGISTRY}" ]; then pnpm config set registry "${NPM_CONFIG_REGISTRY}"; fi && \
+    pnpm install --frozen-lockfile --prefer-offline
+
+COPY gatex-web/ ./
+RUN pnpm run build # GATEX-HOOK: gatex-web
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
@@ -82,6 +105,11 @@ COPY backend/ ./
 
 # Copy frontend dist from previous stage (must be after backend copy to avoid being overwritten)
 COPY --from=frontend-builder /app/backend/internal/web/dist ./internal/web/dist
+# GATEX-HOOK: new app bundle, embedded next to dist
+COPY --from=gatex-web-builder /app/backend/internal/web/gatexdist ./internal/web/gatexdist
+# GATEX-HOOK: refuse to embed a degraded/mis-based frontend
+COPY scripts/gatex/check-console-base.sh /tmp/check-console-base.sh
+RUN test -f internal/web/gatexdist/index.html && sh /tmp/check-console-base.sh internal/web/dist/index.html
 
 # Build the binary (BuildType=release for CI builds, embed frontend)
 # Version precedence: build arg VERSION > exact git tag > cmd/server/VERSION

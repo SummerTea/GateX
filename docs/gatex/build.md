@@ -1,0 +1,56 @@
+# GateX 构建说明（双 SPA）
+
+| 目录 | 来源 | base | 服务路径 |
+|---|---|---|---|
+| `backend/internal/web/dist` | 上游 `frontend/`（未修改） | `/console/` | `/console/*` |
+| `backend/internal/web/gatexdist` | `gatex-web/` | `/` | 其余路径 |
+
+两个输出目录相互独立、构建顺序无关，均被 git 忽略（`gatexdist/.keep` 除外）。
+
+## 本地构建
+
+```sh
+pnpm --dir frontend install --frozen-lockfile && pnpm --dir gatex-web install --frozen-lockfile
+make build-frontend            # = build-console + build-gatex-web
+cd backend && go build -tags embed -o ../sub2api ./cmd/server
+```
+
+- `build-console` 执行 `pnpm --dir frontend run build --base=/console/`，再由
+  `scripts/gatex/check-console-base.sh` 校验（所有以 `/` 开头的 `src`/`href`/`import()` 必须在 `/console/` 下）。
+- **不带 `--base=/console/` 构建的控制台不可用**：资源 URL 指向 `/assets/...`，落到新前端，页面空白。
+- 控制台包硬编码 `/logo.svg`，所以控制台显示的是新前端的 logo。
+- `make test-frontend` 保持上游行为（不含 gatex-web，因为上游 `backend-ci.yml` 只安装 `frontend/`）；
+  `make test-gatex-web` 跑 gatex-web 的 lint/类型检查/vitest；`make test` 两者都跑。
+- `make build`（上游原有）先编译后端、且不带 `-tags embed`，之后才构建前端；发布请用 `-tags embed`。
+
+## 真实嵌入测试与降级模式
+
+- 若 `gatexdist/index.html` 缺失，服务器启动时打印 `gatexdist/index.html not found, GateX app disabled`，
+  进入降级模式：`/gatex/*` 返回 404，其余非控制台路径 302 到 `/console/`。
+- 其余 `internal/web` 测试都用 fixture 文件系统，降级二进制也能通过。`gatex_embed_real_test.go`
+  （`-tags embed`）检查真实嵌入内容：`gatexdist/index.html` 含根绝对 `/assets/`，`dist/index.html` 含
+  `/console/assets/` 且无根绝对 `/assets/`，`gatexdist/gatex/console-guard.js` 存在；不满足则失败，
+  因此降级产物不会被发布。CI 的 `embed` 作业、`release.yml` 与两个 Dockerfile 在 Go 构建前也做同样检查。
+- 用临时 fixture（最小的 `dist/index.html`、`gatexdist/index.html`）本地跑测试时，必须显式设置
+  `GATEX_ALLOW_FIXTURE_EMBED=1`，否则该测试默认失败。
+
+## 运行时
+
+- 未配置（setup 模式）时：向导在 `/console/setup`，其余路径 302 到该地址。
+- 迁移 `gatex_0001_core.sql` 启动时若报 `canceling statement due to lock timeout`：安全，未记录任何迁移，重启重试即可。
+- `data/public/` 覆盖按 SPA 划分：`data/public/<file>` -> 新前端，`data/public/console/<file>` -> 控制台。
+  已有覆盖文件（原先面向上游前端）需要移到 `data/public/console/`。
+
+## 镜像与 CI
+
+- `Dockerfile`、`deploy/Dockerfile` 新增 `gatex-web-builder` 阶段；控制台以 `--base=/console/` 构建并在同一 `RUN`
+  里运行 base 校验；Go 阶段再校验两个输出。
+- `deploy/Dockerfile` 的上游前端阶段原固定 `--max-old-space-size=1536`，`vue-tsc -b` 会耗尽 V8 堆，镜像无法构建；
+  现为构建参数 `FRONTEND_NODE_HEAP_MB`（默认 4096，两个 Node 阶段共用）。
+- `.github/workflows/gatex-web-ci.yml` 在以下路径变更时运行（push 与 pull_request 相同）：`frontend/src/router/**`、
+  `frontend/package.json`、`frontend/vite.config.ts`、`frontend/index.html`、`Makefile`、两个 Dockerfile、`release.yml`、
+  `backend/internal/web/**`、`backend/cmd/server/main.go`、`scripts/gatex/**`、`gatex-web/**`。因此合并上游时只改动路由/构建配置也会触发。
+  作业：gatex-web 检查与构建；路由漂移（先跑各 `--self-test` 与 `check-ci-paths.mjs`）；控制台 base 检查、
+  `go build -tags embed`、`go test -tags embed ./internal/web/...`。
+- 路由漂移失败时按提示处理：上游新增公开路由 -> 加入 `gatex_routes.go` 转发列表，或（新前端接管）加入
+  `scripts/gatex/route-drift-allowlist.json` 并写明理由。

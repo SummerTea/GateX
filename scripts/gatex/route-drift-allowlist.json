@@ -1,0 +1,13 @@
+{
+  "_doc": "Upstream public/backend-linked routes (frontend/src/router/index.ts) that are intentionally NOT forwarded to /console/ because the new app owns the path. Each entry needs a reason; stale entries (route missing, authenticated or already forwarded) fail the check. Anything else public upstream must be added to consoleForwardPrefixes/Subpaths/Exact in backend/internal/web/gatex_routes.go (and its test).",
+  "allow": [
+    {
+      "path": "/",
+      "reason": "Upstream redirects to /home; the new app owns '/' (redirects to /dashboard)."
+    },
+    {
+      "path": "/login",
+      "reason": "New app owns the login page (gatex-web /login); upstream login is only reachable at /console/login."
+    }
+  ]
+}

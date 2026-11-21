@@ -349,6 +349,29 @@ func TestAuthorizationMatrix(t *testing.T) {
 		})
 	}
 
+	// ListTeamSummaries: the same teams as ListTeams, and a count that never
+	// includes a row the actor cannot list.
+	for _, ac := range actors {
+		t.Run("teams/ListTeamSummaries/"+ac.name, func(t *testing.T) {
+			got, err := e.svc.ListTeamSummaries(context.Background(), ac.a)
+			if ac.name == "member-A" {
+				require.ErrorIs(t, err, teamsvc.ErrForbidden)
+				return
+			}
+			require.NoError(t, err)
+			plain, err := e.svc.ListTeams(context.Background(), ac.a)
+			require.NoError(t, err)
+			require.Len(t, got, len(plain))
+			for i, tm := range got {
+				require.Equal(t, plain[i].ID, tm.ID)
+				require.True(t, domain.InScope(ac.a.Scope(), tm.Path), "%s leaked team %s", ac.name, tm.Code)
+				_, listed, err := e.svc.ListMembers(context.Background(), ac.a, tm.ID, teamsvc.MemberQuery{})
+				require.NoError(t, err)
+				require.Equal(t, listed, tm.MemberCount, "%s: team %s", ac.name, tm.Code)
+			}
+		})
+	}
+
 	// Root-team actors cannot be built for non-platform callers, whatever the
 	// upstream role of the row (C1).
 	rootMem, err := e.svc.CreateMember(context.Background(), e.rootAdm, teamsvc.CreateMemberInput{TeamID: e.root.ID, Email: "rootm@example.com", Role: domain.RoleTeamAdmin})
@@ -361,7 +384,7 @@ func TestAuthorizationMatrix(t *testing.T) {
 	// Coverage: every exported Service method must appear in this matrix (or be
 	// listed as exempt) so a new operation cannot ship without an isolation case.
 	covered := map[string]bool{"ListPeople": true, "SetPersonStatus": true, "ResetPersonPassword": true,
-		"Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true}
+		"Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true, "ListTeamSummaries": true}
 	for _, op := range teamOps() {
 		covered[methodOf[op.name]] = true
 	}

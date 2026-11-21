@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -65,12 +66,12 @@ func (a *API) context(c *gin.Context) {
 }
 
 func (a *API) listTeams(c *gin.Context) {
-	ts, err := a.d.Team.ListTeams(c.Request.Context(), scopeOf(c).Actor)
+	ts, err := a.d.Team.ListTeamSummaries(c.Request.Context(), scopeOf(c).Actor)
 	if err != nil {
 		fail(c, err, nil)
 		return
 	}
-	response.Success(c, mapSlice(ts, toTeam))
+	response.Success(c, mapSlice(ts, toTeamListItem))
 }
 
 type createTeamReq struct {
@@ -220,7 +221,18 @@ func (a *API) listMembers(c *gin.Context) {
 	if !ok {
 		return
 	}
-	vs, total, err := a.d.Team.ListMembers(c.Request.Context(), scopeOf(c).Actor, id, teamsvc.MemberQuery{Subtree: sub, Status: sf, Page: pg.store()})
+	q := strings.TrimSpace(c.Query("q"))
+	if utf8.RuneCountInString(q) > teamsvc.MaxMemberQueryLen || !utf8.ValidString(q) || strings.ContainsRune(q, 0) {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid q")
+		return
+	}
+	role := c.Query("role")
+	if role != "" && !domain.ValidRole(role) {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid role")
+		return
+	}
+	vs, total, err := a.d.Team.ListMembers(c.Request.Context(), scopeOf(c).Actor, id,
+		teamsvc.MemberQuery{Subtree: sub, Status: sf, Query: q, Role: role, Page: pg.store()})
 	if err != nil {
 		fail(c, err, nil)
 		return

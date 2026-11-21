@@ -310,7 +310,7 @@ ORDER BY m.team_id`, append([]any{gatexUserID}, f.args()...)...)
 
 // ListMembersByTeam pages non-deleted members of one team.
 func (s *Store) ListMembersByTeam(ctx context.Context, teamID int64, f StatusFilter, p Page) ([]domain.MemberDetail, int, error) {
-	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, p, ListOpts{})
+	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, MemberFilter{}, p, ListOpts{})
 }
 
 // ListOpts narrows listings beyond the status filter.
@@ -327,39 +327,69 @@ func (o ListOpts) cond() string {
 	return ` AND NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin')`
 }
 
+// MemberFilter narrows a member listing by person and role. The zero value
+// matches everything.
+type MemberFilter struct {
+	// Query is a case-insensitive substring of the person's real email or
+	// display name (gatex_users, never the synthetic upstream address). LIKE
+	// wildcards in it are literal.
+	Query string
+	// Role, when not empty, matches exactly that member role.
+	Role string
+}
+
 // ListMembersByTeamOpts is ListMembersByTeam with ListOpts.
 func (s *Store) ListMembersByTeamOpts(ctx context.Context, teamID int64, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
-	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, p, o)
+	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, MemberFilter{}, p, o)
+}
+
+// ListMembersByTeamFiltered is ListMembersByTeamOpts with a MemberFilter.
+func (s *Store) ListMembersByTeamFiltered(ctx context.Context, teamID int64, f StatusFilter, mf MemberFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, mf, p, o)
 }
 
 // ListMembersByScopeOpts is ListMembersByScope with ListOpts.
 func (s *Store) ListMembersByScopeOpts(ctx context.Context, scopePath string, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+	return s.ListMembersByScopeFiltered(ctx, scopePath, f, MemberFilter{}, p, o)
+}
+
+// ListMembersByScopeFiltered is ListMembersByScopeOpts with a MemberFilter.
+func (s *Store) ListMembersByScopeFiltered(ctx context.Context, scopePath string, f StatusFilter, mf MemberFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
 	if err := validScope(scopePath); err != nil {
 		return nil, 0, err
 	}
-	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, p, o)
+	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, mf, p, o)
 }
 
 // ListMembersByScope pages non-deleted members of every non-deleted team under
 // scopePath (inclusive).
 func (s *Store) ListMembersByScope(ctx context.Context, scopePath string, f StatusFilter, p Page) ([]domain.MemberDetail, int, error) {
-	if err := validScope(scopePath); err != nil {
-		return nil, 0, err
-	}
-	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, p, ListOpts{})
+	return s.ListMembersByScopeFiltered(ctx, scopePath, f, MemberFilter{}, p, ListOpts{})
 }
 
-func (s *Store) listMembers(ctx context.Context, cond string, arg any, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+// listMembers counts and pages in SQL with the same WHERE clause, so the total
+// always describes the filtered set.
+func (s *Store) listMembers(ctx context.Context, cond string, arg any, f StatusFilter, mf MemberFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
 	where := ` WHERE ` + cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND ` + f.pred("m.status", 2) + o.cond()
 	args := append([]any{arg}, f.args()...)
+	if mf.Query != "" {
+		args = append(args, "%"+escapeLike(mf.Query)+"%")
+		n := itoa(len(args))
+		where += ` AND (u.email ILIKE $` + n + ` ESCAPE '\' OR u.display_name ILIKE $` + n + ` ESCAPE '\')`
+	}
+	if mf.Role != "" {
+		args = append(args, mf.Role)
+		where += ` AND m.role = $` + itoa(len(args))
+	}
 	total, err := queryCount(ctx, s.ex(ctx), `SELECT COUNT(*)`+memberDetailFrom+where, args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	limit, offset := p.norm()
+	args = append(args, limit, offset)
 	rows, err := queryAll(ctx, s.ex(ctx), scanMemberDetail,
-		`SELECT `+memberDetailCols+memberDetailFrom+where+` ORDER BY t.depth, m.team_id, m.id LIMIT $4 OFFSET $5`,
-		append(args, limit, offset)...)
+		`SELECT `+memberDetailCols+memberDetailFrom+where+` ORDER BY t.depth, m.team_id, m.id LIMIT $`+
+			itoa(len(args)-1)+` OFFSET $`+itoa(len(args)), args...)
 	return rows, total, err
 }
 
@@ -530,6 +560,57 @@ func (s *Store) ListNativeUserIDsByTeamOpts(ctx context.Context, teamID int64, o
 func (s *Store) CountNonRemovedMembers(ctx context.Context, teamID int64) (int, error) {
 	return queryCount(ctx, s.ex(ctx),
 		`SELECT COUNT(*) FROM gatex_members WHERE team_id = $1 AND deleted_at IS NULL AND status <> 'removed'`, teamID)
+}
+
+// CountLiveMembersByTeamInScope counts, per team, the non-removed members that
+// belong directly to each live team under scopePath (one grouped query). Teams
+// without such members are absent from the map.
+func (s *Store) CountLiveMembersByTeamInScope(ctx context.Context, scopePath string, o ListOpts) (map[int64]int, error) {
+	if err := validScope(scopePath); err != nil {
+		return nil, err
+	}
+	type row struct {
+		team int64
+		n    int
+	}
+	rows, err := queryAll(ctx, s.ex(ctx), func(r scanner) (row, error) {
+		var x row
+		return x, r.Scan(&x.team, &x.n)
+	}, `SELECT m.team_id, COUNT(*) FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
+WHERE t.path LIKE $1 || '%' AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND m.status <> 'removed'`+o.cond()+`
+GROUP BY m.team_id`, scopePath)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int, len(rows))
+	for _, x := range rows {
+		out[x.team] = x.n
+	}
+	return out, nil
+}
+
+// NativeBalances returns the balance of the given upstream users rows in one
+// query. Ids without a row are absent from the map.
+func (s *Store) NativeBalances(ctx context.Context, nativeUserIDs []int64) (map[int64]float64, error) {
+	out := make(map[int64]float64, len(nativeUserIDs))
+	if len(nativeUserIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		id  int64
+		bal float64
+	}
+	rows, err := queryAll(ctx, s.ex(ctx), func(r scanner) (row, error) {
+		var x row
+		return x, r.Scan(&x.id, &x.bal)
+	}, `SELECT id, balance FROM users WHERE id = ANY($1::bigint[])`, pq.Array(nativeUserIDs))
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		out[x.id] = x.bal
+	}
+	return out, nil
 }
 
 // SetMemberRole changes the role of a non-deleted member.

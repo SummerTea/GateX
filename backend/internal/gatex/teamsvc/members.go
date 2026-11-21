@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -315,7 +316,7 @@ func (s *Service) reactivate(ctx context.Context, a Actor, m *domain.Member, per
 	return &CreateMemberResult{Member: *fresh, Person: personInfo(*p), Reactivated: true}, nil
 }
 
-func (s *Service) views(rows []domain.MemberDetail, idx teamIndex) []MemberView {
+func (s *Service) views(rows []domain.MemberDetail, idx teamIndex, balances map[int64]float64) []MemberView {
 	out := make([]MemberView, len(rows))
 	for i, r := range rows {
 		t := r.Team
@@ -325,23 +326,40 @@ func (s *Service) views(rows []domain.MemberDetail, idx teamIndex) []MemberView 
 		out[i] = MemberView{
 			Member: r.Member, Person: personInfo(r.User), Team: t,
 			EffectiveStatus: desiredStatus(r.Member, r.User, idx.chainActive(t)),
+			Balance:         balances[r.NativeUserID],
 		}
 	}
 	return out
 }
 
+// MaxMemberQueryLen caps MemberQuery.Query (in characters).
+const MaxMemberQueryLen = 100
+
 // MemberQuery selects the members of a team or subtree.
 type MemberQuery struct {
 	Subtree bool
 	Status  store.StatusFilter
-	Page    store.Page
+	// Query is a case-insensitive substring of the person's real email or
+	// display name; empty matches everyone.
+	Query string
+	// Role, when not empty, must be a valid member role.
+	Role string
+	Page store.Page
 }
 
-// ListMembers lists members of a team (or its subtree) with effective status.
-// Upstream admin rows are never listed for non-platform actors.
+// ListMembers lists members of a team (or its subtree) with effective status
+// and upstream balance. Filtering and the total happen in SQL. Upstream admin
+// rows are never listed for non-platform actors.
 func (s *Service) ListMembers(ctx context.Context, a Actor, teamID int64, q MemberQuery) ([]MemberView, int, error) {
 	if err := a.requireAdmin(); err != nil {
 		return nil, 0, err
+	}
+	q.Query = strings.TrimSpace(q.Query)
+	if utf8.RuneCountInString(q.Query) > MaxMemberQueryLen || !utf8.ValidString(q.Query) || strings.ContainsRune(q.Query, 0) {
+		return nil, 0, fmt.Errorf("%w: invalid search text", ErrInvalidInput)
+	}
+	if q.Role != "" && !domain.ValidRole(q.Role) {
+		return nil, 0, fmt.Errorf("%w: unknown role", ErrInvalidInput)
 	}
 	t, err := s.teamInScope(ctx, a, teamID)
 	if err != nil {
@@ -351,10 +369,11 @@ func (s *Service) ListMembers(ctx context.Context, a Actor, teamID int64, q Memb
 		rows  []domain.MemberDetail
 		total int
 	)
+	mf := store.MemberFilter{Query: q.Query, Role: q.Role}
 	if q.Subtree {
-		rows, total, err = s.st.ListMembersByScopeOpts(ctx, t.Path, q.Status, q.Page, a.listOpts())
+		rows, total, err = s.st.ListMembersByScopeFiltered(ctx, t.Path, q.Status, mf, q.Page, a.listOpts())
 	} else {
-		rows, total, err = s.st.ListMembersByTeamOpts(ctx, t.ID, q.Status, q.Page, a.listOpts())
+		rows, total, err = s.st.ListMembersByTeamFiltered(ctx, t.ID, q.Status, mf, q.Page, a.listOpts())
 	}
 	if err != nil {
 		return nil, 0, err
@@ -363,7 +382,15 @@ func (s *Service) ListMembers(ctx context.Context, a Actor, teamID int64, q Memb
 	if err != nil {
 		return nil, 0, err
 	}
-	return s.views(rows, idx), total, nil
+	nativeIDs := make([]int64, len(rows))
+	for i, r := range rows {
+		nativeIDs[i] = r.NativeUserID
+	}
+	balances, err := s.st.NativeBalances(ctx, nativeIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.views(rows, idx, balances), total, nil
 }
 
 // GetMember returns one member inside scope.
@@ -379,22 +406,36 @@ func (s *Service) GetMember(ctx context.Context, a Actor, id int64) (*MemberView
 	if err != nil {
 		return nil, err
 	}
+	balances, err := s.st.NativeBalances(ctx, []int64{md.NativeUserID})
+	if err != nil {
+		return nil, err
+	}
 	return &MemberView{Member: md.Member, Person: personInfo(md.User), Team: md.Team,
-		EffectiveStatus: desiredStatus(md.Member, md.User, chain)}, nil
+		EffectiveStatus: desiredStatus(md.Member, md.User, chain), Balance: balances[md.NativeUserID]}, nil
 }
 
 // SetMemberRole changes a member's role (not yourself). There is deliberately
 // no last-admin rule: a team may end up without admins; ancestors and the
-// platform manage it. team_admin in the root team is platform only.
+// platform manage it. team_admin in the root team is platform only. The role of
+// a protected platform-admin row cannot be changed (ErrPlatformAdminHolder); the
+// platform actor has no member row, so the "not yourself" rule does not cover it.
 func (s *Service) SetMemberRole(ctx context.Context, a Actor, id int64, role string) error {
 	if err := a.requireAdmin(); err != nil {
 		return err
 	}
-	if _, err := s.memberTarget(ctx, a, id); err != nil {
+	md, err := s.memberTarget(ctx, a, id)
+	if err != nil {
 		return err
 	}
 	if !domain.ValidRole(role) {
 		return fmt.Errorf("%w: unknown role %q", ErrInvalidInput, role)
+	}
+	if role != md.Role {
+		// A demoted root-team admin row stops being protected (protectedAdminRow)
+		// and the projector would then demote the upstream admin itself.
+		if err := s.protectedAdmin(ctx, md); err != nil {
+			return err
+		}
 	}
 	return s.withMember(ctx, a, id, true, func(ctx context.Context, md *domain.MemberDetail) error {
 		if err := rootAdminReserved(a, &md.Team, role); err != nil {
@@ -407,7 +448,7 @@ func (s *Service) SetMemberRole(ctx context.Context, a Actor, id int64, role str
 	})
 }
 
-// protectedAdmin refuses to disable or remove a protected platform-admin row
+// protectedAdmin refuses to demote, disable or remove a protected platform-admin row
 // (protectedAdminRow: a root-team admin row, whatever its email says).
 func (s *Service) protectedAdmin(ctx context.Context, md *domain.MemberDetail) error {
 	up, err := s.d.Users.GetByID(ctx, md.NativeUserID)

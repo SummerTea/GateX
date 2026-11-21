@@ -47,6 +47,16 @@ func toTeam(t domain.Team) teamDTO {
 		Path: t.Path, Depth: t.Depth, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 }
 
+// teamListItemDTO is a team in the /team/teams listing.
+type teamListItemDTO struct {
+	teamDTO
+	MemberCount int `json:"member_count"`
+}
+
+func toTeamListItem(t teamsvc.TeamSummary) teamListItemDTO {
+	return teamListItemDTO{teamDTO: toTeam(t.Team), MemberCount: t.MemberCount}
+}
+
 type personDTO struct {
 	ID                 int64      `json:"id"`
 	Email              string     `json:"email"`
@@ -83,10 +93,12 @@ type memberViewDTO struct {
 	Person          personDTO `json:"person"`
 	Team            teamDTO   `json:"team"`
 	EffectiveStatus string    `json:"effective_status"`
+	Balance         float64   `json:"balance"`
 }
 
 func toMemberView(v teamsvc.MemberView) memberViewDTO {
-	return memberViewDTO{memberDTO: toMember(v.Member), Person: toPerson(v.Person), Team: toTeam(v.Team), EffectiveStatus: v.EffectiveStatus}
+	return memberViewDTO{memberDTO: toMember(v.Member), Person: toPerson(v.Person), Team: toTeam(v.Team), EffectiveStatus: v.EffectiveStatus,
+		Balance: v.Balance}
 }
 
 type createMemberResp struct {

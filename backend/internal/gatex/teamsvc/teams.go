@@ -64,6 +64,31 @@ func (s *Service) ListTeams(ctx context.Context, a Actor) ([]domain.Team, error)
 	return s.st.ListSubtree(ctx, a.scope, false)
 }
 
+// TeamSummary is a team with the number of its direct, non-removed members.
+type TeamSummary struct {
+	domain.Team
+	MemberCount int
+}
+
+// ListTeamSummaries is ListTeams plus each team's direct member count (active
+// and disabled, not the subtree), from one grouped query. As in Counts,
+// upstream admin rows are not counted for non-platform actors.
+func (s *Service) ListTeamSummaries(ctx context.Context, a Actor) ([]TeamSummary, error) {
+	ts, err := s.ListTeams(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.st.CountLiveMembersByTeamInScope(ctx, a.scope, a.listOpts())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TeamSummary, len(ts))
+	for i, t := range ts {
+		out[i] = TeamSummary{Team: t, MemberCount: counts[t.ID]}
+	}
+	return out, nil
+}
+
 // CreateTeam creates a business team under parentID (parent in scope, active,
 // depth <= 8, new code that is not "root").
 func (s *Service) CreateTeam(ctx context.Context, a Actor, parentID int64, code, name string) (*domain.Team, error) {

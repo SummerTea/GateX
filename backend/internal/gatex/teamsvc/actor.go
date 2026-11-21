@@ -98,8 +98,8 @@ var (
 	// Reconcile to finish it.
 	ErrPurgeIncomplete = errors.New("teamsvc: team purge incomplete")
 	// ErrPlatformAdminHolder: the person or row is a genuine platform administrator;
-	// it cannot be disabled or removed through GateX (409).
-	ErrPlatformAdminHolder = errors.New("teamsvc: a platform administrator cannot be disabled or removed through GateX")
+	// it cannot be demoted, disabled or removed through GateX (409).
+	ErrPlatformAdminHolder = errors.New("teamsvc: a platform administrator cannot be demoted, disabled or removed through GateX")
 	// ErrIdempotencyConflict: the idempotency key was already used with other
 	// parameters. Also matches domain.ErrConflict.
 	ErrIdempotencyConflict = errors.New("teamsvc: idempotency key reused with different parameters")

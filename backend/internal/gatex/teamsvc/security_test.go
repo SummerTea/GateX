@@ -183,7 +183,14 @@ func TestPlatformAdminRowCannotBeDisabledOrRemoved(t *testing.T) {
 	_, err = e.svc.RemoveMember(bg, e.rootAdm, rootMember.ID)
 	require.ErrorIs(t, err, teamsvc.ErrPlatformAdminHolder)
 	require.Equal(t, domain.StatusActive, e.detail(rootMember.ID).Status)
+	// nor demoted: a root-team team_member row with upstream role admin is no
+	// longer protected and the projector would demote the upstream admin
+	require.ErrorIs(t, e.svc.SetMemberRole(bg, e.rootAdm, rootMember.ID, domain.RoleTeamMember), teamsvc.ErrPlatformAdminHolder)
+	require.Equal(t, domain.RoleTeamAdmin, e.detail(rootMember.ID).Role)
+	require.NoError(t, e.svc.SetMemberRole(bg, e.rootAdm, rootMember.ID, domain.RoleTeamAdmin), "restating the role is a no-op")
+	require.Equal(t, service.RoleAdmin, e.upstream(e.adminNID).Role)
 	// a non-genuine row of the same person is a normal member row
+	require.NoError(t, e.svc.SetMemberRole(bg, e.rootAdm, other.ID, domain.RoleTeamAdmin))
 	_, err = e.svc.RemoveMember(bg, e.rootAdm, other.ID)
 	require.NoError(t, err)
 }

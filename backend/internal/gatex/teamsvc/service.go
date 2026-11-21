@@ -171,6 +171,9 @@ type MemberView struct {
 	// EffectiveStatus is the status the upstream row must have: "active" iff
 	// member, person, team and every ancestor are active.
 	EffectiveStatus string
+	// Balance is the balance of the member's upstream users row (0 when the
+	// row no longer exists).
+	Balance float64
 }
 
 // ---- scope resolution ------------------------------------------------------

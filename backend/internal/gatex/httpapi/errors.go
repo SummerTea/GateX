@@ -81,7 +81,7 @@ var errTable = []errEntry{
 	{err: teamsvc.ErrIdempotencyConflict, status: http.StatusConflict, reason: "GATEX_IDEMPOTENCY_CONFLICT", msg: "the idempotency key was used with different parameters"},
 	{err: teamsvc.ErrUpstreamEmailTaken, status: http.StatusConflict, reason: "GATEX_SYNTHETIC_EMAIL_CONFLICT", msg: "the generated account address (team code plus email) is already taken"},
 	{err: teamsvc.ErrCannotAddPerson, status: http.StatusConflict, reason: "GATEX_CANNOT_ADD_PERSON", msg: "this person cannot be added to the team"},
-	{err: teamsvc.ErrPlatformAdminHolder, status: http.StatusConflict, reason: "GATEX_PLATFORM_ADMIN_HOLDER", msg: "a platform administrator cannot be disabled or removed through GateX"},
+	{err: teamsvc.ErrPlatformAdminHolder, status: http.StatusConflict, reason: "GATEX_PLATFORM_ADMIN_HOLDER", msg: "a platform administrator cannot be demoted, disabled or removed through GateX"},
 	{err: teamsvc.ErrTamperedAdminRow, status: http.StatusConflict, reason: "GATEX_TAMPERED_ADMIN_ROW", msg: "the member's upstream row has the admin role; fix it upstream first"},
 	{err: teamsvc.ErrInsufficientBalance, status: http.StatusConflict, reason: "GATEX_INSUFFICIENT_BALANCE", msg: "insufficient balance"},
 	{err: teamsvc.ErrRecipientBalanceNegative, status: http.StatusConflict, reason: "GATEX_RECIPIENT_BALANCE_NEGATIVE", msg: "the recipient's balance would remain negative"},

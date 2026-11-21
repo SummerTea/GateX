@@ -19,6 +19,11 @@ export function formatDate(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+/** `1,234,567`: an integer count (tokens, requests) with thousands separators. */
+export function formatNumber(n: number): string {
+  return (Number.isFinite(n) ? n : 0).toLocaleString('en-US', { maximumFractionDigits: 0 })
+}
+
 /** `$1,234.50`, `-$3.20`. Never prints `-$0.00`. */
 export function formatMoney(n: number, digits = 2): string {
   const v = Number.isFinite(n) ? n : 0

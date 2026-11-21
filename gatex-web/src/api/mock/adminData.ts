@@ -7,6 +7,7 @@
  * ADMIN_COMPLIANCE_ACK_REQUIRED until POST /admin/compliance/accept succeeds with the expected phrase.
  */
 import { mockMembershipsOf, mockPersons } from './teamData'
+import { mockUserErrorViewAllowed } from './usageRecordsData'
 import type {
   ComplianceStatus,
   ContainResult,
@@ -30,6 +31,8 @@ export interface AdminCtx {
   fail: (status: number, reason: string, message: string, data?: unknown) => never
   /** 423 ADMIN_COMPLIANCE_ACK_REQUIRED in the middleware error shape (string `code`). */
   locked: () => never
+  /** Store the temporary password for the person's login (and flag the forced change). */
+  resetPassword: (personId: number, temp: string) => void
 }
 
 interface Req {
@@ -50,6 +53,14 @@ let logoutFailures: number[] = []
 
 export function setMockComplianceRequired(on: boolean): void {
   complianceRequired = on
+}
+
+const defaultFlags = () => ({ payment_enabled: true, risk_control_enabled: true, backend_mode_enabled: false, model_plaza_enabled: true, channel_monitor_enabled: false, available_channels_enabled: false, ops_monitoring_enabled: true })
+let flags = defaultFlags()
+
+/** Upstream feature switches the mock reports (GET /settings/public and GET /admin/settings). */
+export function setMockFlags(patch: Partial<ReturnType<typeof defaultFlags>>): void {
+  flags = { ...flags, ...patch }
 }
 
 let lockBeforeRole = false
@@ -89,6 +100,7 @@ export function resetAdminData(): void {
   logoutFailures = []
   lockBeforeRole = false
   complianceVersion = MOCK_COMPLIANCE_VERSION
+  flags = defaultFlags()
 }
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string>
@@ -130,6 +142,15 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
       if (String((raw as { phrase?: string })?.phrase ?? '').trim() !== MOCK_COMPLIANCE_PHRASE) ctx.fail(400, 'ADMIN_COMPLIANCE_INVALID_PHRASE', 'the acknowledgement phrase does not match')
       complianceRequired = false
       return status()
+    },
+    'GET /settings/public': () => {
+      const { ops_monitoring_enabled: _o, ...pub } = flags
+      void _o
+      return { ...pub, allow_user_view_error_requests: mockUserErrorViewAllowed() }
+    },
+    'GET /admin/settings': (c) => {
+      admin(c)
+      return { ...flags, site_name: 'GateX mock' }
     },
     'GET /gatex/admin/users/:id/memberships': (c): MemberView[] => {
       admin(c)
@@ -173,7 +194,9 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
       admin(c)
       const p = person(idOf(c, 'users'))
       p.must_change_password = true
-      return { temp_password: `Reset-${Math.random().toString(36).slice(2, 10)}A1` }
+      const temp = `Reset-${Math.random().toString(36).slice(2, 10)}A1`
+      ctx.resetPassword(p.id, temp)
+      return { temp_password: temp }
     },
     'GET /gatex/admin/pending': (c): PendingStats => {
       admin(c)

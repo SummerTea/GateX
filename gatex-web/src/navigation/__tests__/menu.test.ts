@@ -1,53 +1,115 @@
 import { describe, expect, it } from 'vitest'
 import type { Role } from '@/api/types'
-import { menu, visibleMenu, type MenuItem } from '../menu'
+import { menu, visibleMenu, type MenuFlag, type MenuItem } from '../menu'
 
-const keys = (roles: Role[]) => {
+const keys = (roles: Role[], flags: Partial<Record<MenuFlag, boolean>> = {}) => {
   const out: string[] = []
   const walk = (items: MenuItem[]) => items.forEach((i) => (out.push(i.key), i.children && walk(i.children)))
-  walk(visibleMenu(menu, roles))
+  walk(visibleMenu(menu, roles, flags))
   return out
 }
+const sections = (roles: Role[]) => visibleMenu(menu, roles).map((s) => s.key)
 
-describe('visibleMenu', () => {
-  it('team_member sees only the common entries', () => {
-    expect(keys(['team_member'])).toEqual(['dashboard', 'keys', 'usage'])
+/** Every upstream switch on; the payment, model plaza, risk control and ops monitoring links appear only then. */
+const ALL: Partial<Record<MenuFlag, boolean>> = { payment_enabled: true, model_plaza_enabled: true, risk_control_enabled: true, ops_monitoring_enabled: true }
+const CONSOLE_KEYS = ['c-settings', 'c-proxies', 'c-monitor', 'c-risk', 'c-audit', 'c-redeem', 'c-plugins', 'c-channels']
+
+describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
+  it('a member sees exactly: 总览 (工作台, API 密钥) and 用量与计费 (调用明细)', () => {
+    expect(sections(['team_member'])).toEqual(['overview', 'billing'])
+    expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage'])
   })
 
-  it('team_admin additionally sees the team section, never console links', () => {
-    const k = keys(['team_admin'])
-    expect(k).toContain('team-members')
-    expect(k.some((x) => x.startsWith('p-'))).toBe(false)
+  it('a team admin adds 团队用量 and 团队管理 and nothing that has no page; no console link', () => {
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage', 'team-usage', 'team', 'team-manage'])
+    const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
+    expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
 
-  it('platform_admin sees console links', () => {
-    const k = keys(['platform_admin', 'team_admin'])
-    expect(k).toEqual(expect.arrayContaining(['p-accounts', 'p-groups', 'p-channels', 'p-users', 'p-usage', 'p-settings']))
+  it('a platform admin (who is also a team admin) sees every section; console links carry an href', () => {
+    expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
+    const k = keys(['platform_admin', 'team_admin'], ALL)
+    expect(k).toEqual(
+      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'p-catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-usage', 'team-manage', 'p-people', 'p-system', ...CONSOLE_KEYS])
+    )
   })
 
-  it('the native platform pages come before the external console links', () => {
+  it('the 系统 section holds the two native pages; the 高级控制台 group holds only console links', () => {
+    const all = visibleMenu(menu, ['platform_admin'])
+    expect(all.find((s) => s.key === 'system')!.children!.map((c) => c.key)).toEqual(['p-people', 'p-system'])
+    const withFlags = visibleMenu(menu, ['platform_admin'], ALL)
+    const consoleGroup = withFlags.find((s) => s.key === 'console')!.children!
+    expect(consoleGroup.map((c) => c.key)).toEqual([...CONSOLE_KEYS.slice(0, 6), 'c-payment', ...CONSOLE_KEYS.slice(6)])
+    expect(consoleGroup.every((c) => c.href?.startsWith('/console/admin/'))).toBe(true)
+  })
+
+  it('the payment link follows the upstream payment flag', () => {
+    expect(keys(['platform_admin'])).not.toContain('c-payment')
+    expect(keys(['platform_admin'], { payment_enabled: false })).not.toContain('c-payment')
+    expect(keys(['platform_admin'], { payment_enabled: true })).toContain('c-payment')
+  })
+
+  it('the console redirects away from these pages while the feature is off, so the links follow their flags', () => {
+    expect(keys(['platform_admin'])).not.toEqual(expect.arrayContaining(['p-catalog']))
+    expect(keys(['platform_admin'], { model_plaza_enabled: true })).toContain('p-catalog')
+    for (const k of ['c-risk', 'c-audit']) {
+      expect(keys(['platform_admin'])).not.toContain(k)
+      expect(keys(['platform_admin'], { risk_control_enabled: true })).toContain(k)
+    }
+    // the links with no switch are always offered
+    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
+  })
+
+  it('运维监控 follows ops_monitoring_enabled (the features store turns "could not be read" into on)', () => {
+    expect(keys(['platform_admin'])).not.toContain('p-ops')
+    expect(keys(['platform_admin'], { ops_monitoring_enabled: false })).not.toContain('p-ops')
+    expect(keys(['platform_admin'], { ops_monitoring_enabled: true })).toContain('p-ops')
+    expect(keys(['team_admin'], { ops_monitoring_enabled: true })).not.toContain('p-ops')
+  })
+
+  it('no console page is linked twice: 路由策略 and 限流策略 are the only links to the groups and users pages', () => {
+    const items: MenuItem[] = []
+    const walk = (list: MenuItem[]) => list.forEach((i) => (items.push(i), i.children && walk(i.children)))
+    walk(menu)
+    const hrefs = items.filter((i) => i.href).map((i) => i.href!)
+    expect(new Set(hrefs).size).toBe(hrefs.length)
+    expect(items.filter((i) => i.href === '/console/admin/groups').map((i) => i.key)).toEqual(['p-routing'])
+    expect(items.filter((i) => i.href === '/console/admin/users').map((i) => i.key)).toEqual(['p-limits'])
+    expect(items.map((i) => i.key)).not.toEqual(expect.arrayContaining(['c-groups']))
+    expect(items.map((i) => i.key)).not.toContain('c-users')
+  })
+
+  it('团队用量 stays under 用量与计费 for team roles', () => {
+    const billing = visibleMenu(menu, ['team_admin']).find((s) => s.key === 'billing')!
+    expect(billing.children!.map((c) => c.key)).toEqual(['usage', 'team-usage'])
+  })
+
+  it('the native pages come before the console group', () => {
     const k = keys(['platform_admin'])
-    expect(k.indexOf('p-people')).toBeGreaterThan(-1)
-    expect(k.indexOf('p-system')).toBeGreaterThan(k.indexOf('p-people'))
-    expect(k.indexOf('p-system')).toBeLessThan(k.indexOf('p-accounts'))
-    expect(keys(['team_admin'])).not.toContain('p-people')
+    expect(k.indexOf('p-people')).toBeLessThan(k.indexOf('console'))
+    expect(k.indexOf('p-system')).toBeLessThan(k.indexOf('c-settings'))
   })
 
-  it('href entries are hidden from non-platform roles even without declared roles', () => {
+  it('a console link is invisible to a team admin even if the entry declared no role', () => {
     const items: MenuItem[] = [{ key: 'x', labelKey: 'x', icon: 'cog', href: '/console/admin/users' }]
     expect(visibleMenu(items, ['team_admin'])).toEqual([])
     expect(visibleMenu(items, ['platform_admin'])).toHaveLength(1)
   })
 
-  it('drops empty sections and anonymous sees nothing role-gated', () => {
-    expect(keys([])).toEqual(['dashboard', 'keys', 'usage'])
+  it('anonymous sees only what has no role', () => {
+    expect(keys([])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage'])
   })
 
-  it('every href points into /console/', () => {
+  it('every href points into the console admin pages (or the public model plaza)', () => {
     const hrefs: string[] = []
     const walk = (items: MenuItem[]) => items.forEach((i) => (i.href && hrefs.push(i.href), i.children && walk(i.children)))
     walk(menu)
-    expect(hrefs.length).toBeGreaterThan(0)
-    hrefs.forEach((h) => expect(h.startsWith('/console/admin/')).toBe(true))
+    expect(hrefs.length).toBeGreaterThan(10)
+    hrefs.forEach((h) => expect(h.startsWith('/console/admin/') || h === '/console/model-plaza').toBe(true))
+  })
+
+  it('团队管理 stays highlighted on both of its pages', () => {
+    const item = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'team-manage')!
+    expect(item.activeFor).toEqual(['/team/teams', '/team/members'])
   })
 })

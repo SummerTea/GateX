@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
-import { setMockContain, setMockPreflight } from '@/api/mock/adminData'
+import { setMockContain, setMockFlags, setMockPreflight } from '@/api/mock/adminData'
 import SystemView from '../SystemView.vue'
 import { $, $$, btn, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -60,6 +60,28 @@ describe('SystemView', () => {
     for (const i of items) expect(i.textContent).not.toContain('english')
   })
 
+  it('the upstream feature flags card is read-only: four switches from GET /admin/settings and a link to the console settings', async () => {
+    await mount(async () => setMockFlags({ model_plaza_enabled: false, ops_monitoring_enabled: true, payment_enabled: true, backend_mode_enabled: true }))
+    await waitFor(() => !!$('[data-test=flags-list]'))
+    expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
+    const row = (k: string) => $(`[data-test=flag-${k}]`)!.textContent
+    expect(row('model_plaza')).toBe('模型广场已关闭')
+    expect(row('ops_monitoring')).toBe('运维监控已开启')
+    expect(row('payment')).toBe('支付已开启')
+    expect(row('backend_mode')).toBe('后端模式已开启')
+    expect(($('[data-test=flags-console-link]') as HTMLAnchorElement).getAttribute('href')).toBe('/console/admin/settings')
+    expect($('[data-test=flags-card] input, [data-test=flags-card] [role=switch]')).toBeNull() // nothing to toggle
+    expect(cap.calls.filter((c) => c.method !== 'GET' && c.url.includes('settings'))).toHaveLength(0)
+  })
+
+  it('a failed flags request shows inline with retry and leaves the other cards alone', async () => {
+    await mount(async () => setMockFault({ method: 'GET', path: '/admin/settings', status: 500, body: { code: 500, message: '服务异常', reason: 'INTERNAL_ERROR' }, times: 1 }))
+    await waitFor(() => !!$('[data-test=flags-error]'))
+    expect($('[data-test=pending-stats]')).not.toBeNull()
+    click(btn('重试', $('[data-test=flags-error]')!))
+    await waitFor(() => !!$('[data-test=flags-list]'))
+  })
+
   it('no warnings reads as passed', async () => {
     await mount(async () => setMockPreflight([]))
     expect($('[data-test=preflight-ok]')!.textContent).toContain('全部检查通过')
@@ -112,7 +134,7 @@ describe('SystemView', () => {
     await waitFor(() => !!$('[data-test=reconcile-result]'))
     expect(cap.where('POST', '/gatex/admin/reconcile')[0].body).toEqual({ contain_tampered: false })
     expect($('[data-test=reconcile-scanned]')!.textContent).toBe('已检查 6 个成员行')
-    expect($('[data-test=rec-tampered]')!.textContent).toContain('role')
+    expect($('[data-test=tampered-line]')!.textContent).toBe('mallory@gatex.dev · rd：上游角色应为「user」，实际为「admin」')
     expect($('[data-test=rec-statusFixed]')).not.toBeNull()
     expect($('[data-test=rec-groupsFixed]')).not.toBeNull()
   })

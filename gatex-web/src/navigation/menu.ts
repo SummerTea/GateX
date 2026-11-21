@@ -2,66 +2,126 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { Role } from '@/api/types'
 import type { GxIconName } from '@/components/icons'
 
+/**
+ * Upstream feature flags a menu entry can depend on: GET /settings/public, and `ops_monitoring_enabled`
+ * from GET /admin/settings (platform administrator only). The features store supplies them.
+ */
+export type MenuFlag = 'payment_enabled' | 'model_plaza_enabled' | 'risk_control_enabled' | 'ops_monitoring_enabled'
+
 export interface MenuItem {
   key: string
   labelKey: string
   icon: GxIconName
   to?: RouteLocationRaw
-  /** Plain `<a>` (full page load into the console SPA); platform_admin only. */
+  /** Route path prefixes that keep this entry highlighted (the entry's own `to` always does). */
+  activeFor?: string[]
+  /** Plain `<a>` (full page load into the console SPA); platform_admin only, shown with an external-link icon. */
   href?: `/console/${string}`
   roles?: Role[]
+  /**
+   * Shown only while the upstream flag is on (unknown counts as off): the console itself redirects away from
+   * these pages while the feature is off, so a link would be a dead end.
+   */
+  flag?: MenuFlag
   /** Children make this entry a section header. */
   children?: MenuItem[]
 }
 
 const TEAM_ROLES: Role[] = ['team_admin', 'platform_admin']
+const PLATFORM: Role[] = ['platform_admin']
 
+/**
+ * docs/gatex/v1-plan.md §2. An entry whose native page does not exist yet is a console link for the
+ * platform administrator and absent for everyone else (no dead links, no placeholders).
+ *
+ * A console page appears once, under its §2 name: 路由策略 is the console's groups page and 限流策略 its
+ * users page, so the 高级控制台 group lists neither again.
+ */
 export const menu: MenuItem[] = [
-  { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'dashboard', to: '/dashboard' },
-  { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys' },
-  { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage' },
+  {
+    key: 'overview',
+    labelKey: 'nav.sectionOverview',
+    icon: 'home',
+    children: [
+      { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'home', to: '/dashboard' },
+      { key: 'p-dashboard', labelKey: 'nav.platformDashboard', icon: 'dashboard', href: '/console/admin/dashboard', roles: PLATFORM },
+      { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', href: '/console/admin/ops', roles: PLATFORM, flag: 'ops_monitoring_enabled' },
+      { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys' }
+    ]
+  },
+  {
+    key: 'models',
+    labelKey: 'nav.sectionModels',
+    icon: 'grid',
+    roles: PLATFORM,
+    children: [
+      { key: 'p-catalog', labelKey: 'nav.modelCatalog', icon: 'grid', href: '/console/model-plaza', roles: PLATFORM, flag: 'model_plaza_enabled' },
+      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', href: '/console/admin/accounts', roles: PLATFORM },
+      { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', href: '/console/admin/groups', roles: PLATFORM },
+      { key: 'p-limits', labelKey: 'nav.limits', icon: 'lock', href: '/console/admin/users', roles: PLATFORM }
+    ]
+  },
+  {
+    key: 'billing',
+    labelKey: 'nav.sectionBilling',
+    icon: 'chartBar',
+    children: [
+      { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage' },
+      { key: 'p-billing', labelKey: 'nav.billing', icon: 'inbox', href: '/console/admin/subscriptions', roles: PLATFORM },
+      // Stays until the team dashboard and the team view of 调用明细 exist (v1-plan §2).
+      { key: 'team-usage', labelKey: 'nav.teamUsage', icon: 'chartBar', to: '/team/usage', roles: TEAM_ROLES }
+    ]
+  },
   {
     key: 'team',
     labelKey: 'nav.sectionTeam',
     icon: 'users',
     roles: TEAM_ROLES,
+    children: [{ key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members'], roles: TEAM_ROLES }]
+  },
+  {
+    key: 'system',
+    labelKey: 'nav.sectionSystem',
+    icon: 'cog',
+    roles: PLATFORM,
     children: [
-      { key: 'team-members', labelKey: 'nav.teamMembers', icon: 'users', to: '/team/members', roles: TEAM_ROLES },
-      { key: 'team-teams', labelKey: 'nav.teamTeams', icon: 'team', to: '/team/teams', roles: TEAM_ROLES },
-      { key: 'team-usage', labelKey: 'nav.teamUsage', icon: 'chartBar', to: '/team/usage', roles: TEAM_ROLES }
+      { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'users', to: '/platform/users', roles: PLATFORM },
+      { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'settings', to: '/platform/system', roles: PLATFORM }
     ]
   },
   {
-    key: 'platform',
-    labelKey: 'nav.sectionPlatform',
-    icon: 'cog',
-    roles: ['platform_admin'],
+    key: 'console',
+    labelKey: 'nav.sectionConsole',
+    icon: 'externalLink',
+    roles: PLATFORM,
     children: [
-      { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'users', to: '/platform/users', roles: ['platform_admin'] },
-      { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'settings', to: '/platform/system', roles: ['platform_admin'] },
-      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'externalLink', href: '/console/admin/accounts' },
-      { key: 'p-groups', labelKey: 'nav.platformGroups', icon: 'externalLink', href: '/console/admin/groups' },
-      { key: 'p-channels', labelKey: 'nav.platformChannels', icon: 'externalLink', href: '/console/admin/channels' },
-      { key: 'p-users', labelKey: 'nav.platformUsers', icon: 'externalLink', href: '/console/admin/users' },
-      { key: 'p-usage', labelKey: 'nav.platformUsage', icon: 'externalLink', href: '/console/admin/usage' },
-      { key: 'p-settings', labelKey: 'nav.platformSettings', icon: 'externalLink', href: '/console/admin/settings' }
+      { key: 'c-settings', labelKey: 'nav.platformSettings', icon: 'settings', href: '/console/admin/settings' },
+      { key: 'c-proxies', labelKey: 'nav.consoleProxies', icon: 'link', href: '/console/admin/proxies' },
+      { key: 'c-monitor', labelKey: 'nav.consoleMonitor', icon: 'chartBar', href: '/console/admin/channels/monitor' },
+      { key: 'c-risk', labelKey: 'nav.consoleRisk', icon: 'lock', href: '/console/admin/risk-control', flag: 'risk_control_enabled' },
+      { key: 'c-audit', labelKey: 'nav.consolePromptAudit', icon: 'eye', href: '/console/admin/prompt-audit', flag: 'risk_control_enabled' },
+      { key: 'c-redeem', labelKey: 'nav.consoleRedeem', icon: 'inbox', href: '/console/admin/redeem' },
+      { key: 'c-payment', labelKey: 'nav.consolePayment', icon: 'inbox', href: '/console/admin/orders', flag: 'payment_enabled' },
+      { key: 'c-plugins', labelKey: 'nav.consolePlugins', icon: 'grid', href: '/console/admin/plugins' },
+      { key: 'c-channels', labelKey: 'nav.platformChannels', icon: 'link', href: '/console/admin/channels' }
     ]
   }
 ]
 
-function isVisible(item: MenuItem, roles: Role[]): boolean {
+function isVisible(item: MenuItem, roles: Role[], flags: Partial<Record<MenuFlag, boolean>>): boolean {
   // href entries lead into the console: platform_admin only, regardless of declared roles.
   if (item.href && !roles.includes('platform_admin')) return false
+  if (item.flag && !flags[item.flag]) return false
   return !item.roles || item.roles.some((r) => roles.includes(r))
 }
 
-/** Filter the menu for a role set; sections without visible children are dropped. */
-export function visibleMenu(items: MenuItem[], roles: Role[]): MenuItem[] {
+/** Filter the menu for a role set and the upstream flags; sections without visible children are dropped. */
+export function visibleMenu(items: MenuItem[], roles: Role[], flags: Partial<Record<MenuFlag, boolean>> = {}): MenuItem[] {
   const out: MenuItem[] = []
   for (const item of items) {
-    if (!isVisible(item, roles)) continue
+    if (!isVisible(item, roles, flags)) continue
     if (item.children) {
-      const children = visibleMenu(item.children, roles)
+      const children = visibleMenu(item.children, roles, flags)
       if (children.length > 0) out.push({ ...item, children })
     } else {
       out.push(item)

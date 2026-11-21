@@ -31,6 +31,8 @@ export const useSessionStore = defineStore('session', () => {
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let recovering: Promise<boolean> | null = null
+  /** Bumped by every profile refresh and by a save of the display name (see refreshProfile). */
+  let profileSeq = 0
 
   const isAuthenticated = computed(() => gatex.value !== null)
   /** The upstream identity belongs to the current GateX member: the only state the shell may render. */
@@ -257,12 +259,28 @@ export const useSessionStore = defineStore('session', () => {
     patchGatexUser({ must_change_password: false })
   }
 
-  /** GET /gatex/auth/me + /gatex/auth/memberships: refresh display name and memberships. */
+  /** PATCH /gatex/auth/me: the display name (1..100 characters, no control characters; trimmed by the server). */
+  async function updateDisplayName(name: string): Promise<void> {
+    // A profile refresh that is in flight now, or starts before the answer, may carry the old name.
+    profileSeq++
+    try {
+      const user = await gatexAuth.patchMe({ display_name: name })
+      patchGatexUser({ display_name: user.display_name })
+    } finally {
+      profileSeq++
+    }
+  }
+
+  /**
+   * GET /gatex/auth/me + /gatex/auth/memberships: refresh display name and memberships. Only the latest
+   * refresh writes, and none that overlapped a save of the name (its answer may predate the save).
+   */
   async function refreshProfile(): Promise<void> {
     if (!gatex.value) return
+    const mine = ++profileSeq
     try {
       const [user, list] = await Promise.all([gatexAuth.getMe(), gatexAuth.listMemberships()])
-      if (!gatex.value) return
+      if (!gatex.value || mine !== profileSeq) return
       const next = { ...gatex.value, user: { ...gatex.value.user, ...user }, memberships: list }
       storage.writeGatexSession(next)
       gatex.value = next
@@ -389,6 +407,7 @@ export const useSessionStore = defineStore('session', () => {
     selectTeam,
     recoverUpstreamSession,
     changePassword,
+    updateDisplayName,
     refreshProfile,
     refreshTeamContext,
     pollUpstreamUser,

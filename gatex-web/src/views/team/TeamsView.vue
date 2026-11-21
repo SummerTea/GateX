@@ -1,5 +1,6 @@
 <template>
   <Page>
+    <TeamTabs />
     <PageHeader>
       <template #actions>
         <GxButton variant="primary" :disabled="!scopeRoot" data-test="create-team" @click="openCreate(scopeRoot)">
@@ -61,6 +62,7 @@ import { GxIcon } from '@/components/icons'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
 import TeamFormDialog from './TeamFormDialog.vue'
+import TeamTabs from './TeamTabs.vue'
 import TeamGroupsDialog from './TeamGroupsDialog.vue'
 import TeamMoveDialog from './TeamMoveDialog.vue'
 

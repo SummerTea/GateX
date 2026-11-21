@@ -1,5 +1,6 @@
 <template>
   <Page>
+    <TeamTabs />
     <PageHeader>
       <template #scope>
         <div class="w-[260px] max-w-full">
@@ -105,6 +106,7 @@ import BalanceDialog from './BalanceDialog.vue'
 import MemberAddDrawer from './MemberAddDrawer.vue'
 import MemberKeysDrawer from './MemberKeysDrawer.vue'
 import MemberRoleDialog from './MemberRoleDialog.vue'
+import TeamTabs from './TeamTabs.vue'
 import TransfersDrawer from './TransfersDrawer.vue'
 
 const { t } = useI18n()

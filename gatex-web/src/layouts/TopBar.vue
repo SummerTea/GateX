@@ -21,20 +21,16 @@
       </template>
     </GxDropdown>
   </header>
-  <GxModal :show="showPassword" :title="t('auth.changePassword')" size="sm" @close="showPassword = false">
-    <ChangePasswordForm @done="showPassword = false" />
-  </GxModal>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { GxDropdown, GxModal } from '@/components/base'
+import { GxDropdown } from '@/components/base'
 import type { DropdownItem } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { useSessionStore } from '@/stores/session'
-import ChangePasswordForm from '@/views/auth/ChangePasswordForm.vue'
 
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
 
@@ -42,17 +38,16 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
-const showPassword = ref(false)
 
 const title = computed(() => (route.meta.titleKey ? t(route.meta.titleKey) : ''))
 const userItems = computed<DropdownItem[]>(() => [
-  { key: 'password', label: t('auth.changePassword') },
+  { key: 'profile', label: t('nav.profile') },
   { key: 'logout', label: t('auth.logout'), danger: true }
 ])
 
 async function onSelect(key: string): Promise<void> {
-  if (key === 'password') {
-    showPassword.value = true
+  if (key === 'profile') {
+    await router.push({ name: 'profile' })
   } else if (key === 'logout') {
     await session.logout()
     await router.replace({ name: 'login' })

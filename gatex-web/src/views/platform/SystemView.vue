@@ -44,6 +44,8 @@
       </ul>
     </section>
 
+    <FeatureFlagsCard />
+
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="reconcile-card">
       <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.reconcile') }}</h2>
       <label class="flex items-start gap-2 text-body text-fg">
@@ -91,6 +93,7 @@ import { GxButton, GxConfirmDialog, GxSkeleton, GxStatCard, GxTag, useToast } fr
 import { formatDuration, Page } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
+import FeatureFlagsCard from './FeatureFlagsCard.vue'
 import ReconcileResult from './ReconcileResult.vue'
 
 const { t, te } = useI18n()

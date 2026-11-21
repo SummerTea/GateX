@@ -14,6 +14,8 @@ export interface SortState {
 export interface ListQuery<F extends FieldMap> {
   page: number
   pageSize: number
+  /** Cursor mode only: the keyset cursor of this page (`null` = the first page). */
+  cursor: string | null
   /** Applied (committed) filters, never the draft. */
   filters: FilterValues<F>
   /** `{by:'',order:'desc'}` when `sort` is not configured. */
@@ -24,8 +26,19 @@ export interface ListQuery<F extends FieldMap> {
 export interface UseListPageOptions<F extends FieldMap, T, X = never> {
   /** Filter name -> codec (see listFields.ts). The name is also the URL key. */
   fields: F
-  /** `extra` is whatever else the response carries (totals, a summary); it is kept only for the accepted response. */
-  fetch: (q: ListQuery<F>) => Promise<{ items: T[]; total: number; extra?: X }>
+  /**
+   * `extra` is whatever else the response carries (totals, a summary); it is kept only for the accepted response.
+   * Cursor mode: `nextCursor` is the cursor of the following page (`null`/absent = this is the last page) and
+   * `total` may be absent (unknown).
+   */
+  fetch: (q: ListQuery<F>) => Promise<{ items: T[]; total?: number; extra?: X; nextCursor?: string | null }>
+  /**
+   * Keyset (cursor) paging instead of page numbers: the pager only moves to the next page (using the
+   * `nextCursor` of the current one) or back to a page already visited, and not while a load is in flight
+   * (setPage / nextPage / prevPage are then ignored). The page number and the cursors
+   * are not mirrored into the URL (a cursor is only meaningful for the filters it was issued under).
+   */
+  paging?: 'page' | 'cursor'
   /** Sortable columns the backend accepts, and the default order. Mirrored to `sort_by` / `sort_order`. */
   sort?: { allowed: readonly string[]; default: SortState }
   /** Mirror state into the URL query (default true). */
@@ -73,6 +86,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
   const names = Object.keys(opts.fields) as Array<keyof F & string>
   const keep = opts.keepKeys ?? ['tab']
   const sortCfg = opts.sort
+  const cursorMode = opts.paging === 'cursor'
   const ownedKeys = new Set<string>([...names.flatMap((n) => opts.fields[n].keys(n)), 'page', 'page_size', 'sort_by', 'sort_order'])
   const recordPath = route.matched[route.matched.length - 1]?.path
 
@@ -83,7 +97,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     const raw = flatten(q)
     const filters = Object.fromEntries(names.map((n) => [n, opts.fields[n].parse(n, raw)])) as V
     const pageRaw = raw.page?.[0]
-    const page = pageRaw !== undefined && /^\d+$/.test(pageRaw) && Number(pageRaw) > 0 ? Math.min(Number(pageRaw), 1_000_000) : 1
+    const page = !cursorMode && pageRaw !== undefined && /^\d+$/.test(pageRaw) && Number(pageRaw) > 0 ? Math.min(Number(pageRaw), 1_000_000) : 1
     const sizeRaw = raw.page_size?.[0]
     const pageSize = sizeRaw !== undefined ? normalizeTablePageSize(/^\d+$/.test(sizeRaw) ? Number(sizeRaw) : NaN) : getPersistedPageSize()
     const sort = defaultSort()
@@ -107,6 +121,11 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
   const sort = ref<SortState>({ ...initial.sort })
   const items = ref<T[]>([]) as Ref<T[]>
   const total = ref(0)
+  /** Cursor mode: `cursors[i]` is the cursor of page i + 1 (the first is null); the last one is the next page's, if any. */
+  const cursors = ref<Array<string | null>>([null])
+  const nextCursor = ref<string | null>(null)
+  const hasNext = computed(() => cursorMode && nextCursor.value !== null)
+  const hasPrev = computed(() => cursorMode && page.value > 1)
   const extra = ref<X | null>(null) as Ref<X | null>
   const loading = ref(opts.immediate !== false)
   const error = ref<string | null>(null)
@@ -139,7 +158,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
   function canonical(): LocationQueryRaw {
     const q: Record<string, string> = {}
     for (const n of names) Object.assign(q, opts.fields[n].serialise(n, applied.value[n]))
-    if (page.value !== 1) q.page = String(page.value)
+    if (page.value !== 1 && !cursorMode) q.page = String(page.value)
     if (pageSize.value !== PAGE_SIZE_DEFAULT) q.page_size = String(pageSize.value)
     if (sortCfg && (sort.value.by !== sortCfg.default.by || sort.value.order !== sortCfg.default.order)) {
       q.sort_by = sort.value.by
@@ -190,27 +209,37 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
       const res = await opts.fetch({
         page: page.value,
         pageSize: pageSize.value,
+        cursor: cursorMode ? (cursors.value[page.value - 1] ?? null) : null,
         filters: clone(applied.value),
         sort: { ...sort.value },
         signal: controller.signal
       })
       if (id !== seq || disposed) return
-      const last = Math.max(1, Math.ceil(res.total / pageSize.value))
-      // The page vanished (last row of the last page deleted): move to the real last page. `last < page`
-      // keeps an inconsistent backend (empty page, total > 0) from looping.
-      if (res.items.length === 0 && res.total > 0 && last < page.value) {
-        page.value = last
-        writeUrl('replace')
-        return load()
+      const count = res.total ?? res.items.length
+      if (!cursorMode) {
+        const last = Math.max(1, Math.ceil(count / pageSize.value))
+        // The page vanished (last row of the last page deleted): move to the real last page. `last < page`
+        // keeps an inconsistent backend (empty page, total > 0) from looping.
+        if (res.items.length === 0 && count > 0 && last < page.value) {
+          page.value = last
+          writeUrl('replace')
+          return load()
+        }
+      } else {
+        nextCursor.value = res.nextCursor ?? null
+        cursors.value = [...cursors.value.slice(0, page.value), nextCursor.value]
       }
       items.value = res.items
-      total.value = res.total
+      total.value = count
       extra.value = res.extra ?? null
       loading.value = false
     } catch (e) {
       if (id !== seq || disposed || isCanceled(e)) return
       items.value = []
       total.value = 0
+      nextCursor.value = null
+      // The cursor after this page is no longer known; the ones leading up to it still are.
+      cursors.value = cursors.value.slice(0, page.value)
       extra.value = null
       error.value = messageOf(e)
       loading.value = false
@@ -218,9 +247,16 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     }
   }
 
+  /** Back to the first page: its cursor is null and every later cursor belonged to the previous query. */
+  function toFirstPage() {
+    page.value = 1
+    cursors.value = [null]
+    nextCursor.value = null
+  }
+
   function search() {
     applied.value = clone(filters) as V
-    page.value = 1
+    toFirstPage()
     writeUrl('replace')
     return load()
   }
@@ -232,7 +268,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
   function apply(patch: Partial<V>) {
     Object.assign(filters, clone(patch))
     applied.value = clone(filters) as V
-    page.value = 1
+    toFirstPage()
     writeUrl('replace')
     return load()
   }
@@ -247,16 +283,30 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
 
   function setPage(p: number) {
     if (p === page.value) return Promise.resolve()
+    if (cursorMode) {
+      // The cursor of the following page arrives with the response: while a load is in flight there is
+      // nothing to move with (a second click on "next" would otherwise ask for a page whose cursor is unknown).
+      if (loading.value) return Promise.resolve()
+      // Only the next page or one already visited, and only with a cursor on the stack; never a jump.
+      if (p < 1 || p > page.value + 1 || p > cursors.value.length) return Promise.resolve()
+      if (p === page.value + 1 && nextCursor.value === null) return Promise.resolve()
+      if (p > 1 && cursors.value[p - 1] === null) return Promise.resolve()
+      page.value = p
+      return load()
+    }
     page.value = p
     writeUrl('push')
     return load()
   }
 
+  const nextPage = () => setPage(page.value + 1)
+  const prevPage = () => setPage(page.value - 1)
+
   function setPageSize(size: number) {
     if (size === pageSize.value) return Promise.resolve()
     pageSize.value = size
     setPersistedPageSize(size)
-    page.value = 1
+    toFirstPage()
     writeUrl('replace')
     return load()
   }
@@ -265,7 +315,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
   function setSort(by: string, order?: SortOrder) {
     if (sortCfg && !sortCfg.allowed.includes(by)) return Promise.resolve()
     sort.value = { by, order: order ?? (sort.value.by === by && sort.value.order === 'asc' ? 'desc' : 'asc') }
-    page.value = 1
+    toFirstPage()
     writeUrl('replace')
     return load()
   }
@@ -293,6 +343,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
       Object.assign(filters, clone(next.filters))
       applied.value = clone(next.filters) as V
       page.value = next.page
+      if (cursorMode) toFirstPage()
       pageSize.value = next.pageSize
       sort.value = next.sort
       writeUrl('replace')
@@ -322,6 +373,8 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     sort,
     items,
     total,
+    hasNext,
+    hasPrev,
     extra,
     loading,
     error,
@@ -331,6 +384,8 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     apply,
     reset,
     setPage,
+    nextPage,
+    prevPage,
     setPageSize,
     setSort,
     reload,

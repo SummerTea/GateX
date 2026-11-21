@@ -23,9 +23,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { menu, visibleMenu } from '@/navigation/menu'
+import { useFeaturesStore } from '@/stores/features'
 import { useSessionStore } from '@/stores/session'
 import SidebarLink from './SidebarLink.vue'
 import TeamSwitcher from './TeamSwitcher.vue'
@@ -34,5 +36,16 @@ defineProps<{ open?: boolean }>()
 
 const { t } = useI18n()
 const session = useSessionStore()
-const items = computed(() => visibleMenu(menu, session.roles))
+const features = useFeaturesStore()
+const items = computed(() => visibleMenu(menu, session.roles, features.flags))
+
+// The public settings for everyone (the 错误请求 tab follows one of them), the admin settings for the
+// platform administrator only. Asked again on a navigation while a read is still missing (the store
+// spaces the retries out); once read, this sends nothing.
+const route = useRoute()
+watch(
+  () => [route.path, session.isPlatformAdmin] as const,
+  () => void features.ensure({ admin: session.isPlatformAdmin }),
+  { immediate: true }
+)
 </script>

@@ -1,0 +1,183 @@
+import type { UsageRecord } from '@/api/usageRecords'
+import { decodeEntities } from '@/components/house/entities'
+import { i18n } from '@/i18n'
+import type { UsageSource } from './usageSource'
+import type { UsageFilterValues } from './usageFilters'
+import { billingLabel, kindLabel } from './usageLabels'
+
+/**
+ * Hard cap of an export. The list endpoint is limited to 60 heavy queries per user and minute by default
+ * and the file is built in the browser; 20,000 rows are 20 requests of 1,000 and a few MB of text.
+ * A bigger range is cut off at the cap and the file says so.
+ */
+export const EXPORT_ROW_CAP = 20000
+
+/**
+ * A page answered 429: wait what `Retry-After` says (at most this long, and this long when the header is
+ * missing) and read the same page again, as upstream's own export does (frontend/src/views/user/UsageView.vue).
+ */
+export const EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS = 60
+/** This many 429 answers in a row for one page end the export with what was read so far. */
+export const EXPORT_RATE_LIMIT_MAX_HITS = 5
+
+export interface Collected {
+  rows: UsageRecord[]
+  /** More rows matched than the cap allowed. */
+  capped: boolean
+  /** The rate limit ended the export early: `rows` are only the newest part of the set. */
+  partial: boolean
+}
+
+export interface CollectOptions {
+  cap?: number
+  signal?: AbortSignal
+  /** Called after each page with the rows so far and the total, when the source knows it. */
+  onProgress?: (done: number, total: number | null) => void
+  /** Called before each wait for the rate limit, with the seconds it will take. */
+  onWait?: (seconds: number) => void
+}
+
+const cancelled = () => new DOMException('export cancelled', 'AbortError')
+
+/** Resolves after `ms`; rejects with AbortError as soon as the signal aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(cancelled())
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(cancelled())
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+const isRateLimited = (e: unknown): boolean => (e as { status?: number } | null)?.status === 429
+
+function waitSeconds(e: unknown): number {
+  const s = (e as { retry_after_seconds?: number } | null)?.retry_after_seconds
+  return Math.min(Math.max(typeof s === 'number' && Number.isFinite(s) ? s : EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS, 1), EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS)
+}
+
+/**
+ * Pages through the filtered set with the source's own paging (page numbers or cursors), newest first.
+ *
+ * - Offset pages shift while new calls are recorded, so a row can come back on the next page: rows are
+ *   de-duplicated by id.
+ * - A 429 keeps what was read: the same page is read again after the wait. When one page is refused
+ *   EXPORT_RATE_LIMIT_MAX_HITS times in a row the result is `partial` (or the 429 is thrown when nothing was read).
+ */
+export async function collectUsageRows(source: UsageSource, filters: UsageFilterValues, opts: CollectOptions = {}): Promise<Collected> {
+  const cap = opts.cap ?? EXPORT_ROW_CAP
+  const size = Math.min(source.maxPageSize, cap)
+  const signal = opts.signal ?? new AbortController().signal
+  const rows: UsageRecord[] = []
+  const seen = new Set<number>()
+  /** Rows the server has handed out, repeats included: what offset paging has covered. */
+  let fetched = 0
+  let page = 1
+  let cursor: string | null = null
+  let total: number | null = null
+  let more = true
+  let hits = 0
+  while (more && rows.length < cap) {
+    if (signal.aborted) throw cancelled()
+    let res: Awaited<ReturnType<UsageSource['list']>>
+    try {
+      res = await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal })
+    } catch (e) {
+      if (!isRateLimited(e) || signal.aborted) throw e
+      if (++hits >= EXPORT_RATE_LIMIT_MAX_HITS) {
+        if (rows.length === 0) throw e
+        return { rows: rows.slice(0, cap), capped: false, partial: true }
+      }
+      const seconds = waitSeconds(e)
+      opts.onWait?.(seconds)
+      await sleep(seconds * 1000, signal)
+      continue
+    }
+    hits = 0
+    fetched += res.items.length
+    for (const r of res.items) {
+      if (seen.has(r.id)) continue
+      seen.add(r.id)
+      rows.push(r)
+    }
+    if (typeof res.total === 'number') total = res.total
+    opts.onProgress?.(Math.min(rows.length, cap), total === null ? null : Math.min(total, cap))
+    if (source.paging === 'cursor') {
+      cursor = res.nextCursor ?? null
+      more = cursor !== null
+    } else {
+      more = res.items.length === size && (total === null || fetched < total)
+      page++
+    }
+  }
+  const capped = rows.length > cap || (rows.length >= cap && more)
+  return { rows: rows.slice(0, cap), capped, partial: false }
+}
+
+/** One cell: quoted when needed, and a leading = + - @ (spreadsheet formula) defused with an apostrophe. */
+export function csvCell(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : ''
+  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const localTime = (iso: string): string => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** U+FEFF written as a code point: an editor or a tool that rewrites the source must not turn it into an invisible character. */
+const BOM = String.fromCodePoint(0xfeff)
+
+/** The CSV text (UTF-8 BOM so spreadsheets read the Chinese headers), CRLF line ends. */
+export function usageCsv(rows: UsageRecord[]): string {
+  const t = (k: string) => i18n.global.t(`usage.csv.${k}`)
+  const head = ['time', 'requestId', 'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'].map(t)
+  const lines = rows.map((r) =>
+    [
+      localTime(r.created_at),
+      r.request_id,
+      r.model,
+      // Key names are stored html-escaped (entities.ts); the file gets the name as it was typed.
+      r.api_key ? decodeEntities(r.api_key.name) : r.api_key_id,
+      r.group?.name ?? '',
+      kindLabel(r),
+      billingLabel(r),
+      r.input_tokens,
+      r.output_tokens,
+      r.cache_creation_tokens,
+      r.cache_read_tokens,
+      r.total_cost,
+      r.actual_cost,
+      r.rate_multiplier,
+      r.first_token_ms,
+      r.duration_ms
+    ]
+      .map(csvCell)
+      .join(',')
+  )
+  return `${BOM}${[head.map(csvCell).join(','), ...lines].join('\r\n')}\r\n`
+}
+
+/** Some browsers cancel a download whose object URL is revoked before they have started reading it. */
+const REVOKE_AFTER_MS = 10_000
+
+/** Hands the text to the browser as a file download. */
+export function downloadText(filename: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
+}

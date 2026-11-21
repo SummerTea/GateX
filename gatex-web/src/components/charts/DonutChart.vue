@@ -1,0 +1,56 @@
+<template>
+  <p v-if="!hasData" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${size}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <div v-else class="flex flex-wrap items-center gap-4" data-test="chart-donut">
+    <svg :width="size" :height="size" viewBox="0 0 100 100" class="shrink-0 -rotate-90" role="img" :aria-label="ariaLabel || t('chart.donut')">
+      <circle cx="50" cy="50" :r="R" fill="none" class="stroke-canvas-hover" stroke-width="14" />
+      <circle
+        v-for="a in arcs"
+        :key="a.i"
+        cx="50"
+        cy="50"
+        :r="R"
+        fill="none"
+        :class="a.cls"
+        stroke-width="14"
+        :stroke-dasharray="`${a.len} ${C - a.len}`"
+        :stroke-dashoffset="-a.start"
+        data-test="chart-arc"
+      />
+    </svg>
+    <ul class="min-w-0 flex-1 space-y-1 text-body" data-test="chart-legend">
+      <li v-for="(s, i) in slices" :key="i" class="flex items-center gap-2">
+        <span :class="['h-2.5 w-2.5 shrink-0 rounded-sm', cls(i).bg]" aria-hidden="true"></span>
+        <span class="min-w-0 flex-1 truncate text-fg">{{ s.label }}</span>
+        <span class="shrink-0 tabular-nums text-fg-muted">{{ format(s.value) }} · {{ pct(i) }}</span>
+      </li>
+    </ul>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { SERIES_CLASSES, shares, type Slice } from './scale'
+
+const props = withDefaults(
+  defineProps<{ slices: Slice[]; size?: number; ariaLabel?: string; formatValue?: (n: number) => string }>(),
+  { size: 120, ariaLabel: undefined, formatValue: undefined }
+)
+
+const { t } = useI18n()
+const R = 40
+const C = 2 * Math.PI * R
+const share = computed(() => shares(props.slices))
+const hasData = computed(() => share.value.some((s) => s > 0))
+const cls = (i: number) => SERIES_CLASSES[i % SERIES_CLASSES.length]
+const arcs = computed(() => {
+  let start = 0
+  return share.value.map((s, i) => {
+    const a = { i, start, len: s * C, cls: cls(i).stroke }
+    start += s * C
+    return a
+  }).filter((a) => a.len > 0)
+})
+const pct = (i: number): string => `${(share.value[i] * 100).toFixed(share.value[i] > 0 && share.value[i] < 0.1 ? 1 : 0)}%`
+const format = (n: number): string => (!Number.isFinite(n) ? '-' : props.formatValue ? props.formatValue(n) : String(n))
+</script>

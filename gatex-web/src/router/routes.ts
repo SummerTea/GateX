@@ -13,7 +13,6 @@ declare module 'vue-router' {
 
 const TEAM_ROLES: Role[] = ['team_admin', 'platform_admin']
 const PLATFORM_ROLES: Role[] = ['platform_admin']
-const placeholder = () => import('@/views/dashboard/PlaceholderView.vue')
 
 // Dev-only: keeps the showcase chunk out of production builds.
 const showcaseRoutes: RouteRecordRaw[] = import.meta.env.DEV
@@ -59,7 +58,18 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/keys/KeysView.vue'),
     meta: { titleKey: 'nav.keys', access: 'member', layout: 'app' }
   },
-  { path: '/usage', name: 'usage', component: placeholder, meta: { titleKey: 'nav.usage', access: 'member', layout: 'app' } },
+  {
+    path: '/profile',
+    name: 'profile',
+    component: () => import('@/views/profile/ProfileView.vue'),
+    meta: { titleKey: 'nav.profile', access: 'member', layout: 'app' }
+  },
+  {
+    path: '/usage',
+    name: 'usage',
+    component: () => import('@/views/usage/UsageView.vue'),
+    meta: { titleKey: 'nav.usage', access: 'member', layout: 'app' }
+  },
   {
     path: '/team/members',
     name: 'team-members',

@@ -10,6 +10,7 @@ import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
 import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
+import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
 import { resetUserData, userRoutes } from './userData'
 
 const ACCESS_TTL_S = Number(import.meta.env.VITE_GATEX_MOCK_TTL) || 1800
@@ -244,6 +245,12 @@ const routes: Record<string, Handler> = {
       throw new MockHttpError(status, reason, message)
     }
   }),
+  ...usageRecordsRoutes({
+    memberId: (c) => accessMember(c as InternalAxiosRequestConfig).m.member_id,
+    fail: (status, reason, message) => {
+      throw new MockHttpError(status, reason, message)
+    }
+  }),
   ...adminRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     fail: (status, reason, message, data) => {
@@ -251,6 +258,11 @@ const routes: Record<string, Handler> = {
     },
     locked: () => {
       throw new MockHttpError(423, 'ADMIN_COMPLIANCE_ACK_REQUIRED', 'administrator compliance acknowledgement is required', { shape: 'middleware' })
+    },
+    // An admin reset sets a new one-time password and the person must change it at the next login.
+    resetPassword: (personId, temp) => {
+      const st = state.get(personId)
+      if (st) Object.assign(st, { password: temp, mustChange: true })
     }
   }),
   ...teamRoutes({
@@ -390,6 +402,7 @@ export function resetMockState(): void {
   resetUserData()
   resetTeamData()
   resetAdminData()
+  resetUsageRecords()
   clearMockFaults()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false

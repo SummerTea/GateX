@@ -21,7 +21,7 @@
       <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t('platform.reconcile.tampered', { n: report.tampered.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in report.tampered" :key="`${x.member_id}-${x.field}`" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
-          <span class="min-w-0 text-fg">{{ t('house.outcome.member', { id: x.member_id }) }} · {{ x.field }}：{{ x.expected }} → {{ x.actual }}</span>
+          <span class="min-w-0 break-all text-fg" data-test="tampered-line">{{ tamperedLine(x) }}</span>
           <ContainButton :member-id="x.member_id" :contained="contained.has(x.member_id)" :busy="busy.has(x.member_id)" @contain="emit('contain', x.member_id)" />
         </li>
       </ul>
@@ -69,7 +69,7 @@ import { GxButton, GxTag } from '@/components/base'
 
 const props = defineProps<{ report: ReconcileReport; busy: Set<number> }>()
 const emit = defineEmits<{ (e: 'contain', memberId: number): void }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 /** Row action: isolate a tampered admin row (demote, revoke sessions, rotate the password). */
 const ContainButton = defineComponent({
@@ -80,6 +80,14 @@ const ContainButton = defineComponent({
       ? h(GxTag, { tone: 'success' }, () => t('platform.reconcile.containedTag'))
       : h(GxButton, { size: 'sm', variant: 'danger', loading: p.busy, 'data-test': 'contain', onClick: () => e('contain') }, () => t('platform.reconcile.contain'))
 })
+
+/** E-mail and team of a member row, from the report's admin rows (as in the suspicious-rows list). */
+function tamperedLine(x: { member_id: number; field: string; expected: string; actual: string }): string {
+  const row = props.report.admin_rows.find((r) => r.member_id === x.member_id)
+  const field = te(`platform.reconcile.field.${x.field}`) ? t(`platform.reconcile.field.${x.field}`) : x.field
+  const who = row ? `${row.email} · ${row.team_code}` : t('house.outcome.member', { id: x.member_id })
+  return t('platform.reconcile.tamperedLine', { who, field, expected: x.expected, actual: x.actual })
+}
 
 const contained = computed(() => new Set(props.report.contained_tampered))
 const suspicious = computed(() => props.report.admin_rows.filter((r) => r.suspicious))

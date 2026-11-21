@@ -1,0 +1,65 @@
+export interface ChartPoint {
+  label: string
+  value: number
+}
+
+export interface Coord {
+  x: number
+  y: number
+  label: string
+  value: number
+}
+
+const finite = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0)
+
+/** The top of the value axis: the largest value, never 0 (an all-zero series still has a baseline). */
+export function axisMax(values: number[]): number {
+  return Math.max(1, ...values.map(finite))
+}
+
+/**
+ * Screen coordinates of an evenly spaced series inside a `w` x `h` box with `pad` on every side.
+ * One point sits in the middle so it can still be drawn.
+ */
+export function coords(points: ChartPoint[], w: number, h: number, pad = 6): Coord[] {
+  const max = axisMax(points.map((p) => p.value))
+  const inner = { w: w - pad * 2, h: h - pad * 2 }
+  return points.map((p, i) => ({
+    x: points.length === 1 ? w / 2 : pad + (inner.w * i) / (points.length - 1),
+    y: pad + inner.h - (finite(p.value) / max) * inner.h,
+    label: p.label,
+    value: p.value
+  }))
+}
+
+/** `M x y L x y ...` for the line, and the same path closed down to the baseline for the area fill. */
+export function paths(cs: Coord[], h: number, pad = 6): { line: string; area: string } {
+  if (cs.length === 0) return { line: '', area: '' }
+  const line = cs.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+  const base = h - pad
+  const area = `${line} L${cs[cs.length - 1].x.toFixed(1)} ${base} L${cs[0].x.toFixed(1)} ${base} Z`
+  return { line, area }
+}
+
+export interface Slice {
+  label: string
+  value: number
+}
+
+/** Share (0..1) of each slice; non-positive values count as 0, an empty total gives all 0. */
+export function shares(slices: Slice[]): number[] {
+  const total = slices.reduce((s, x) => s + finite(x.value), 0)
+  return slices.map((x) => (total > 0 ? finite(x.value) / total : 0))
+}
+
+/** Categorical colours of the house palette, in order of use (Tailwind classes, light theme). */
+export const SERIES_CLASSES = [
+  { stroke: 'stroke-brand-500', bg: 'bg-brand-500' },
+  { stroke: 'stroke-success-500', bg: 'bg-success-500' },
+  { stroke: 'stroke-warning-500', bg: 'bg-warning-500' },
+  { stroke: 'stroke-danger-500', bg: 'bg-danger-500' },
+  { stroke: 'stroke-brand-300', bg: 'bg-brand-300' },
+  { stroke: 'stroke-success-300', bg: 'bg-success-300' },
+  { stroke: 'stroke-warning-300', bg: 'bg-warning-300' },
+  { stroke: 'stroke-danger-300', bg: 'bg-danger-300' }
+] as const

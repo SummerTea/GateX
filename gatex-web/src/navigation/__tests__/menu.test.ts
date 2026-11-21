@@ -25,6 +25,14 @@ describe('visibleMenu', () => {
     expect(k).toEqual(expect.arrayContaining(['p-accounts', 'p-groups', 'p-channels', 'p-users', 'p-usage', 'p-settings']))
   })
 
+  it('the native platform pages come before the external console links', () => {
+    const k = keys(['platform_admin'])
+    expect(k.indexOf('p-people')).toBeGreaterThan(-1)
+    expect(k.indexOf('p-system')).toBeGreaterThan(k.indexOf('p-people'))
+    expect(k.indexOf('p-system')).toBeLessThan(k.indexOf('p-accounts'))
+    expect(keys(['team_admin'])).not.toContain('p-people')
+  })
+
   it('href entries are hidden from non-platform roles even without declared roles', () => {
     const items: MenuItem[] = [{ key: 'x', labelKey: 'x', icon: 'cog', href: '/console/admin/users' }]
     expect(visibleMenu(items, ['team_admin'])).toEqual([])

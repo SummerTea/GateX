@@ -29,6 +29,8 @@ export default defineConfig(({ mode, command }) => {
     server: {
       host: '0.0.0.0',
       port: devPort,
+      // The compliance statement is the repository's own document (docs/legal), imported as text.
+      fs: { allow: [resolve(__dirname), resolve(__dirname, '..', 'docs', 'legal')] },
       proxy: {
         '/api': { target: backendUrl, changeOrigin: true },
         '/v1': { target: backendUrl, changeOrigin: true },

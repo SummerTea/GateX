@@ -1,3 +1,5 @@
+import { i18n } from '@/i18n'
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 export function formatDateTime(iso: string | null | undefined): string {
@@ -23,6 +25,20 @@ export function formatMoney(n: number, digits = 2): string {
   const text = Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
   const negative = v < 0 && Number(text.replace(/,/g, '')) !== 0
   return `${negative ? '-' : ''}$${text}`
+}
+
+/** `45 秒`, `12 分钟`, `3 小时 5 分钟`, `2 天 4 小时`: an age in seconds, rounded down to the two largest units (strings: `duration.*`). */
+export function formatDuration(seconds: number): string {
+  const { t } = i18n.global
+  const s = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0))
+  if (s < 60) return t('duration.s', { s })
+  if (s < 3600) return t('duration.m', { m: Math.floor(s / 60) })
+  if (s < 86400) {
+    const m = Math.floor((s % 3600) / 60)
+    return m ? t('duration.hm', { h: Math.floor(s / 3600), m }) : t('duration.h', { h: Math.floor(s / 3600) })
+  }
+  const h = Math.floor((s % 86400) / 3600)
+  return h ? t('duration.dh', { d: Math.floor(s / 86400), h }) : t('duration.d', { d: Math.floor(s / 86400) })
 }
 
 const UNITS: Array<[number, string]> = [

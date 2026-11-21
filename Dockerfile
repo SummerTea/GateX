@@ -64,6 +64,8 @@ RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/stor
     pnpm install --frozen-lockfile --prefer-offline
 
 COPY gatex-web/ ./
+# ComplianceView imports ../../../../docs/legal/*.md?raw, which resolves to /app/docs/legal from /app/gatex-web/src/views/platform
+COPY docs/legal/ /app/docs/legal/
 RUN pnpm run build # GATEX-HOOK: gatex-web
 
 # -----------------------------------------------------------------------------

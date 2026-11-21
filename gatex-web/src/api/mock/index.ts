@@ -8,6 +8,7 @@ import axios, { AxiosError, CanceledError, type AxiosAdapter, type AxiosResponse
 import { http } from '../http'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
+import { adminRoutes, resetAdminData } from './adminData'
 import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { resetUserData, userRoutes } from './userData'
 
@@ -159,6 +160,8 @@ const routes: Record<string, Handler> = {
       // challengeRequired (handlers_auth.go:76): the public values are in `metadata` AND `data`.
       const meta: Record<string, string> = { challenge_required: 'true', provider: captcha?.provider ?? 'none' }
       if (captcha?.site_key) meta.site_key = captcha.site_key
+      // CaptchaInfo.Extra (wire.go) is merged into metadata and data: Tencent's `region`.
+      if (captcha?.region) meta.region = captcha.region
       throw new MockHttpError(403, 'GATEX_CHALLENGE_REQUIRED', 'verification challenge required', {
         metadata: meta,
         data: { ...meta, challenge_required: true }
@@ -239,6 +242,15 @@ const routes: Record<string, Handler> = {
     memberId: (c) => accessMember(c as InternalAxiosRequestConfig).m.member_id,
     fail: (status, reason, message) => {
       throw new MockHttpError(status, reason, message)
+    }
+  }),
+  ...adminRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+    fail: (status, reason, message, data) => {
+      throw new MockHttpError(status, reason, message, data === undefined ? {} : { data })
+    },
+    locked: () => {
+      throw new MockHttpError(423, 'ADMIN_COMPLIANCE_ACK_REQUIRED', 'administrator compliance acknowledgement is required', { shape: 'middleware' })
     }
   }),
   ...teamRoutes({
@@ -377,6 +389,7 @@ export function resetMockState(): void {
   seedState().forEach((v, k) => state.set(k, v))
   resetUserData()
   resetTeamData()
+  resetAdminData()
   clearMockFaults()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false

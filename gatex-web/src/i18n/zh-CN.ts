@@ -1,5 +1,7 @@
 export default {
   common: {
+    yes: '是',
+    no: '否',
     loading: '加载中',
     confirm: '确定',
     cancel: '取消',
@@ -66,7 +68,102 @@ export default {
     platformChannels: '渠道',
     platformUsers: '用户',
     platformUsage: '用量',
-    platformSettings: '系统设置'
+    platformSettings: '系统设置',
+    platformPeople: '人员账号',
+    platformSystem: '系统状态',
+    compliance: '合规确认'
+  },
+  duration: { s: '{s} 秒', m: '{m} 分钟', h: '{h} 小时', hm: '{h} 小时 {m} 分钟', d: '{d} 天', dh: '{d} 天 {h} 小时' },
+  compliance: {
+    notice: '继续使用平台管理功能前，请阅读并确认下列合规承诺。',
+    statement: '合规承诺全文',
+    versionMismatch: '本页内置的声明为 {bundled} 版，服务器要求 {required} 版，不能在此确认。请阅读最新版本后，再升级或联系部署人员。',
+    unknownVersion: '未知',
+    openDocument: '查看 {required} 版声明',
+    phraseLabel: '请输入以下确认语句',
+    mismatch: '输入的内容与确认语句不一致',
+    accept: '确认并继续',
+    accepted: '已确认',
+    acceptFailed: '确认失败，请重试',
+    alreadyDone: '当前版本（{version}）已确认。',
+    continue: '继续'
+  },
+  platform: {
+    users: {
+      keyword: '关键词',
+      keywordPlaceholder: '邮箱或姓名',
+      status: '状态',
+      state: { active: '正常', disabled: '已停用' },
+      reason: { admin: '管理员停用' },
+      mustChange: '待改密',
+      memberships: '成员关系',
+      membershipsTitle: '{name} 的成员关系',
+      noMemberships: '该账号没有团队成员关系',
+      membershipCount: '成员关系数',
+      logoutMessage: '「{name}」的全部登录状态将立即失效，其 API 密钥不受影响，对方可以立即重新登录。确定继续吗？',
+      loggedOut: '已强制该账号下线',
+      loggedOutAdminRow: '已强制下线；平台管理员行的访问令牌在到期前仍有效',
+      logoutIncomplete: '强制下线未完全生效',
+      resetPassword: '重置密码',
+      resetMessage: '将为「{name}」生成新的临时密码，原密码和登录状态立即失效。确定继续吗？',
+      disableMessage: '停用「{name}」后，该账号的全部团队身份将无法登录和使用密钥。确定停用吗？',
+      forceLogoutMessage: '「{name}」在「{team}」的登录状态将立即失效。确定继续吗？',
+      secretTitle: '新的临时密码',
+      secretWarning: '请立即复制并转交给本人。关闭此窗口后无法再次查看，对方下次登录需修改密码。',
+      selfLocked: '平台管理员账号不能停用',
+      enabled: '账号已启用',
+      disabled: '账号已停用',
+      empty: '暂无账号'
+    },
+    system: {
+      pending: '待同步队列',
+      refresh: '刷新',
+      drain: '立即处理',
+      queueCount: '待处理',
+      oldest: '最久等待',
+      maxAttempts: '最大重试次数',
+      nothingToDrain: '队列为空，无需处理',
+      drained: '已尝试 {attempted} 项：成功 {ok}，失败 {failed}，剩余 {remaining}',
+      preflight: '启动自检',
+      preflightOk: '全部检查通过',
+      reconcile: '对账',
+      containTampered: '同时隔离被篡改的管理员行',
+      warn: {
+        ACCESS_TOKEN_LIFETIME: '访问令牌有效期超过 15 分钟：退出登录、移除成员和停用团队无法立即收回已签发的令牌。请把 jwt.access_token_expire_minutes 设为 15 或更小。',
+        ACCESS_TOKEN_LIFETIME_EXCESSIVE: '访问令牌有效期超过 60 分钟：被撤销或移除的成员仍可使用数小时。这不是可接受的 GateX 配置。',
+        pool_unlimited: '数据库连接池没有上限：请在启动前限制连接池大小，系统才能据此推算同步并发。',
+        pool_shrunk: '数据库连接池现在比同步并发所假定的更小，可能造成死锁。连接池大小必须在启动前确定。',
+        projection_concurrency: '数据库连接池限制了向上游同步的并发数；需要更高吞吐时请调大连接池。',
+        ungrouped_key_scheduling: '已开启未分组密钥调度：没有分组的 API 密钥会绕过团队分组授权。请关闭。',
+        registration_enabled: '已开启自助注册：外部人员可以注册可预测的成员地址。请关闭。',
+        backend_mode: '已开启后端模式：它会拦截所有非管理员用户，团队成员账号将无法工作。请关闭。'
+      },
+      runReconcile: '运行对账',
+      reconcileMessage: '对账会逐行比对 GateX 与上游，并修复不一致的状态和分组。确定运行吗？',
+      reconcileContainMessage: '对账会修复不一致的状态和分组，并隔离被篡改的管理员行（降级、撤销登录状态、重置密码）。确定运行吗？'
+    },
+    reconcile: {
+      scanned: '已检查 {n} 个成员行',
+      clean: '没有发现需要处理的问题。',
+      failed: '处理失败（{n}）',
+      tampered: '被篡改的管理员行（{n}）',
+      anomalies: '管理员行异常（{n}）',
+      adminRows: '可疑的管理员行（{n}）',
+      statusFixed: '已修复状态（{n}）',
+      overridden: '已覆盖上游停用（{n}）',
+      groupsFixed: '已修复分组的团队（{n}）',
+      purged: '已清理的成员（{n}）',
+      containedTampered: '已隔离的管理员行（{n}）',
+      contain: '隔离',
+      containedTag: '已隔离',
+      containTitle: '隔离管理员行',
+      containMessage: '将隔离「{who}」在「{team}」的管理员行：降级该行、撤销其全部登录状态并重置其密码。确定继续吗？',
+      containDone: '已隔离该管理员行',
+      containDoneParts: '已隔离该管理员行（降级：{demoted}，重置密码：{rotated}）',
+      containNotApplied: '未能隔离：行状态为「{status}」，没有降级也没有重置密码，请重新对账确认。',
+      sessionsKept: '登录状态未能撤销',
+      row: '行 #{id}'
+    }
   },
   role: {
     platform_admin: '平台管理员',
@@ -102,7 +199,10 @@ export default {
     captchaLoading: '正在加载人机验证…',
     captchaLoadFailed: '人机验证加载失败，请检查网络后重试',
     captchaUnsupported: '当前登录需要人机验证（{provider}），本页面暂不支持该验证方式，请联系管理员',
-    lockedOut: '登录失败次数过多，该账号已被临时锁定，请稍后再试'
+    lockedOut: '登录失败次数过多，该账号已被临时锁定，请稍后再试',
+    retryIn: '{wait}后可重试',
+    waitSec: '{s} 秒',
+    waitMinSec: '{m} 分 {s} 秒'
   },
   /** Keyed by the backend's machine code (`reason`, or the string `code` of upstream middleware). */
   apiError: {
@@ -137,6 +237,9 @@ export default {
     GATEX_SYNTHETIC_EMAIL_CONFLICT: '该成员在此团队下的账号地址已被占用',
     GATEX_CANNOT_ADD_PERSON: '该用户无法加入此团队（可能已是成员）',
     GATEX_PLATFORM_ADMIN_HOLDER: '平台管理员账号不能被降级、停用或移除',
+    GATEX_LOGOUT_INCOMPLETE: '强制下线未完全生效，请再次执行',
+    ADMIN_COMPLIANCE_ACK_REQUIRED: '需要先确认合规声明',
+    ADMIN_COMPLIANCE_INVALID_PHRASE: '确认语句与要求的不一致',
     GATEX_TAMPERED_ADMIN_ROW: '该成员的上游账号带有管理员角色，请先在上游处理',
     GATEX_INSUFFICIENT_BALANCE: '余额不足',
     GATEX_RECIPIENT_BALANCE_NEGATIVE: '对方余额为负，调入金额需至少补足欠额',
@@ -228,9 +331,11 @@ export default {
         default: '变更已记录，但有 {n} 名成员未能同步。',
         GATEX_REVOCATION_OPEN: '撤销已记录，但有 {n} 名成员的访问仍未收回，请尽快处理。',
         GATEX_PURGE_INCOMPLETE: '团队已处理，但有 {n} 名成员未能清理完成，可再次执行。',
-        GATEX_PROJECTION_INCOMPLETE: '变更已记录，有 {n} 名成员尚未同步，系统会自动补齐。'
+        GATEX_PROJECTION_INCOMPLETE: '变更已记录，有 {n} 名成员尚未同步，系统会自动补齐。',
+        GATEX_LOGOUT_INCOMPLETE: '有 {n} 个成员关系的登录凭据未能收回，可再次执行强制下线。'
       },
       row: {
+        LOGOUT_FAILED: '收回失败',
         PROJECTION_FAILED: '同步失败',
         CONTAINED_BY_DISABLING: '已通过停用账号控制风险',
         REVOCATION_NOT_CONTAINED: '撤销未生效'

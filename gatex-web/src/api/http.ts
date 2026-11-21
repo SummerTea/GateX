@@ -45,7 +45,12 @@ export interface HttpHooks {
   recoverUpstreamSession: () => Promise<boolean>
   /** Silent recovery failed: go to /select-team. */
   onUpstreamSessionLost: () => void
+  /** An admin route answered 423 ADMIN_COMPLIANCE_ACK_REQUIRED: show the confirmation page. */
+  onComplianceRequired?: () => void
 }
+
+/** Machine code (string `code`) of the 423 body. */
+export const COMPLIANCE_REQUIRED = 'ADMIN_COMPLIANCE_ACK_REQUIRED'
 
 let hooks: HttpHooks = {
   getEpoch: () => 0,
@@ -210,6 +215,11 @@ http.interceptors.response.use(
       }
 
       const retryAfter = parseRetryAfterSeconds(error.response.headers)
+
+      // 423 ADMIN_COMPLIANCE_ACK_REQUIRED (server/middleware/admin_compliance.go): the platform administrator has
+      // not acknowledged the current compliance version. The app takes them to the confirmation page; the
+      // request itself still fails (nothing is acknowledged on their behalf).
+      if (status === 423 && apiData.code === COMPLIANCE_REQUIRED) hooks.onComplianceRequired?.()
 
       // 503 GATEX_RETRY (domain.ErrRetryable): a serialisation conflict. Replayed once after
       // Retry-After, but only when a replay cannot apply a change twice: GET/HEAD, or a request that

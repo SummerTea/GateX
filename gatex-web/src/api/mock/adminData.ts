@@ -1,0 +1,229 @@
+/**
+ * Mock of the platform administrator API (`/gatex/admin/*`) and upstream's compliance endpoints
+ * (`/admin/compliance`). Shapes, reasons and status codes mirror backend/internal/gatex/httpapi
+ * (handlers_admin.go, dto.go, errors.go) and server/middleware/admin_compliance.go.
+ *
+ * `setMockComplianceRequired(true)` makes every `/gatex/admin/*` route answer 423
+ * ADMIN_COMPLIANCE_ACK_REQUIRED until POST /admin/compliance/accept succeeds with the expected phrase.
+ */
+import { mockMembershipsOf, mockPersons } from './teamData'
+import type {
+  ComplianceStatus,
+  ContainResult,
+  DrainResult,
+  MemberView,
+  PaginatedResponse,
+  PendingStats,
+  PersonInfo,
+  PersonListItem,
+  PersonLogoutResult,
+  PersonStatusResult,
+  PreflightWarning,
+  ReconcileReport
+} from '../types'
+
+export const MOCK_COMPLIANCE_PHRASE = '我已阅读、理解并同意 Sub2API 部署与运营合规承诺'
+export const MOCK_COMPLIANCE_VERSION = 'v2026.06.10'
+
+export interface AdminCtx {
+  platform: (config: Req) => boolean
+  fail: (status: number, reason: string, message: string, data?: unknown) => never
+  /** 423 ADMIN_COMPLIANCE_ACK_REQUIRED in the middleware error shape (string `code`). */
+  locked: () => never
+}
+
+interface Req {
+  url?: string
+  headers: unknown
+  params?: unknown
+}
+type Handler = (config: Req, body: unknown) => unknown
+
+let complianceRequired = false
+let queue = { count: 3, oldest: 125 }
+let tampered = true
+let contained: number[] = []
+const defaultWarnings = (): PreflightWarning[] => [{ source: 'teamsvc', code: 'ungrouped_key_scheduling', message: 'ungrouped key scheduling is ON: API keys without a group bypass team group grants; turn it off' }]
+let warnings: PreflightWarning[] = defaultWarnings()
+let containOverride: ContainResult | null = null
+let logoutFailures: number[] = []
+
+export function setMockComplianceRequired(on: boolean): void {
+  complianceRequired = on
+}
+
+let lockBeforeRole = false
+let complianceVersion = MOCK_COMPLIANCE_VERSION
+
+/** Answer 423 before the role check (tests that a non-admin is never routed to the compliance page). */
+export function setMockLockBeforeRole(on: boolean): void {
+  lockBeforeRole = on
+}
+
+/** The version the server requires (differs from the bundled statement to test the mismatch path). */
+export function setMockComplianceVersion(v: string): void {
+  complianceVersion = v
+}
+
+/** What POST /admin/members/:id/contain answers (default: demoted, password rotated, sessions revoked). */
+export function setMockContain(res: ContainResult | null): void {
+  containOverride = res
+}
+
+/** Member ids a person-level forced logout fails on (500 GATEX_LOGOUT_INCOMPLETE with failed[]). */
+export function setMockLogoutFailures(ids: number[]): void {
+  logoutFailures = ids
+}
+
+export function setMockPreflight(list: PreflightWarning[]): void {
+  warnings = list
+}
+
+export function resetAdminData(): void {
+  complianceRequired = false
+  queue = { count: 3, oldest: 125 }
+  tampered = true
+  contained = []
+  warnings = defaultWarnings()
+  containOverride = null
+  logoutFailures = []
+  lockBeforeRole = false
+  complianceVersion = MOCK_COMPLIANCE_VERSION
+}
+
+const q = (c: Req) => (c.params ?? {}) as Record<string, string>
+const idOf = (c: Req, after: string): number => Number(new RegExp(`/${after}/(\\d+)`).exec(String(c.url))?.[1])
+
+const status = (): ComplianceStatus => ({
+  required: complianceRequired,
+  version: complianceVersion,
+  document_path_zh: 'docs/legal/admin-compliance.zh.md',
+  document_path_en: 'docs/legal/admin-compliance.en.md',
+  document_url_zh: 'https://example.invalid/admin-compliance.zh.md',
+  document_url_en: 'https://example.invalid/admin-compliance.en.md',
+  ack_phrase_zh: MOCK_COMPLIANCE_PHRASE,
+  ack_phrase_en: 'I have read, understood, and agree to the compliance commitment',
+  ...(complianceRequired ? {} : { acknowledgement: { version: complianceVersion, admin_user_id: 1, accepted_at: new Date().toISOString() } })
+})
+
+export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
+  /** AdminAuth, then AdminCompliance (the compliance routes themselves are outside the guard). */
+  const admin = (c: Req) => {
+    // lockBeforeRole: a (hypothetical) server that answers 423 before it checks the role, so the client's own guard is tested.
+    if (complianceRequired && lockBeforeRole) ctx.locked()
+    if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
+    if (complianceRequired) ctx.locked()
+  }
+  const person = (id: number): PersonInfo => {
+    const p = mockPersons().find((x) => x.id === id)
+    if (!p) ctx.fail(404, 'GATEX_NOT_FOUND', 'not found')
+    return p
+  }
+
+  return {
+    'GET /admin/compliance': (c) => {
+      if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
+      return status()
+    },
+    'POST /admin/compliance/accept': (c, raw) => {
+      if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
+      if (String((raw as { phrase?: string })?.phrase ?? '').trim() !== MOCK_COMPLIANCE_PHRASE) ctx.fail(400, 'ADMIN_COMPLIANCE_INVALID_PHRASE', 'the acknowledgement phrase does not match')
+      complianceRequired = false
+      return status()
+    },
+    'GET /gatex/admin/users/:id/memberships': (c): MemberView[] => {
+      admin(c)
+      return mockMembershipsOf(person(idOf(c, 'users')).id)
+    },
+    'POST /gatex/admin/users/:id/force-logout': (c): PersonLogoutResult => {
+      admin(c)
+      const p = person(idOf(c, 'users'))
+      const ms = mockMembershipsOf(p.id)
+      const failed = ms.filter((m) => logoutFailures.includes(m.id)).map((m) => ({ member_id: m.id, native_user_id: m.native_user_id, reason: 'LOGOUT_FAILED', disabled: false, exposed: false }))
+      const res: PersonLogoutResult = { sessions_revoked: failed.length === 0, memberships: ms.length - failed.length, admin_row_untouched: p.id === 1, failed }
+      if (failed.length > 0) ctx.fail(500, 'GATEX_LOGOUT_INCOMPLETE', 'the forced logout is incomplete; run it again', res)
+      return res
+    },
+    'GET /gatex/admin/users': (c): PaginatedResponse<PersonListItem> => {
+      admin(c)
+      const p = q(c)
+      const search = String(p.search ?? '').trim().toLowerCase()
+      if ([...search].length > 100) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid search')
+      if (p.status && p.status !== 'active' && p.status !== 'disabled') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid status')
+      const rows = mockPersons().filter((x) => (!p.status || x.status === p.status) && (!search || x.email.toLowerCase().includes(search) || x.display_name.toLowerCase().includes(search)))
+      const num = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : NaN)
+      const page = num(p.page) > 0 ? num(p.page) : 1
+      const size = num(p.page_size) > 0 ? Math.min(num(p.page_size), 100) : 20
+      const items = rows.slice((page - 1) * size, page * size).map((x) => ({ ...x, membership_count: mockMembershipsOf(x.id).length }))
+      return { items, total: rows.length, page, page_size: size, pages: Math.max(1, Math.ceil(rows.length / size)) }
+    },
+    'PATCH /gatex/admin/users/:id': (c, raw): PersonStatusResult => {
+      admin(c)
+      const next = (raw as { status?: string })?.status
+      if (next !== 'active' && next !== 'disabled') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: status')
+      const p = person(idOf(c, 'users'))
+      // The platform administrator's own person is a protected holder.
+      if (p.id === 1 && next === 'disabled') ctx.fail(409, 'GATEX_PLATFORM_ADMIN_HOLDER', 'a platform administrator cannot be demoted, disabled or removed through GateX')
+      p.status = next
+      if (next === 'disabled') p.disabled_reason = 'admin'
+      else delete p.disabled_reason
+      return { admin_row_untouched: false, skipped_protected: 0 }
+    },
+    'POST /gatex/admin/users/:id/reset-password': (c) => {
+      admin(c)
+      const p = person(idOf(c, 'users'))
+      p.must_change_password = true
+      return { temp_password: `Reset-${Math.random().toString(36).slice(2, 10)}A1` }
+    },
+    'GET /gatex/admin/pending': (c): PendingStats => {
+      admin(c)
+      return { count: queue.count, oldest_age_seconds: queue.count ? queue.oldest : 0, max_attempts: queue.count ? 2 : 0 }
+    },
+    'POST /gatex/admin/pending/drain': (c, raw): DrainResult => {
+      admin(c)
+      const limit = Number((raw as { limit?: number })?.limit ?? 0)
+      if (limit < 0 || limit > 1000) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: limit')
+      const attempted = Math.min(queue.count, limit || 200)
+      const failed = attempted > 1 ? 1 : 0
+      queue = { count: queue.count - (attempted - failed), oldest: queue.oldest }
+      return { attempted, drained: attempted - failed, failed, remaining: queue.count, oldest_age_seconds: queue.count ? queue.oldest : 0 }
+    },
+    'GET /gatex/admin/preflight': (c): PreflightWarning[] => {
+      admin(c)
+      return warnings
+    },
+    'POST /gatex/admin/reconcile': (c, raw): ReconcileReport => {
+      admin(c)
+      const body = (raw ?? {}) as { scope_path?: string; contain_tampered?: boolean }
+      if (body.scope_path !== undefined && body.scope_path !== '' && !/^\/(\d+\/)+$/.test(body.scope_path)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid scope_path')
+      if (body.contain_tampered && tampered) {
+        tampered = false
+        contained = [6]
+      }
+      return {
+        scanned: 6,
+        status_fixed: [{ member_id: 2, native_user_id: 1002, from: 'disabled', to: 'active' }],
+        overridden_upstream_disable: [],
+        groups_fixed: [3],
+        purged: [],
+        failed: [],
+        tampered: tampered ? [{ member_id: 6, native_user_id: 1006, field: 'role', expected: 'user', actual: 'admin' }] : [],
+        admin_row_anomalies: [],
+        contained_tampered: contained,
+        admin_rows: [
+          { member_id: 1, team_id: 1, team_code: 'root', native_user_id: 1001, email: 'admin@gatex.dev', in_root_team: true, member_role: 'team_admin', suspicious: false },
+          ...(tampered ? [{ member_id: 6, team_id: 2, team_code: 'rd', native_user_id: 1006, email: 'mallory@gatex.dev', in_root_team: false, member_role: 'team_member', suspicious: true }] : [])
+        ]
+      }
+    },
+    'POST /gatex/admin/members/:id/contain': (c): ContainResult => {
+      admin(c)
+      const id = idOf(c, 'members')
+      if (id !== 6 || !tampered) ctx.fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      if (containOverride) return containOverride
+      tampered = false
+      contained = [6]
+      return { demoted: true, status: 'disabled', sessions_revoked: true, password_rotated: true }
+    }
+  }
+}

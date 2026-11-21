@@ -338,6 +338,19 @@ export interface PersonInfo {
   last_login_at?: string
 }
 
+/** dto.go personListItemDTO (GET /admin/users) */
+export interface PersonListItem extends PersonInfo {
+  membership_count: number
+}
+
+/** dto.go personLogoutDTO (POST /admin/users/:id/force-logout; a 500 carries it as `data`) */
+export interface PersonLogoutResult {
+  sessions_revoked: boolean
+  memberships: number
+  admin_row_untouched: boolean
+  failed: RowFailure[]
+}
+
 /** dto.go:68 memberDTO */
 export interface MemberRow {
   id: number
@@ -515,4 +528,104 @@ export interface GroupOption {
   id: number
   name: string
   platform: string
+}
+
+/* ---- Platform admin (backend/internal/gatex/httpapi/handlers_admin.go, dto.go) ---- */
+
+/** Upstream `GET /admin/compliance` (service.AdminComplianceStatus). */
+export interface ComplianceStatus {
+  required: boolean
+  version: string
+  document_path_zh: string
+  document_path_en: string
+  document_url_zh: string
+  document_url_en: string
+  ack_phrase_zh: string
+  ack_phrase_en: string
+  acknowledgement?: { version: string; admin_user_id: number; accepted_at: string }
+}
+
+/** dto.go personStatusDTO (PATCH /admin/users/:id) */
+export interface PersonStatusResult {
+  /** A genuine platform-admin row kept its credentials: tokens already issued stay valid. */
+  admin_row_untouched: boolean
+  skipped_protected: number
+}
+
+/** dto.go containDTO (POST /admin/members/:id/contain) */
+export interface ContainResult {
+  demoted: boolean
+  status: string
+  sessions_revoked: boolean
+  password_rotated: boolean
+}
+
+/** dto.go pendingDTO (GET /admin/pending) */
+export interface PendingStats {
+  count: number
+  oldest_age_seconds: number
+  max_attempts: number
+}
+
+/** dto.go drainDTO (POST /admin/pending/drain) */
+export interface DrainResult {
+  attempted: number
+  drained: number
+  failed: number
+  remaining: number
+  oldest_age_seconds: number
+}
+
+/** dto.go WarningDTO (GET /admin/preflight) */
+export interface PreflightWarning {
+  source: string
+  code: string
+  message: string
+}
+
+export interface RowChange {
+  member_id: number
+  native_user_id: number
+  from: string
+  to: string
+}
+
+export interface Tamper {
+  member_id: number
+  native_user_id: number
+  field: string
+  expected: string
+  actual: string
+}
+
+export interface AdminRowAnomaly {
+  member_id: number
+  native_user_id: number
+  team_code: string
+  reason: string
+}
+
+export interface AdminRow {
+  member_id: number
+  team_id: number
+  team_code: string
+  native_user_id: number
+  email: string
+  in_root_team: boolean
+  member_role: string
+  suspicious: boolean
+}
+
+/** dto.go reconcileDTO (POST /admin/reconcile). `failed[].reason` keeps the service detail on /admin. */
+export interface ReconcileReport {
+  scanned: number
+  status_fixed: RowChange[]
+  overridden_upstream_disable: RowChange[]
+  groups_fixed: number[]
+  purged: number[]
+  failed: RowFailure[]
+  tampered: Tamper[]
+  admin_row_anomalies: AdminRowAnomaly[]
+  contained_tampered: number[]
+  admin_rows: AdminRow[]
 }

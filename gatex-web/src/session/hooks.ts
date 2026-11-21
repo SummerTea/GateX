@@ -8,6 +8,7 @@ import * as storage from './storage'
 
 /** Wire http.ts 401 handling to the session store and router. */
 export function installHttpHooks(router: Router): void {
+  let complianceNavigating = false
   const toLogin = () => {
     useSessionStore().clearLocal()
     if (router.currentRoute.value.name !== 'login') {
@@ -18,6 +19,17 @@ export function installHttpHooks(router: Router): void {
     getEpoch,
     onGatexSessionInvalid: toLogin,
     recoverUpstreamSession: () => useSessionStore().recoverUpstreamSession(),
+    onComplianceRequired: () => {
+      // Only a platform administrator can ever get this answer; anyone else is never routed to the page.
+      if (!useSessionStore().isPlatformAdmin) return
+      const route = router.currentRoute.value
+      // Several requests of one page answer 423 together: one navigation, and none while on the page itself.
+      if (route.name === 'compliance' || complianceNavigating) return
+      complianceNavigating = true
+      void router.replace({ name: 'compliance', query: redirectQuery(route.fullPath) }).finally(() => {
+        complianceNavigating = false
+      })
+    },
     onUpstreamSessionLost: () => {
       const route = router.currentRoute.value
       if (!useSessionStore().isAuthenticated) {

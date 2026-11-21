@@ -59,6 +59,8 @@ COPY gatex-web/package.json gatex-web/pnpm-lock.yaml gatex-web/.npmrc ./
 RUN pnpm install --frozen-lockfile
 
 COPY gatex-web/ ./
+# ComplianceView imports ../../../../docs/legal/*.md?raw, which resolves to /app/docs/legal from /app/gatex-web/src/views/platform
+COPY docs/legal/ /app/docs/legal/
 RUN pnpm run build # GATEX-HOOK: gatex-web
 
 # -----------------------------------------------------------------------------

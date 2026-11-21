@@ -37,6 +37,8 @@ export const menu: MenuItem[] = [
     icon: 'cog',
     roles: ['platform_admin'],
     children: [
+      { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'users', to: '/platform/users', roles: ['platform_admin'] },
+      { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'settings', to: '/platform/system', roles: ['platform_admin'] },
       { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'externalLink', href: '/console/admin/accounts' },
       { key: 'p-groups', labelKey: 'nav.platformGroups', icon: 'externalLink', href: '/console/admin/groups' },
       { key: 'p-channels', labelKey: 'nav.platformChannels', icon: 'externalLink', href: '/console/admin/channels' },

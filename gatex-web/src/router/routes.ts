@@ -12,6 +12,7 @@ declare module 'vue-router' {
 }
 
 const TEAM_ROLES: Role[] = ['team_admin', 'platform_admin']
+const PLATFORM_ROLES: Role[] = ['platform_admin']
 const placeholder = () => import('@/views/dashboard/PlaceholderView.vue')
 
 // Dev-only: keeps the showcase chunk out of production builds.
@@ -76,6 +77,25 @@ export const routes: RouteRecordRaw[] = [
     name: 'team-usage',
     component: () => import('@/views/team/TeamUsageView.vue'),
     meta: { titleKey: 'nav.teamUsage', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/users',
+    name: 'platform-users',
+    component: () => import('@/views/platform/UsersView.vue'),
+    meta: { titleKey: 'nav.platformPeople', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/system',
+    name: 'platform-system',
+    component: () => import('@/views/platform/SystemView.vue'),
+    meta: { titleKey: 'nav.platformSystem', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    // Reached through the 423 handler (http.ts); platform administrators only, never in the menu.
+    path: '/platform/compliance',
+    name: 'compliance',
+    component: () => import('@/views/platform/ComplianceView.vue'),
+    meta: { titleKey: 'nav.compliance', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   ...showcaseRoutes,
   {

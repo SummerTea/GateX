@@ -147,11 +147,21 @@ export function resetTeamData(): void {
 }
 resetTeamData()
 
+/** The people of the mock (gatex_users) for the platform admin routes in adminData.ts. */
+export const mockPersons = (): PersonInfo[] => persons
+
 const team = (id: number) => teams.find((t) => t.id === id && !t.deleted)
 const liveTeams = () => teams.filter((t) => !t.deleted)
 const inScope = (scope: string, path: string) => path.startsWith(scope)
 const person = (id: number) => persons.find((p) => p.id === id)!
 const memberById = (id: number) => members.find((m) => m.id === id)
+
+/** Every membership of a person in live teams (any status), by team path: GET /gatex/admin/users/:id/memberships. */
+export const mockMembershipsOf = (personId: number): MemberView[] =>
+  members
+    .filter((m) => m.gatex_user_id === personId && team(m.team_id))
+    .sort((a, b) => (team(a.team_id)!.path < team(b.team_id)!.path ? -1 : team(a.team_id)!.path > team(b.team_id)!.path ? 1 : a.id - b.id))
+    .map(view)
 
 function chainActive(t: MTeam): boolean {
   return t.path

@@ -21,12 +21,14 @@
       :error="error"
     />
     <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
-    <GxButton type="submit" variant="primary" class="w-full" :loading="loading">{{ t('auth.login') }}</GxButton>
+    <GxButton type="submit" variant="primary" class="w-full" :loading="loading" :disabled="cooldown > 0" data-test="login-submit">
+      {{ cooldown > 0 ? t('auth.retryIn', { wait: waitLabel }) : t('auth.login') }}
+    </GxButton>
   </form>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from '@/api/errors'
@@ -56,6 +58,58 @@ const captcha = ref<InstanceType<typeof LoginCaptcha> | null>(null)
 const provider = computed(() => challenge.value?.provider ?? '')
 const solvable = computed(() => (provider.value === 'turnstile' || provider.value === 'tencent') && !!challenge.value?.site_key)
 
+/** Seconds until another attempt is allowed after a 429 (GATEX_TOO_MANY_ATTEMPTS or the route limiter). */
+const cooldown = ref(0)
+let cooldownTimer: ReturnType<typeof setInterval> | null = null
+
+/** "45 秒", or "14 分 56 秒" once past a minute. */
+const waitLabel = computed(() =>
+  cooldown.value >= 60 ? t('auth.waitMinSec', { m: Math.floor(cooldown.value / 60), s: cooldown.value % 60 }) : t('auth.waitSec', { s: cooldown.value })
+)
+
+/** A server-sent wait is never shown (or enforced) for longer than this. */
+const MAX_COOLDOWN_SECONDS = 3600
+/** When the wait ends; the display is derived from it on every tick, so a sleeping tab cannot drift. */
+let cooldownDeadline = 0
+/** The per-email lockout ends when another e-mail is typed; the per-IP route limiter does not. */
+let cooldownReason = ''
+
+function stopCooldown(): void {
+  if (cooldownTimer) clearInterval(cooldownTimer)
+  cooldownTimer = null
+  cooldown.value = 0
+  cooldownReason = ''
+}
+
+function tickCooldown(): void {
+  const left = Math.ceil((cooldownDeadline - Date.now()) / 1000)
+  if (left <= 0) stopCooldown()
+  else cooldown.value = left
+}
+
+watch(email, () => {
+  if (cooldown.value > 0 && cooldownReason === 'GATEX_TOO_MANY_ATTEMPTS') stopCooldown()
+})
+
+/** `Retry-After` (parsed by http.ts) or the body's `metadata.retry_after_seconds`. */
+function retrySeconds(e: ApiError): number {
+  const fromHeader = e.retry_after_seconds
+  if (typeof fromHeader === 'number' && fromHeader > 0) return fromHeader
+  const fromBody = Number((e.metadata as Record<string, unknown> | undefined)?.retry_after_seconds)
+  return Number.isFinite(fromBody) && fromBody > 0 ? fromBody : 0
+}
+
+function startCooldown(seconds: number, reason: string): void {
+  stopCooldown()
+  const s = Math.min(Math.ceil(seconds), MAX_COOLDOWN_SECONDS)
+  cooldownDeadline = Date.now() + s * 1000
+  cooldownReason = reason
+  cooldown.value = s
+  cooldownTimer = setInterval(tickCooldown, 1000)
+}
+
+onBeforeUnmount(stopCooldown)
+
 onMounted(() => {
   if (session.isAuthenticated && session.hasMember) {
     const r = route.query.redirect
@@ -83,7 +137,7 @@ async function collectProof(): Promise<CaptchaProof | null> {
 }
 
 async function submit(): Promise<void> {
-  if (loading.value) return
+  if (loading.value || cooldown.value > 0) return
   error.value = ''
   loading.value = true
   try {
@@ -115,6 +169,10 @@ async function submit(): Promise<void> {
     }
   } catch (e) {
     error.value = errorMessage(e, t('auth.loginFailed'))
+    if ((e as ApiError).status === 429) {
+      const seconds = retrySeconds(e as ApiError)
+      if (seconds > 0) startCooldown(seconds, (e as ApiError).reason ?? '')
+    }
   } finally {
     loading.value = false
   }

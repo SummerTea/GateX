@@ -71,7 +71,7 @@ type ModuleDeps struct {
 	// Global, BackendModeGuard and AdminCompliance: see httpapi.Deps.
 	Global           gin.HandlerFunc
 	BackendModeGuard gin.HandlerFunc
-	AdminCompliance  gin.HandlerFunc // optional
+	AdminCompliance  gin.HandlerFunc
 }
 
 // Options tune the startup sequence and the background loop. The zero value
@@ -238,7 +238,7 @@ func (d ModuleDeps) validate() error {
 		d.Settings == nil, d.APIKeys == nil, d.AuthCache == nil, d.BillingCache == nil, d.Totp == nil,
 		d.RefreshTokens == nil, d.Dashboard == nil, d.Captcha == nil,
 		d.JWTAuth == nil, d.AdminAuth == nil, d.LoginLimit == nil, d.Heavy == nil,
-		d.Global == nil, d.BackendModeGuard == nil:
+		d.Global == nil, d.BackendModeGuard == nil, d.AdminCompliance == nil:
 		return errors.New("gatex: missing module dependency")
 	}
 	return nil

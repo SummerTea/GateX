@@ -56,7 +56,7 @@ type Deps struct {
 	// is upstream's BackendModeUserGuard (/team, after JWT auth).
 	Global           gin.HandlerFunc
 	BackendModeGuard gin.HandlerFunc
-	// AdminCompliance is upstream's AdminComplianceGuard (/admin); optional.
+	// AdminCompliance is upstream's AdminComplianceGuard (/admin).
 	AdminCompliance gin.HandlerFunc
 
 	// BodyLimit caps request bodies (default DefaultBodyLimit).
@@ -75,7 +75,7 @@ func New(d Deps) (*API, error) {
 	case d.Auth == nil, d.Team == nil, d.Usage == nil, d.Store == nil, d.Users == nil,
 		d.Captcha == nil, d.Ready == nil, d.Preflight == nil,
 		d.JWTAuth == nil, d.AdminAuth == nil, d.LoginLimit == nil, d.Heavy == nil,
-		d.Global == nil, d.BackendModeGuard == nil:
+		d.Global == nil, d.BackendModeGuard == nil, d.AdminCompliance == nil:
 		return nil, errors.New("httpapi: missing dependency")
 	}
 	return &API{d: d, scope: &ScopeResolver{Store: d.Store, Users: d.Users, Platform: d.Auth}}, nil
@@ -129,9 +129,7 @@ func (a *API) Register(r gin.IRouter) {
 	if a.d.AuditLog != nil {
 		ad.Use(a.d.AuditLog)
 	}
-	if a.d.AdminCompliance != nil {
-		ad.Use(a.d.AdminCompliance)
-	}
+	ad.Use(a.d.AdminCompliance)
 	ad.Use(a.scope.AdminScope())
 	ad.GET("/users", a.listUsers)
 	ad.PATCH("/users/:id", a.patchUser)

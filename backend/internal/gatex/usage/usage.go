@@ -14,8 +14,12 @@
 // logs with created_at >= start of today in the server's configured timezone
 // (pkg/timezone.Today), with no upper bound.
 //
-// Upstream's batch stats expose actual cost only; request and token counts are
-// not available through this call and are therefore not reported.
+// Upstream's batch stats expose actual cost only, so request and token counts
+// come from a read-only aggregate query of this package (metrics.go) over the
+// same id sets, ranges and chunks. Its semantics are those of upstream's own
+// per-user usage stats (UserDashboardStats / GetUserStatsAggregated): every
+// usage_logs row of the user in [start, end) counts as a request (no success
+// filter) and the token fields are summed as stored.
 package usage
 
 import (
@@ -52,13 +56,15 @@ type BatchStatsSource interface {
 
 // Service computes team-scoped usage.
 type Service struct {
-	st  *store.Store
-	src BatchStatsSource
+	st      *store.Store
+	src     BatchStatsSource
+	metrics MetricsSource
 }
 
-// New builds a Service.
+// New builds a Service whose request and token counts are read from the
+// store's database.
 func New(st *store.Store, src BatchStatsSource) *Service {
-	return &Service{st: st, src: src}
+	return &Service{st: st, src: src, metrics: sqlMetrics{db: st.DB()}}
 }
 
 // PlatformCost is a cost split by upstream's effective platform.
@@ -81,6 +87,7 @@ type MemberUsage struct {
 	Cost         float64        `json:"cost"`
 	TodayCost    float64        `json:"today_cost"`
 	ByPlatform   []PlatformCost `json:"by_platform,omitempty"`
+	Metrics
 }
 
 // TeamCost is one team's usage inside a subtree query. Cost counts the team's
@@ -93,21 +100,27 @@ type TeamCost struct {
 	Cost        float64 `json:"cost"`
 	TodayCost   float64 `json:"today_cost"`
 	SubtreeCost float64 `json:"subtree_cost"`
+	// Metrics counts the team's own members only (like Cost).
+	Metrics
 }
 
-// TeamUsageResult is the answer of TeamUsage. It reports cost only: upstream's
-// batch stats expose no request or token counts.
+// TeamUsageResult is the answer of TeamUsage: cost (upstream's batch stats) and
+// request/token counts (metrics.go) over the same rows.
 type TeamUsageResult struct {
 	TotalCost float64 `json:"total_cost"`
 	// TodayCost is not limited by the requested range (see package doc).
 	TodayCost float64 `json:"today_cost"`
 	// UnlistedCost is the part of TotalCost that belongs to soft-deleted member
 	// rows or soft-deleted teams, which have no row in ByMember.
-	UnlistedCost float64        `json:"unlisted_cost"`
-	ByPlatform   []PlatformCost `json:"by_platform,omitempty"`
-	ByMember     []MemberUsage  `json:"by_member"`
-	ByTeam       []TeamCost     `json:"by_team,omitempty"` // only with includeSubtree
-	MemberCount  int            `json:"member_count"`
+	UnlistedCost float64 `json:"unlisted_cost"`
+	// UnlistedUsage is the same part of the request and token counts.
+	UnlistedUsage Metrics        `json:"unlisted_usage"`
+	ByPlatform    []PlatformCost `json:"by_platform,omitempty"`
+	ByMember      []MemberUsage  `json:"by_member"`
+	ByTeam        []TeamCost     `json:"by_team,omitempty"` // only with includeSubtree
+	MemberCount   int            `json:"member_count"`
+	// Metrics are the request and token totals of every counted member row.
+	Metrics
 }
 
 // TeamUsage returns usage of teamID (and its descendants when includeSubtree)
@@ -170,6 +183,10 @@ func (s *Service) TeamUsage(ctx context.Context, actorScopePath string, platform
 		return nil, err
 	}
 
+	mstats, err := s.fetchMetrics(ctx, ids, start, end)
+	if err != nil {
+		return nil, err
+	}
 	platforms := map[string]*PlatformCost{}
 	listed := make(map[int64]struct{}, len(members))
 	teamOwn := map[int64]*TeamCost{}
@@ -187,6 +204,7 @@ func (s *Service) TeamUsage(ctx context.Context, actorScopePath string, platform
 	}
 
 	for _, id := range ids {
+		res.add(mstats[id])
 		st := stats[id]
 		if st == nil {
 			continue
@@ -216,16 +234,22 @@ func (s *Service) TeamUsage(ctx context.Context, actorScopePath string, platform
 				mu.ByPlatform = append(mu.ByPlatform, PlatformCost{Platform: p.Platform, Cost: p.TotalActualCost, TodayCost: p.TodayActualCost})
 			}
 		}
+		mu.Metrics = mstats[m.NativeUserID]
 		if tc := teamOwn[m.TeamID]; tc != nil {
 			tc.Cost += mu.Cost
 			tc.TodayCost += mu.TodayCost
+			tc.add(mu.Metrics)
 		}
 		res.ByMember = append(res.ByMember, mu)
 	}
 	for _, id := range ids {
-		if _, ok := listed[id]; !ok && stats[id] != nil {
+		if _, ok := listed[id]; ok {
+			continue
+		}
+		if stats[id] != nil {
 			res.UnlistedCost += stats[id].TotalActualCost
 		}
+		res.UnlistedUsage.add(mstats[id])
 	}
 	for _, p := range platforms {
 		res.ByPlatform = append(res.ByPlatform, *p)

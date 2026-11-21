@@ -548,6 +548,10 @@ func expectGatexAdminInserts(mock sqlmock.Sqlmock) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO gatex_members")).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	// The admin compliance acknowledgement is recorded in the same transaction.
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO settings")).
+		WithArgs("admin_compliance_acknowledgement:1", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 }
 
 func TestBootstrapAdminUserSkipsValidationWhenNotCreating(t *testing.T) {

@@ -11,12 +11,14 @@ package usage_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -386,4 +388,208 @@ func TestLeafTotalSameWithAndWithoutSubtree(t *testing.T) {
 	require.InDelta(t, 5, one.UnlistedCost, 1e-9)
 	require.InDelta(t, one.UnlistedCost, sub.UnlistedCost, 1e-9)
 	require.Equal(t, one.MemberCount, sub.MemberCount)
+}
+
+// logTok seeds one usage_logs row with token counts.
+func (e *env) logTok(native int64, cost float64, in, out, cc, cr int, at time.Time) {
+	e.t.Helper()
+	var key int64
+	e.seq++
+	require.NoError(e.t, e.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) VALUES ($1,$2,'k') RETURNING id`, native, fmt.Sprintf("sk-t%d", e.seq)).Scan(&key))
+	_, err := e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost, total_cost, created_at)
+VALUES ($1,$2,$3,'m',$4,$5,$6,$7,$8,$8,$9)`, native, key, e.acct, in, out, cc, cr, cost, at)
+	require.NoError(e.t, err)
+}
+
+func m(req, in, out, cc, cr int64) usage.Metrics {
+	return usage.Metrics{Requests: req, InputTokens: in, OutputTokens: out, CacheCreationTokens: cc, CacheReadTokens: cr, TotalTokens: in + out + cc + cr}
+}
+
+func TestMetricsExactPerMemberTeamAndPurged(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	a := e.team(root.ID, "alpha")
+	b := e.team(root.ID, "beta")
+	alice, bob := e.first(a.ID, "alice@x.co"), e.first(a.ID, "bob@x.co")
+	carol := e.first(b.ID, "carol@x.co")
+	gone := e.first(a.ID, "gone@x.co")
+
+	e.logTok(alice.NativeUserID, 1, 100, 10, 5, 1, t1)
+	e.logTok(alice.NativeUserID, 2, 200, 20, 0, 2, t1)
+	e.logTok(alice.NativeUserID, 3, 999, 99, 9, 9, t0.Add(-time.Hour)) // before the range
+	e.logTok(alice.NativeUserID, 4, 999, 99, 9, 9, t2)                 // end is exclusive
+	e.logTok(bob.NativeUserID, 0, 7, 3, 0, 0, t1)                      // zero-cost row still a request
+	e.logTok(carol.NativeUserID, 5, 1000, 100, 10, 1, t1)
+	e.logTok(gone.NativeUserID, 6, 50, 5, 1, 1, t1)
+	_, err := e.st.RemoveMember(ctx, gone.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.st.MarkMemberDeleted(ctx, gone.ID))
+
+	res, err := e.svc.TeamUsage(ctx, root.Path, true, a.ID, false, t0, t2)
+	require.NoError(t, err)
+	by := map[int64]usage.MemberUsage{}
+	for _, mu := range res.ByMember {
+		by[mu.NativeUserID] = mu
+	}
+	require.Equal(t, m(2, 300, 30, 5, 3), by[alice.NativeUserID].Metrics)
+	require.Equal(t, m(1, 7, 3, 0, 0), by[bob.NativeUserID].Metrics)
+	require.NotContains(t, by, carol.NativeUserID, "team B is not part of A")
+	require.Equal(t, m(1, 50, 5, 1, 1), res.UnlistedUsage, "purged member's usage sits in the unlisted bucket")
+	require.Equal(t, m(4, 357, 38, 6, 4), res.Metrics, "totals include the purged member")
+	require.Equal(t, int64(357+38+6+4), res.TotalTokens)
+	require.InDelta(t, 9, res.TotalCost, 1e-9, "cost semantics unchanged")
+
+	// subtree over the root: by_team metrics are the team's own members
+	all, err := e.svc.TeamUsage(ctx, root.Path, true, root.ID, true, t0, t2)
+	require.NoError(t, err)
+	require.Equal(t, m(5, 1357, 138, 16, 5), all.Metrics)
+	own := map[string]usage.Metrics{}
+	for _, tc := range all.ByTeam {
+		own[tc.Code] = tc.Metrics
+	}
+	require.Equal(t, m(3, 307, 33, 5, 3), own["alpha"], "alice+bob; the purged member has no listed row")
+	require.Equal(t, m(1, 1000, 100, 10, 1), own["beta"])
+}
+
+func TestMetricsSameHumanTwoTeamsDisjoint(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	a, b := e.team(root.ID, "alpha"), e.team(root.ID, "beta")
+	inA := e.first(a.ID, "same@x.co")
+	person, err := e.st.GetUserByEmail(ctx, "same@x.co")
+	require.NoError(t, err)
+	inB := e.join(b.ID, person)
+	require.NotEqual(t, inA.NativeUserID, inB.NativeUserID)
+	e.logTok(inA.NativeUserID, 1, 10, 1, 0, 0, t1)
+	e.logTok(inB.NativeUserID, 2, 500, 50, 5, 5, t1)
+
+	ra, err := e.svc.TeamUsage(ctx, a.Path, false, a.ID, true, t0, t2)
+	require.NoError(t, err)
+	rb, err := e.svc.TeamUsage(ctx, b.Path, false, b.ID, true, t0, t2)
+	require.NoError(t, err)
+	require.Equal(t, m(1, 10, 1, 0, 0), ra.Metrics)
+	require.Equal(t, m(1, 500, 50, 5, 5), rb.Metrics)
+}
+
+func TestMetricsLeafSameWithAndWithoutSubtree(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	leaf := e.team(root.ID, "leaf")
+	keep, gone := e.first(leaf.ID, "keep@x.co"), e.first(leaf.ID, "gone@x.co")
+	e.logTok(keep.NativeUserID, 2, 20, 2, 1, 1, t1)
+	e.logTok(gone.NativeUserID, 5, 50, 5, 2, 2, t1)
+	_, err := e.st.RemoveMember(ctx, gone.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.st.MarkMemberDeleted(ctx, gone.ID))
+
+	one, err := e.svc.TeamUsage(ctx, root.Path, true, leaf.ID, false, t0, t2)
+	require.NoError(t, err)
+	sub, err := e.svc.TeamUsage(ctx, root.Path, true, leaf.ID, true, t0, t2)
+	require.NoError(t, err)
+	require.Equal(t, m(2, 70, 7, 3, 3), one.Metrics)
+	require.Equal(t, one.Metrics, sub.Metrics)
+	require.Equal(t, one.UnlistedUsage, sub.UnlistedUsage)
+}
+
+func TestMetricsTamperedRowHiddenFromTeamAdmin(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	a := e.team(root.ID, "alpha")
+	ok, bad := e.first(a.ID, "ok@x.co"), e.first(a.ID, "bad@x.co")
+	e.logTok(ok.NativeUserID, 1, 10, 1, 0, 0, t1)
+	e.logTok(bad.NativeUserID, 9, 900, 90, 9, 9, t1)
+	_, err := e.db.Exec(`UPDATE users SET role='admin' WHERE id=$1`, bad.NativeUserID)
+	require.NoError(t, err)
+
+	adm, err := e.svc.TeamUsage(ctx, a.Path, false, a.ID, false, t0, t2)
+	require.NoError(t, err)
+	plat, err := e.svc.TeamUsage(ctx, root.Path, true, a.ID, false, t0, t2)
+	require.NoError(t, err)
+	require.Equal(t, m(1, 10, 1, 0, 0), adm.Metrics)
+	require.Equal(t, m(2, 910, 91, 9, 9), plat.Metrics)
+	require.Zero(t, adm.UnlistedUsage.Requests)
+}
+
+func TestMetricsChunkedAndEmpty(t *testing.T) {
+	e := newEnv(t)
+	root := e.team(0, "")
+	empty, err := e.svc.TeamUsage(context.Background(), root.Path, true, root.ID, true, t0, t2)
+	require.NoError(t, err)
+	require.Equal(t, usage.Metrics{}, empty.Metrics)
+	require.Equal(t, usage.Metrics{}, empty.UnlistedUsage)
+}
+
+// TestMeasureLargeSubtree is a measurement, not a regression test: it runs only
+// with GATEX_MEASURE=1. 5,000 member rows, ~4 usage rows per member per day over
+// 100 days (400 rows per member, 2M rows) plus 1M rows of 5,000 other users.
+func TestMeasureLargeSubtree(t *testing.T) {
+	if os.Getenv("GATEX_MEASURE") == "" {
+		t.Skip("set GATEX_MEASURE=1")
+	}
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	var key int64
+	_, err := e.db.Exec(`
+WITH nu AS (INSERT INTO users (email, password_hash) SELECT 'm'||g||'@n.test','x' FROM generate_series(1,10000) g RETURNING id, email)
+SELECT 1`)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`
+WITH gu AS (INSERT INTO gatex_users (email, password_hash) SELECT 'g'||g||'@x.test','h' FROM generate_series(1,5000) g RETURNING id, email)
+INSERT INTO gatex_members (gatex_user_id, team_id, role, native_user_id)
+SELECT gu.id, $1, 'team_member', u.id
+FROM gu JOIN users u ON u.email = 'm' || substr(gu.email, 2, length(gu.email) - 8) || '@n.test'`, root.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) SELECT id,'sk-measure','k' FROM users LIMIT 1 RETURNING id`).Scan(&key))
+	seed := time.Now()
+	_, err = e.db.Exec(`
+INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost, total_cost, created_at)
+SELECT u.id, $1, $2, 'm', 100 + (g % 900), 10 + (g % 90), g % 7, g % 300, 0.01 + (g % 50) / 1000.0, 0.01 + (g % 50) / 1000.0,
+       NOW() - (g * 6 || ' minutes')::interval
+FROM (SELECT id FROM users ORDER BY id LIMIT 5000) u, generate_series(1, 400) g`, key, e.acct)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`
+INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost, total_cost, created_at)
+SELECT u.id, $1, $2, 'm', 100, 10, 0, 0, 0.02, 0.02, NOW() - (g * 11 || ' minutes')::interval
+FROM (SELECT id FROM users ORDER BY id OFFSET 5000 LIMIT 5000) u, generate_series(1, 200) g`, key, e.acct)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`ANALYZE usage_logs`)
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM usage_logs`).Scan(&n))
+	t.Logf("seeded %d usage_logs rows in %s", n, time.Since(seed).Round(time.Second))
+
+	for _, days := range []int{30, 93} {
+		end := time.Now()
+		start := end.Add(-time.Duration(days) * 24 * time.Hour)
+		for i := 0; i < 3; i++ {
+			e.src.sizes, e.src.calls = nil, atomic.Int64{}
+			t0 := time.Now()
+			res, err := e.svc.TeamUsage(ctx, root.Path, true, root.ID, true, start, end)
+			require.NoError(t, err)
+			t.Logf("%3d days run %d: %s total (members=%d requests=%d cost=%.2f chunks=%d)", days, i+1, time.Since(t0).Round(time.Millisecond), res.MemberCount, res.Requests, res.TotalCost, e.src.calls.Load())
+		}
+		ids, err := e.st.ListNativeUserIDsByScope(ctx, root.Path)
+		require.NoError(t, err)
+		t1 := time.Now()
+		_, err = e.svc.UserMetricsForTest(ctx, ids, start, end)
+		require.NoError(t, err)
+		t.Logf("%3d days metrics query alone (5000 ids, chunked): %s", days, time.Since(t1).Round(time.Millisecond))
+	}
+	end := time.Now()
+	ids, _ := e.st.ListNativeUserIDsByScope(ctx, root.Path)
+	chunk := ids[:500]
+	rows, err := e.db.Query(`EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) SELECT user_id, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_creation_tokens),0), COALESCE(SUM(cache_read_tokens),0)
+FROM usage_logs WHERE user_id = ANY($1) AND created_at >= $2 AND created_at < $3 GROUP BY user_id`, pq.Array(chunk), end.Add(-93*24*time.Hour), end)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var l string
+		require.NoError(t, rows.Scan(&l))
+		t.Log("EXPLAIN 93d/500 ids: " + l)
+	}
 }

@@ -100,6 +100,9 @@ func CreateRoot(ctx context.Context, tx DBTX, in RootInput) (*Created, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := recordCompliance(ctx, tx, in.NativeUserID); err != nil {
+		return nil, err
+	}
 	return &Created{RootTeamID: teamID, GatexUserID: userID, MemberID: memberID, NativeUserID: in.NativeUserID, Email: email}, nil
 }
 
@@ -218,6 +221,10 @@ func EnsureBackfill(ctx context.Context, db *sql.DB) (res *BackfillResult, err e
 		memberID, mErr := insertMember(ctx, tx, userID, rootID, a.id)
 		if mErr != nil {
 			err = mErr
+			return nil, err
+		}
+		if cErr := recordCompliance(ctx, tx, a.id); cErr != nil {
+			err = cErr
 			return nil, err
 		}
 		res.UsersCreated = append(res.UsersCreated, userID)

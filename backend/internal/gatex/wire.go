@@ -66,9 +66,9 @@ func ProvideModule(
 			FailureMode: middleware.RateLimitFailClose,
 		}),
 		Heavy: panel.Heavy(),
-		// AdminCompliance is deliberately not wired: upstream's guard answers 423
-		// to a platform admin who has not acknowledged the compliance notice in
-		// the upstream console, which would lock a fresh install out of /admin.
+		// Upstream's compliance guard; the platform admin's acknowledgement is
+		// recorded at initialization (bootstrap/compliance.go).
+		AdminCompliance:  servermiddleware.AdminComplianceGuard(settings),
 		Global:           panel.Global(),
 		BackendModeGuard: servermiddleware.BackendModeUserGuard(settings),
 	}, Options{})

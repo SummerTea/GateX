@@ -14,7 +14,9 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 func TestHappyPathThroughHTTP(t *testing.T) {
@@ -208,7 +210,12 @@ func TestNonGenuineAdminRowRejected(t *testing.T) {
 	require.NoError(t, err)
 	// the (still valid) token now reads as an upstream admin: upstream admin routes accept it ...
 	require.Equal(t, 200, e.do("GET", "/api/v1/admin/ping", s.jwt, nil).Status)
-	// ... but GateX does not treat it as a platform admin.
+	// ... but GateX does not treat it as a platform admin. Without a compliance
+	// acknowledgement upstream's guard stops it first (423); with one, AdminScope refuses it (403).
+	require.Equal(t, 423, e.do("GET", base+"/admin/users", s.jwt, nil).Status)
+	_, err = e.db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, bootstrap.ComplianceKey(bob.NativeUserID),
+		`{"version":"`+bootstrap.ComplianceVersion+`","admin_user_id":`+fmt.Sprint(bob.NativeUserID)+`}`)
+	require.NoError(t, err)
 	for _, p := range []string{"/admin/users", "/admin/pending", "/admin/preflight"} {
 		r := e.do("GET", base+p, s.jwt, nil)
 		require.Equal(t, 403, r.Status, p+" "+r.raw)
@@ -538,4 +545,99 @@ func TestBackendModeBlocksIssuedMemberTokensOnTeamRoutes(t *testing.T) {
 	require.Equal(t, 200, e.do("GET", base+"/admin/pending", adm.jwt, nil).Status)
 	e.settings.backend.Store(false)
 	require.Equal(t, 200, e.do("GET", base+"/team/context", bs.jwt, nil).Status)
+}
+
+const complianceKeys = `key LIKE 'admin_compliance_acknowledgement%'`
+
+func (e *env) adminNative() int64 {
+	e.t.Helper()
+	var id int64
+	require.NoError(e.t, e.db.QueryRow(`SELECT id FROM users WHERE role='admin'`).Scan(&id))
+	return id
+}
+
+// The acknowledgement recorded by initialization is the one upstream reads.
+func TestComplianceAckAtInitialization(t *testing.T) {
+	for name, eo := range map[string]envOpts{"backfill creates the root": {}, "setup creates the root": {viaSetup: true}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, eo)
+			require.Equal(t, 1, e.count(`SELECT COUNT(*) FROM settings WHERE `+complianceKeys))
+			ok, err := e.settingSvc.IsAdminComplianceAcknowledged(context.Background(), e.adminNative())
+			require.NoError(t, err)
+			require.True(t, ok, "upstream's own service reads the recorded acknowledgement")
+			adm := e.admin()
+			for _, p := range []string{"/admin/pending", "/admin/preflight", "/admin/users"} {
+				require.Equal(t, 200, e.do("GET", base+p, adm.jwt, nil).Status, p)
+			}
+		})
+	}
+}
+
+func TestComplianceGuardOnAdminRoutes(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	adm := e.admin()
+	// no acknowledgement: 423 with upstream's body on every /gatex/admin route ...
+	_, err := e.db.Exec(`DELETE FROM settings WHERE ` + complianceKeys)
+	require.NoError(t, err)
+	for _, c := range []struct{ m, p string }{{"GET", "/admin/pending"}, {"GET", "/admin/users"}, {"POST", "/admin/reconcile"}, {"POST", "/admin/pending/drain"}} {
+		r := e.do(c.m, base+c.p, adm.jwt, nil)
+		require.Equal(t, 423, r.Status, c.p)
+		require.Contains(t, r.raw, "ADMIN_COMPLIANCE_ACK_REQUIRED")
+		require.Contains(t, r.raw, "document_url_en", "upstream's body is passed through unchanged")
+	}
+	// ... the /team routes (upstream does not guard user routes) are unaffected,
+	require.Equal(t, 200, e.do("GET", base+"/team/context", adm.jwt, nil).Status)
+	require.Equal(t, 200, e.do("GET", base+"/team/teams", adm.jwt, nil).Status)
+	// and a restart does NOT re-acknowledge (the root exists: report-only path).
+	e.restart()
+	require.Equal(t, 0, e.count(`SELECT COUNT(*) FROM settings WHERE `+complianceKeys))
+	require.Equal(t, 423, e.do("GET", base+"/admin/pending", adm.jwt, nil).Status)
+
+	// A later notice version is a real re-consent: an acknowledgement of another version is not enough.
+	_, err = e.db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`,
+		bootstrap.ComplianceKey(e.adminNative()), `{"version":"v1999.01.01","admin_user_id":1}`)
+	require.NoError(t, err)
+	require.Equal(t, 423, e.do("GET", base+"/admin/pending", adm.jwt, nil).Status)
+	// Accepting through upstream's service (what its endpoint does) lifts the lock.
+	_, err = e.settingSvc.AcceptAdminCompliance(context.Background(), service.AdminComplianceAcceptInput{
+		AdminUserID: e.adminNative(), Phrase: service.AdminComplianceAckPhraseEN, Language: "en"})
+	require.NoError(t, err)
+	require.Equal(t, 200, e.do("GET", base+"/admin/pending", adm.jwt, nil).Status)
+}
+
+func TestTeamUsageCarriesRequestsAndTokens(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	adm := e.admin()
+	ta := e.createTeam(adm, adm.teamID, "alpha")
+	tb := e.createTeam(adm, adm.teamID, "beta")
+	alice := e.createMember(adm, ta, "alice@example.com", "team_admin")
+	bob := e.createMember(adm, ta, "bob@example.com", "team_member")
+	carol := e.createMember(adm, tb, "carol@example.com", "team_member")
+	var acct int64
+	require.NoError(t, e.db.QueryRow(`INSERT INTO accounts (name, platform, type) VALUES ('a','anthropic','oauth') RETURNING id`).Scan(&acct))
+	seed := func(native int64, in, out, cc, cr int, key string) {
+		var kid int64
+		require.NoError(t, e.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) VALUES ($1,$2,'k') RETURNING id`, native, key).Scan(&kid))
+		_, err := e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost, total_cost)
+VALUES ($1,$2,$3,'m',$4,$5,$6,$7,1,1)`, native, kid, acct, in, out, cc, cr)
+		require.NoError(t, err)
+	}
+	seed(bob.NativeUserID, 10, 2, 3, 4, "sk-bob-usage")
+	seed(bob.NativeUserID, 20, 4, 6, 8, "sk-bob-usage2")
+	seed(carol.NativeUserID, 1000, 1000, 1000, 1000, "sk-carol-usage")
+	as := e.firstLogin(alice)
+
+	r := e.do("GET", fmt.Sprintf("%s/team/teams/%d/usage?subtree=1", base, ta), as.jwt, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	var raw map[string]any
+	r.into(t, &raw)
+	for _, k := range []string{"requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "total_tokens", "unlisted_usage", "total_cost"} {
+		require.Contains(t, raw, k)
+	}
+	require.EqualValues(t, 2, raw["requests"])
+	require.EqualValues(t, 30, raw["input_tokens"])
+	require.EqualValues(t, 6, raw["output_tokens"])
+	require.EqualValues(t, 9, raw["cache_creation_tokens"])
+	require.EqualValues(t, 12, raw["cache_read_tokens"])
+	require.EqualValues(t, 57, raw["total_tokens"], "team B's usage is not included")
 }

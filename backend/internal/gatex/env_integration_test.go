@@ -29,6 +29,7 @@ import (
 	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/gatex"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/internal/testharness"
 	"github.com/Wei-Shaw/sub2api/internal/middleware"
@@ -156,26 +157,30 @@ func (f *failingUsers) GetByID(ctx context.Context, id int64) (*service.User, er
 
 type envOpts struct {
 	noAdmin bool
-	pool    int
-	opt     gatex.Options
+	// viaSetup creates the admin and the root team the way internal/setup does
+	// (bootstrap.CreateRoot in one transaction) instead of leaving it to the backfill.
+	viaSetup bool
+	pool     int
+	opt      gatex.Options
 }
 
 type env struct {
-	t        *testing.T
-	db       *testharness.DB
-	svcDB    *sql.DB
-	rdb      *redis.Client
-	mr       *miniredis.Miniredis
-	settings *testSettings
-	totp     *testTotp
-	captcha  *fakeCaptcha
-	stats    *fakeStats
-	users    service.UserRepository
-	auth     *service.AuthService
-	module   *gatex.Module
-	upUsers  *failingUsers
-	router   *gin.Engine
-	deps     gatex.ModuleDeps
+	t          *testing.T
+	db         *testharness.DB
+	svcDB      *sql.DB
+	rdb        *redis.Client
+	mr         *miniredis.Miniredis
+	settings   *testSettings
+	totp       *testTotp
+	captcha    *fakeCaptcha
+	stats      *fakeStats
+	users      service.UserRepository
+	auth       *service.AuthService
+	module     *gatex.Module
+	upUsers    *failingUsers
+	settingSvc *service.SettingService
+	router     *gin.Engine
+	deps       gatex.ModuleDeps
 }
 
 func newEnv(t *testing.T, eo envOpts) *env {
@@ -208,6 +213,7 @@ func newEnv(t *testing.T, eo envOpts) *env {
 	cfg.Database.MaxOpenConns = pool
 	settingRepo := repository.NewSettingRepository(ent)
 	settingSvc := service.NewSettingService(settingRepo, cfg)
+	e0 := settingSvc
 	emailSvc := service.NewEmailService(settingRepo, repository.NewEmailCache(rdb))
 	auth := service.NewAuthService(ent, users, nil, refresh, cfg, settingSvc, emailSvc, nil, nil, nil, nil, nil, nil)
 	userSvc := service.NewUserService(users, nil, nil, nil)
@@ -218,12 +224,22 @@ func newEnv(t *testing.T, eo envOpts) *env {
 	if !eo.noAdmin {
 		h, err := bcrypt.GenerateFromPassword([]byte(adminPW), bcrypt.MinCost)
 		require.NoError(t, err)
-		_, err = db.Exec(`INSERT INTO users (email, password_hash, role) VALUES ($1,$2,'admin')`, adminEmail, string(h))
-		require.NoError(t, err)
+		if eo.viaSetup {
+			tx, err := db.Begin()
+			require.NoError(t, err)
+			var id int64
+			require.NoError(t, tx.QueryRow(`INSERT INTO users (email, password_hash, role) VALUES ($1,$2,'admin') RETURNING id`, adminEmail, string(h)).Scan(&id))
+			_, err = bootstrap.CreateRoot(context.Background(), tx, bootstrap.RootInput{NativeUserID: id, Email: adminEmail, PasswordHash: string(h)})
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit())
+		} else {
+			_, err = db.Exec(`INSERT INTO users (email, password_hash, role) VALUES ($1,$2,'admin')`, adminEmail, string(h))
+			require.NoError(t, err)
+		}
 	}
 
 	e := &env{t: t, db: db, svcDB: svcDB, rdb: rdb, mr: mr, settings: &testSettings{},
-		totp: &testTotp{enabled: map[int64]bool{}}, captcha: &fakeCaptcha{}, stats: &fakeStats{}, users: users, auth: auth}
+		totp: &testTotp{enabled: map[int64]bool{}}, captcha: &fakeCaptcha{}, stats: &fakeStats{}, users: users, auth: auth, settingSvc: e0}
 	service.SetGatexTokenGuard(nil)
 	t.Cleanup(func() { service.SetGatexTokenGuard(nil) })
 
@@ -248,6 +264,7 @@ func newEnv(t *testing.T, eo envOpts) *env {
 		APIKeys: apiKeys, AuthCache: cache, BillingCache: cache, Totp: e.totp, RefreshTokens: refresh,
 		Dashboard: e.stats, RedeemCodes: redeem, Captcha: e.captcha,
 		JWTAuth: jwtAuth, AdminAuth: adminAuth, LoginLimit: loginLimit, Heavy: noop, Global: noop, BackendModeGuard: backendGuard,
+		AdminCompliance: servermiddleware.AdminComplianceGuard(settingSvc),
 	}
 	e.module, err = gatex.New(context.Background(), e.deps, eo.opt)
 	require.NoError(t, err)

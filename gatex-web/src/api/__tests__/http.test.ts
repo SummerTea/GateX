@@ -435,7 +435,7 @@ describe('backend error contract', () => {
   })
 
   it('unknown codes fall back to the server message', () => {
-    expect(errorMessage({ status: 409, code: 409, reason: 'GATEX_HAS_MEMBERS', message: 'the team has members' })).toBe('the team has members')
+    expect(errorMessage({ status: 409, code: 409, reason: 'GATEX_SOMETHING_NEW', message: 'something new' })).toBe('something new')
     expect(errorMessage({ status: 500 }, '保存失败')).toBe('保存失败')
     expect(errorMessage(undefined)).toBe('请求失败')
   })

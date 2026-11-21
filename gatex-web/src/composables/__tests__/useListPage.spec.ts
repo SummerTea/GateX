@@ -14,6 +14,7 @@ type Q = ListQuery<typeof fields>
 type Fetch = (q: Q) => Promise<{ items: Row[]; total: number }>
 
 let api: ReturnType<typeof useListPage<typeof fields, Row>>
+let extraApi: ReturnType<typeof useListPage<typeof fields, Row, string>>
 let mounted: VueWrapper | null = null
 
 async function setup(fetch: Fetch, url = '/list', path = '/list') {
@@ -93,6 +94,16 @@ describe('useListPage', () => {
     expect(f).toHaveBeenCalledTimes(8)
   })
 
+  it('reset(keep) restores everything except the named filters', async () => {
+    const f = ok()
+    await setup(f, '/list?q=abc&s=active&n=4')
+    await api.reset(['n'])
+    expect(api.filters).toMatchObject({ q: '', s: '', n: 4 })
+    expect(lastCall(f).filters).toMatchObject({ q: '', s: '', n: 4 })
+    await api.reset()
+    expect(api.filters.n).toBeNull()
+  })
+
   it('apply() commits the whole current draft with the changed field (filters and results always agree)', async () => {
     const f = ok()
     await setup(f)
@@ -123,6 +134,25 @@ describe('useListPage', () => {
     await flushPromises()
     expect(api.items.value).toEqual([{ id: 3 }])
     expect(api.loading.value).toBe(false)
+  })
+
+  it('keeps `extra` only for the accepted response; a stale one never reaches it', async () => {
+    const resolvers: Array<(v: { items: Row[]; total: number; extra?: string }) => void> = []
+    const f = vi.fn<(q: Q) => Promise<{ items: Row[]; total: number; extra?: string }>>(() => new Promise((r) => resolvers.push(r)))
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/list', component: defineComponent({ setup: () => { extraApi = useListPage({ fields, fetch: f }); return () => h('div') } }) }]
+    })
+    await router.push('/list')
+    mounted = mount(RouterView, { global: { plugins: [router] } })
+    await flushPromises()
+    void extraApi.search() // newer request
+    resolvers[1]({ items: [{ id: 2 }], total: 1, extra: 'new' })
+    await flushPromises()
+    resolvers[0]({ items: [{ id: 1 }], total: 1, extra: 'stale' })
+    await flushPromises()
+    expect(extraApi.extra.value).toBe('new')
+    expect(extraApi.items.value).toEqual([{ id: 2 }])
   })
 
   it('keeps the previous rows while a refetch is pending', async () => {

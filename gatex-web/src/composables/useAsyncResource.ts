@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { errorMessage } from '@/api/errors'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 
 const isCanceled = (e: unknown): boolean => axios.isCancel(e) || (e as { code?: string } | null)?.code === 'ERR_CANCELED'
@@ -24,7 +25,7 @@ export function useAsyncResource<T>(fetcher: (signal: AbortSignal) => Promise<T>
     } catch (e) {
       if (id !== seq || isCanceled(e)) return
       data.value = null
-      error.value = (e as { message?: string } | null)?.message || String(e)
+      error.value = errorMessage(e, String(e))
     }
     if (id === seq) loading.value = false
   }

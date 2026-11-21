@@ -25,8 +25,9 @@
           <slot>
             <template v-for="item in items" :key="item.key">
               <div v-if="item.divider" class="my-1 h-px bg-border" role="separator"></div>
-              <GxDropdownItem v-else :danger="item.danger" :disabled="item.disabled" @click="emit('select', item.key)">
+              <GxDropdownItem v-else :danger="item.danger" :disabled="item.disabled" :title="item.title" @click="emit('select', item.key)">
                 {{ item.label }}
+                <template v-if="item.hint" #hint>{{ item.hint }}</template>
               </GxDropdownItem>
             </template>
           </slot>
@@ -48,6 +49,10 @@ export interface DropdownItem {
   label?: string
   danger?: boolean
   disabled?: boolean
+  /** Native tooltip, e.g. why an item is disabled. */
+  title?: string
+  /** Visible second line under the label (reachable by keyboard and touch), e.g. why an item is disabled. */
+  hint?: string
   divider?: boolean
 }
 

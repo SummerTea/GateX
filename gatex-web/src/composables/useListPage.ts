@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { computed, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from 'vue-router'
+import { errorMessage } from '@/api/errors'
 import { getPersistedPageSize, normalizeTablePageSize, setPersistedPageSize, useToast } from '@/components/base'
 import { sameValue, type FieldMap, type FilterValues, type RawQuery } from './listFields'
 
@@ -20,10 +21,11 @@ export interface ListQuery<F extends FieldMap> {
   signal: AbortSignal
 }
 
-export interface UseListPageOptions<F extends FieldMap, T> {
+export interface UseListPageOptions<F extends FieldMap, T, X = never> {
   /** Filter name -> codec (see listFields.ts). The name is also the URL key. */
   fields: F
-  fetch: (q: ListQuery<F>) => Promise<{ items: T[]; total: number }>
+  /** `extra` is whatever else the response carries (totals, a summary); it is kept only for the accepted response. */
+  fetch: (q: ListQuery<F>) => Promise<{ items: T[]; total: number; extra?: X }>
   /** Sortable columns the backend accepts, and the default order. Mirrored to `sort_by` / `sort_order`. */
   sort?: { allowed: readonly string[]; default: SortState }
   /** Mirror state into the URL query (default true). */
@@ -39,7 +41,8 @@ export interface UseListPageOptions<F extends FieldMap, T> {
 const PAGE_SIZE_DEFAULT = normalizeTablePageSize(undefined)
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 const isCanceled = (e: unknown): boolean => axios.isCancel(e) || (e as { code?: string } | null)?.code === 'ERR_CANCELED'
-const messageOf = (e: unknown): string => (e as { message?: string } | null)?.message || String(e)
+/** User-facing text: translated by the backend's machine code when known, else the server message. */
+const messageOf = (e: unknown): string => errorMessage(e, String(e))
 
 function flatten(q: LocationQuery): RawQuery {
   const out: RawQuery = {}
@@ -61,7 +64,7 @@ function flatten(q: LocationQuery): RawQuery {
  *   canonical form. Page changes `push` (Back returns to the previous page), everything else `replace`s.
  * - Previous rows stay in `items` while a refetch is pending.
  */
-export function useListPage<F extends FieldMap, T>(opts: UseListPageOptions<F, T>) {
+export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageOptions<F, T, X>) {
   type V = FilterValues<F>
   const route = useRoute()
   const router = useRouter()
@@ -104,6 +107,7 @@ export function useListPage<F extends FieldMap, T>(opts: UseListPageOptions<F, T
   const sort = ref<SortState>({ ...initial.sort })
   const items = ref<T[]>([]) as Ref<T[]>
   const total = ref(0)
+  const extra = ref<X | null>(null) as Ref<X | null>
   const loading = ref(opts.immediate !== false)
   const error = ref<string | null>(null)
   const selectedIds = ref<Array<string | number>>([])
@@ -201,11 +205,13 @@ export function useListPage<F extends FieldMap, T>(opts: UseListPageOptions<F, T
       }
       items.value = res.items
       total.value = res.total
+      extra.value = res.extra ?? null
       loading.value = false
     } catch (e) {
       if (id !== seq || disposed || isCanceled(e)) return
       items.value = []
       total.value = 0
+      extra.value = null
       error.value = messageOf(e)
       loading.value = false
       if (opts.toastOnError) toast.error(error.value)
@@ -231,8 +237,11 @@ export function useListPage<F extends FieldMap, T>(opts: UseListPageOptions<F, T
     return load()
   }
 
-  function reset() {
-    Object.assign(filters, defaults())
+  /** Restore every filter to its default and reload. `keep` names filters that stay as they are (e.g. a team picker). */
+  function reset(keep: Array<keyof V & string> = []) {
+    const d = defaults()
+    for (const k of keep) delete d[k]
+    Object.assign(filters, d)
     return search()
   }
 
@@ -313,6 +322,7 @@ export function useListPage<F extends FieldMap, T>(opts: UseListPageOptions<F, T
     sort,
     items,
     total,
+    extra,
     loading,
     error,
     filtered,

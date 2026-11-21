@@ -8,6 +8,7 @@ import axios, { AxiosError, CanceledError, type AxiosAdapter, type AxiosResponse
 import { http } from '../http'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
+import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { resetUserData, userRoutes } from './userData'
 
 const ACCESS_TTL_S = Number(import.meta.env.VITE_GATEX_MOCK_TTL) || 1800
@@ -224,7 +225,7 @@ const routes: Record<string, Handler> = {
   },
   'GET /auth/me': (c) => {
     const { p, m } = accessMember(c)
-    return { ...nativeUser(p, m), run_mode: 'standard' }
+    return { ...nativeUser(p, m), balance: balanceOf(nativeId(m)), run_mode: 'standard' }
   },
   'POST /auth/refresh': (_c, body) => {
     const t = /^mockrt\.(\d+)\.(\d+)\.\w+$/.exec(String(body?.refresh_token ?? ''))
@@ -239,6 +240,16 @@ const routes: Record<string, Handler> = {
     fail: (status, reason, message) => {
       throw new MockHttpError(status, reason, message)
     }
+  }),
+  ...teamRoutes({
+    actor: (c) => {
+      const { p, m } = accessMember(c as InternalAxiosRequestConfig)
+      return { memberId: m.member_id, nativeId: nativeId(m), platform: p.upstream_role === 'admin', role: m.role, teamId: m.team_id }
+    },
+    fail: (status, reason, message, data) => {
+      throw new MockHttpError(status, reason, message, data === undefined ? {} : { data })
+    },
+    pending: (data) => new MockReply(202, pendingBody(data))
   })
 }
 
@@ -261,6 +272,8 @@ export interface MockFault {
   delayMs?: number
   /** How many matching requests the fault applies to (default: unlimited). */
   times?: number
+  /** Fail like a dropped connection / timeout: no response at all (the request's outcome is unknown). */
+  networkError?: boolean
 }
 
 let faults: Array<MockFault & { left: number }> = []
@@ -298,7 +311,8 @@ function wait(ms: number, config: InternalAxiosRequestConfig): Promise<void> {
   })
 }
 
-const normalisePath = (path: string): string => path.replace(/^\/keys\/\d+$/, '/keys/:id')
+/** `/gatex/team/teams/12/members` -> `/gatex/team/teams/:id/members`. */
+const normalisePath = (path: string): string => path.replace(/\/\d+(?=\/|$)/g, '/:id')
 
 /** `fail()` of httpapi/errors.go: a 202 GATEX_PROJECTION_PENDING is a success with `code` 0, `reason` and data. */
 export function pendingBody(data: unknown = {}): Record<string, unknown> {
@@ -320,6 +334,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   const fault = faults.find((f) => f.left > 0 && f.path === route && (!f.method || f.method.toUpperCase() === method))
   if (fault) fault.left--
   await wait(latencyMs + (fault?.delayMs ?? 0), config)
+  if (fault?.networkError) throw new AxiosError('Network Error', 'ERR_NETWORK', config)
   if (fault && (fault.status !== undefined || fault.body !== undefined)) {
     const status = fault.status ?? 200
     const data = fault.body ?? { code: status, message: 'mock fault', reason: 'MOCK_FAULT' }
@@ -342,7 +357,13 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
   try {
     if (!handler) throw new MockHttpError(404, 'NOT_FOUND', `mock: no handler for ${method} ${path}`)
-    return respond(config, 200, { code: 0, message: 'success', data: handler(config, body) })
+    const result = handler(config, body)
+    if (result instanceof MockReply) {
+      const res = respond(config, result.status, result.body)
+      if (result.status >= 400) throw new AxiosError(String(result.body.message ?? ''), String(result.status), config, null, res)
+      return res
+    }
+    return respond(config, 200, { code: 0, message: 'success', data: result })
   } catch (e) {
     if (!(e instanceof MockHttpError)) throw e
     const res = respond(config, e.status, e.body(), e.extra.headers)
@@ -355,6 +376,7 @@ export function resetMockState(): void {
   state.clear()
   seedState().forEach((v, k) => state.set(k, v))
   resetUserData()
+  resetTeamData()
   clearMockFaults()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false

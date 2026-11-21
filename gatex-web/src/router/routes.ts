@@ -62,19 +62,19 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/team/members',
     name: 'team-members',
-    component: placeholder,
+    component: () => import('@/views/team/MembersView.vue'),
     meta: { titleKey: 'nav.teamMembers', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
   {
     path: '/team/teams',
     name: 'team-teams',
-    component: placeholder,
+    component: () => import('@/views/team/TeamsView.vue'),
     meta: { titleKey: 'nav.teamTeams', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
   {
     path: '/team/usage',
     name: 'team-usage',
-    component: placeholder,
+    component: () => import('@/views/team/TeamUsageView.vue'),
     meta: { titleKey: 'nav.teamUsage', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
   ...showcaseRoutes,

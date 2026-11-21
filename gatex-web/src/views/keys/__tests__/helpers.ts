@@ -18,9 +18,9 @@ export const waitFor = (fn: () => boolean, timeout = 8000): Promise<void> => {
 }
 
 /** Fresh pinia + mock backend (latency 0), logged in as `email` inside membership `index`. */
-export async function loginAs(email: string, index = 0) {
+export async function loginAs(email: string, index = 0, opts: { reset?: boolean } = {}) {
   localStorage.clear()
-  resetMockState()
+  if (opts.reset !== false) resetMockState()
   installMock()
   setMockLatency(0)
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_n: string, cb: () => unknown) => cb() } })
@@ -45,6 +45,7 @@ export interface Captured {
   params: Record<string, unknown>
   body: Record<string, unknown> | null
   signal?: AbortSignal
+  headers: Record<string, string>
 }
 
 /** Record every request that goes through the shared axios instance. */
@@ -54,7 +55,11 @@ export function captureRequests() {
     let body: Record<string, unknown> | null = null
     if (typeof config.data === 'string') body = JSON.parse(config.data)
     else if (config.data && typeof config.data === 'object') body = config.data as Record<string, unknown>
-    calls.push({ method: String(config.method).toUpperCase(), url: String(config.url), params: { ...(config.params ?? {}) }, body, signal: config.signal as AbortSignal | undefined })
+    const h = config.headers as unknown as { get?: (n: string) => unknown } | undefined
+    const headers: Record<string, string> = {}
+    const key = h?.get?.('Idempotency-Key')
+    if (typeof key === 'string') headers['Idempotency-Key'] = key
+    calls.push({ method: String(config.method).toUpperCase(), url: String(config.url), params: { ...(config.params ?? {}) }, body, signal: config.signal as AbortSignal | undefined, headers })
     return config
   })
   return {

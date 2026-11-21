@@ -6,12 +6,14 @@
       size="sm"
       class="px-1"
       :disabled="inline.disabled"
+      :title="inline.title"
+      :aria-label="inline.disabled && inline.title ? `${inline.label}（${inline.title}）` : undefined"
       data-test="row-inline"
       @click="run(inline.key)"
     >
       {{ inline.label }}
     </GxButton>
-    <GxDropdown v-if="items.length" align="right" :items="items" :min-width="120" @select="onSelect">
+    <GxDropdown v-if="items.length" align="right" :items="menu" :min-width="120" @select="onSelect">
       <template #trigger="{ triggerAttrs }">
         <GxButton variant="text" size="sm" class="px-1.5" data-test="row-more" v-bind="triggerAttrs">{{ t('common.more') }}</GxButton>
       </template>
@@ -21,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { inject, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxButton, GxDropdown } from '@/components/base'
 import RowActionsProvider from './RowActionsProvider.vue'
@@ -33,6 +35,8 @@ export interface RowAction {
   key: string
   label: string
   disabled?: boolean
+  /** Tooltip; use it to say why the action is disabled. */
+  title?: string
 }
 
 export interface ConfirmText {
@@ -63,6 +67,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'action', key: string): void }>()
 const { t } = useI18n()
+
+/** A disabled item shows its reason as visible text (a tooltip alone does not reach keyboard or touch users). */
+const menu = computed(() => props.items.map((i) => (i.disabled && i.title ? { ...i, hint: i.title } : i)))
 
 const root = ref<HTMLElement | null>(null)
 const local = ref<InstanceType<typeof RowActionsProvider> | null>(null)

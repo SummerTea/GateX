@@ -300,3 +300,219 @@ export interface TrendResponse {
   end_date: string
   granularity: string
 }
+
+/* ---- GateX team API (backend/internal/gatex/httpapi/dto.go) ---- */
+
+export type TeamStatus = 'active' | 'disabled'
+export type MemberStatus = 'active' | 'disabled' | 'removed'
+
+/** dto.go:27 teamDTO */
+export interface TeamNode {
+  id: number
+  code: string
+  name: string
+  parent_id: number | null
+  /** 'root' | 'business' */
+  kind: string
+  status: TeamStatus
+  path: string
+  /** root = 0, max 8 (domain.MaxTeamDepth) */
+  depth: number
+  created_at: string
+  updated_at: string
+}
+
+/** handlers_team.go listTeams: teamDTO plus `member_count` (direct, non-removed members). */
+export interface TeamListItem extends TeamNode {
+  member_count: number
+}
+
+/** dto.go:48 personDTO */
+export interface PersonInfo {
+  id: number
+  email: string
+  display_name: string
+  status: string
+  disabled_reason?: string
+  must_change_password: boolean
+  last_login_at?: string
+}
+
+/** dto.go:68 memberDTO */
+export interface MemberRow {
+  id: number
+  team_id: number
+  gatex_user_id: number
+  role: MemberRole
+  status: MemberStatus
+  native_user_id: number
+  created_at: string
+  updated_at: string
+}
+
+/** dto.go:88 memberViewDTO (list item of GET /teams/:id/members) */
+export interface MemberView extends MemberRow {
+  person: PersonInfo
+  team: TeamNode
+  /** The status after the team chain and the person are taken into account. */
+  effective_status: string
+  /** The member's upstream balance (display only). */
+  balance: number
+}
+
+/** dto.go:99 createMemberResp. `temp_password` is present once (also on 202). */
+export interface CreateMemberResult {
+  member: MemberRow
+  person: PersonInfo
+  new_person: boolean
+  reactivated: boolean
+  temp_password?: string
+}
+
+/** dto.go:119 keyDTO (GET /members/:id/keys; the key is masked server side) */
+export interface MemberKey {
+  id: number
+  name: string
+  masked_key: string
+  group_id: number | null
+  status: string
+  last_used_at: string | null
+  created_at: string
+  expires_at: string | null
+  quota: number
+  quota_used: number
+}
+
+export type TransferKind = 'transfer' | 'reclaim' | 'mint' | string
+
+/**
+ * dto.go:141 transferDTO. `from`/`to` are NATIVE (upstream) user ids (teamsvc/balance.go), `actor_member_id` is a member id.
+ * An id outside the viewer's scope is masked: null with the matching `*_external` flag.
+ */
+export interface TransferRow {
+  id: number
+  kind: TransferKind
+  amount: number
+  notes: string
+  created_at: string
+  actor_member_id: number | null
+  from: number | null
+  to: number | null
+  actor_external: boolean
+  from_external: boolean
+  to_external: boolean
+}
+
+/** dto.go:171 ledgerDTO (the row a balance operation wrote). */
+export interface LedgerRow {
+  id: number
+  kind: TransferKind
+  amount: number
+  notes: string
+  created_at: string
+  actor_member_id: number | null
+  from_native_user_id: number | null
+  to_native_user_id: number | null
+  actor_native_user_id: number | null
+}
+
+/** dto.go:191 teamGroupDTO */
+export interface TeamGroup {
+  team_id: number
+  group_id: number
+  granted_by_member_id: number | null
+  created_at: string
+}
+
+export type RowFailureReason = 'PROJECTION_FAILED' | 'CONTAINED_BY_DISABLING' | 'REVOCATION_NOT_CONTAINED'
+
+/** dto.go:204 rowFailureDTO */
+export interface RowFailure {
+  member_id: number
+  native_user_id: number
+  reason: RowFailureReason | string
+  /** The row was disabled upstream to contain the failure. */
+  disabled: boolean
+  /** The revoked access is still usable on this row. */
+  exposed: boolean
+}
+
+/** dto.go:257 grantResultDTO (PUT /teams/:id/groups) */
+export interface GrantResult {
+  granted: number[]
+  revoked: number[]
+  members_synced: number
+  failed: RowFailure[]
+}
+
+/** dto.go:271 purgeReportDTO (DELETE /teams/:id) */
+export interface PurgeReport {
+  purged: number[]
+  failed: RowFailure[]
+}
+
+/** handlers_team.go:121 patchTeamResp */
+export interface PatchTeamResult extends TeamNode {
+  skipped_protected?: number
+}
+
+/** dto.go:285 removeResultDTO */
+export interface RemoveResult {
+  person_disabled: boolean
+  admin_row_untouched: boolean
+}
+
+/** usage/usage.go:35 Metrics (embedded, flattened in the JSON) */
+export interface UsageMetrics {
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  total_tokens: number
+}
+
+/** usage/usage.go:72 MemberUsage */
+export interface MemberUsage extends UsageMetrics {
+  member_id: number
+  native_user_id: number
+  gatex_user_id: number
+  email: string
+  display_name: string
+  team_id: number
+  team_code: string
+  member_status: string
+  cost: number
+  today_cost: number
+}
+
+/** usage/usage.go:88 TeamCost (own members only; `subtree_cost` includes descendants) */
+export interface TeamUsageRow extends UsageMetrics {
+  team_id: number
+  code: string
+  name: string
+  path: string
+  cost: number
+  today_cost: number
+  subtree_cost: number
+}
+
+/** usage/usage.go:104 TeamUsageResult */
+export interface TeamUsageResult extends UsageMetrics {
+  total_cost: number
+  today_cost: number
+  /** Soft-deleted members / teams, which have no row in by_member. */
+  unlisted_cost: number
+  unlisted_usage: UsageMetrics
+  by_member: MemberUsage[]
+  /** only with subtree=1 */
+  by_team?: TeamUsageRow[]
+  member_count: number
+}
+
+/** Item of upstream `GET /admin/groups/all` (platform only). */
+export interface GroupOption {
+  id: number
+  name: string
+  platform: string
+}

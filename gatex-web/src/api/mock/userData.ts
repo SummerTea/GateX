@@ -31,7 +31,7 @@ type Handler = (config: MockRequest, body: unknown) => unknown
 
 const DAY = 86400000
 
-const GROUPS: Group[] = [
+export const GROUPS: Group[] = [
   { id: 1, name: 'Claude 标准', description: 'Anthropic 官方渠道', platform: 'anthropic', rate_multiplier: 1, is_exclusive: false, status: 'active', subscription_type: 'standard' },
   { id: 2, name: 'OpenAI 标准', description: 'OpenAI 兼容渠道', platform: 'openai', rate_multiplier: 1.2, is_exclusive: false, status: 'active', subscription_type: 'standard' },
   { id: 3, name: 'Gemini 实验', description: '', platform: 'gemini', rate_multiplier: 0.8, is_exclusive: true, status: 'active', subscription_type: 'standard' }
@@ -99,7 +99,7 @@ function buildKey(memberId: number, i: number, over: Partial<ApiKey> = {}): ApiK
 
 let store = new Map<number, ApiKey[]>()
 
-function keysOf(memberId: number): ApiKey[] {
+export function keysOf(memberId: number): ApiKey[] {
   let list = store.get(memberId)
   if (!list) {
     list = Array.from({ length: SEED_COUNT[memberId] ?? 0 }, (_, i) => buildKey(memberId, i))

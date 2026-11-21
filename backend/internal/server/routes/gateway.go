@@ -46,7 +46,7 @@ func RegisterGatewayRoutes(
 		}
 		bodyLimit(c)
 	}
-	clientRequestID := middleware.ClientRequestID()
+	clientRequestID := middleware.GatexGatewayTap(middleware.ClientRequestID()) // GATEX-HOOK
 	opsErrorLogger := handler.OpsErrorLoggerMiddleware(opsService)
 	endpointNorm := handler.InboundEndpointMiddleware()
 	compositeTarget := compositeTargetPlatformMiddleware(compositeResolver)

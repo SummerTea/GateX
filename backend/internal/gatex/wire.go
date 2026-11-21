@@ -12,6 +12,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/server"
@@ -77,7 +78,7 @@ func ProvideModule(
 		AdminCompliance:  servermiddleware.AdminComplianceGuard(settings),
 		Global:           panel.Global(),
 		BackendModeGuard: servermiddleware.BackendModeUserGuard(settings),
-	}, Options{LoginChallenge: viper.GetBool(LoginCaptchaKey)})
+	}, Options{LoginChallenge: viper.GetBool(LoginCaptchaKey), RequestLog: reqlog.LoadConfig(viper.GetViper())})
 }
 
 // ProvideRouter is server.ProvideRouter plus the GateX routes. Depending on the

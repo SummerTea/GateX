@@ -70,3 +70,57 @@
 - 登录验证码开关：`config.yaml` 的 `gatex.login_captcha`（或环境变量 `GATEX_LOGIN_CAPTCHA=true`），默认关，改后需重启。关闭时 GateX 登录不要求也不校验验证码，不管上游配了哪家；逐 IP、逐（邮箱, IP）封禁、逐邮箱延迟和并发上限照常生效，也不再有"同一邮箱失败超过 50 次后整窗锁死"。打开后沿用上游配置的验证码（Turnstile、腾讯可用；阿里云前端组件未做，不要在启用阿里云的现场打开）。只影响 GateX 登录，上游控制台登录不受影响。
 - `FastPathCrashWindow` 用例未补：评审当时的调度描述不在仓库里，无法照原样重建。提交后崩溃的收敛已有 `TestDrainPendingConvergesAfterCrash` 和 `queue_test.go` 覆盖。
 - 前端待接：登录限流提示里显示等待秒数；腾讯验证码按 `region` 选 SDK（前端已支持该字段）。
+
+## 请求体日志（第一块）
+
+网关请求和响应正文异步写入 Elasticsearch。这一块只有采集和写入，没有读取接口和页面。代码在 `backend/internal/gatex/reqlog`。
+
+### 配置
+
+`config.yaml` 的 `gatex.request_log.*`，或环境变量 `GATEX_REQUEST_LOG_*`（如 `GATEX_REQUEST_LOG_ES_URL`）。启动时读一次，改后需重启。
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 总开关。开了但地址为空或不合法：启动打一条错误日志，功能保持关闭，网关照常启动 |
+| `es.url` | 空 | `http(s)://主机[:端口][/前缀]`，不能带账号密码和查询串 |
+| `es.username` / `es.password` | 空 | Basic 认证 |
+| `es.api_key` | 空 | API Key 认证，设置后优先于 Basic |
+| `es.tls_skip_verify` | `false` | 打开时启动会告警 |
+| `es.ca_file` | 空 | 自签 CA 的 PEM 文件 |
+| `es.proxy_url` | 空 | 只有这里配了才走代理；环境变量 `HTTP(S)_PROXY` 一律不用 |
+| `es.manage_template` | `true` | 关闭后 GateX 不写索引模板，映射由运维负责（正文字段不能被索引） |
+| `index_prefix` | `gatex-reqlog` | 按完成时间（UTC）写入 `<前缀>-YYYY.MM.DD` |
+| `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
+| `max_request_bytes` | `262144` | 请求正文保留上限 |
+| `max_response_bytes` | `262144` | 响应正文开头保留上限；流式响应另留最后 16 KB |
+| `inflight_budget_bytes` | `67108864` | 采集中和排队中的正文总内存上限，超出时该请求不留正文 |
+| `flush_interval` | `1s` | 批量写入间隔 |
+| `bulk_max_bytes` | `4194304` | 单次批量写入大小上限 |
+| `capture_errors` | `true` | 关闭后不记录状态码 ≥ 400 的请求 |
+
+### 已定的做法
+
+- 由配置开关控制，默认关闭。关闭时网关链路与上游完全一致。
+- 只记录带 API Key 的 HTTP 请求。WebSocket、视频、音频、实时语音、独立联网搜索的用量记录没有对应的请求详情。
+- 正文原样保存，不做脱敏；请求头只保留白名单（内容类型、`user-agent`、`anthropic-*`、`openai-beta`、`x-stainless-*` 等），任何凭据类请求头都不写。
+- 请求和响应正文各保留 256 KB，超出截断并标记；二进制和 multipart 正文只记大小和类型。
+- 失败的请求也记录。
+- 保留期 30 天，由运维在 `<前缀>-*` 上配置 ILM（OpenSearch 为 ISM）策略，GateX 不创建。
+- 支持 Elasticsearch 7.8+、8.x 和 OpenSearch；认证用 Basic 或 API Key。
+- 默认不走代理。
+- ES 出问题不影响网关：写入超时一次（10 秒）就暂停采集 30 秒，期间的请求不记录，只计数。
+
+### 已知限制
+
+- 进程崩溃时，队列里还没写出的文档会丢；正常停止时最多等 3 秒把队列写完。
+- 记录的请求正文是网关转发给处理器的那份，不是客户端发来的原始字节：压缩已解开，合成分组的模型名已改写成上游模型。
+- `/v1/live` 和 `/backend-api/codex/realtime/calls` 的正文一律不存（SDP 里有 ICE 凭据），只留元数据。
+- 文档 `_id` 是 `client:` 加请求号，只能和普通转发请求的用量记录对上；上面列的几类用量记录对不上。
+- 索引模板只在测试里用假的 ES 验证过，还没在真实的 ES 或 OpenSearch 上验证。
+- 采集计数（入队、丢弃、写入、拒绝等）目前只在进程内，没有对外暴露。
+
+### 还没做
+
+- 按请求号查询详情的接口。
+- 用量记录列表里的"查看详情"入口和列表筛选。
+- 详情页面。

@@ -24,10 +24,12 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -75,7 +77,8 @@ type ModuleDeps struct {
 }
 
 // Options tune the startup sequence and the background loop. The zero value
-// selects the defaults; none of them is read from configuration.
+// selects the defaults. Only LoginChallenge and RequestLog come from
+// configuration (see ProvideModule).
 type Options struct {
 	// StartupBudget bounds how long New waits for the startup drain and the
 	// reconcile; the work then continues in the background (default 30s).
@@ -97,7 +100,10 @@ type Options struct {
 	// default): no challenge is demanded and no proof is verified, whatever
 	// provider upstream has configured.
 	LoginChallenge bool
-	Logger         *slog.Logger
+	// RequestLog configures the gateway request-body log (off by default). A
+	// misconfiguration leaves it off; it never stops the server.
+	RequestLog reqlog.Config
+	Logger     *slog.Logger
 }
 
 func (o *Options) defaults() {
@@ -137,6 +143,9 @@ type Module struct {
 	Team  *teamsvc.Service
 	Usage *usage.Service
 	api   *httpapi.API
+
+	// reqlog is the gateway request-body log; nil while the feature is off.
+	reqlog *reqlog.Service
 
 	// unavailable is set when the backfill found no usable admin: every GateX
 	// route then answers 503 while the rest of the server runs.
@@ -222,6 +231,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, err
 	}
 	m.logPreflight(ctx)
+	// The request log belongs to the gateway, not to the team system: it runs
+	// even when the team endpoints are unavailable.
+	m.startRequestLog()
 
 	if m.unavailable.Load() != nil {
 		close(m.done)
@@ -426,12 +438,55 @@ func (m *Module) Stop(ctx context.Context) {
 		if m.cancel != nil {
 			m.cancel()
 		}
+		m.stopRequestLog(ctx)
 	})
 	select {
 	case <-m.done:
 	case <-ctx.Done():
 		m.log.Warn("gatex: the drain loop did not stop in time")
 	}
+}
+
+// startRequestLog starts the request-body log and installs its gateway tap when
+// the feature is enabled. It must run before the gateway routes are registered
+// (ProvideRouter depends on the module). Disabled, or enabled with an unusable
+// configuration, it installs nothing and the gateway chains stay untouched.
+func (m *Module) startRequestLog() {
+	cfg := m.opt.RequestLog
+	if !cfg.Enabled {
+		return
+	}
+	svc, err := reqlog.New(cfg, m.log)
+	if err != nil {
+		// The error never carries credentials (see reqlog.Config.validate).
+		m.log.Error("gatex: the request log is enabled but misconfigured; it stays off", "error", err)
+		return
+	}
+	svc.Start()
+	servermiddleware.SetGatexGatewayTap(svc.Tap)
+	m.reqlog = svc
+	m.log.Info("gatex: request log enabled", "index_prefix", cfg.IndexPrefix)
+}
+
+// stopRequestLog stops the request log and flushes its writer (bounded, about
+// 3s). The gateway chains were built once and keep the tap: after Stop it
+// passes every request straight through. Clearing the hook only matters for
+// chains built later (tests that build routers in one process).
+func (m *Module) stopRequestLog(ctx context.Context) {
+	if m.reqlog == nil {
+		return
+	}
+	servermiddleware.SetGatexGatewayTap(nil)
+	m.reqlog.Stop(ctx)
+}
+
+// RequestLogStats returns the request-log counters; ok is false while the
+// feature is off.
+func (m *Module) RequestLogStats() (stats reqlog.Stats, ok bool) {
+	if m == nil || m.reqlog == nil {
+		return reqlog.Stats{}, false
+	}
+	return m.reqlog.Stats(), true
 }
 
 // noCaptcha is the Captcha used while Options.LoginChallenge is off.

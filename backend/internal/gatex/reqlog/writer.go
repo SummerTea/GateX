@@ -1,0 +1,579 @@
+package reqlog
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	bulkPath = "/_bulk?filter_path=errors,items.*.status,items.*.error.type,items.*.error.reason"
+	// maxESResponseBytes bounds what is read of an Elasticsearch response.
+	maxESResponseBytes = 8 << 20
+	timeLayout         = "2006-01-02T15:04:05.000Z"
+	indexDateLayout    = "2006.01.02"
+)
+
+// newHTTPClient builds the Elasticsearch client: plain net/http, no redirects.
+func newHTTPClient(es ESConfig) (*http.Client, error) {
+	tlsConfig := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: es.TLSSkipVerify, //nolint:gosec // operator opt-in (es.tls_skip_verify)
+	}
+	if es.CAFile != "" {
+		pem, err := os.ReadFile(es.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("es.ca_file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("es.ca_file holds no PEM certificate")
+		}
+		tlsConfig.RootCAs = pool
+	}
+	// No proxy unless es.proxy_url names one: the environment's HTTP(S)_PROXY
+	// must never carry prompts or the Elasticsearch credentials.
+	var proxy func(*http.Request) (*url.URL, error)
+	if es.ProxyURL != "" {
+		u, err := url.Parse(es.ProxyURL)
+		if err != nil {
+			return nil, errors.New("es.proxy_url is not a valid URL")
+		}
+		proxy = http.ProxyURL(u)
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:               proxy,
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSClientConfig:     tlsConfig,
+			TLSHandshakeTimeout: 5 * time.Second,
+			MaxIdleConns:        4,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     90 * time.Second,
+			ForceAttemptHTTP2:   true,
+		},
+		// A redirect is a failed request: credentials never follow one.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
+}
+
+// post sends one request. The error and the returned values never contain the
+// request body or credentials.
+func (s *Service) post(method, path string, body []byte, contentType string) (status int, respBody []byte, retryAfter time.Duration, err error) {
+	ctx, cancel := context.WithTimeout(s.runCtx, s.tun.httpTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, s.cfg.ES.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, 0, errors.New("building the Elasticsearch request failed")
+	}
+	req.Header.Set("Content-Type", contentType)
+	switch {
+	case s.cfg.ES.APIKey != "":
+		req.Header.Set("Authorization", "ApiKey "+s.cfg.ES.APIKey)
+	case s.cfg.ES.Username != "" || s.cfg.ES.Password != "":
+		req.SetBasicAuth(s.cfg.ES.Username, s.cfg.ES.Password)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err = io.ReadAll(io.LimitReader(resp.Body, maxESResponseBytes))
+	if err != nil {
+		return resp.StatusCode, nil, 0, err
+	}
+	return resp.StatusCode, respBody, parseRetryAfter(resp.Header.Get("Retry-After")), nil
+}
+
+// parseRetryAfter reads a Retry-After value (seconds or an HTTP date).
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		if d := time.Until(at); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// sleep waits for d; false means the service is stopping.
+func (s *Service) sleep(d time.Duration) bool {
+	if d <= 0 {
+		return !s.stopped.Load()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-s.stopCh:
+		return false
+	}
+}
+
+// run is the single writer goroutine.
+func (s *Service) run() {
+	defer close(s.done)
+	if s.cfg.ES.ManageTemplate && !s.ensureTemplate() {
+		// Stopped before the template existed: nothing may be written.
+		s.dropQueued()
+		return
+	}
+	b := &batch{}
+	ticker := time.NewTicker(s.cfg.FlushInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			s.finalFlush(b)
+			return
+		case d := <-s.q:
+			s.add(b, d)
+		case <-ticker.C:
+			s.flush(b)
+		}
+	}
+}
+
+// ensureTemplate PUTs the index template until Elasticsearch accepts it.
+// Without it bodies would be indexed by dynamic mapping, so nothing is written
+// before: while it fails the circuit is open and documents are dropped.
+func (s *Service) ensureTemplate() bool {
+	body, err := json.Marshal(indexTemplate(s.cfg.IndexPrefix))
+	if err != nil {
+		s.log.Error("gatex reqlog: building the index template failed", "error", err)
+		return false
+	}
+	wait := s.tun.templateRetry
+	for {
+		if s.stopped.Load() {
+			return false
+		}
+		status, _, _, err := s.post(http.MethodPut, "/_index_template/"+s.cfg.IndexPrefix, body, "application/json")
+		if err == nil && status/100 == 2 {
+			s.log.Info("gatex reqlog: index template installed", "pattern", s.cfg.IndexPrefix+"-*")
+			return true
+		}
+		s.log.Error("gatex reqlog: installing the index template failed; request logs are dropped until it succeeds",
+			"status", status, "error", err, "retry_in", wait)
+		s.openCircuit(wait)
+		s.dropQueued()
+		if !s.sleep(wait) {
+			return false
+		}
+		wait = min(wait*2, s.tun.templateRetryMx)
+	}
+}
+
+// indexTemplate is the composable template of <prefix>-*: nothing is mapped
+// dynamically and bodies are stored but not indexed.
+func indexTemplate(prefix string) map[string]any {
+	keyword := map[string]any{"type": "keyword"}
+	date := map[string]any{"type": "date"}
+	long := map[string]any{"type": "long"}
+	boolean := map[string]any{"type": "boolean"}
+	body := map[string]any{"type": "text", "index": false}
+	headers := map[string]any{"type": "object", "enabled": false}
+	return map[string]any{
+		"index_patterns": []string{prefix + "-*"},
+		"priority":       200,
+		"template": map[string]any{
+			"mappings": map[string]any{
+				"dynamic": false,
+				"properties": map[string]any{
+					"request_id":          keyword,
+					"user_id":             keyword,
+					"api_key_id":          keyword,
+					"group_id":            keyword,
+					"@timestamp":          date,
+					"started_at":          date,
+					"duration_ms":         long,
+					"method":              keyword,
+					"path":                keyword,
+					"path_truncated":      boolean,
+					"status":              map[string]any{"type": "integer"},
+					"stream":              boolean,
+					"client_aborted":      boolean,
+					"req_headers":         headers,
+					"resp_headers":        headers,
+					"req_content_type":    keyword,
+					"req_bytes":           long,
+					"req_body":            body,
+					"req_truncated":       boolean,
+					"resp_bytes":          long,
+					"resp_body":           body,
+					"resp_truncated":      boolean,
+					"resp_tail":           body,
+					"body_omitted_reason": keyword,
+				},
+			},
+		},
+	}
+}
+
+// batch is the NDJSON of the documents waiting for the next bulk request;
+// ends[i] is the offset just past document i (action line and source line).
+type batch struct {
+	buf  []byte
+	ends []int
+}
+
+// reset empties the batch. A buffer that one oversized document grew far past
+// limit (bulk_max_bytes) is given back instead of being kept for good.
+func (b *batch) reset(limit int) {
+	if cap(b.buf) > 2*limit {
+		b.buf = nil
+	} else {
+		b.buf = b.buf[:0]
+	}
+	b.ends = b.ends[:0]
+}
+
+type bulkAction struct {
+	Index bulkActionMeta `json:"index"`
+}
+
+type bulkActionMeta struct {
+	Index string `json:"_index"`
+	ID    string `json:"_id"`
+}
+
+// source is the stored document.
+type source struct {
+	RequestID         string            `json:"request_id"`
+	UserID            int64             `json:"user_id"`
+	APIKeyID          int64             `json:"api_key_id"`
+	GroupID           *int64            `json:"group_id,omitempty"`
+	Timestamp         string            `json:"@timestamp"`
+	StartedAt         string            `json:"started_at"`
+	DurationMS        int64             `json:"duration_ms"`
+	Method            string            `json:"method"`
+	Path              string            `json:"path"`
+	PathTruncated     bool              `json:"path_truncated,omitempty"`
+	Status            int               `json:"status"`
+	Stream            bool              `json:"stream"`
+	ClientAborted     bool              `json:"client_aborted"`
+	ReqHeaders        map[string]string `json:"req_headers,omitempty"`
+	RespHeaders       map[string]string `json:"resp_headers,omitempty"`
+	ReqContentType    string            `json:"req_content_type,omitempty"`
+	ReqBytes          int64             `json:"req_bytes"`
+	ReqBody           string            `json:"req_body,omitempty"`
+	ReqTruncated      bool              `json:"req_truncated"`
+	RespBytes         int64             `json:"resp_bytes"`
+	RespBody          string            `json:"resp_body,omitempty"`
+	RespTruncated     bool              `json:"resp_truncated"`
+	RespTail          string            `json:"resp_tail,omitempty"`
+	BodyOmittedReason string            `json:"body_omitted_reason,omitempty"`
+}
+
+// encode writes the two NDJSON lines of d. Bodies are stored verbatim; a body
+// of undeclared type that is not UTF-8 text is omitted as binary.
+func (s *Service) encode(d *document) ([]byte, error) {
+	completed := d.completedAt.UTC()
+	src := source{
+		RequestID:         d.id,
+		UserID:            d.userID,
+		APIKeyID:          d.apiKeyID,
+		GroupID:           d.groupID,
+		Timestamp:         completed.Format(timeLayout),
+		StartedAt:         d.startedAt.UTC().Format(timeLayout),
+		DurationMS:        d.completedAt.Sub(d.startedAt).Milliseconds(),
+		Method:            d.method,
+		Path:              d.path,
+		PathTruncated:     d.pathTruncated,
+		Status:            d.status,
+		Stream:            d.stream,
+		ClientAborted:     d.clientAborted,
+		ReqHeaders:        d.reqHeaders,
+		RespHeaders:       d.respHeaders,
+		ReqContentType:    d.reqContentType,
+		ReqBytes:          d.reqBytes,
+		ReqTruncated:      d.reqTruncated,
+		RespBytes:         d.respBytes,
+		RespTruncated:     d.respTruncated,
+		BodyOmittedReason: d.omitted,
+	}
+	if len(d.reqBody) > 0 {
+		text, ok := textHead(d.reqBody, d.reqTruncated)
+		switch {
+		case ok:
+			src.ReqBody = text
+		case d.reqSniff:
+			src.ReqTruncated = false
+			if src.BodyOmittedReason == "" {
+				src.BodyOmittedReason = omitBinary
+			}
+		default:
+			src.ReqBody = string(d.reqBody)
+		}
+	}
+	if len(d.respBody) > 0 {
+		text, ok := textHead(d.respBody, d.respTruncated)
+		switch {
+		case ok:
+			src.RespBody = text
+		case d.respSniff:
+			src.RespTruncated = false
+			if src.BodyOmittedReason == "" {
+				src.BodyOmittedReason = omitBinary
+			}
+		default:
+			src.RespBody = string(d.respBody)
+		}
+		if len(d.respTail) > 0 && (ok || !d.respSniff) {
+			if tail, tailOK := textTail(d.respTail); tailOK {
+				src.RespTail = tail
+			} else if !d.respSniff {
+				src.RespTail = string(d.respTail)
+			}
+		}
+	}
+
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(bulkAction{Index: bulkActionMeta{
+		Index: s.cfg.IndexPrefix + "-" + completed.Format(indexDateLayout),
+		ID:    d.id,
+	}}); err != nil {
+		return nil, err
+	}
+	if err := enc.Encode(src); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// add encodes d into the batch and flushes when the batch is full. The body
+// buffers of d are released here: from now on its bytes count against
+// bulk_max_bytes, not against the in-flight budget.
+func (s *Service) add(b *batch, d *document) {
+	lines, err := s.encode(d)
+	s.discard(d)
+	if err != nil {
+		s.stats.rejected.Add(1)
+		s.warnRateLimited(&s.warnEncode, "gatex reqlog: encoding a document failed", "error", err)
+		return
+	}
+	if len(b.ends) > 0 && len(b.buf)+len(lines) > s.cfg.BulkMaxBytes {
+		s.flush(b)
+	}
+	b.buf = append(b.buf, lines...)
+	b.ends = append(b.ends, len(b.buf))
+	if len(b.buf) >= s.cfg.BulkMaxBytes {
+		s.flush(b)
+	}
+}
+
+// finalFlush is the bounded flush of Stop: one attempt per batch, no retries.
+func (s *Service) finalFlush(b *batch) {
+	for {
+		select {
+		case d := <-s.q:
+			s.add(b, d)
+		default:
+			s.flush(b)
+			return
+		}
+	}
+}
+
+type bulkResponse struct {
+	Errors bool                  `json:"errors"`
+	Items  []map[string]bulkItem `json:"items"`
+}
+
+type bulkItem struct {
+	Status int `json:"status"`
+	Error  *struct {
+		Type   string `json:"type"`
+		Reason string `json:"reason"`
+	} `json:"error"`
+}
+
+// flush sends the batch and empties it. Whatever happens, the batch is gone
+// afterwards: written, rejected, or lost with a failed batch.
+func (s *Service) flush(b *batch) {
+	n := len(b.ends)
+	if n == 0 {
+		return
+	}
+	defer b.reset(s.cfg.BulkMaxBytes)
+	if s.circuitIsOpen() {
+		s.stats.droppedCircuit.Add(uint64(n))
+		return
+	}
+	resp, ok := s.sendBulk(b.buf, n, true)
+	if !ok {
+		return
+	}
+	retry, _ := s.settle(resp, n, false)
+	if len(retry) == 0 {
+		return
+	}
+	// Items refused with 429/5xx get exactly one more request, after the same
+	// backoff a refused batch gets. While stopping there is no time for it.
+	if !s.sleep(s.tun.retryBackoff) {
+		s.stats.rejected.Add(uint64(len(retry)))
+		return
+	}
+	var again []byte
+	for _, i := range retry {
+		start := 0
+		if i > 0 {
+			start = b.ends[i-1]
+		}
+		again = append(again, b.buf[start:b.ends[i]]...)
+	}
+	resp, ok = s.sendBulk(again, len(retry), false)
+	if !ok {
+		return
+	}
+	// Elasticsearch still pushes back on most of the batch: stop feeding it.
+	if _, busy := s.settle(resp, len(retry), true); 2*busy > n {
+		s.openCircuit(s.tun.circuitOpen)
+		s.dropQueued()
+		s.warnRateLimited(&s.warnOverload, "gatex reqlog: Elasticsearch is overloaded (most items answered 429/5xx); capture paused",
+			"busy_items", busy, "batch", n, "paused_for", s.tun.circuitOpen)
+	}
+}
+
+// isTimeout reports a request that ran into its deadline (a hanging or
+// unreachable Elasticsearch), as opposed to one that failed fast.
+func isTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// sendBulk posts one bulk body. A transport error, 429 or 5xx is retried with
+// backoff when retry is set; giving up counts a failed batch, opens the
+// circuit and drops what is queued.
+func (s *Service) sendBulk(body []byte, docs int, retry bool) (bulkResponse, bool) {
+	var (
+		status int
+		err    error
+	)
+	for attempt := 0; ; attempt++ {
+		var (
+			respBody   []byte
+			retryAfter time.Duration
+		)
+		status, respBody, retryAfter, err = s.post(http.MethodPost, bulkPath, body, "application/x-ndjson")
+		if err == nil && status/100 == 2 {
+			var resp bulkResponse
+			if err = json.Unmarshal(respBody, &resp); err == nil {
+				return resp, true
+			}
+			err = errors.New("unreadable bulk response")
+		}
+		retryable := err != nil || status == http.StatusTooManyRequests || status >= 500
+		// A timeout is not retried: every retry of a hanging Elasticsearch
+		// would cost another full timeout before the circuit opens.
+		if !retry || !retryable || isTimeout(err) || attempt >= s.tun.maxRetries || s.stopped.Load() {
+			break
+		}
+		wait := s.tun.retryBackoff << attempt
+		if status == http.StatusTooManyRequests && retryAfter > 0 {
+			wait = min(retryAfter, s.tun.maxRetryAfter)
+		}
+		if !s.sleep(wait) {
+			break
+		}
+	}
+	s.stats.failedBatches.Add(1)
+	s.log.Error("gatex reqlog: bulk request failed; documents dropped and capture paused",
+		"status", status, "error", err, "documents", docs, "paused_for", s.tun.circuitOpen)
+	s.openCircuit(s.tun.circuitOpen)
+	s.dropQueued()
+	return bulkResponse{}, false
+}
+
+// settle counts the per-item results of an accepted bulk request. It returns
+// the positions that may be retried (429/5xx, unless final) and how many items
+// were answered 429/5xx.
+func (s *Service) settle(resp bulkResponse, docs int, final bool) (retry []int, busy int) {
+	if !resp.Errors {
+		s.stats.written.Add(uint64(docs))
+		return nil, 0
+	}
+	var (
+		rejected    int
+		firstStatus int
+		firstType   string
+		firstReason string
+	)
+	for i := 0; i < docs; i++ {
+		item, ok := bulkItemAt(resp, i)
+		switch {
+		case ok && item.Status/100 == 2:
+			s.stats.written.Add(1)
+			continue
+		case ok && (item.Status == http.StatusTooManyRequests || item.Status >= 500):
+			busy++
+			if !final {
+				retry = append(retry, i)
+				continue
+			}
+		}
+		rejected++
+		if rejected == 1 && ok {
+			firstStatus = item.Status
+			if item.Error != nil {
+				firstType, firstReason = item.Error.Type, truncateText(item.Error.Reason, 256)
+			}
+		}
+	}
+	if rejected > 0 {
+		s.stats.rejected.Add(uint64(rejected))
+		s.warnRateLimited(&s.warnRejected, "gatex reqlog: Elasticsearch rejected documents",
+			"count", rejected, "status", firstStatus, "type", firstType, "reason", firstReason)
+	}
+	return retry, busy
+}
+
+func bulkItemAt(resp bulkResponse, i int) (bulkItem, bool) {
+	if i >= len(resp.Items) {
+		return bulkItem{}, false
+	}
+	for _, item := range resp.Items[i] {
+		return item, true
+	}
+	return bulkItem{}, false
+}
+
+func truncateText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
+}

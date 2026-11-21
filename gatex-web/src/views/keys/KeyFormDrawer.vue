@@ -1,0 +1,269 @@
+<template>
+  <GxDrawer :show="show" :title="editing ? t('keys.form.editTitle') : t('keys.form.createTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
+    <form id="key-form" class="space-y-4 p-4" novalidate @submit.prevent="submit">
+      <GxInput
+        id="key-name"
+        v-model="form.name"
+        :label="t('keys.form.name')"
+        :placeholder="t('keys.form.namePlaceholder')"
+        :error="errors.name"
+        required
+        maxlength="100"
+        autocomplete="off"
+      />
+
+      <div>
+        <label for="key-group" class="mb-1 block text-body text-fg">
+          {{ t('keys.form.group') }}
+          <span class="text-danger-500">*</span>
+        </label>
+        <GxSelect
+          id="key-group"
+          :model-value="form.group_id"
+          :options="groupOptions"
+          :placeholder="t('keys.form.groupPlaceholder')"
+          :error="!!errors.group_id"
+          :searchable="false"
+          aria-describedby="err-group"
+          @update:model-value="(v) => (form.group_id = v as number | null)"
+        />
+        <p v-if="errors.group_id" id="err-group" class="mt-1 text-caption text-danger-500" data-test="err-group">{{ errors.group_id }}</p>
+      </div>
+
+      <GxInput
+        id="key-quota"
+        v-model="form.quota"
+        type="number"
+        :label="t('keys.form.quota')"
+        :hint="t('keys.form.quotaHint')"
+        :error="errors.quota"
+        placeholder="0"
+      />
+
+      <GxInput
+        id="key-expires"
+        v-model="form.expires"
+        type="date"
+        :label="t('keys.form.expires')"
+        :hint="expiresHint"
+        :error="errors.expires"
+      />
+
+      <div class="border-t border-border pt-3">
+        <button
+          type="button"
+          class="flex items-center gap-1 text-body text-fg-muted hover:text-fg"
+          :aria-expanded="advancedOpen"
+          data-test="advanced-toggle"
+          @click="advancedOpen = !advancedOpen"
+        >
+          <GxIcon name="chevronRight" :class="['transition-transform', advancedOpen && 'rotate-90']" />
+          {{ t('keys.form.advanced') }}
+        </button>
+        <div v-if="advancedOpen" class="mt-3 space-y-4" data-test="advanced-fields">
+          <GxTextArea id="key-ip-white" v-model="form.ip_whitelist" :label="t('keys.form.ipWhitelist')" :hint="t('keys.form.ipHint')" rows="3" />
+          <GxTextArea id="key-ip-black" v-model="form.ip_blacklist" :label="t('keys.form.ipBlacklist')" :hint="t('keys.form.ipHint')" rows="3" />
+          <div class="grid grid-cols-3 gap-3">
+            <GxInput id="key-rl5h" v-model="form.rate_limit_5h" type="number" :label="t('keys.form.rate5h')" :error="errors.rate_limit_5h" placeholder="0" />
+            <GxInput id="key-rl1d" v-model="form.rate_limit_1d" type="number" :label="t('keys.form.rate1d')" :error="errors.rate_limit_1d" placeholder="0" />
+            <GxInput id="key-rl7d" v-model="form.rate_limit_7d" type="number" :label="t('keys.form.rate7d')" :error="errors.rate_limit_7d" placeholder="0" />
+          </div>
+          <p class="-mt-2 text-caption text-fg-muted">{{ t('keys.form.rateHint') }}</p>
+        </div>
+      </div>
+    </form>
+
+    <template #footer>
+      <GxButton :disabled="submitting" data-test="form-cancel" @click="requestClose">{{ t('common.cancel') }}</GxButton>
+      <GxButton type="submit" form="key-form" variant="primary" :loading="submitting" :disabled="submitting" data-test="form-save">
+        {{ t('keys.form.save') }}
+      </GxButton>
+    </template>
+  </GxDrawer>
+
+  <GxConfirmDialog
+    :show="confirmDiscard"
+    :title="t('house.form.unsavedTitle')"
+    :message="t('house.form.unsavedMessage')"
+    :confirm-text="t('house.form.discard')"
+    :cancel-text="t('house.form.keepEditing')"
+    danger
+    @confirm="discard"
+    @cancel="confirmDiscard = false"
+  />
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { createKey, updateKey } from '@/api/keys'
+import type { ApiKey, Group } from '@/api/types'
+import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxTextArea, useToast } from '@/components/base'
+import { encodeEntities, formatDate } from '@/components/house'
+import { GxIcon } from '@/components/icons'
+import { blankForm, createPayload, expiresInDays, formFromKey, updatePayload, type FormState } from './keyPayload'
+
+const props = defineProps<{ show: boolean; editing: ApiKey | null; groups: Group[] }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', key: ApiKey, created: boolean): void }>()
+
+const { t } = useI18n()
+const toast = useToast()
+
+const form = reactive<FormState>(blankForm())
+const errors = reactive<Record<string, string>>({})
+const submitting = ref(false)
+const advancedOpen = ref(false)
+const confirmDiscard = ref(false)
+/** The record as loaded (decoded); updates are diffed against it. */
+let original = blankForm()
+
+const dirty = computed(() => JSON.stringify(form) !== JSON.stringify(original))
+
+const tomorrow = () => {
+  const d = new Date()
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)
+}
+/** Create: the backend counts whole days from now, so tomorrow is the earliest. Edit: today. */
+const computeMin = () => (props.editing ? formatDate(new Date()) : formatDate(tomorrow()))
+/** Recomputed every time the drawer opens (the page may stay mounted across midnight). */
+const minDate = ref(computeMin())
+
+const expiresHint = computed(() => {
+  if (!form.expires) return t('keys.form.expiresHint')
+  if (props.editing) return t('keys.form.expiresEditHint')
+  return t('keys.form.expiresCreateHint', { days: expiresInDays(form.expires) })
+})
+
+const focusField = (id: string) => document.getElementById(id)?.focus()
+/** GxInput does not forward `min` to the <input>, so set it on the real control. */
+const applyMin = () => document.getElementById('key-expires')?.setAttribute('min', minDate.value)
+
+watch(
+  () => props.show,
+  (open) => {
+    if (!open) return
+    minDate.value = computeMin()
+    original = props.editing ? formFromKey(props.editing) : blankForm()
+    Object.assign(form, original)
+    // Create: preselect the only group.
+    if (!props.editing && props.groups.length === 1) {
+      form.group_id = props.groups[0].id
+      original = { ...original, group_id: props.groups[0].id }
+    }
+    for (const k of Object.keys(errors)) delete errors[k]
+    const k = props.editing
+    advancedOpen.value = !!k && ((k.ip_whitelist?.length ?? 0) > 0 || (k.ip_blacklist?.length ?? 0) > 0 || k.rate_limit_5h > 0 || k.rate_limit_1d > 0 || k.rate_limit_7d > 0)
+    confirmDiscard.value = false
+    // After the drawer focused its panel.
+    setTimeout(() => {
+      applyMin()
+      focusField('key-name')
+    }, 0)
+  },
+  { immediate: true }
+)
+
+// A field's message goes away as soon as the user edits it.
+for (const k of Object.keys(blankForm()) as Array<keyof FormState>) {
+  watch(() => form[k], () => delete errors[k])
+}
+
+const groupOptions = computed(() => {
+  const opts = props.groups.map((g) => ({ value: g.id, label: g.name }))
+  const cur = props.editing?.group
+  if (cur && !opts.some((o) => o.value === cur.id)) opts.push({ value: cur.id, label: cur.name })
+  return opts
+})
+
+function requestClose() {
+  if (submitting.value) return
+  if (dirty.value) confirmDiscard.value = true
+  else emit('close')
+}
+
+function discard() {
+  confirmDiscard.value = false
+  emit('close')
+}
+
+const badNum = (s: string): boolean => s.trim() !== '' && !(Number.isFinite(Number(s)) && Number(s) >= 0)
+const FIELD_IDS: Record<string, string> = {
+  name: 'key-name',
+  group_id: 'key-group',
+  quota: 'key-quota',
+  expires: 'key-expires',
+  rate_limit_5h: 'key-rl5h',
+  rate_limit_1d: 'key-rl1d',
+  rate_limit_7d: 'key-rl7d'
+}
+
+function validate(): boolean {
+  for (const k of Object.keys(errors)) delete errors[k]
+  const name = form.name.trim()
+  if (!name) errors.name = t('keys.form.nameRequired')
+  else if (encodeEntities(name).length > 100) errors.name = t('keys.form.nameTooLong')
+  if (form.group_id === null) errors.group_id = t('keys.form.groupRequired')
+  if (badNum(form.quota)) errors.quota = t('keys.form.numberInvalid')
+  for (const k of ['rate_limit_5h', 'rate_limit_1d', 'rate_limit_7d'] as const) {
+    if (badNum(form[k])) {
+      errors[k] = t('keys.form.numberInvalid')
+      advancedOpen.value = true
+    }
+  }
+  // Only a changed date is validated (an existing past expiry must not block renaming).
+  if (form.expires && form.expires !== original.expires && form.expires < minDate.value) errors.expires = t(props.editing ? 'keys.form.expiresPastEdit' : 'keys.form.expiresPast')
+  return Object.keys(errors).length === 0
+}
+
+/** Base inputs do not forward aria-invalid / aria-describedby, so mark the real controls here. */
+async function markInvalid() {
+  await nextTick()
+  for (const [field, id] of Object.entries(FIELD_IDS)) {
+    const el = document.getElementById(id)
+    if (!el) continue
+    if (errors[field]) {
+      el.setAttribute('aria-invalid', 'true')
+      const msg = el.closest('div')?.parentElement?.querySelector('p.text-danger-500') ?? el.parentElement?.parentElement?.querySelector('p.text-danger-500')
+      if (msg) {
+        msg.id = msg.id || `err-${id}`
+        el.setAttribute('aria-describedby', msg.id)
+      }
+    } else {
+      el.removeAttribute('aria-invalid')
+    }
+  }
+  const firstBad = Object.keys(FIELD_IDS).find((f) => errors[f])
+  if (firstBad) focusField(FIELD_IDS[firstBad])
+}
+
+async function submit() {
+  if (submitting.value) return
+  if (!validate()) {
+    await markInvalid()
+    return
+  }
+  if (props.editing) {
+    const body = updatePayload(original, form)
+    if (Object.keys(body).length === 0) {
+      emit('close')
+      return
+    }
+  }
+  submitting.value = true
+  try {
+    if (props.editing) {
+      const saved = await updateKey(props.editing.id, updatePayload(original, form))
+      toast.success(t('keys.toast.updated'))
+      emit('saved', saved, false)
+    } else {
+      const saved = await createKey(createPayload(form))
+      emit('saved', saved, true)
+    }
+  } catch (e) {
+    toast.error((e as { message?: string }).message || t('keys.toast.saveFailed'))
+  } finally {
+    submitting.value = false
+  }
+}
+
+</script>

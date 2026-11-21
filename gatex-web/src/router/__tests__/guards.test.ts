@@ -1,0 +1,113 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory } from 'vue-router'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Role } from '@/api/types'
+import * as storage from '@/session/storage'
+import { createAppRouter } from '../index'
+import { resolveAccess, type AccessState } from '../guards'
+import { routes } from '../routes'
+
+const meta = (name: string) => routes.find((r) => r.name === name)!.meta!
+
+const anonymous: AccessState = { hasGatexSession: false, hasUpstreamToken: false, roles: [] }
+const sessionOnly: AccessState = { hasGatexSession: true, hasUpstreamToken: false, roles: [] }
+const asRole = (...roles: Role[]): AccessState => ({ hasGatexSession: true, hasUpstreamToken: true, roles })
+const member = asRole('team_member')
+const teamAdmin = asRole('team_admin')
+const platformAdmin = asRole('platform_admin', 'team_admin')
+
+describe('resolveAccess matrix', () => {
+  const pub = meta('login')
+  const sess = meta('select-team')
+  const mem = meta('dashboard')
+  const restricted = meta('team-members')
+
+  it.each([
+    ['anonymous', anonymous, [true, 'login', 'login', 'login']],
+    ['session-without-team', sessionOnly, [true, true, 'select-team', 'select-team']],
+    ['member', member, [true, true, true, 'forbidden']],
+    ['team_admin', teamAdmin, [true, true, true, true]],
+    ['platform_admin', platformAdmin, [true, true, true, true]]
+  ] as const)('%s', (_n, state, expected) => {
+    const results = [pub, sess, mem, restricted].map((m) => {
+      const r = resolveAccess(m, '/x', state)
+      return r === true ? true : (r as { name: string }).name
+    })
+    expect(results).toEqual([...expected])
+  })
+
+  it('keeps the original path in the redirect query', () => {
+    expect(resolveAccess(mem, '/keys?a=1', anonymous)).toEqual({ name: 'login', query: { redirect: '/keys?a=1' } })
+    expect(resolveAccess(mem, '/', sessionOnly)).toEqual({ name: 'select-team', query: {} })
+  })
+
+  it('platform_admin alone satisfies a platform_admin-only route', () => {
+    expect(resolveAccess({ access: 'member', roles: ['platform_admin'] }, '/p', teamAdmin)).toEqual({ name: 'forbidden' })
+    expect(resolveAccess({ access: 'member', roles: ['platform_admin'] }, '/p', platformAdmin)).toBe(true)
+  })
+})
+
+describe('router integration', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  const seed = (opts: { upstreamRole?: string; memberRole?: 'team_admin' | 'team_member' | null }) => {
+    storage.writeGatexSession({
+      session_token: 'gxs_1',
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: 1, email: 'a@b', display_name: 'A', must_change_password: false },
+      memberships: []
+    })
+    if (opts.memberRole) {
+      storage.writeUpstreamSession({ access_token: 't', refresh_token: 'r', expires_in: 3600 }, { id: 11, role: opts.upstreamRole ?? 'user' })
+      storage.writeMember({ member_id: 1, role: opts.memberRole, team: { id: 1, code: 'c', name: 'n', path: '/1/' }, native_user_id: 11 })
+    }
+  }
+
+  it('sends anonymous users to /login with redirect', async () => {
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/keys')
+    expect(r.currentRoute.value.name).toBe('login')
+    expect(r.currentRoute.value.query.redirect).toBe('/keys')
+  })
+
+  it('sends session-without-team to /select-team', async () => {
+    seed({ memberRole: null })
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/dashboard')
+    expect(r.currentRoute.value.name).toBe('select-team')
+  })
+
+  it('restores a member from storage and enforces roles', async () => {
+    seed({ memberRole: 'team_member' })
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/dashboard')
+    expect(r.currentRoute.value.name).toBe('dashboard')
+    await r.push('/team/members')
+    expect(r.currentRoute.value.name).toBe('forbidden')
+  })
+
+  it('lets a platform admin into team routes', async () => {
+    seed({ memberRole: 'team_admin', upstreamRole: 'admin' })
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/team/usage')
+    expect(r.currentRoute.value.name).toBe('team-usage')
+  })
+
+  it('unknown paths render not-found without redirecting', async () => {
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/nope')
+    expect(r.currentRoute.value.name).toBe('not-found')
+  })
+
+  it('document.title follows the route', async () => {
+    seed({ memberRole: 'team_member' })
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/dashboard')
+    expect(document.title).toBe('工作台 · GateX')
+    await r.push('/nope')
+    expect(document.title).toBe('页面不存在 · GateX')
+  })
+})

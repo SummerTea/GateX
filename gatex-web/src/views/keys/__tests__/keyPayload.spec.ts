@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { blankForm, createPayload, endOfDayRFC3339, expiresInDays, formFromKey, updatePayload } from '../keyPayload'
+import type { ApiKey } from '@/api/types'
+
+const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min)
+
+describe('expires_in_days (B1)', () => {
+  it('counts calendar days from today, whatever the time of day (03:31, picking tomorrow -> 1, +2 -> 2)', () => {
+    const now = at(2026, 11, 21, 3, 31)
+    expect(expiresInDays('2026-11-22', now)).toBe(1)
+    expect(expiresInDays('2026-11-23', now)).toBe(2)
+    expect(expiresInDays('2026-12-21', now)).toBe(30)
+  })
+
+  it('late evening gives the same answer (no ceil() drift)', () => {
+    expect(expiresInDays('2026-11-22', at(2026, 11, 21, 23, 58))).toBe(1)
+    expect(expiresInDays('2026-11-22', at(2026, 11, 21, 0, 1))).toBe(1)
+  })
+
+  it('never below 1, also across a DST change', () => {
+    expect(expiresInDays('2026-11-21', at(2026, 11, 21, 12))).toBe(1)
+    expect(expiresInDays('2026-11-01', at(2026, 11, 21))).toBe(1)
+    expect(expiresInDays('2026-03-30', at(2026, 3, 27, 12))).toBe(3)
+  })
+
+  it('create payload carries expires_in_days only when a date is set', () => {
+    const f = { ...blankForm(), name: ' k ', group_id: 1, expires: '2026-11-22' }
+    expect(createPayload(f, at(2026, 11, 21, 3, 31))).toMatchObject({ name: 'k', group_id: 1, expires_in_days: 1 })
+    expect(createPayload({ ...f, expires: '' })).not.toHaveProperty('expires_in_days')
+  })
+})
+
+const key = (over: Partial<ApiKey> = {}): ApiKey =>
+  ({
+    id: 1, user_id: 1, key: 'sk-x', name: 'A &amp; B', group_id: 3, status: 'active', ip_whitelist: ['10.0.0.1'], ip_blacklist: null,
+    last_used_at: null, last_used_ip: null, quota: 50, quota_used: 0, expires_at: '2026-12-02T19:28:24Z', created_at: '', updated_at: '',
+    current_concurrency: 0, rate_limit_5h: 0, rate_limit_1d: 5, rate_limit_7d: 0, usage_5h: 0, usage_1d: 0, usage_7d: 0,
+    window_5h_start: null, window_1d_start: null, window_7d_start: null, ...over
+  }) as ApiKey
+
+describe('update payload (B2/M1: only changed fields)', () => {
+  it('formFromKey decodes the escaped name and handles null IP lists', () => {
+    const f = formFromKey(key())
+    expect(f.name).toBe('A & B')
+    expect(f.ip_blacklist).toBe('')
+    expect(f.ip_whitelist).toBe('10.0.0.1')
+  })
+
+  it('nothing changed -> empty body', () => {
+    const f = formFromKey(key())
+    expect(updatePayload(f, { ...f })).toEqual({})
+  })
+
+  it('renaming sends only name: no group_id, no expires_at', () => {
+    const f = formFromKey(key())
+    expect(updatePayload(f, { ...f, name: 'New' })).toEqual({ name: 'New' })
+  })
+
+  it('a changed date sends end-of-local-day RFC3339', () => {
+    const f = formFromKey(key())
+    const body = updatePayload(f, { ...f, expires: '2027-01-15' })
+    expect(body).toEqual({ expires_at: endOfDayRFC3339('2027-01-15') })
+    expect(body.expires_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    expect(new Date(body.expires_at!).getHours()).toBe(23)
+    expect(new Date(body.expires_at!).getMinutes()).toBe(59)
+  })
+
+  it("clearing the date sends '' ; an unchanged date is never resent", () => {
+    const f = formFromKey(key())
+    expect(updatePayload(f, { ...f, expires: '' })).toEqual({ expires_at: '' })
+    expect(updatePayload(f, { ...f, name: 'x' })).not.toHaveProperty('expires_at')
+  })
+
+  it('group, quota, IP lists and limits are sent individually, only when changed', () => {
+    const f = formFromKey(key())
+    expect(updatePayload(f, { ...f, group_id: 2 })).toEqual({ group_id: 2 })
+    expect(updatePayload(f, { ...f, quota: '' })).toEqual({ quota: 0 })
+    expect(updatePayload(f, { ...f, ip_whitelist: '' })).toEqual({ ip_whitelist: [] })
+    expect(updatePayload(f, { ...f, ip_blacklist: '1.2.3.4\n\n 5.6.7.8 ' })).toEqual({ ip_blacklist: ['1.2.3.4', '5.6.7.8'] })
+    expect(updatePayload(f, { ...f, rate_limit_5h: '9' })).toEqual({ rate_limit_5h: 9 })
+  })
+})

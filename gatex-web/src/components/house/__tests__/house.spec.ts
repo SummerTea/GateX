@@ -1,0 +1,372 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { flushPromises } from '@vue/test-utils'
+import { cleanup, flush, mountReal, $, $$ } from '@/components/base/__tests__/real'
+import { GxInput } from '@/components/base'
+import QueryFilter from '../QueryFilter.vue'
+import QueryField from '../QueryField.vue'
+import RowActions from '../RowActions.vue'
+import RowActionsProvider from '../RowActionsProvider.vue'
+import MaskedSecret from '../MaskedSecret.vue'
+import PageHeader from '../PageHeader.vue'
+import KeyValue from '../KeyValue.vue'
+import { maskSecret } from '../secret'
+import { decodeEntities } from '../entities'
+import { formatCompact, formatMoney } from '../format'
+
+afterEach(cleanup)
+
+const FULL = 'sk-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF'
+
+describe('QueryFilter (AIStack QueryFilter.tsx / DataTable.tsx DataTableFilterActions behaviour)', () => {
+  const host = (opts: { more?: boolean; active?: () => boolean; onSearch?: () => void; onReset?: () => void } = {}) =>
+    mountReal(
+      defineComponent({
+        setup: () => () =>
+          h(
+            QueryFilter,
+            { onSearch: opts.onSearch ?? vi.fn(), onReset: opts.onReset ?? vi.fn() },
+            {
+              default: () =>
+                h(QueryField, { label: '搜索' }, { default: ({ id }: { id: string }) => h(GxInput, { id, modelValue: '' }) }),
+              ...(opts.more
+                ? { more: () => h(QueryField, { label: '分组', active: opts.active?.() }, { default: ({ id }: { id: string }) => h('input', { id, 'data-test': 'extra' }) }) }
+                : {})
+            }
+          )
+      })
+    )
+
+  it('has icon-only 重置 and 更多筛选 buttons (aria-labelled) and a text 搜索 button, in that order', () => {
+    host({ more: true })
+    const btns = $$('[data-test=query-filter-actions] button')
+    expect(btns.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim())).toEqual(['重置', '更多筛选', '搜索'])
+    expect(btns[0].textContent!.trim()).toBe('')
+    expect(btns[1].textContent!.trim()).toBe('')
+    expect(btns[2].textContent!.trim()).toBe('搜索')
+    expect(btns[2].getAttribute('type')).toBe('submit')
+    expect($('[data-test=query-filter-actions]')!.className).toContain('ml-auto')
+  })
+
+  it('has no toggle when there are no extra fields', () => {
+    host()
+    expect($$('[data-test=query-filter-actions] button')).toHaveLength(2)
+    expect($('[data-test=qf-more]')).toBeNull()
+  })
+
+  it('the extra fields live in a floating panel (absolute, not in flow) that 更多筛选 toggles', async () => {
+    host({ more: true })
+    const panel = $('[data-test=query-filter-more]')!
+    expect(panel.style.display).toBe('none')
+    expect(panel.className).toContain('absolute')
+    $('[data-test=qf-more]')!.click()
+    await nextTick()
+    expect(panel.style.display).not.toBe('none')
+    expect($('[data-test=qf-more]')!.getAttribute('aria-label')).toBe('收起筛选')
+    $('[data-test=qf-more]')!.click()
+    await nextTick()
+    expect(panel.style.display).toBe('none')
+  })
+
+  it('click outside and Escape close the panel; the Select listbox counts as inside', async () => {
+    host({ more: true })
+    $('[data-test=qf-more]')!.click()
+    await nextTick()
+    const panel = $('[data-test=query-filter-more]')!
+    const lb = document.createElement('div')
+    lb.setAttribute('role', 'listbox')
+    document.body.appendChild(lb)
+    lb.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(panel.style.display).not.toBe('none')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(panel.style.display).toBe('none')
+    $('[data-test=qf-more]')!.click()
+    await nextTick()
+    $('[data-test=query-filter]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(panel.style.display).toBe('none')
+  })
+
+  it('counts active hidden fields itself, shows the badge when collapsed, opens at mount and when one becomes active later', async () => {
+    const active = ref(false)
+    host({ more: true, active: () => active.value })
+    expect($('[data-test=qf-badge]')).toBeNull()
+    expect($('[data-test=query-filter-more]')!.style.display).toBe('none')
+    active.value = true // e.g. a later URL change
+    await nextTick()
+    await nextTick()
+    expect($('[data-test=query-filter-more]')!.style.display).not.toBe('none')
+    $('[data-test=qf-more]')!.click() // collapse: the badge now shows the count
+    await nextTick()
+    expect($('[data-test=qf-badge]')!.textContent!.trim()).toBe('1')
+  })
+
+  it('starts open when a hidden filter is already active at mount', async () => {
+    host({ more: true, active: () => true })
+    await nextTick()
+    expect($('[data-test=query-filter-more]')!.style.display).not.toBe('none')
+  })
+
+  it('QueryField renders a <label for> bound to the control', () => {
+    host({ more: true })
+    for (const input of $$('input')) {
+      const label = document.querySelector(`label[for="${input.id}"]`)
+      expect(label).not.toBeNull()
+    }
+    expect($$('label').map((l) => l.textContent)).toEqual(['搜索', '分组'])
+  })
+
+  it('Enter in a text input submits once; 重置 emits reset; neither is disabled', async () => {
+    const onSearch = vi.fn()
+    const onReset = vi.fn()
+    host({ onSearch, onReset })
+    $<HTMLInputElement>('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(onSearch).toHaveBeenCalledTimes(1)
+    const reset = $<HTMLButtonElement>('[data-test=qf-reset]')!
+    expect(reset.disabled).toBe(false)
+    reset.click()
+    expect(onReset).toHaveBeenCalledTimes(1)
+    expect($<HTMLButtonElement>('[data-test=qf-search]')!.disabled).toBe(false)
+  })
+})
+
+describe('RowActions', () => {
+  const items = [
+    { key: 'toggle', label: '停用' },
+    { key: 'delete', label: '删除', danger: true, confirm: { message: '确定删除？' } },
+    { key: 'archive', label: '归档', confirm: true }
+  ]
+  const table = (handler?: (k: string) => void | Promise<void>, n = 2) =>
+    mountReal(
+      defineComponent({
+        setup: () => () =>
+          h(RowActionsProvider, null, {
+            default: () => Array.from({ length: n }, (_, i) => h(RowActions, { key: i, inline: { key: 'edit', label: '编辑' }, items, handler }))
+          })
+      })
+    )
+
+  const open = async (row: number, label: string) => {
+    $$('[data-test=row-more]')[row].click()
+    await nextTick()
+    $$('[role=menuitem]').find((e) => e.textContent!.trim() === label)!.click()
+    await nextTick()
+  }
+
+  it('renders one inline action plus one 更多 dropdown per row; the inline action is optional', () => {
+    table()
+    expect($$('[data-test=row-inline]')).toHaveLength(2)
+    expect($$('[data-test=row-more]')).toHaveLength(2)
+    cleanup()
+    mountReal(RowActions, { props: { items } })
+    expect($('[data-test=row-inline]')).toBeNull()
+    expect($('[data-test=row-more]')).not.toBeNull()
+  })
+
+  it('uses ONE confirm dialog for the whole table', async () => {
+    table()
+    expect($$('.modal-content')).toHaveLength(0)
+    await open(0, '删除')
+    await flush()
+    expect($$('.modal-content')).toHaveLength(1)
+    cleanup()
+    // Still one dialog per table with many rows.
+    table(undefined, 5)
+    await open(3, '删除')
+    expect($$('.modal-content')).toHaveLength(1)
+  })
+
+  it('danger items confirm by default; confirm can be configured on any item; plain items run immediately', async () => {
+    const handler = vi.fn()
+    table(handler)
+    await open(0, '停用')
+    expect(handler).toHaveBeenCalledWith('toggle')
+    expect($('.modal-content')).toBeNull()
+    await open(0, '归档') // non-danger confirm
+    expect($('.modal-content')).not.toBeNull()
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect($('[data-test=confirm-ok]')!.className).not.toContain('danger')
+    $('[data-test=confirm-cancel]')!.click()
+    await flushPromises()
+    await open(0, '删除')
+    expect($('.modal-content')!.textContent).toContain('确定删除？')
+    expect($('[data-test=confirm-ok]')!.className).toContain('danger')
+  })
+
+  it('awaits an async handler: spinner, cancel disabled, closes when it settles', async () => {
+    let release!: () => void
+    const handler = vi.fn(() => new Promise<void>((r) => (release = r)))
+    table(handler)
+    await open(0, '删除')
+    $('[data-test=confirm-ok]')!.click()
+    await nextTick()
+    expect(handler).toHaveBeenCalledWith('delete')
+    expect($<HTMLButtonElement>('[data-test=confirm-ok]')!.disabled).toBe(true) // loading
+    expect($<HTMLButtonElement>('[data-test=confirm-cancel]')!.disabled).toBe(true)
+    expect($('.modal-content')).not.toBeNull()
+    release()
+    await flushPromises()
+    await flush()
+    expect($('.modal-content')).toBeNull()
+  })
+
+  it('returns focus to that row\'s 更多 trigger after cancel and after confirm', async () => {
+    table(vi.fn())
+    await open(1, '删除')
+    $('[data-test=confirm-cancel]')!.click()
+    await flushPromises()
+    await flush()
+    expect(document.activeElement).toBe($$('[data-test=row-more]')[1])
+    ;($$('[data-test=row-more]')[0] as HTMLElement).focus()
+    await open(0, '删除')
+    $('[data-test=confirm-ok]')!.click()
+    await flushPromises()
+    await flush()
+    expect(document.activeElement).toBe($$('[data-test=row-more]')[0])
+  })
+
+  it('N9b: when the confirmed action removes the row, focus falls back to the table container', async () => {
+    const rowsRef = ref([1, 2, 3])
+    mountReal(
+      defineComponent({
+        setup: () => () =>
+          h(RowActionsProvider, null, {
+            default: () =>
+              h('div', { 'data-focus-fallback': '', 'data-test': 'wrap', tabindex: -1 }, rowsRef.value.map((id) =>
+                h(RowActions, { key: id, inline: { key: 'edit', label: '编辑' }, items, handler: async (k: string) => { if (k === 'delete') rowsRef.value = rowsRef.value.filter((x) => x !== id) } })
+              ))
+          })
+      })
+    )
+    await open(1, '删除')
+    $('[data-test=confirm-ok]')!.click()
+    await flushPromises()
+    await flush()
+    expect($$('[data-test=row-more]')).toHaveLength(2)
+    expect(document.activeElement).toBe($('[data-test=wrap]'))
+  })
+
+  it('works standalone (no provider) with its own dialog', async () => {
+    const w = mountReal(RowActions, { props: { inline: { key: 'edit', label: '编辑' }, items } })
+    $('[data-test=row-more]')!.click()
+    await nextTick()
+    $$('[role=menuitem]').find((e) => e.textContent!.trim() === '删除')!.click()
+    await nextTick()
+    await flush()
+    expect($('.modal-content')).not.toBeNull()
+    expect(w.emitted('action')).toBeUndefined()
+    $('[data-test=confirm-ok]')!.click()
+    await flushPromises()
+    expect(w.emitted('action')).toEqual([['delete']])
+  })
+})
+
+describe('PageHeader tabs', () => {
+  const tabs = [
+    { key: 'a', label: '甲' },
+    { key: 'b', label: '乙' },
+    { key: 'c', label: '丙' }
+  ]
+
+  it('roving tabindex, aria-selected / aria-controls, arrow keys wrap, Home/End', async () => {
+    const w = mountReal(PageHeader, { props: { tabs, activeTab: 'a' } })
+    const tabEls = () => $$('[role=tab]')
+    expect(tabEls().map((t) => t.getAttribute('tabindex'))).toEqual(['0', '-1', '-1'])
+    expect(tabEls().map((t) => t.getAttribute('aria-controls'))).toEqual(['tabpanel-a', 'tabpanel-b', 'tabpanel-c'])
+    const key = async (k: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
+      await w.setProps({ activeTab: (w.emitted('update:activeTab')!.at(-1) as string[])[0] })
+      await nextTick()
+    }
+    tabEls()[0].focus()
+    await key('ArrowRight')
+    expect(tabEls()[1].getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabEls()[1])
+    await key('End')
+    expect(document.activeElement).toBe(tabEls()[2])
+    await key('ArrowRight') // wraps
+    expect(document.activeElement).toBe(tabEls()[0])
+    await key('ArrowLeft') // wraps back
+    expect(document.activeElement).toBe(tabEls()[2])
+    await key('Home')
+    expect(document.activeElement).toBe(tabEls()[0])
+  })
+
+  it('syncs the active tab with ?tab= (first tab omitted)', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/p', component: { template: '<i/>' } }] })
+    await router.push('/p?tab=b&x=1')
+    mountReal(PageHeader, { props: { tabs, tabQuery: 'tab' }, global: { plugins: [router] } })
+    expect($$('[role=tab]')[1].getAttribute('aria-selected')).toBe('true')
+    $$('[role=tab]')[2].click()
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'c', x: '1' })
+    $$('[role=tab]')[0].click()
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ x: '1' })
+    expect($$('[role=tab]')[0].getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('KeyValue', () => {
+  it('label width and column count are configurable', () => {
+    mountReal(KeyValue, { props: { items: [{ key: 'a', label: '甲', value: 1 }], labelWidth: '120px', columns: 2 } })
+    expect($('[data-test=key-value]')!.style.gridTemplateColumns).toBe('repeat(2, 120px minmax(0, 1fr))')
+  })
+})
+
+describe('MaskedSecret', () => {
+  it('maskSecret keeps the prefix and last four only', () => {
+    expect(maskSecret(FULL)).toBe('sk-…CDEF')
+    expect(maskSecret('short')).toBe('••••')
+  })
+
+  it('is not revealable by default; never renders the full value until revealed', async () => {
+    const w = mountReal(MaskedSecret, { props: { value: FULL } })
+    expect(w.find('[data-test=secret-toggle]').exists()).toBe(false)
+    expect(document.body.innerHTML).not.toContain(FULL)
+    await w.setProps({ revealable: true })
+    expect(w.get('[data-test=secret-text]').text()).toBe('sk-…CDEF')
+    await w.get('[data-test=secret-toggle]').trigger('click')
+    expect(w.get('[data-test=secret-text]').text()).toBe(FULL)
+    await w.get('[data-test=secret-toggle]').trigger('click')
+    expect(document.body.innerHTML).not.toContain(FULL)
+  })
+
+  it('copy writes the full value to the clipboard without logging it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const spies = (['log', 'debug', 'info', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}))
+    const w = mountReal(MaskedSecret, { props: { value: FULL } })
+    await w.get('[data-test=copy-button]').trigger('click')
+    await flush()
+    expect(writeText).toHaveBeenCalledWith(FULL)
+    for (const s of spies) expect(JSON.stringify(s.mock.calls)).not.toContain('sk-abcdef')
+    spies.forEach((s) => s.mockRestore())
+  })
+})
+
+describe('helpers', () => {
+  it('decodeEntities undoes Go html.EscapeString in a single pass', () => {
+    expect(decodeEntities('A &amp; B &lt;x&gt; &#34;q&#34; &#39;r&#39;')).toBe('A & B <x> "q" \'r\'')
+    expect(decodeEntities('&amp;lt;')).toBe('&lt;')
+    expect(decodeEntities('plain &copy;')).toBe('plain &copy;')
+  })
+
+  it('formatMoney: thousands separators, negatives, no -$0.00', () => {
+    expect(formatMoney(1234567.891)).toBe('$1,234,567.89')
+    expect(formatMoney(-3.2)).toBe('-$3.20')
+    expect(formatMoney(-0.001)).toBe('$0.00')
+    expect(formatMoney(0)).toBe('$0.00')
+    expect(formatMoney(NaN)).toBe('$0.00')
+  })
+
+  it('formatCompact: consistent thresholds', () => {
+    expect([0, 999, 1000, 1234, 9999, 12345, 999949, 999950, 1e6, 2.5e6, 1e9, -1500].map(formatCompact)).toEqual([
+      '0', '999', '1K', '1.2K', '10K', '12.3K', '999.9K', '1M', '1M', '2.5M', '1B', '-1.5K'
+    ])
+  })
+})

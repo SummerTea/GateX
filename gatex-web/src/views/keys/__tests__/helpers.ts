@@ -1,0 +1,74 @@
+import { vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { Component } from 'vue'
+import { http } from '@/api/http'
+import { installMock, resetMockState, setMockLatency } from '@/api/mock'
+import { useSessionStore } from '@/stores/session'
+
+/** Poll until `fn` is true (condition based, no fixed sleeps). */
+export const waitFor = (fn: () => boolean, timeout = 8000): Promise<void> => {
+  const where = new Error('condition not met').stack
+  return vi.waitFor(
+    () => {
+      if (!fn()) throw new Error(`condition not met\n${where}`)
+    },
+    { timeout, interval: 5 }
+  )
+}
+
+/** Fresh pinia + mock backend (latency 0), logged in as `email` inside membership `index`. */
+export async function loginAs(email: string, index = 0) {
+  localStorage.clear()
+  resetMockState()
+  installMock()
+  setMockLatency(0)
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_n: string, cb: () => unknown) => cb() } })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const s = useSessionStore()
+  await s.login(email, 'gatex123')
+  await s.selectTeam(s.memberships[index].member_id)
+  return { pinia, session: s }
+}
+
+export async function makeRouter(component: Component, path: string, url = path) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component }, { path: '/keys', component: { template: '<i/>' } }] })
+  await router.push(url)
+  await router.isReady()
+  return router
+}
+
+export interface Captured {
+  method: string
+  url: string
+  params: Record<string, unknown>
+  body: Record<string, unknown> | null
+  signal?: AbortSignal
+}
+
+/** Record every request that goes through the shared axios instance. */
+export function captureRequests() {
+  const calls: Captured[] = []
+  const id = http.interceptors.request.use((config) => {
+    let body: Record<string, unknown> | null = null
+    if (typeof config.data === 'string') body = JSON.parse(config.data)
+    else if (config.data && typeof config.data === 'object') body = config.data as Record<string, unknown>
+    calls.push({ method: String(config.method).toUpperCase(), url: String(config.url), params: { ...(config.params ?? {}) }, body, signal: config.signal as AbortSignal | undefined })
+    return config
+  })
+  return {
+    calls,
+    where: (method: string, urlPart: string) => calls.filter((c) => c.method === method && c.url.includes(urlPart)),
+    stop: () => http.interceptors.request.eject(id)
+  }
+}
+
+export function spyConsole() {
+  const spies = (['log', 'debug', 'info', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}))
+  return {
+    /** True when any console call received something shaped like a key value. */
+    leaked: () => /sk-[a-z0-9]{20}/.test(JSON.stringify(spies.map((s) => s.mock.calls))),
+    restore: () => spies.forEach((s) => s.mockRestore())
+  }
+}

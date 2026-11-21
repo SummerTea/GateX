@@ -1,0 +1,236 @@
+/** Shared API types. Only gatexAuth.ts and the session layer know the GateX auth contract. */
+
+export interface ApiResponse<T = unknown> {
+  code: number
+  message: string
+  data?: T
+}
+
+/** Rejection shape produced by http.ts (mirrors upstream frontend/src/api/client.ts). */
+export interface ApiError {
+  status: number
+  code: number | string
+  message: string
+  reason?: string
+  metadata?: Record<string, unknown>
+  retry_after_seconds?: number
+}
+
+export type Role = 'platform_admin' | 'team_admin' | 'team_member'
+export type MemberRole = 'team_admin' | 'team_member'
+
+export interface Team {
+  id: number
+  code: string
+  name: string
+  /** Ancestor ids including self, e.g. `/1/7/12/`. */
+  path: string
+}
+
+export interface Membership {
+  member_id: number
+  role: MemberRole
+  status: string
+  team: Team
+}
+
+export interface GatexUser {
+  id: number
+  email: string
+  display_name: string
+  must_change_password: boolean
+}
+
+export interface GatexLoginResponse {
+  session_token: string
+  expires_at: string | number
+  user: GatexUser
+  memberships: Membership[]
+}
+
+/** Upstream user row (the shared `auth_user` key). Only id and role are relied upon. */
+export interface UpstreamUser {
+  id: number
+  email?: string
+  username?: string
+  role: string
+  [key: string]: unknown
+}
+
+export interface TokenPair {
+  access_token: string
+  refresh_token: string
+  expires_in: number
+  token_type: string
+}
+
+export interface SelectTeamResponse extends TokenPair {
+  user: UpstreamUser
+  member: { id: number; role: MemberRole; status: string }
+  team: Team
+}
+
+export interface TeamContext {
+  member: { id: number; role: MemberRole; status: string }
+  team: Team
+  role: MemberRole
+  scope_root: number
+}
+
+/** Persisted `gatex:member` value. */
+export interface CurrentMember {
+  member_id: number
+  role: MemberRole
+  team: Team
+  /** Upstream user row this member maps to (select-team `user.id`); must equal `auth_user.id`. */
+  native_user_id: number
+}
+
+/* ---- Upstream user-facing types (copied from frontend/src/types/index.ts and api/usage.ts) ---- */
+
+/** frontend/src/types/index.ts:491 */
+export interface PaginatedResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+}
+
+/** Subset of upstream `Group` (types/index.ts:579) that the user-facing pages read. */
+export interface Group {
+  id: number
+  name: string
+  description: string
+  platform: string
+  rate_multiplier: number
+  is_exclusive: boolean
+  status: 'active' | 'inactive'
+  subscription_type: string
+}
+
+export type ApiKeyStatus = 'active' | 'inactive' | 'quota_exhausted' | 'expired'
+
+/** frontend/src/types/index.ts:749 */
+export interface ApiKey {
+  id: number
+  user_id: number
+  key: string
+  name: string
+  group_id: number | null
+  status: ApiKeyStatus
+  /** Go nil slice -> null */
+  ip_whitelist: string[] | null
+  ip_blacklist: string[] | null
+  last_used_at: string | null
+  last_used_ip: string | null
+  /** USD, 0 = unlimited */
+  quota: number
+  quota_used: number
+  expires_at: string | null
+  created_at: string
+  updated_at: string
+  current_concurrency: number
+  group?: Group
+  rate_limit_5h: number
+  rate_limit_1d: number
+  rate_limit_7d: number
+  usage_5h: number
+  usage_1d: number
+  usage_7d: number
+  window_5h_start: string | null
+  window_1d_start: string | null
+  window_7d_start: string | null
+  /** `omitempty` upstream: absent unless a window is running. */
+  reset_5h_at?: string
+  reset_1d_at?: string
+  reset_7d_at?: string
+}
+
+/** frontend/src/types/index.ts:781 */
+export interface CreateApiKeyRequest {
+  name: string
+  group_id?: number | null
+  custom_key?: string
+  ip_whitelist?: string[]
+  ip_blacklist?: string[]
+  quota?: number
+  expires_in_days?: number
+  rate_limit_5h?: number
+  rate_limit_1d?: number
+  rate_limit_7d?: number
+}
+
+/** frontend/src/types/index.ts:794. `expires_at: ''` clears the expiry (KeysView.vue:1864). */
+export interface UpdateApiKeyRequest {
+  name?: string
+  group_id?: number | null
+  status?: 'active' | 'inactive'
+  /** null/absent = no change, [] = clear */
+  ip_whitelist?: string[] | null
+  ip_blacklist?: string[] | null
+  quota?: number
+  expires_at?: string | null
+  reset_quota?: boolean
+  rate_limit_5h?: number
+  rate_limit_1d?: number
+  rate_limit_7d?: number
+  reset_rate_limit_usage?: boolean
+}
+
+export interface ListKeysParams {
+  page?: number
+  page_size?: number
+  search?: string
+  status?: string
+  /** 0 = keys without a group */
+  group_id?: number | string
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
+/** frontend/src/api/usage.ts:33 (UserDashboardStats), by_platform omitted. */
+export interface UserDashboardStats {
+  total_api_keys: number
+  active_api_keys: number
+  total_requests: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cache_creation_tokens: number
+  total_cache_read_tokens: number
+  total_tokens: number
+  total_cost: number
+  total_actual_cost: number
+  today_requests: number
+  today_input_tokens: number
+  today_output_tokens: number
+  today_cache_creation_tokens: number
+  today_cache_read_tokens: number
+  today_tokens: number
+  today_cost: number
+  today_actual_cost: number
+  average_duration_ms: number
+  rpm: number
+  tpm: number
+}
+
+/** frontend/src/types/index.ts:2067 */
+export interface TrendDataPoint {
+  date: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  total_tokens: number
+  cost: number
+  actual_cost: number
+}
+
+/** frontend/src/api/usage.ts:73 */
+export interface TrendResponse {
+  trend: TrendDataPoint[]
+  start_date: string
+  end_date: string
+  granularity: string
+}

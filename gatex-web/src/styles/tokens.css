@@ -1,0 +1,32 @@
+:root {
+  --bg: #f6f7f9;
+  --bg-hover: #edeff2;
+  --surface: #ffffff;
+  --surface-2: #edeff2;
+  --border: rgba(197, 203, 211, 0.5);
+  --border-primary: rgba(17, 20, 24, 0.15);
+  --text: #111418;
+  --text-muted: #5f6b7c;
+  --icon: #4a5562;
+  --brand: #2d72d2;
+}
+
+/* 暗色模式（暂未启用，取自 AIStack globals.css）
+html.dark {
+  --bg: #0c0e12;
+  --bg-hover: #1c2127;
+  --surface: #111418;
+  --surface-2: #1c2127;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-primary: rgba(255, 255, 255, 0.2);
+  --text: #f6f7f9;
+  --text-muted: #9da4ae;
+  --icon: #abb3bf;
+  --brand: #4d92e6;
+}
+*/
+
+html {
+  color: var(--text);
+  background: var(--bg);
+}

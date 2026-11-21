@@ -1,0 +1,70 @@
+<template>
+  <div class="flex items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card">
+    <div v-if="icon" :class="['flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', iconClass]">
+      <component :is="icon" class="h-5 w-5" aria-hidden="true" />
+    </div>
+    <div class="min-w-0 flex-1">
+      <p class="truncate text-caption text-fg-muted">{{ title }}</p>
+      <div class="mt-0.5 flex items-baseline gap-2">
+        <p class="truncate text-[20px] font-semibold leading-7 text-fg" :title="String(formattedValue)">
+          {{ formattedValue }}
+        </p>
+        <span v-if="change !== undefined" :class="['inline-flex items-center gap-0.5 text-caption', trendClass]">
+          <GxIcon v-if="changeType !== 'neutral'" name="arrowUp" :class="changeType === 'down' && 'rotate-180'" />
+          {{ formattedChange }}
+        </span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Component } from 'vue'
+import { GxIcon } from '@/components/icons'
+
+type ChangeType = 'up' | 'down' | 'neutral'
+type IconVariant = 'brand' | 'success' | 'warning' | 'danger'
+
+interface Props {
+  title: string
+  value: number | string
+  icon?: Component
+  iconVariant?: IconVariant
+  change?: number
+  changeType?: ChangeType
+  formatValue?: (value: number | string) => string
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  changeType: 'neutral',
+  iconVariant: 'brand'
+})
+
+const formattedValue = computed(() => {
+  if (props.formatValue) return props.formatValue(props.value)
+  if (typeof props.value === 'number') return props.value.toLocaleString()
+  return props.value
+})
+
+const formattedChange = computed(() => (props.change === undefined ? '' : `${Math.abs(props.change)}%`))
+
+const iconClass = computed(
+  () =>
+    ({
+      brand: 'bg-brand-50 text-brand-500',
+      success: 'bg-success-50 text-success-500',
+      warning: 'bg-warning-50 text-warning-500',
+      danger: 'bg-danger-50 text-danger-500'
+    })[props.iconVariant]
+)
+
+const trendClass = computed(
+  () =>
+    ({
+      up: 'text-success-500',
+      down: 'text-danger-500',
+      neutral: 'text-fg-muted'
+    })[props.changeType]
+)
+</script>

@@ -133,7 +133,10 @@ func (s *Store) SetTeamStatus(ctx context.Context, id int64, status string) erro
 		return domain.ErrInvalidState
 	}
 	return s.WithTx(ctx, func(ctx context.Context) error {
-		t, err := s.GetTeamByIDRaw(ctx, id)
+		// FOR UPDATE conflicts with the FOR SHARE chain locks of membership
+		// creators: once this commits, every later creator sees the new status.
+		t, err := queryOne(ctx, s.ex(ctx), scanTeam,
+			`SELECT `+teamCols+` FROM gatex_teams WHERE id = $1 FOR UPDATE`, id)
 		if err != nil {
 			return err
 		}

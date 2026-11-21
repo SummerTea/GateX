@@ -76,17 +76,107 @@ func (s *Store) lockUser(ctx context.Context, id int64) (*domain.User, error) {
 	return &u, nil
 }
 
-// lockTeamShare takes the team row FOR SHARE (blocks a concurrent soft delete).
-func (s *Store) lockTeamShare(ctx context.Context, id int64) (*domain.Team, error) {
-	t, err := queryOne(ctx, s.ex(ctx), scanTeam,
-		`SELECT `+teamCols+` FROM gatex_teams WHERE id = $1 FOR SHARE`, id)
+// lockChain locks the strict ancestors of the team FOR SHARE (ascending id, one
+// statement) and then the team itself FOR NO KEY UPDATE, and reports the team and
+// whether the whole chain is live and active.
+//
+// Why NO KEY UPDATE for the team itself: inserting or updating a member fires
+// gatex_members_team_live, which performs a no-op UPDATE of the team row. Taking
+// the lock the trigger needs anyway up front avoids the FOR SHARE -> UPDATE
+// upgrade that would deadlock two concurrent creators of the same team. Creators
+// of one team therefore serialise (they already did, at the trigger); creators
+// below a team share its row. Every writer the lock must conflict with
+// (SetTeamStatus FOR UPDATE, MoveTeam, SoftDeleteTeam, ReplaceTeamGroups FOR
+// UPDATE) conflicts with both modes, so in-flight creators block them and they
+// block later creators.
+//
+// Transactions here are READ COMMITTED: the team's path is read BEFORE the locks
+// are taken, so a MoveTeam that commits in between would leave us holding the OLD
+// ancestors. After locking, the path is therefore re-read (the row is locked, so
+// it is stable) and the whole acquisition is retried when it changed (bounded).
+// Locks of a superseded attempt are harmless (shared) and end with the
+// transaction. Lock order is root to leaf in every caller.
+func (s *Store) lockChain(ctx context.Context, teamID int64) (*domain.Team, bool, error) {
+	for attempt := 0; attempt < 4; attempt++ {
+		t, err := s.GetTeamByIDRaw(ctx, teamID)
+		if err != nil {
+			return nil, false, err
+		}
+		ids, err := domain.PathIDs(t.Path)
+		if err != nil {
+			return nil, false, err
+		}
+		if lockChainHook != nil {
+			lockChainHook()
+		}
+		var rows []domain.Team
+		if len(ids) > 1 {
+			if rows, err = queryAll(ctx, s.ex(ctx), scanTeam,
+				`SELECT `+teamCols+` FROM gatex_teams WHERE id = ANY($1::bigint[]) ORDER BY id FOR SHARE`, pq.Array(ids[:len(ids)-1])); err != nil {
+				return nil, false, err
+			}
+		}
+		self, err := queryOne(ctx, s.ex(ctx), scanTeam,
+			`SELECT `+teamCols+` FROM gatex_teams WHERE id = $1 FOR NO KEY UPDATE`, teamID)
+		if err != nil {
+			return nil, false, err
+		}
+		if self.Path != t.Path {
+			continue // moved while we were locking: lock the new chain
+		}
+		rows = append(rows, self)
+		active := len(rows) == len(ids)
+		for i := range rows {
+			if rows[i].DeletedAt != nil || rows[i].Status != domain.StatusActive {
+				active = false
+			}
+		}
+		if self.DeletedAt != nil {
+			return nil, false, domain.ErrTeamDeleted
+		}
+		return &self, active, nil
+	}
+	return nil, false, domain.ErrRetryable
+}
+
+// lockChainHook runs after lockChain read the team's path and before it locks
+// (tests only, see export_test.go).
+var lockChainHook func()
+
+// MembershipContext is the locked state a new membership must be built from.
+type MembershipContext struct {
+	Team        domain.Team
+	User        *domain.User // nil when no user id was given (a new person)
+	ChainActive bool         // team and every ancestor active and live
+}
+
+// LockMembershipContext locks (inside the transaction carried by ctx) the
+// GateX user FOR UPDATE (when userID > 0) and the team chain FOR SHARE, and
+// returns their state. Call it first in a membership-creating transaction: the
+// returned state cannot change until that transaction ends, so the upstream
+// row can be created with the correct status and grants. Lock order is user,
+// then team chain by ascending id.
+func (s *Store) LockMembershipContext(ctx context.Context, teamID, userID int64) (*MembershipContext, error) {
+	var out MembershipContext
+	err := s.WithTx(ctx, func(ctx context.Context) error {
+		if userID > 0 {
+			u, err := s.lockUser(ctx, userID)
+			if err != nil {
+				return err
+			}
+			out.User = u
+		}
+		t, active, err := s.lockChain(ctx, teamID)
+		if err != nil {
+			return err
+		}
+		out.Team, out.ChainActive = *t, active
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if t.DeletedAt != nil {
-		return nil, domain.ErrTeamDeleted
-	}
-	return &t, nil
+	return &out, nil
 }
 
 func (s *Store) countLiveMemberships(ctx context.Context, userID int64) (int, error) {
@@ -101,23 +191,33 @@ WHERE m.gatex_user_id = $1 AND m.deleted_at IS NULL AND m.status <> 'removed' AN
 // user) or reused native_user_id yields domain.ErrConflict. Adding a membership
 // to a user disabled with reason no_team re-enables the user.
 func (s *Store) CreateMember(ctx context.Context, m *domain.Member) error {
+	_, err := s.CreateMemberWithChain(ctx, m)
+	return err
+}
+
+// CreateMemberWithChain is CreateMember that also reports whether the team and
+// every ancestor were active when the row was inserted (all of them are held
+// FOR SHARE until the transaction ends). A disabled ancestor does not reject
+// the insert; the caller must then keep the upstream row disabled.
+func (s *Store) CreateMemberWithChain(ctx context.Context, m *domain.Member) (chainActive bool, err error) {
 	if !domain.ValidRole(m.Role) {
-		return domain.ErrInvalidState
+		return false, domain.ErrInvalidState
 	}
 	if m.Status == "" {
 		m.Status = domain.StatusActive
 	}
 	if m.Status != domain.StatusActive && m.Status != domain.StatusDisabled {
-		return domain.ErrInvalidState
+		return false, domain.ErrInvalidState
 	}
-	return s.WithTx(ctx, func(ctx context.Context) error {
+	err = s.WithTx(ctx, func(ctx context.Context) error {
 		if _, err := s.lockUser(ctx, m.GatexUserID); err != nil {
 			return err
 		}
-		team, err := s.lockTeamShare(ctx, m.TeamID)
+		team, active, err := s.lockChain(ctx, m.TeamID)
 		if err != nil {
 			return err
 		}
+		chainActive = active
 		if team.Status != domain.StatusActive {
 			return domain.ErrTeamDisabled
 		}
@@ -131,6 +231,7 @@ RETURNING `+memberCols, m.GatexUserID, m.TeamID, m.Role, m.NativeUserID, m.Statu
 		*m = got
 		return s.reenableNoTeamUser(ctx, m.GatexUserID)
 	})
+	return chainActive, err
 }
 
 // reenableNoTeamUser flips a user back to active only when it was disabled
@@ -209,7 +310,34 @@ ORDER BY m.team_id`, append([]any{gatexUserID}, f.args()...)...)
 
 // ListMembersByTeam pages non-deleted members of one team.
 func (s *Store) ListMembersByTeam(ctx context.Context, teamID int64, f StatusFilter, p Page) ([]domain.MemberDetail, int, error) {
-	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, p)
+	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, p, ListOpts{})
+}
+
+// ListOpts narrows listings beyond the status filter.
+type ListOpts struct {
+	// ExcludeUpstreamAdmins hides members whose upstream users row has
+	// role = 'admin' (platform administrators), counts included.
+	ExcludeUpstreamAdmins bool
+}
+
+func (o ListOpts) cond() string {
+	if !o.ExcludeUpstreamAdmins {
+		return ""
+	}
+	return ` AND NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin')`
+}
+
+// ListMembersByTeamOpts is ListMembersByTeam with ListOpts.
+func (s *Store) ListMembersByTeamOpts(ctx context.Context, teamID int64, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+	return s.listMembers(ctx, `m.team_id = $1`, teamID, f, p, o)
+}
+
+// ListMembersByScopeOpts is ListMembersByScope with ListOpts.
+func (s *Store) ListMembersByScopeOpts(ctx context.Context, scopePath string, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+	if err := validScope(scopePath); err != nil {
+		return nil, 0, err
+	}
+	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, p, o)
 }
 
 // ListMembersByScope pages non-deleted members of every non-deleted team under
@@ -218,11 +346,11 @@ func (s *Store) ListMembersByScope(ctx context.Context, scopePath string, f Stat
 	if err := validScope(scopePath); err != nil {
 		return nil, 0, err
 	}
-	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, p)
+	return s.listMembers(ctx, `t.path LIKE $1 || '%'`, scopePath, f, p, ListOpts{})
 }
 
-func (s *Store) listMembers(ctx context.Context, cond string, arg any, f StatusFilter, p Page) ([]domain.MemberDetail, int, error) {
-	where := ` WHERE ` + cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND ` + f.pred("m.status", 2)
+func (s *Store) listMembers(ctx context.Context, cond string, arg any, f StatusFilter, p Page, o ListOpts) ([]domain.MemberDetail, int, error) {
+	where := ` WHERE ` + cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND ` + f.pred("m.status", 2) + o.cond()
 	args := append([]any{arg}, f.args()...)
 	total, err := queryCount(ctx, s.ex(ctx), `SELECT COUNT(*)`+memberDetailFrom+where, args...)
 	if err != nil {
@@ -295,7 +423,20 @@ WHERE team_id = $1 AND id > $2 AND deleted_at IS NULL AND status <> 'removed' OR
 
 // CountMembersByStatus counts a team's non-deleted members per status.
 func (s *Store) CountMembersByStatus(ctx context.Context, teamID int64) (map[string]int, error) {
-	return s.countByStatus(ctx, `m.team_id = $1`, teamID)
+	return s.countByStatus(ctx, `m.team_id = $1`, teamID, ListOpts{})
+}
+
+// CountMembersByStatusOpts is CountMembersByStatus with ListOpts.
+func (s *Store) CountMembersByStatusOpts(ctx context.Context, teamID int64, o ListOpts) (map[string]int, error) {
+	return s.countByStatus(ctx, `m.team_id = $1`, teamID, o)
+}
+
+// CountMembersByStatusInScopeOpts is CountMembersByStatusInScope with ListOpts.
+func (s *Store) CountMembersByStatusInScopeOpts(ctx context.Context, scopePath string, o ListOpts) (map[string]int, error) {
+	if err := validScope(scopePath); err != nil {
+		return nil, err
+	}
+	return s.countByStatus(ctx, `t.path LIKE $1 || '%'`, scopePath, o)
 }
 
 // CountMembersByStatusInScope counts non-deleted members per status over the
@@ -304,10 +445,10 @@ func (s *Store) CountMembersByStatusInScope(ctx context.Context, scopePath strin
 	if err := validScope(scopePath); err != nil {
 		return nil, err
 	}
-	return s.countByStatus(ctx, `t.path LIKE $1 || '%'`, scopePath)
+	return s.countByStatus(ctx, `t.path LIKE $1 || '%'`, scopePath, ListOpts{})
 }
 
-func (s *Store) countByStatus(ctx context.Context, cond string, arg any) (map[string]int, error) {
+func (s *Store) countByStatus(ctx context.Context, cond string, arg any, o ListOpts) (map[string]int, error) {
 	type row struct {
 		status string
 		n      int
@@ -316,7 +457,7 @@ func (s *Store) countByStatus(ctx context.Context, cond string, arg any) (map[st
 		var x row
 		return x, r.Scan(&x.status, &x.n)
 	}, `SELECT m.status, COUNT(*) FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
-WHERE `+cond+` AND m.deleted_at IS NULL AND t.deleted_at IS NULL GROUP BY m.status`, arg)
+WHERE `+cond+` AND m.deleted_at IS NULL AND t.deleted_at IS NULL`+o.cond()+` GROUP BY m.status`, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -331,6 +472,11 @@ WHERE `+cond+` AND m.deleted_at IS NULL AND t.deleted_at IS NULL GROUP BY m.stat
 // under scopePath, including disabled, removed and soft-deleted members and
 // soft-deleted teams, so usage attribution stays complete.
 func (s *Store) ListNativeUserIDsByScope(ctx context.Context, scopePath string) ([]int64, error) {
+	return s.ListNativeUserIDsByScopeOpts(ctx, scopePath, ListOpts{})
+}
+
+// ListNativeUserIDsByScopeOpts is ListNativeUserIDsByScope with ListOpts.
+func (s *Store) ListNativeUserIDsByScopeOpts(ctx context.Context, scopePath string, o ListOpts) ([]int64, error) {
 	if err := validScope(scopePath); err != nil {
 		return nil, err
 	}
@@ -338,7 +484,28 @@ func (s *Store) ListNativeUserIDsByScope(ctx context.Context, scopePath string) 
 		var id int64
 		return id, r.Scan(&id)
 	}, `SELECT m.native_user_id FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
-WHERE t.path LIKE $1 || '%' ORDER BY m.native_user_id`, scopePath)
+WHERE t.path LIKE $1 || '%'`+o.cond()+` ORDER BY m.native_user_id`, scopePath)
+}
+
+// GetMemberDetailLockTeam is GetMemberDetail that, inside the transaction
+// carried by ctx, also locks the member's user row and then its team row (FOR NO
+// KEY UPDATE, see lockChain) until commit. A concurrent MoveTeam (which updates
+// that row) then cannot change the path the caller just authorised against.
+func (s *Store) GetMemberDetailLockTeam(ctx context.Context, id int64) (*domain.MemberDetail, error) {
+	// Lock order user, then team: the same order as creators and withMemberLocked.
+	m, err := s.GetMemberByIDRaw(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.lockUser(ctx, m.GatexUserID); err != nil {
+		return nil, err
+	}
+	d, err := queryOne(ctx, s.ex(ctx), scanMemberDetail,
+		`SELECT `+memberDetailCols+memberDetailFrom+` WHERE m.id = $1 FOR NO KEY UPDATE OF t`, id)
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
 }
 
 // ListNativeUserIDsByTeam returns the upstream user ids of every member row of
@@ -439,22 +606,33 @@ func (s *Store) RemoveMember(ctx context.Context, id int64) (userDisabled bool, 
 // keys and history) is reused. The team must exist and not be soft-deleted;
 // disabled teams are allowed (login is blocked by the effective-status check).
 func (s *Store) ReactivateMember(ctx context.Context, id int64, role string) error {
+	_, err := s.ReactivateMemberWithChain(ctx, id, role)
+	return err
+}
+
+// ReactivateMemberWithChain is ReactivateMember that also locks the team and
+// all its ancestors FOR SHARE (see lockChain) and reports whether the whole
+// chain was active, so the caller can project the right upstream status.
+func (s *Store) ReactivateMemberWithChain(ctx context.Context, id int64, role string) (chainActive bool, err error) {
 	if !domain.ValidRole(role) {
-		return domain.ErrInvalidState
+		return false, domain.ErrInvalidState
 	}
-	return s.withMemberLocked(ctx, id, func(ctx context.Context, m *domain.Member, u *domain.User) error {
+	err = s.withMemberLocked(ctx, id, func(ctx context.Context, m *domain.Member, u *domain.User) error {
 		if m.Status != domain.StatusRemoved {
 			return domain.ErrInvalidState
 		}
-		if _, err := s.lockTeamShare(ctx, m.TeamID); err != nil {
+		_, active, err := s.lockChain(ctx, m.TeamID)
+		if err != nil {
 			return err
 		}
+		chainActive = active
 		if err := execOne(ctx, s.ex(ctx),
 			`UPDATE gatex_members SET status = 'active', role = $2, updated_at = NOW() WHERE id = $1`, id, role); err != nil {
 			return err
 		}
 		return s.reenableNoTeamUser(ctx, u.ID)
 	})
+	return chainActive, err
 }
 
 // MarkMemberDeleted sets deleted_at on a removed member (team purge). The row
@@ -541,4 +719,71 @@ func (s *Store) ListTeamGroups(ctx context.Context, teamID int64) ([]domain.Team
 	}, `SELECT tg.team_id, tg.group_id, tg.granted_by_member_id, tg.created_at
 FROM gatex_team_groups tg JOIN groups g ON g.id = tg.group_id AND g.deleted_at IS NULL
 WHERE tg.team_id = $1 ORDER BY tg.group_id`, teamID)
+}
+
+// MemberTruth is the GateX side of one member row, read in one go.
+type MemberTruth struct {
+	Detail domain.MemberDetail
+	// ChainActive: the team and every ancestor are live and active.
+	ChainActive bool
+	// Grants are the team's current group grants (non-deleted groups).
+	Grants []int64
+}
+
+// ReadMemberTruth reads the member that owns an upstream user row, its person,
+// team chain and the team's current grants, with every statement executed on ex.
+// Pass a dedicated *sql.Conn to keep a whole projection on one connection (see
+// teamsvc's projector); ex == nil uses the pool. Not transactional: each
+// statement sees the latest committed data. domain.ErrNotFound when no member
+// owns the row.
+func (s *Store) ReadMemberTruth(ctx context.Context, ex Executor, nativeUserID int64) (*MemberTruth, error) {
+	if ex == nil {
+		ex = s.db
+	}
+	d, err := queryOne(ctx, ex, scanMemberDetail,
+		`SELECT `+memberDetailCols+memberDetailFrom+` WHERE m.native_user_id = $1`, nativeUserID)
+	if err != nil {
+		return nil, err
+	}
+	out := &MemberTruth{Detail: d}
+	if d.Team.DeletedAt == nil && d.Team.Status == domain.StatusActive {
+		ids, err := domain.PathIDs(d.Team.Path)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := queryAll(ctx, ex, scanTeam,
+			`SELECT `+teamCols+` FROM gatex_teams WHERE id = ANY($1::bigint[])`, pq.Array(ids))
+		if err != nil {
+			return nil, err
+		}
+		out.ChainActive = len(rows) == len(ids)
+		for i := range rows {
+			if rows[i].DeletedAt != nil || rows[i].Status != domain.StatusActive {
+				out.ChainActive = false
+			}
+		}
+	}
+	out.Grants, err = queryAll(ctx, ex, func(r scanner) (int64, error) {
+		var id int64
+		return id, r.Scan(&id)
+	}, `SELECT tg.group_id FROM gatex_team_groups tg JOIN groups g ON g.id = tg.group_id AND g.deleted_at IS NULL
+WHERE tg.team_id = $1 ORDER BY tg.group_id`, d.Team.ID)
+	if err != nil {
+		return nil, err
+	}
+	if out.Grants == nil {
+		out.Grants = []int64{}
+	}
+	return out, nil
+}
+
+// GetNativeRole returns the role of a non-deleted upstream users row using the
+// executor of ctx (the transaction connection when one is carried), so callers
+// that hold a transaction need no second pooled connection to check it.
+// domain.ErrNotFound when the row is missing or deleted.
+func (s *Store) GetNativeRole(ctx context.Context, nativeUserID int64) (string, error) {
+	return queryOne(ctx, s.ex(ctx), func(r scanner) (string, error) {
+		var role string
+		return role, r.Scan(&role)
+	}, `SELECT role FROM users WHERE id = $1 AND deleted_at IS NULL`, nativeUserID)
 }

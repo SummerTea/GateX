@@ -45,6 +45,45 @@ RETURNING `+transferCols, t.ActorMemberID, t.ActorNativeUserID, t.FromNativeUser
 	return nil
 }
 
+// IdempotencyConstraint is the unique index guarding (actor, idempotency key).
+const IdempotencyConstraint = "gatex_balance_transfers_idem_uidx"
+
+// InsertBalanceTransferKeyed is InsertBalanceTransfer with an idempotency key.
+// A second row with the same (t.ActorNativeUserID, key) violates
+// IdempotencyConstraint (domain.ErrConflict): insert it BEFORE moving money in
+// the same transaction so the duplicate aborts first. The actor id is required.
+func (s *Store) InsertBalanceTransferKeyed(ctx context.Context, t *domain.BalanceTransfer, key string) error {
+	if key == "" || t.ActorNativeUserID == nil {
+		return domain.ErrInvalidState
+	}
+	if err := domain.ValidateTransfer(t.Kind, t.Amount); err != nil {
+		return err
+	}
+	got, err := queryOne(ctx, s.ex(ctx), scanTransfer, `
+INSERT INTO gatex_balance_transfers
+  (actor_member_id, actor_native_user_id, from_native_user_id, to_native_user_id, amount, kind, notes, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING `+transferCols, t.ActorMemberID, t.ActorNativeUserID, t.FromNativeUserID, t.ToNativeUserID,
+		t.Amount, t.Kind, t.Notes, key)
+	if err != nil {
+		return err
+	}
+	*t = got
+	return nil
+}
+
+// GetBalanceTransferByKey returns the ledger row recorded under (actor, key),
+// or domain.ErrNotFound.
+func (s *Store) GetBalanceTransferByKey(ctx context.Context, actorNativeUserID int64, key string) (*domain.BalanceTransfer, error) {
+	t, err := queryOne(ctx, s.ex(ctx), scanTransfer,
+		`SELECT `+transferCols+` FROM gatex_balance_transfers WHERE actor_native_user_id = $1 AND idempotency_key = $2`,
+		actorNativeUserID, key)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
 // ListBalanceTransfersByScope pages ledger rows (newest first) where the
 // sending or receiving upstream user belongs to a member row under scopePath
 // (usage-style attribution: removed members and deleted teams included).

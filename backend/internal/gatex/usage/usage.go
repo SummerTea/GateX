@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
@@ -59,6 +60,8 @@ type Service struct {
 	st      *store.Store
 	src     BatchStatsSource
 	metrics MetricsSource
+	// body is the request-body read configuration (body.go); nil = disabled.
+	body atomic.Pointer[BodyAccess]
 }
 
 // New builds a Service whose request and token counts are read from the

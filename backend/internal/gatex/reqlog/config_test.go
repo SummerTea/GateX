@@ -66,6 +66,7 @@ func TestLoadConfigFromEnv(t *testing.T) {
 			TLSSkipVerify: true, CAFile: "/etc/ca.pem", ProxyURL: "http://proxy.internal:3128/", ManageTemplate: false},
 		IndexPrefix: "acme", QueueSize: 16, MaxRequestBytes: 1000, MaxResponseBytes: 2000,
 		InflightBudgetBytes: 3000, FlushInterval: 250 * time.Millisecond, BulkMaxBytes: 100000, CaptureErrors: false,
+		TeamAdminRead: true,
 	}, c)
 	require.NoError(t, c.validate())
 	require.Equal(t, "https://es.internal:9200", c.ES.URL, "the trailing slash is dropped")

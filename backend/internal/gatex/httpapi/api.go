@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -61,6 +62,13 @@ type Deps struct {
 
 	// BodyLimit caps request bodies (default DefaultBodyLimit).
 	BodyLimit int64
+
+	// Audit writes the audit entry of a stored-body read into upstream's audit
+	// log. Optional: without it only the structured log line is written.
+	Audit AuditWriter
+	// RequestLogStats returns the request-log counters; ok is false while the
+	// feature is off. Optional.
+	RequestLogStats func() (stats reqlog.Stats, ok bool)
 }
 
 // API registers the GateX routes.
@@ -103,6 +111,9 @@ func (a *API) Register(r gin.IRouter) {
 	}
 	tm.Use(a.scope.TeamScope())
 	tm.GET("/context", a.context)
+	// Open to every team identity, members included: who may read which body is
+	// decided per record (usage.Service.RecordBody), not by role.
+	tm.GET("/usage-records/:id/body", a.d.Heavy, a.usageRecordBody)
 	mgr := tm.Group("", RequireTeamAdmin())
 	mgr.GET("/teams", a.listTeams)
 	mgr.POST("/teams", a.createTeam)
@@ -146,4 +157,5 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/pending", a.pending)
 	ad.POST("/pending/drain", a.drain)
 	ad.GET("/preflight", a.preflight)
+	ad.GET("/request-log/stats", a.requestLogStats)
 }

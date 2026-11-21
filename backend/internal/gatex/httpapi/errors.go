@@ -36,6 +36,10 @@ const (
 	ReasonPurgeIncomplete         = "GATEX_PURGE_INCOMPLETE"
 	ReasonLogoutIncomplete        = "GATEX_LOGOUT_INCOMPLETE"
 	ReasonPasswordResetIncomplete = "GATEX_PASSWORD_RESET_INCOMPLETE"
+	ReasonRequestLogDisabled      = "GATEX_REQUEST_LOG_DISABLED"
+	ReasonRequestLogNoDetail      = "GATEX_REQUEST_LOG_NO_DETAIL"
+	ReasonRequestLogNotRecorded   = "GATEX_REQUEST_LOG_NOT_RECORDED"
+	ReasonRequestLogUnavailable   = "GATEX_REQUEST_LOG_UNAVAILABLE"
 	reasonInternal                = "INTERNAL_ERROR"
 )
 
@@ -143,6 +147,10 @@ var errTable = []errEntry{
 	{err: usage.ErrHourlyRangeTooLarge, status: http.StatusBadRequest, reason: "GATEX_HOURLY_RANGE_TOO_LARGE", msg: "hourly buckets are limited to a range of 7 days"},
 	{err: usage.ErrQueryTimeout, status: http.StatusServiceUnavailable, reason: "GATEX_USAGE_QUERY_TIMEOUT", msg: "the query took too long; narrow the time range or the filters"},
 	{err: usage.ErrInvalidCursor, status: http.StatusBadRequest, reason: "GATEX_INVALID_CURSOR", msg: "invalid cursor"},
+	{err: usage.ErrBodyDisabled, status: http.StatusNotFound, reason: ReasonRequestLogDisabled, msg: "the request log is not enabled"},
+	{err: usage.ErrBodyNoDetail, status: http.StatusNotFound, reason: ReasonRequestLogNoDetail, msg: "this kind of request has no stored detail"},
+	{err: usage.ErrBodyNotRecorded, status: http.StatusNotFound, reason: ReasonRequestLogNotRecorded, msg: "no detail was recorded for this request"},
+	{err: usage.ErrBodyUnavailable, status: http.StatusServiceUnavailable, reason: ReasonRequestLogUnavailable, msg: "the request log store is unavailable; try again later", kind: kindRetryable},
 
 	// --- bootstrap
 	{err: bootstrap.ErrNoAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},

@@ -222,7 +222,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		Captcha: captcha, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
-		BodyLimit: o.BodyLimit})
+		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}
@@ -453,6 +453,9 @@ func (m *Module) Stop(ctx context.Context) {
 // configuration, it installs nothing and the gateway chains stay untouched.
 func (m *Module) startRequestLog() {
 	cfg := m.opt.RequestLog
+	// Off (or unusable): stored bodies cannot be read either. The read rule for
+	// team admins is still published to the UI (GET /team/context).
+	m.setBodyAccess(nil, cfg.TeamAdminRead)
 	if !cfg.Enabled {
 		return
 	}
@@ -465,7 +468,17 @@ func (m *Module) startRequestLog() {
 	svc.Start()
 	servermiddleware.SetGatexGatewayTap(svc.Tap)
 	m.reqlog = svc
-	m.log.Info("gatex: request log enabled", "index_prefix", cfg.IndexPrefix)
+	// The reader uses the writer's Elasticsearch client and settings.
+	m.setBodyAccess(svc, cfg.TeamAdminRead)
+	m.log.Info("gatex: request log enabled", "index_prefix", cfg.IndexPrefix, "team_admin_read", cfg.TeamAdminRead)
+}
+
+// setBodyAccess tells the usage service how stored request bodies are read; a
+// nil fetcher disables the read endpoint.
+func (m *Module) setBodyAccess(fetcher usage.BodyFetcher, teamAdminRead bool) {
+	if m.Usage != nil {
+		m.Usage.SetBodyAccess(usage.BodyAccess{Fetcher: fetcher, TeamAdminRead: teamAdminRead})
+	}
 }
 
 // stopRequestLog stops the request log and flushes its writer (bounded, about

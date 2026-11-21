@@ -55,6 +55,7 @@ const (
 	KeyFlushInterval       = keyPrefix + "flush_interval"
 	KeyBulkMaxBytes        = keyPrefix + "bulk_max_bytes"
 	KeyCaptureErrors       = keyPrefix + "capture_errors"
+	KeyTeamAdminRead       = keyPrefix + "team_admin_read"
 )
 
 // ESConfig is the Elasticsearch connection. APIKey wins over basic auth.
@@ -86,6 +87,13 @@ type Config struct {
 	FlushInterval       time.Duration
 	BulkMaxBytes        int
 	CaptureErrors       bool
+	// TeamAdminRead (default true) lets a team admin read the stored bodies of
+	// the members in its scope. Off, only the owner of a request and the
+	// platform admin can. It is enforced by the read endpoint, not here.
+	TeamAdminRead bool
+	// ReadTimeout bounds one document read (default 5s). It is not read from
+	// configuration; tests shorten it.
+	ReadTimeout time.Duration
 }
 
 // DefaultConfig is the configuration with nothing set: the feature is off.
@@ -100,6 +108,7 @@ func DefaultConfig() Config {
 		FlushInterval:       time.Second,
 		BulkMaxBytes:        4 << 20,
 		CaptureErrors:       true,
+		TeamAdminRead:       true,
 	}
 }
 
@@ -143,6 +152,9 @@ func LoadConfig(v *viper.Viper) Config {
 	}
 	if v.IsSet(KeyCaptureErrors) {
 		c.CaptureErrors = v.GetBool(KeyCaptureErrors)
+	}
+	if v.IsSet(KeyTeamAdminRead) {
+		c.TeamAdminRead = v.GetBool(KeyTeamAdminRead)
 	}
 	return c
 }
@@ -194,6 +206,9 @@ func (c *Config) validate() error {
 	}
 	if c.FlushInterval < 10*time.Millisecond {
 		c.FlushInterval = 10 * time.Millisecond
+	}
+	if c.ReadTimeout <= 0 {
+		c.ReadTimeout = 5 * time.Second
 	}
 	return nil
 }

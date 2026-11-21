@@ -23,6 +23,8 @@ type contextResp struct {
 	Role      string            `json:"role"`
 	Platform  bool              `json:"platform"`
 	ScopeRoot int64             `json:"scope_root"`
+	// RequestLog tells the UI whether stored request bodies can be read.
+	RequestLog requestLogCaps `json:"request_log"`
 }
 
 type selectedMemberCtx struct {
@@ -46,7 +48,7 @@ func (a *API) context(c *gin.Context) {
 		fail(c, err, nil)
 		return
 	}
-	out := contextResp{Role: res.Role, Platform: res.Platform}
+	out := contextResp{Role: res.Role, Platform: res.Platform, RequestLog: a.requestLogCaps(sc)}
 	if res.ScopeRoot != nil {
 		out.ScopeRoot = res.ScopeRoot.ID
 	}

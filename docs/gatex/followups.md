@@ -73,7 +73,7 @@
 
 ## 请求体日志（第一块）
 
-网关请求和响应正文异步写入 Elasticsearch。这一块只有采集和写入，没有读取接口和页面。代码在 `backend/internal/gatex/reqlog`。
+网关请求和响应正文异步写入 Elasticsearch。第一块是采集和写入，第二块是读取接口（见下文"读取接口"）；页面还没做。代码在 `backend/internal/gatex/reqlog`。
 
 ### 配置
 
@@ -97,6 +97,7 @@
 | `flush_interval` | `1s` | 批量写入间隔 |
 | `bulk_max_bytes` | `4194304` | 单次批量写入大小上限 |
 | `capture_errors` | `true` | 关闭后不记录状态码 ≥ 400 的请求 |
+| `team_admin_read` | `true` | 团队管理员能否查看范围内成员的请求体。关闭后只有本人和平台管理员能看 |
 
 ### 已定的做法
 
@@ -116,11 +117,48 @@
 - 记录的请求正文是网关转发给处理器的那份，不是客户端发来的原始字节：压缩已解开，合成分组的模型名已改写成上游模型。
 - `/v1/live` 和 `/backend-api/codex/realtime/calls` 的正文一律不存（SDP 里有 ICE 凭据），只留元数据。
 - 文档 `_id` 是 `client:` 加请求号，只能和普通转发请求的用量记录对上；上面列的几类用量记录对不上。
-- 索引模板只在测试里用假的 ES 验证过，还没在真实的 ES 或 OpenSearch 上验证。
-- 采集计数（入队、丢弃、写入、拒绝等）目前只在进程内，没有对外暴露。
+- 索引模板和读取用的 `_mget` 只在测试里用假的 ES 验证过，还没在真实的 ES 或 OpenSearch 上验证。
+
+### 读取接口（第二块）
+
+`GET /api/v1/gatex/team/usage-records/:id/body`，`:id` 是用量记录的 id。文档号从这条用量记录里取，客户端传不进来。凭团队登录后的访问令牌调用，成员也能调；走重查询限流。
+
+谁能看（按顺序判断）：
+
+1. 平台管理员：任何记录。
+2. 本人：记录属于调用者在当前团队的那个上游账号。同一个人在两个团队有两个账号，互相看不到。
+3. 团队管理员：记录的账号是自己范围内（本团队和下级团队）的成员，且 `team_admin_read` 为开。上游管理员角色的账号对团队管理员不可见，与用量记录列表一致。
+4. 其余一律 404，返回内容和"记录不存在"完全一样。
+
+返回字段：`request_id`、`started_at`、`completed_at`、`duration_ms`、`method`、`path`、`path_truncated`、`status`、`stream`、`client_aborted`、`req_headers`、`resp_headers`、`req_content_type`、`req_bytes`、`req_body`、`req_truncated`、`resp_bytes`、`resp_body`、`resp_truncated`、`resp_tail`、`body_omitted_reason`。正文原样返回字符串，流式响应不在服务端拼装，由前端在展示时处理。
+
+错误：
+
+| 状态 | reason | 含义 |
+|---|---|---|
+| 404 | `GATEX_NOT_FOUND` | 记录不存在、无权查看，或存储的文档不属于这条记录 |
+| 404 | `GATEX_REQUEST_LOG_DISABLED` | 功能没开 |
+| 404 | `GATEX_REQUEST_LOG_NO_DETAIL` | 这类请求没有详情（WebSocket、视频、音频、实时语音、独立联网搜索等） |
+| 404 | `GATEX_REQUEST_LOG_NOT_RECORDED` | 没有记录到（被丢弃、还没写入，或已过保留期） |
+| 503 | `GATEX_REQUEST_LOG_UNAVAILABLE` | ES 不可用或超时（5 秒），带 `Retry-After` |
+| 503 | `GATEX_REQUEST_LOG_AUDIT_FAILED` | 审计记录写不进去，正文不返回 |
+
+后三个 404 和 503 只对有权看这条记录的人返回，不会多透露什么。
+
+审计：每次成功查看在上游的审计日志表 `audit_logs` 里写一条，动作名 `gatex.usage_records.body.read`，在控制台的审计日志列表里能看到。记录操作者（账号、邮箱、角色、IP、UA）、时间，`extra` 里有用量记录 id、请求号、被查看者的账号 id、查看身份（`self` / `team_admin` / `platform`）和操作者的成员与团队。审计是同步写的，写失败就不返回正文。失败的查看不写审计。
+
+界面用的标记：`GET /api/v1/gatex/team/context` 多了 `request_log: {enabled, can_read_team}`。`enabled` 表示功能已开且可读；`can_read_team` 表示调用者能看别人的请求体（平台管理员，或 `team_admin_read` 打开时的团队管理员）。自己的请求体只要 `enabled` 就能看。
+
+运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`、`queued`、`circuit_open`。计数从进程启动算起，重启清零。
+
+读取的限制：
+
+- 按用量记录的创建日期查前一天、当天、后一天三个日索引（UTC）。写入晚于这个范围的文档查不到。
+- 上游的审计服务没有注入到 GateX 模块里（要改 `wire.go` 和生成的 `wire_gen.go`），所以审计是直接按上游的表结构写 `audit_logs`。上游改这张表时这里要跟着改。
+- `can_read_team` 只反映权限，不代表功能已开，界面要同时看 `enabled`。
 
 ### 还没做
 
-- 按请求号查询详情的接口。
-- 用量记录列表里的"查看详情"入口和列表筛选。
-- 详情页面。
+- 用量记录列表里的"查看详情"入口。
+- 详情页面（请求体抽屉、流式响应在前端拼装）。
+- 在真实的 ES 或 OpenSearch 上验证模板和读取。

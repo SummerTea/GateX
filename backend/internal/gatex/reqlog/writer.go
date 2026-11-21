@@ -72,14 +72,13 @@ func newHTTPClient(es ESConfig) (*http.Client, error) {
 	}, nil
 }
 
-// post sends one request. The error and the returned values never contain the
-// request body or credentials.
-func (s *Service) post(method, path string, body []byte, contentType string) (status int, respBody []byte, retryAfter time.Duration, err error) {
-	ctx, cancel := context.WithTimeout(s.runCtx, s.tun.httpTimeout)
-	defer cancel()
+// newRequest builds an authenticated Elasticsearch request. The writer and the
+// reader share it, and the client it is sent with: same credentials, TLS
+// settings and proxy rule, and no redirects.
+func (s *Service) newRequest(ctx context.Context, method, path string, body []byte, contentType string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, s.cfg.ES.URL+path, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, 0, errors.New("building the Elasticsearch request failed")
+		return nil, errors.New("building the Elasticsearch request failed")
 	}
 	req.Header.Set("Content-Type", contentType)
 	switch {
@@ -87,6 +86,18 @@ func (s *Service) post(method, path string, body []byte, contentType string) (st
 		req.Header.Set("Authorization", "ApiKey "+s.cfg.ES.APIKey)
 	case s.cfg.ES.Username != "" || s.cfg.ES.Password != "":
 		req.SetBasicAuth(s.cfg.ES.Username, s.cfg.ES.Password)
+	}
+	return req, nil
+}
+
+// post sends one request. The error and the returned values never contain the
+// request body or credentials.
+func (s *Service) post(method, path string, body []byte, contentType string) (status int, respBody []byte, retryAfter time.Duration, err error) {
+	ctx, cancel := context.WithTimeout(s.runCtx, s.tun.httpTimeout)
+	defer cancel()
+	req, err := s.newRequest(ctx, method, path, body, contentType)
+	if err != nil {
+		return 0, nil, 0, err
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -262,8 +273,9 @@ type bulkActionMeta struct {
 	ID    string `json:"_id"`
 }
 
-// source is the stored document.
-type source struct {
+// Document is the stored document: what the writer indexes and the reader
+// returns. Headers are already allowlisted and bodies are verbatim.
+type Document struct {
 	RequestID         string            `json:"request_id"`
 	UserID            int64             `json:"user_id"`
 	APIKeyID          int64             `json:"api_key_id"`
@@ -294,7 +306,7 @@ type source struct {
 // of undeclared type that is not UTF-8 text is omitted as binary.
 func (s *Service) encode(d *document) ([]byte, error) {
 	completed := d.completedAt.UTC()
-	src := source{
+	src := Document{
 		RequestID:         d.id,
 		UserID:            d.userID,
 		APIKeyID:          d.apiKeyID,

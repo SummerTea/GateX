@@ -58,6 +58,8 @@ type fakeES struct {
 	templates []esCall
 	onBulk    bulkReply
 	onTmpl    func(n int, w http.ResponseWriter, r *http.Request) bool
+	mget      []esCall
+	onMget    func(w http.ResponseWriter, r *http.Request, body []byte) bool
 
 	release     chan struct{}
 	releaseOnce sync.Once
@@ -111,9 +113,70 @@ func (f *fakeES) serve(w http.ResponseWriter, r *http.Request) {
 		f.accepted = append(f.accepted, body)
 		f.mu.Unlock()
 		writeBulkItems(w, make([]int, bytes.Count(body, []byte("\n"))/2))
+	case r.URL.Path == "/_mget":
+		f.mu.Lock()
+		f.mget = append(f.mget, call)
+		fn := f.onMget
+		f.mu.Unlock()
+		if fn != nil && fn(w, r, body) {
+			return
+		}
+		f.serveMget(w, body)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serveMget answers _mget from the documents the fake accepted through _bulk,
+// like a real-time get would: an index nothing was written to does not exist.
+func (f *fakeES) serveMget(w http.ResponseWriter, body []byte) {
+	var req struct {
+		Docs []struct {
+			Index string `json:"_index"`
+			ID    string `json:"_id"`
+		} `json:"docs"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	stored := f.docs()
+	out := []map[string]any{}
+	for _, want := range req.Docs {
+		item := map[string]any{"_index": want.Index, "_id": want.ID}
+		indexExists := false
+		for _, d := range stored {
+			if d.index != want.Index {
+				continue
+			}
+			indexExists = true
+			if d.id == want.ID {
+				item["found"], item["_source"] = true, d.src
+			}
+		}
+		switch {
+		case item["found"] != nil:
+		case indexExists:
+			item["found"] = false
+		default:
+			item["error"] = map[string]any{"type": "index_not_found_exception", "reason": "no such index [" + want.Index + "]"}
+		}
+		out = append(out, item)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"docs": out})
+}
+
+func (f *fakeES) setMget(fn func(w http.ResponseWriter, r *http.Request, body []byte) bool) {
+	f.mu.Lock()
+	f.onMget = fn
+	f.mu.Unlock()
+}
+
+func (f *fakeES) mgetCalls() []esCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]esCall(nil), f.mget...)
 }
 
 // hang blocks until the fake is unblocked or the caller gives up.

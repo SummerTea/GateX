@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -54,8 +55,12 @@ func (s *Service) ChangePassword(ctx context.Context, token, oldPassword, newPas
 	}
 	s.thr.clear(ctx, key)
 
-	// Committed. From here on every step runs even if an earlier one fails, and
-	// any failure is reported as incomplete cleanup of a password that WAS changed.
+	// Committed. From here on every step runs even if an earlier one fails or the
+	// client is gone (the caller's cancellation is ignored, bounded by
+	// cleanupTimeout), and any failure is reported as incomplete cleanup of a
+	// password that WAS changed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
 	var errs []error
 	// Keep the current session alive under the new epoch. If this fails the
 	// session simply becomes stale and Authenticate will reject it.
@@ -99,12 +104,37 @@ func (s *Service) AdminResetPassword(ctx context.Context, gatexUserID int64, new
 			return err
 		}
 	}
-	if _, err := s.setPassword(ctx, gatexUserID, hash, mustChange, adminHash); err != nil {
+	// The point of no return. A request that is already gone changes nothing;
+	// from here on the caller's cancellation is ignored (bounded by
+	// cleanupTimeout), so the write cannot end ambiguously and a stored password
+	// is always followed by the forced logout, client or no client.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err = s.ForceLogout(ctx, gatexUserID)
-	return err
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if _, err := s.setPassword(dctx, gatexUserID, hash, mustChange, adminHash); err != nil {
+		return err
+	}
+	if _, err = s.ForceLogout(dctx, gatexUserID); err != nil {
+		return &PasswordChangedError{Err: err}
+	}
+	return nil
 }
+
+// cleanupTimeout bounds the work that must finish once a password was stored.
+const cleanupTimeout = 30 * time.Second
+
+// PasswordChangedError is AdminResetPassword's failure AFTER the new password
+// was stored: the old password is gone and the new one works, but ending the
+// person's sessions was incomplete (repeat ForceLogout). Every other error of
+// AdminResetPassword means nothing changed.
+type PasswordChangedError struct{ Err error }
+
+func (e *PasswordChangedError) Error() string {
+	return "authsvc: the password WAS changed but ending the sessions was incomplete: " + e.Err.Error()
+}
+func (e *PasswordChangedError) Unwrap() error { return e.Err }
 
 // setPassword atomically stores hash on the GateX user and adminHash on every
 // platform-admin row of the person, returning those rows' ids.

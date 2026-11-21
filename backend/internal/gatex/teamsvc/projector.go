@@ -276,12 +276,10 @@ func (s *Service) projectRow(ctx context.Context, nativeID int64, o projOpts) (R
 		return RowProjection{NativeUserID: nativeID}, lerr
 	}
 	if res.To == service.StatusDisabled && !res.Skipped && (res.StatusChanged || o.forceDisable || res.Contained || res.Demoted) {
-		rctx := ctx
-		if res.Contained {
-			var cancel context.CancelFunc
-			rctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), containTimeout)
-			defer cancel()
-		}
+		// The row is disabled and its queue entry may already be cleared, so
+		// nothing would retry this: it never depends on the request's cancellation.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containTimeout)
+		defer cancel()
 		if rerr := s.d.Sessions.RevokeAllUserSessions(rctx, nativeID); rerr != nil && err == nil {
 			err = fmt.Errorf("%w: revoke sessions: %w", ErrProjectionIncomplete, rerr)
 		}

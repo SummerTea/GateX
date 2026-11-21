@@ -23,19 +23,20 @@ import (
 
 // Reasons that are not carried by a service error.
 const (
-	ReasonNotFound         = "GATEX_NOT_FOUND"
-	ReasonUnavailable      = "GATEX_UNAVAILABLE"
-	ReasonInvalidRequest   = "GATEX_INVALID_REQUEST"
-	ReasonBodyTooLarge     = "GATEX_BODY_TOO_LARGE"
-	ReasonSessionInvalid   = "GATEX_SESSION_INVALID"
-	ReasonForbidden        = "GATEX_FORBIDDEN"
-	ReasonNotMember        = "GATEX_NOT_A_MEMBER"
-	ReasonJWTRequired      = "GATEX_JWT_REQUIRED"
-	ReasonPending          = "GATEX_PROJECTION_PENDING"
-	ReasonRevocationOpen   = "GATEX_REVOCATION_OPEN"
-	ReasonPurgeIncomplete  = "GATEX_PURGE_INCOMPLETE"
-	ReasonLogoutIncomplete = "GATEX_LOGOUT_INCOMPLETE"
-	reasonInternal         = "INTERNAL_ERROR"
+	ReasonNotFound                = "GATEX_NOT_FOUND"
+	ReasonUnavailable             = "GATEX_UNAVAILABLE"
+	ReasonInvalidRequest          = "GATEX_INVALID_REQUEST"
+	ReasonBodyTooLarge            = "GATEX_BODY_TOO_LARGE"
+	ReasonSessionInvalid          = "GATEX_SESSION_INVALID"
+	ReasonForbidden               = "GATEX_FORBIDDEN"
+	ReasonNotMember               = "GATEX_NOT_A_MEMBER"
+	ReasonJWTRequired             = "GATEX_JWT_REQUIRED"
+	ReasonPending                 = "GATEX_PROJECTION_PENDING"
+	ReasonRevocationOpen          = "GATEX_REVOCATION_OPEN"
+	ReasonPurgeIncomplete         = "GATEX_PURGE_INCOMPLETE"
+	ReasonLogoutIncomplete        = "GATEX_LOGOUT_INCOMPLETE"
+	ReasonPasswordResetIncomplete = "GATEX_PASSWORD_RESET_INCOMPLETE"
+	reasonInternal                = "INTERNAL_ERROR"
 )
 
 // errKind selects how an entry is rendered.
@@ -67,6 +68,7 @@ var errTable = []errEntry{
 	{err: teamsvc.ErrRevocationOpen, status: http.StatusInternalServerError, reason: ReasonRevocationOpen, msg: "a revoked grant is still active on some rows; see the report", kind: kindWithReport},
 	{err: teamsvc.ErrPurgeIncomplete, status: http.StatusInternalServerError, reason: ReasonPurgeIncomplete, msg: "the team purge is incomplete; run it again or reconcile", kind: kindWithReport},
 	{err: teamsvc.ErrLogoutIncomplete, status: http.StatusInternalServerError, reason: ReasonLogoutIncomplete, msg: "the forced logout is incomplete; run it again", kind: kindWithReport},
+	{err: teamsvc.ErrPasswordResetIncomplete, status: http.StatusAccepted, reason: ReasonPasswordResetIncomplete, msg: "the password was changed but some sessions could not be ended; run force-logout", kind: kindPending},
 	{err: teamsvc.ErrProjectionPending, status: http.StatusAccepted, reason: ReasonPending, msg: "the change is recorded and will converge", kind: kindPending},
 	{err: teamsvc.ErrProjectionIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROJECTION_INCOMPLETE", msg: "the change is recorded but could not be applied to every row; reconcile"},
 
@@ -138,6 +140,9 @@ var errTable = []errEntry{
 	// --- usage
 	{err: usage.ErrInvalidRange, status: http.StatusBadRequest, reason: "GATEX_INVALID_RANGE", msg: "end must be after start"},
 	{err: usage.ErrRangeTooLarge, status: http.StatusBadRequest, reason: "GATEX_RANGE_TOO_LARGE", msg: "the time range exceeds 93 days"},
+	{err: usage.ErrHourlyRangeTooLarge, status: http.StatusBadRequest, reason: "GATEX_HOURLY_RANGE_TOO_LARGE", msg: "hourly buckets are limited to a range of 7 days"},
+	{err: usage.ErrQueryTimeout, status: http.StatusServiceUnavailable, reason: "GATEX_USAGE_QUERY_TIMEOUT", msg: "the query took too long; narrow the time range or the filters"},
+	{err: usage.ErrInvalidCursor, status: http.StatusBadRequest, reason: "GATEX_INVALID_CURSOR", msg: "invalid cursor"},
 
 	// --- bootstrap
 	{err: bootstrap.ErrNoAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},

@@ -543,30 +543,9 @@ func (a *API) teamUsage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rs, re := c.Query("start"), c.Query("end")
-	var start, end time.Time
-	switch {
-	case rs == "" && re == "":
-		end = time.Now().UTC()
-		start = end.Add(-defaultUsageWindow)
-	case rs == "" || re == "":
-		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "start and end go together")
+	start, end, ok := usageRange(c, false, queryLocation(c))
+	if !ok {
 		return
-	default:
-		loc := queryLocation(c)
-		var err error
-		if start, _, err = parseTimeParam(rs, loc); err != nil {
-			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid start")
-			return
-		}
-		var dateOnly bool
-		if end, dateOnly, err = parseTimeParam(re, loc); err != nil {
-			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid end")
-			return
-		}
-		if dateOnly {
-			end = end.AddDate(0, 0, 1)
-		}
 	}
 	res, err := a.d.Usage.TeamUsage(c.Request.Context(), scopeOf(c).Actor.Scope(), scopeOf(c).Platform, id, sub, start, end)
 	if err != nil {

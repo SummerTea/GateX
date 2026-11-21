@@ -11,3 +11,33 @@ import (
 func (s *Service) UserMetricsForTest(ctx context.Context, ids []int64, start, end time.Time) (map[int64]Metrics, error) {
 	return s.fetchMetrics(ctx, ids, start, end)
 }
+
+// StripForTest copies a record without its unexported bookkeeping, for comparing.
+func StripForTest(r *Record) *Record {
+	c := *r
+	c.nativeUserID = 0
+	return &c
+}
+
+// PageQueryForTest returns the first-page query of a record listing and its
+// arguments (args[0], the id list, is left for the caller).
+func PageQueryForTest(f RecordFilter, start, end time.Time, limit int, lateral bool) (string, []any) {
+	cond, args := f.where(start, end)
+	return pageQuery(cond, args, nil, false, limit, lateral)
+}
+
+// SetTimeoutsForTest changes the query and count deadlines and returns a
+// function that restores them.
+func SetTimeoutsForTest(query, count time.Duration) func() {
+	oldQ, oldC := queryTimeout, countTimeout
+	queryTimeout, countTimeout = query, count
+	return func() { queryTimeout, countTimeout = oldQ, oldC }
+}
+
+// SetLateralMaxForTest changes the id count up to which the per-id query form is
+// used and returns a function that restores it.
+func SetLateralMaxForTest(n int) func() {
+	old := lateralMaxIDs
+	lateralMaxIDs = n
+	return func() { lateralMaxIDs = old }
+}

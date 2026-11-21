@@ -501,6 +501,9 @@ func (s *Service) SetMemberStatus(ctx context.Context, a Actor, id int64, status
 	}); err != nil {
 		return err
 	}
+	// Committed (and queued): the projection no longer depends on the request.
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	_, err = s.projectMember(ctx, md.ID, projOpts{platform: a.platform})
 	return recorded(err)
 }
@@ -545,6 +548,10 @@ func (s *Service) RemoveMember(ctx context.Context, a Actor, id int64) (*RemoveR
 	}); err != nil {
 		return nil, err
 	}
+	// Committed (and queued): the projection and, for a person left without a
+	// team, the forced logout no longer depend on the request.
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	if _, err := s.projectMember(ctx, md.ID, projOpts{platform: a.platform}); err != nil {
 		return res, recorded(err)
 	}
@@ -626,7 +633,10 @@ func (s *Service) logoutRow(ctx context.Context, a Actor, id, nativeID int64) er
 	if err != nil {
 		return err
 	}
-	return s.d.Sessions.RevokeAllUserSessions(ctx, nativeID)
+	// The password is rotated: the revocation must follow even if the request is gone.
+	rctx, cancel := detach(ctx)
+	defer cancel()
+	return s.d.Sessions.RevokeAllUserSessions(rctx, nativeID)
 }
 
 // ContainTamperedAdminRow closes an upstream row that has role admin but is not a
@@ -645,6 +655,13 @@ func (s *Service) ContainTamperedAdminRow(ctx context.Context, a Actor, memberID
 	if err := a.requirePlatform(); err != nil {
 		return nil, err
 	}
+	// Demote, project, rotate and revoke belong together: once started they run
+	// to the end whatever happens to the request.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	return s.containTampered(ctx, memberID)
 }
 

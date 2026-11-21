@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -13,6 +15,17 @@ import (
 
 // Person-level operations are platform only and have no target scope, so a
 // team admin gets ErrPlatformOnly rather than ErrNotFound.
+
+// cleanupTimeout bounds the follow-up work of a committed change.
+const cleanupTimeout = 30 * time.Second
+
+// detach returns a context for the steps that must still run once a change is
+// committed (ending sessions, projecting rows): it ignores the caller's
+// cancellation, so a client that disconnects cannot leave the change half
+// applied, and is bounded by cleanupTimeout instead.
+func detach(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
 
 // PersonSummary is a human in the platform listing.
 type PersonSummary struct {
@@ -132,6 +145,12 @@ func (s *Service) ForceLogoutPerson(ctx context.Context, a Actor, userID int64) 
 	if err != nil {
 		return nil, err
 	}
+	// Once started, a forced logout runs to the end whatever happens to the request.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	out := &PersonLogoutResult{}
 	fl, ferr := s.d.PersonSessions.ForceLogout(ctx, u.ID)
 	out.SessionsRevoked, out.AdminRowUntouched = ferr == nil, fl.AdminRowUntouched
@@ -238,6 +257,10 @@ func (s *Service) SetPersonStatus(ctx context.Context, a Actor, userID int64, st
 		if err := s.flipPerson(ctx, u.ID, status); err != nil {
 			return nil, err
 		}
+		// Committed: the projection and the forced logout no longer depend on the request.
+		var cancel context.CancelFunc
+		ctx, cancel = detach(ctx)
+		defer cancel()
 		for i := 0; ; i++ {
 			n, err := pass()
 			if err != nil {
@@ -259,6 +282,9 @@ func (s *Service) SetPersonStatus(ctx context.Context, a Actor, userID int64, st
 		if err := s.flipPerson(ctx, u.ID, status); err != nil {
 			return nil, err
 		}
+		var cancel context.CancelFunc
+		ctx, cancel = detach(ctx)
+		defer cancel()
 		for i := 0; i < 4; i++ {
 			n, err := pass()
 			if err != nil {
@@ -281,6 +307,14 @@ func (s *Service) SetPersonStatus(ctx context.Context, a Actor, userID int64, st
 // syncs upstream admin rows and ends every session and upstream token family of
 // the person; every row's upstream refresh sessions are revoked as well. The
 // password is returned once.
+//
+// Storing the password is the only irreversible step and nothing can be undone
+// after it, so a failure that follows it never loses the password: the call
+// returns the temporary password TOGETHER with a *PasswordResetIncompleteError
+// (matching ErrPasswordResetIncomplete) that lists the rows whose upstream
+// sessions could not be ended. The new password works and the old one is gone;
+// ForceLogoutPerson finishes the job. An error with an empty password means
+// nothing changed.
 func (s *Service) ResetPersonPassword(ctx context.Context, a Actor, userID int64, tempPassword string) (string, error) {
 	if err := a.requirePlatform(); err != nil {
 		return "", err
@@ -296,21 +330,56 @@ func (s *Service) ResetPersonPassword(ctx context.Context, a Actor, userID int64
 	} else if err := validateTempPassword(tempPassword); err != nil {
 		return "", err
 	}
+	var incomplete *PasswordResetIncompleteError
 	if err := s.d.PersonSessions.AdminResetPassword(ctx, u.ID, tempPassword, true); err != nil {
-		return "", err
+		var changed *authsvc.PasswordChangedError
+		if !errors.As(err, &changed) {
+			return "", err // nothing changed
+		}
+		incomplete = &PasswordResetIncompleteError{Err: err}
 	}
+	// The password is stored. From here on every step runs, whatever happens to
+	// the request, and nothing returns without the password.
+	ctx, cancel := detach(ctx)
+	defer cancel()
 	ms, err := s.st.ListMembersByUser(ctx, u.ID, store.AllStatuses)
 	if err != nil {
-		return "", err
+		if incomplete == nil {
+			incomplete = &PasswordResetIncompleteError{Err: fmt.Errorf("list memberships: %w", err)}
+		}
+		return tempPassword, incomplete
 	}
-	var errs []error
 	for _, m := range ms {
-		errs = append(errs, s.d.Sessions.RevokeAllUserSessions(ctx, m.NativeUserID))
+		if rerr := s.d.Sessions.RevokeAllUserSessions(ctx, m.NativeUserID); rerr != nil {
+			if incomplete == nil {
+				incomplete = &PasswordResetIncompleteError{Err: rerr}
+			}
+			incomplete.Failed = append(incomplete.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: rerr.Error()})
+		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return "", fmt.Errorf("password was changed but revoking upstream sessions failed: %w", err)
+	if incomplete != nil {
+		return tempPassword, incomplete
 	}
 	return tempPassword, nil
+}
+
+// ErrPasswordResetIncomplete: the new password is stored and returned, but some
+// of the person's sessions could not be ended (see PasswordResetIncompleteError).
+var ErrPasswordResetIncomplete = errors.New("teamsvc: password reset incomplete")
+
+// PasswordResetIncompleteError is ResetPersonPassword's partial failure. Failed
+// lists the rows whose upstream sessions were not revoked here; it is empty when
+// only the person-level step (PersonCredentials) reported the failure.
+type PasswordResetIncompleteError struct {
+	Failed []RowFailure
+	Err    error
+}
+
+func (e *PasswordResetIncompleteError) Error() string {
+	return fmt.Sprintf("teamsvc: the password WAS changed but ending the sessions was incomplete (%d row(s)): %v", len(e.Failed), e.Err)
+}
+func (e *PasswordResetIncompleteError) Is(target error) bool {
+	return target == ErrPasswordResetIncomplete
 }
 
 // flipPerson changes the person's status and enqueues their member rows for

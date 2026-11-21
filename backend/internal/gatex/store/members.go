@@ -589,6 +589,19 @@ GROUP BY m.team_id`, scopePath)
 	return out, nil
 }
 
+// ListMembersByNativeUserIDsRaw returns the member rows that own the given
+// upstream users rows, with team and person, REGARDLESS of soft deletion and
+// status (check DeletedAt/Status; usage history outlives a membership). Upstream
+// ids without a member row are absent. Not for authentication decisions.
+func (s *Store) ListMembersByNativeUserIDsRaw(ctx context.Context, nativeUserIDs []int64, o ListOpts) ([]domain.MemberDetail, error) {
+	if len(nativeUserIDs) == 0 {
+		return nil, nil
+	}
+	return queryAll(ctx, s.ex(ctx), scanMemberDetail,
+		`SELECT `+memberDetailCols+memberDetailFrom+` WHERE m.native_user_id = ANY($1::bigint[])`+o.cond()+` ORDER BY m.id`,
+		pq.Array(nativeUserIDs))
+}
+
 // CountMembershipsByUsers counts, per person, the non-removed memberships in
 // live teams (the set ListMembersByUser returns for NonRemoved) with one grouped
 // query. People without such a membership are absent from the map.

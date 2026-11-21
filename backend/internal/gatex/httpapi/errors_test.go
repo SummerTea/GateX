@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,6 +136,9 @@ func TestMapErrorWrappedAndSpecial(t *testing.T) {
 		{"retryable", domain.ErrRetryable, 503, "GATEX_RETRY"},
 		{"groups error", &domain.GroupsError{IDs: []int64{9}}, 400, "GATEX_INVALID_GROUPS"},
 		{"usage range", usage.ErrRangeTooLarge, 400, "GATEX_RANGE_TOO_LARGE"},
+		{"usage query timeout", fmt.Errorf("gatex usage: records: %w", fmt.Errorf("%w (%v)", usage.ErrQueryTimeout, context.DeadlineExceeded)), 503, "GATEX_USAGE_QUERY_TIMEOUT"},
+		{"usage caller timeout stays a lifecycle error", fmt.Errorf("gatex usage: records: %w", context.DeadlineExceeded), 503, ReasonUnavailable},
+		{"password reset incomplete", &teamsvc.PasswordResetIncompleteError{Err: errors.New("x")}, 202, ReasonPasswordResetIncomplete},
 		{"totp throttle", service.ErrTotpTooManyAttempts, 429, "TOTP_TOO_MANY_ATTEMPTS"},
 		{"typed upstream 4xx passes through", fmt.Errorf("ctx: %w", infraerrors.Conflict("EMAIL_EXISTS", "email already exists")), 409, "EMAIL_EXISTS"},
 		{"typed upstream 5xx stays generic", infraerrors.InternalServer("DB_DOWN", "pq: secret detail"), 500, reasonInternal},

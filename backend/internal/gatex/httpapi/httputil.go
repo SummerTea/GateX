@@ -129,15 +129,37 @@ func parseTimeParam(raw string, loc *time.Location) (t time.Time, dateOnly bool,
 	return t, true, err
 }
 
+// namedLocation resolves an IANA zone name. "Local" is refused: it would mean
+// the server's own zone, which is nothing a client may select or learn.
+func namedLocation(tz string) (*time.Location, bool) {
+	if tz == "" || len(tz) > 64 || strings.EqualFold(tz, "Local") {
+		return nil, false
+	}
+	loc, err := time.LoadLocation(tz)
+	return loc, err == nil
+}
+
 // queryLocation honours the frontend's `timezone` query parameter for
 // date-only values; anything unknown falls back to UTC.
 func queryLocation(c *gin.Context) *time.Location {
-	if tz := strings.TrimSpace(c.Query("timezone")); tz != "" && len(tz) <= 64 {
-		if loc, err := time.LoadLocation(tz); err == nil {
-			return loc
-		}
+	if loc, ok := namedLocation(strings.TrimSpace(c.Query("timezone"))); ok {
+		return loc
 	}
 	return time.UTC
+}
+
+// strictLocation is queryLocation for the endpoints that answer 400 for a
+// timezone they do not know instead of silently using UTC. Absent is UTC.
+func strictLocation(c *gin.Context) (*time.Location, bool) {
+	tz := strings.TrimSpace(c.Query("timezone"))
+	if tz == "" {
+		return time.UTC, true
+	}
+	loc, ok := namedLocation(tz)
+	if !ok {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid timezone")
+	}
+	return loc, ok
 }
 
 // queryBool reads a boolean flag ("1", "true"); absent is false.

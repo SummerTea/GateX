@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 )
 
 func (a *API) listUsers(c *gin.Context) {
@@ -110,11 +113,21 @@ func (a *API) resetPassword(c *gin.Context) {
 	}
 	pw, err := a.d.Team.ResetPersonPassword(c.Request.Context(), scopeOf(c).Actor, id, req.TempPassword)
 	if err != nil {
+		// A partial failure still carries the password (202): it is shown only
+		// here and the old one no longer works.
+		var inc *teamsvc.PasswordResetIncompleteError
+		if pw != "" && errors.As(err, &inc) {
+			logRowFailures(c, inc.Failed)
+			slog.Warn("gatex: password reset incomplete", "request_id", requestID(c), "route", c.FullPath(),
+				"error", logredact.RedactText(err.Error()))
+			fail(c, err, resetPasswordDTO{TempPassword: pw, Failed: mapSlice(inc.Failed, toLogoutFailure)})
+			return
+		}
 		fail(c, err, nil)
 		return
 	}
 	// Shown once; the person must change it at the next login.
-	response.Success(c, gin.H{"temp_password": pw})
+	response.Success(c, resetPasswordDTO{TempPassword: pw, SessionsRevoked: true, Failed: []rowFailureDTO{}})
 }
 
 type mintReq struct {

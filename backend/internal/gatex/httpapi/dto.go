@@ -293,14 +293,24 @@ type personLogoutDTO struct {
 	Failed            []rowFailureDTO `json:"failed"`
 }
 
+func toLogoutFailure(f teamsvc.RowFailure) rowFailureDTO {
+	return rowFailureDTO{MemberID: f.MemberID, NativeUserID: f.NativeUserID, Reason: FailureLogout}
+}
+
 func toPersonLogout(r *teamsvc.PersonLogoutResult) any {
 	if r == nil {
 		return nil
 	}
 	return personLogoutDTO{SessionsRevoked: r.SessionsRevoked, Memberships: r.Memberships, AdminRowUntouched: r.AdminRowUntouched,
-		Failed: mapSlice(r.Failed, func(f teamsvc.RowFailure) rowFailureDTO {
-			return rowFailureDTO{MemberID: f.MemberID, NativeUserID: f.NativeUserID, Reason: FailureLogout}
-		})}
+		Failed: mapSlice(r.Failed, toLogoutFailure)}
+}
+
+// resetPasswordDTO answers reset-password. With 202 GATEX_PASSWORD_RESET_INCOMPLETE
+// the password is valid but sessions_revoked is false: run force-logout.
+type resetPasswordDTO struct {
+	TempPassword    string          `json:"temp_password"`
+	SessionsRevoked bool            `json:"sessions_revoked"`
+	Failed          []rowFailureDTO `json:"failed"`
 }
 
 type containDTO struct {

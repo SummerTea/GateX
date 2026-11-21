@@ -40,7 +40,11 @@ type fakeSessions struct {
 	fail error
 }
 
-func (f *fakeSessions) RevokeAllUserSessions(_ context.Context, id int64) error {
+func (f *fakeSessions) RevokeAllUserSessions(ctx context.Context, id int64) error {
+	// Like the real one (Redis), it does nothing for a cancelled context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -114,6 +118,13 @@ type fakePeople struct {
 	resets    []int64
 	st        *store.Store
 	users     service.UserRepository
+
+	// resetBefore fails AdminResetPassword before anything is stored; resetAfter
+	// fails it after the hash was stored (as authsvc.PasswordChangedError).
+	resetBefore, resetAfter error
+	// afterStore runs right after AdminResetPassword stored the hash;
+	// onForceLogout runs at the start of ForceLogout.
+	afterStore, onForceLogout func()
 }
 
 func (f *fakePeople) HoldsPlatformAdminRow(ctx context.Context, id int64) (bool, error) {
@@ -133,7 +144,13 @@ func (f *fakePeople) HoldsPlatformAdminRow(ctx context.Context, id int64) (bool,
 	return false, nil
 }
 
-func (f *fakePeople) ForceLogout(_ context.Context, id int64) (authsvc.ForceLogoutResult, error) {
+func (f *fakePeople) ForceLogout(ctx context.Context, id int64) (authsvc.ForceLogoutResult, error) {
+	if err := ctx.Err(); err != nil {
+		return authsvc.ForceLogoutResult{}, err
+	}
+	if f.onForceLogout != nil {
+		f.onForceLogout()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ids = append(f.ids, id)
@@ -141,6 +158,9 @@ func (f *fakePeople) ForceLogout(_ context.Context, id int64) (authsvc.ForceLogo
 }
 
 func (f *fakePeople) AdminResetPassword(ctx context.Context, id int64, pw string, mustChange bool) error {
+	if f.resetBefore != nil {
+		return f.resetBefore
+	}
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.MinCost)
 	if err != nil {
 		return err
@@ -151,6 +171,13 @@ func (f *fakePeople) AdminResetPassword(ctx context.Context, id int64, pw string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resets = append(f.resets, id)
+	if f.afterStore != nil {
+		f.afterStore()
+	}
+	if f.resetAfter != nil {
+		// The real service's contract: a failure after the hash was stored.
+		return &authsvc.PasswordChangedError{Err: f.resetAfter}
+	}
 	f.ids = append(f.ids, id)
 	return nil
 }

@@ -12,11 +12,11 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/gatex" // GATEX-HOOK
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
-	"github.com/Wei-Shaw/sub2api/internal/server"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -29,6 +29,7 @@ type Application struct {
 	PromptAudit   *securityaudit.PromptService
 	PluginManager *service.PluginManager
 	Cleanup       func()
+	GateX         *gatex.Module // GATEX-HOOK
 }
 
 func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
@@ -45,7 +46,9 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		handler.ProviderSet,
 
 		// Server layer ProviderSet
-		server.ProviderSet,
+		// GATEX-HOOK: server.ProviderSet (ProvideRouter + ProvideHTTPServer) is replaced by
+		// gatex.ServerProviderSet, whose router provider depends on the GateX module.
+		gatex.ServerProviderSet,
 
 		// Privacy client factory for OpenAI training opt-out
 		providePrivacyClientFactory,
@@ -58,7 +61,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		provideCleanup,
 
 		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup"),
+		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup", "GateX"),
 	)
 	return nil, nil
 }

@@ -1,0 +1,197 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+)
+
+func (a *API) listUsers(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	f := store.ListUsersFilter{Search: strings.TrimSpace(c.Query("search"))}
+	if len(f.Search) > 100 {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid search")
+		return
+	}
+	switch s := c.Query("status"); s {
+	case "":
+	case domain.StatusActive, domain.StatusDisabled:
+		f.Status = s
+	default:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid status")
+		return
+	}
+	ps, total, err := a.d.Team.ListPeople(c.Request.Context(), scopeOf(c).Actor, f, pg.store())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Paginated(c, mapSlice(ps, toPerson), int64(total), pg.Page, pg.Size)
+}
+
+type patchUserReq struct {
+	Status string `json:"status" binding:"required,oneof=active disabled"`
+}
+
+func (a *API) patchUser(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req patchUserReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := a.d.Team.SetPersonStatus(c.Request.Context(), scopeOf(c).Actor, id, req.Status)
+	if err != nil {
+		fail(c, err, personStatusData(res))
+		return
+	}
+	response.Success(c, personStatusData(res))
+}
+
+func personStatusData(r *teamsvc.PersonStatusResult) any {
+	if r == nil {
+		return nil
+	}
+	return personStatusDTO{AdminRowUntouched: r.AdminRowUntouched, SkippedProtected: r.SkippedProtected}
+}
+
+type resetPasswordReq struct {
+	TempPassword string `json:"temp_password" binding:"max=200"`
+}
+
+func (a *API) resetPassword(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req resetPasswordReq
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
+	pw, err := a.d.Team.ResetPersonPassword(c.Request.Context(), scopeOf(c).Actor, id, req.TempPassword)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	// Shown once; the person must change it at the next login.
+	response.Success(c, gin.H{"temp_password": pw})
+}
+
+type mintReq struct {
+	Amount         float64 `json:"amount" binding:"required,gt=0,lte=1000000000"`
+	Notes          string  `json:"notes" binding:"max=500"`
+	IdempotencyKey string  `json:"idempotency_key" binding:"max=100"`
+}
+
+func (a *API) mint(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req mintReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	key, err := idempotencyKey(c.GetHeader("Idempotency-Key"), req.IdempotencyKey)
+	if err != nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "the Idempotency-Key header and idempotency_key disagree")
+		return
+	}
+	t, err := a.d.Team.Mint(c.Request.Context(), scopeOf(c).Actor, teamsvc.MintInput{
+		MemberID: id, Amount: req.Amount, Notes: strings.TrimSpace(req.Notes), IdempotencyKey: key})
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toLedger(t))
+}
+
+func (a *API) contain(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	res, err := a.d.Team.ContainTamperedAdminRow(c.Request.Context(), scopeOf(c).Actor, id)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, containDTO{Demoted: res.Demoted, Status: res.Status, SessionsRevoked: res.SessionsRevoked, PasswordRotated: res.PasswordRotated})
+}
+
+type reconcileReq struct {
+	ScopePath       string `json:"scope_path" binding:"max=200"`
+	ContainTampered bool   `json:"contain_tampered"`
+}
+
+func (a *API) reconcile(c *gin.Context) {
+	var req reconcileReq
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
+	actor := scopeOf(c).Actor
+	path := req.ScopePath
+	if path == "" {
+		path = actor.Scope()
+	} else if err := domain.ValidatePath(path); err != nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid scope_path")
+		return
+	}
+	rep, err := a.d.Team.ReconcileWith(c.Request.Context(), actor, path, teamsvc.ReconcileOptions{ContainTampered: req.ContainTampered})
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toReconcile(rep))
+}
+
+func (a *API) pending(c *gin.Context) {
+	st, err := a.d.Team.PendingStats(c.Request.Context())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, pendingDTO{Count: st.Count, OldestAgeSeconds: st.OldestAge.Seconds(), MaxAttempts: st.MaxAttempts})
+}
+
+type drainReq struct {
+	Limit int `json:"limit" binding:"gte=0,lte=1000"`
+}
+
+// defaultDrainLimit is the batch size of one manual drain.
+const defaultDrainLimit = 200
+
+func (a *API) drain(c *gin.Context) {
+	var req drainReq
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
+	if req.Limit == 0 {
+		req.Limit = defaultDrainLimit
+	}
+	rep, err := a.d.Team.DrainPending(c.Request.Context(), req.Limit)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, drainDTO{Attempted: rep.Attempted, Drained: rep.Drained, Failed: rep.Failed, Remaining: rep.Remaining, OldestAgeSeconds: rep.OldestAge.Seconds()})
+}
+
+func (a *API) preflight(c *gin.Context) {
+	ws := a.d.Preflight(c.Request.Context())
+	if ws == nil {
+		ws = []WarningDTO{}
+	}
+	response.Success(c, ws)
+}

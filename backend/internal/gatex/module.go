@@ -1,0 +1,426 @@
+// Package gatex wires the GateX team system into the server process: it builds
+// the services from the upstream ones, installs the token-issue guard, runs the
+// startup sequence and the background projection drain, and mounts the HTTP
+// API. See wire.go for the injection points.
+package gatex
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// minPoolConns is the smallest database pool teamsvc accepts.
+const minPoolConns = 4
+
+// Settings is the part of upstream's setting service used by the services.
+type Settings interface {
+	authsvc.Settings
+	teamsvc.Settings
+}
+
+// ModuleDeps are the upstream collaborators of the module. In production they
+// are the real upstream services (see ProvideModule); tests may substitute any
+// of them.
+type ModuleDeps struct {
+	Config *config.Config
+	DB     *sql.DB
+	Redis  *redis.Client
+
+	Users         service.UserRepository // must join the ctx transaction (Create / AdjustBalance)
+	Admin         teamsvc.AdminUsers
+	Auth          authsvc.AuthAPI // *service.AuthService; also the teamsvc session revoker
+	Settings      Settings
+	APIKeys       teamsvc.APIKeyLister
+	AuthCache     teamsvc.AuthCacheInvalidator
+	BillingCache  teamsvc.BalanceCacheInvalidator
+	Totp          authsvc.Totp
+	RefreshTokens authsvc.RefreshTokens
+	Dashboard     usage.BatchStatsSource
+	RedeemCodes   teamsvc.RedeemCodeWriter // optional
+
+	Captcha httpapi.Captcha
+
+	// Upstream middleware and limiters used by the routes.
+	JWTAuth    gin.HandlerFunc
+	AdminAuth  gin.HandlerFunc
+	AuditLog   gin.HandlerFunc // optional
+	LoginLimit gin.HandlerFunc
+	Heavy      gin.HandlerFunc
+	// Global, BackendModeGuard and AdminCompliance: see httpapi.Deps.
+	Global           gin.HandlerFunc
+	BackendModeGuard gin.HandlerFunc
+	AdminCompliance  gin.HandlerFunc // optional
+}
+
+// Options tune the startup sequence and the background loop. The zero value
+// selects the defaults; none of them is read from configuration.
+type Options struct {
+	// StartupBudget bounds how long New waits for the startup drain and the
+	// reconcile; the work then continues in the background (default 30s).
+	StartupBudget time.Duration
+	// DrainInterval is the nominal period of the background drain (default 20s,
+	// jittered by +-20%).
+	DrainInterval time.Duration
+	// DrainBatch is the number of queued rows projected per pass (default 500).
+	DrainBatch int
+	// PendingWarnAge and PendingWarnAttempts raise the monitoring warning
+	// (defaults 2 minutes and 10 attempts).
+	PendingWarnAge      time.Duration
+	PendingWarnAttempts int
+	// BodyLimit caps request bodies (default httpapi.DefaultBodyLimit).
+	BodyLimit int64
+	// Throttle overrides the login throttle (zero value = authsvc.DefaultThrottle).
+	Throttle authsvc.ThrottleConfig
+	Logger   *slog.Logger
+}
+
+func (o *Options) defaults() {
+	if o.StartupBudget <= 0 {
+		o.StartupBudget = 30 * time.Second
+	}
+	if o.DrainInterval <= 0 {
+		o.DrainInterval = 20 * time.Second
+	}
+	if o.DrainBatch <= 0 {
+		o.DrainBatch = 500
+	}
+	if o.PendingWarnAge <= 0 {
+		o.PendingWarnAge = 2 * time.Minute
+	}
+	if o.PendingWarnAttempts <= 0 {
+		o.PendingWarnAttempts = 10
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+}
+
+// ErrGuardNotInstalled is returned by RegisterRoutes when the token-issue
+// guard is missing: routes must never be served without it.
+var ErrGuardNotInstalled = errors.New("gatex: the token-issue guard is not installed")
+
+// Module is the constructed team system.
+type Module struct {
+	cfg  *config.Config
+	opt  Options
+	log  *slog.Logger
+	deps ModuleDeps
+
+	Store *store.Store
+	Auth  *authsvc.Service
+	Team  *teamsvc.Service
+	Usage *usage.Service
+	api   *httpapi.API
+
+	// unavailable is set when the backfill found no usable admin: every GateX
+	// route then answers 503 while the rest of the server runs.
+	unavailable atomic.Pointer[error]
+
+	registered atomic.Bool
+	cancel     context.CancelFunc
+	done       chan struct{}
+	stopOnce   sync.Once
+}
+
+// CheckPool fails unless db is a bounded pool of at least minPoolConns
+// connections: teamsvc shares the pool with the gateway and refuses less.
+func CheckPool(db *sql.DB) error {
+	if db == nil {
+		return errors.New("gatex: no database")
+	}
+	n := db.Stats().MaxOpenConnections
+	switch {
+	case n <= 0:
+		return errors.New("gatex: the database pool is unbounded; set database.max_open_conns to at least 4 (24 or more recommended)")
+	case n < minPoolConns:
+		return fmt.Errorf("gatex: database.max_open_conns is %d; GateX needs at least %d (24 or more recommended)", n, minPoolConns)
+	}
+	return nil
+}
+
+// New builds the services, installs the guard, runs the backfill and the
+// startup tasks and starts the background drain. It returns an error only for
+// conditions that must stop the server (misconfigured pool or session TTL, a
+// database failure). A missing admin leaves the module unavailable instead.
+func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
+	o.defaults()
+	// The pool must be bounded before teamsvc.New and before anything else
+	// touches the database.
+	if err := CheckPool(d.DB); err != nil {
+		return nil, err
+	}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	ttl := time.Duration(d.Config.JWT.RefreshTokenExpireDays) * 24 * time.Hour
+	if ttl <= 0 {
+		return nil, errors.New("gatex: jwt.refresh_token_expire_days must be positive")
+	}
+
+	st := store.New(d.DB)
+	// Fail closed from here on: upstream logins of member rows are denied.
+	authsvc.MustInstallGuard(st)
+
+	sessions, err := session.New(d.Redis, ttl)
+	if err != nil {
+		return nil, fmt.Errorf("gatex: session store: %w", err)
+	}
+	auth, err := authsvc.New(authsvc.Deps{Store: st, Sessions: sessions, Redis: d.Redis, Auth: d.Auth, Users: d.Users,
+		Settings: d.Settings, Totp: d.Totp, RefreshTokens: d.RefreshTokens, Throttle: o.Throttle})
+	if err != nil {
+		return nil, fmt.Errorf("gatex: auth service: %w", err)
+	}
+	team, err := teamsvc.New(st, teamsvc.Deps{Users: d.Users, Admin: d.Admin, Sessions: d.Auth, Settings: d.Settings,
+		APIKeys: d.APIKeys, AuthCache: d.AuthCache, BillingCache: d.BillingCache, PersonSessions: auth, RedeemCodes: d.RedeemCodes})
+	if err != nil {
+		return nil, fmt.Errorf("gatex: team service: %w", err)
+	}
+
+	m := &Module{cfg: d.Config, opt: o, log: o.Logger, deps: d, Store: st, Auth: auth, Team: team,
+		Usage: usage.New(st, d.Dashboard), done: make(chan struct{})}
+	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
+		Captcha: d.Captcha, Ready: m.ready, Preflight: m.preflight,
+		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
+		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
+		BodyLimit: o.BodyLimit})
+	if err != nil {
+		return nil, fmt.Errorf("gatex: http api: %w", err)
+	}
+
+	if err := m.backfill(ctx); err != nil {
+		return nil, err
+	}
+	m.logPreflight(ctx)
+
+	if m.unavailable.Load() != nil {
+		close(m.done)
+		return m, nil
+	}
+
+	bg, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	startupDone := make(chan struct{})
+	go m.run(bg, startupDone)
+	select {
+	case <-startupDone:
+	case <-time.After(o.StartupBudget):
+		m.log.Warn("gatex: startup tasks still running; continuing in the background", "budget", o.StartupBudget)
+	case <-ctx.Done():
+	}
+	return m, nil
+}
+
+func (d ModuleDeps) validate() error {
+	switch {
+	case d.Config == nil, d.DB == nil, d.Redis == nil, d.Users == nil, d.Admin == nil, d.Auth == nil,
+		d.Settings == nil, d.APIKeys == nil, d.AuthCache == nil, d.BillingCache == nil, d.Totp == nil,
+		d.RefreshTokens == nil, d.Dashboard == nil, d.Captcha == nil,
+		d.JWTAuth == nil, d.AdminAuth == nil, d.LoginLimit == nil, d.Heavy == nil,
+		d.Global == nil, d.BackendModeGuard == nil:
+		return errors.New("gatex: missing module dependency")
+	}
+	return nil
+}
+
+func (m *Module) ready() error {
+	if p := m.unavailable.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// Available reports whether the GateX endpoints answer (false after a backfill
+// that found no usable admin).
+func (m *Module) Available() bool { return m.ready() == nil }
+
+// backfill maps the existing admins on first start. No admin leaves the module
+// unavailable; every other failure aborts startup. It runs once and is never
+// retried.
+func (m *Module) backfill(ctx context.Context) error {
+	res, err := bootstrap.EnsureBackfill(ctx, m.deps.DB)
+	if res != nil {
+		for _, s := range res.SkippedInvalid {
+			m.log.Warn("gatex: admin skipped by the backfill", "native_user_id", s.NativeUserID, "email", s.Email, "reason", s.Reason)
+		}
+		if len(res.UnmappedAdmins) > 0 {
+			emails := make([]string, 0, len(res.UnmappedAdmins))
+			for _, u := range res.UnmappedAdmins {
+				emails = append(emails, u.Email)
+			}
+			m.log.Warn("gatex: upstream admins without a GateX person (map them explicitly; they cannot use GateX)",
+				"count", len(emails), "emails", strings.Join(emails, ", "))
+		}
+		if res.RootCreated {
+			m.log.Info("gatex: root team created by the backfill", "root_team_id", res.RootTeamID, "admins_mapped", len(res.MembersCreated))
+		}
+	}
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, bootstrap.ErrNoAdmin), errors.Is(err, bootstrap.ErrNoUsableAdmin):
+		m.unavailable.Store(&err)
+		m.log.Error("gatex: the team system is unavailable (GATEX_UNAVAILABLE); fix the admin accounts and restart", "error", err)
+		return nil
+	default:
+		return fmt.Errorf("gatex: backfill: %w", err)
+	}
+}
+
+// warnings collects the findings of both services.
+func (m *Module) warnings(ctx context.Context) []httpapi.WarningDTO {
+	var out []httpapi.WarningDTO
+	for _, w := range authsvc.Preflight(m.cfg) {
+		out = append(out, httpapi.WarningDTO{Source: "authsvc", Code: w.Code, Message: w.Message})
+	}
+	for _, w := range m.Team.Preflight(ctx) {
+		out = append(out, httpapi.WarningDTO{Source: "teamsvc", Code: w.Code, Message: w.Message})
+	}
+	return out
+}
+
+func (m *Module) preflight(ctx context.Context) []httpapi.WarningDTO { return m.warnings(ctx) }
+
+func (m *Module) logPreflight(ctx context.Context) {
+	for _, w := range m.warnings(ctx) {
+		m.log.Warn("gatex preflight: "+w.Message, "source", w.Source, "code", w.Code)
+	}
+}
+
+// run is the single background goroutine: startup tasks, then the drain loop.
+func (m *Module) run(ctx context.Context, startupDone chan<- struct{}) {
+	defer close(m.done)
+	m.startupTasks(ctx)
+	close(startupDone)
+	for {
+		timer := time.NewTimer(jitter(m.opt.DrainInterval))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		m.drainOnce(ctx)
+	}
+}
+
+// jitter spreads instances: d * [0.8, 1.2).
+func jitter(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64())) //nolint:gosec // not security relevant
+}
+
+// maxStartupDrainPasses bounds the startup drain: rows that keep failing stay
+// queued and must not hold startup.
+const maxStartupDrainPasses = 50
+
+func (m *Module) startupTasks(ctx context.Context) {
+	for i := 0; i < maxStartupDrainPasses && ctx.Err() == nil; i++ {
+		rep, err := m.Team.DrainPending(ctx, m.opt.DrainBatch)
+		if err != nil {
+			m.log.Error("gatex: startup drain failed", "error", err)
+			break
+		}
+		if rep.Attempted > 0 {
+			m.log.Info("gatex: startup drain", "attempted", rep.Attempted, "drained", rep.Drained, "failed", rep.Failed, "remaining", rep.Remaining)
+		}
+		if rep.Remaining == 0 || rep.Drained == 0 {
+			break
+		}
+	}
+	root, err := m.Store.GetTeamByCode(ctx, domain.RootCode)
+	if err != nil {
+		m.log.Error("gatex: startup reconcile skipped: no root team", "error", err)
+		return
+	}
+	rep, err := m.Team.Reconcile(ctx, teamsvc.PlatformActor(root.Path, 0), root.Path)
+	if err != nil {
+		m.log.Error("gatex: startup reconcile failed", "error", err)
+		return
+	}
+	attrs := []any{"scanned", rep.Scanned, "status_fixed", len(rep.StatusFixed), "overridden_upstream_disable", len(rep.OverriddenUpstreamDisable),
+		"groups_fixed", len(rep.GroupsFixed), "purged", len(rep.Purged), "failed", len(rep.Failed), "tampered", len(rep.Tampered),
+		"admin_row_anomalies", len(rep.AdminRowAnomalies), "contained_tampered", len(rep.ContainedTampered)}
+	if len(rep.Failed) > 0 || len(rep.Tampered) > 0 || len(rep.AdminRowAnomalies) > 0 {
+		m.log.Warn("gatex: startup reconcile finished with findings", attrs...)
+		return
+	}
+	m.log.Info("gatex: startup reconcile finished", attrs...)
+}
+
+func (m *Module) drainOnce(ctx context.Context) {
+	if _, err := m.Team.DrainPending(ctx, m.opt.DrainBatch); err != nil && ctx.Err() == nil {
+		m.log.Error("gatex: pending drain failed", "error", err)
+	}
+	st, err := m.Team.PendingStats(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("gatex: pending stats failed", "error", err)
+		}
+		return
+	}
+	if st.Count > 0 && (st.OldestAge > m.opt.PendingWarnAge || st.MaxAttempts > m.opt.PendingWarnAttempts) {
+		m.log.Warn("gatex: projection queue is not draining", "count", st.Count, "oldest_age", st.OldestAge.Round(time.Second), "max_attempts", st.MaxAttempts)
+	}
+}
+
+// RegisterRoutes mounts /api/v1/gatex on r. It refuses to run while the
+// token-issue guard is not installed.
+func (m *Module) RegisterRoutes(r gin.IRouter) error {
+	if !service.GatexTokenGuardInstalled() {
+		return ErrGuardNotInstalled
+	}
+	if !m.registered.CompareAndSwap(false, true) {
+		return errors.New("gatex: routes are already registered")
+	}
+	m.api.Register(r)
+	return nil
+}
+
+// closeTimeout bounds Close.
+const closeTimeout = 10 * time.Second
+
+// Close is Stop with the standard shutdown bound; it is what main defers.
+func (m *Module) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	m.Stop(ctx)
+}
+
+// Stop ends the background loop and waits for it (bounded by ctx). It is safe
+// to call more than once and on a nil module.
+func (m *Module) Stop(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	m.stopOnce.Do(func() {
+		if m.cancel != nil {
+			m.cancel()
+		}
+	})
+	select {
+	case <-m.done:
+	case <-ctx.Done():
+		m.log.Warn("gatex: the drain loop did not stop in time")
+	}
+}

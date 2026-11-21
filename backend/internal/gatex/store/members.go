@@ -518,6 +518,14 @@ func (s *Store) ListNativeUserIDsByTeam(ctx context.Context, teamID int64) ([]in
 	}, `SELECT native_user_id FROM gatex_members WHERE team_id = $1 ORDER BY native_user_id`, teamID)
 }
 
+// ListNativeUserIDsByTeamOpts is ListNativeUserIDsByTeam with ListOpts.
+func (s *Store) ListNativeUserIDsByTeamOpts(ctx context.Context, teamID int64, o ListOpts) ([]int64, error) {
+	return queryAll(ctx, s.ex(ctx), func(r scanner) (int64, error) {
+		var id int64
+		return id, r.Scan(&id)
+	}, `SELECT m.native_user_id FROM gatex_members m WHERE m.team_id = $1`+o.cond()+` ORDER BY m.native_user_id`, teamID)
+}
+
 // CountNonRemovedMembers counts live members of a team whose status is not removed.
 func (s *Store) CountNonRemovedMembers(ctx context.Context, teamID int64) (int, error) {
 	return queryCount(ctx, s.ex(ctx),

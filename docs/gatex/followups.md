@@ -17,3 +17,25 @@
 - 显式"把上游管理员映射为 GateX 平台管理员"的操作。
 - 团队用量的请求数和 token 数（需要新的统计查询或汇总表）。
 - 基础组件的间距与 AIStack 交互规范的差异（抽屉内边距、遮罩透明度、表格单元格内边距）。
+
+## 2026-11-21 补充（S5 复核、B6 安全评审）
+
+### 部署清单
+
+- 反向代理后必须配置 `server.trusted_proxies`。GateX 登录限流和验证码按可信客户端 IP 计，不配置时所有用户共用一个 IP 桶（每窗口 30 次失败）。
+
+### 已知限制
+
+- 密钥到期时刻：创建接口只收 `expires_in_days`，后端按服务器时区的墙上时钟加天数。用户和服务器时区的夏令时规则不同时，到期时刻会偏一小时，约 0.35% 的情况落到相邻的本地日期。
+- 工作台 7 日趋势：后端按服务器时区给每天打标签。用户时区与服务器不同时，每个桶会错位，范围前一天的桶在补零时被丢掉。
+- 工作台"最近使用"最多取 100 行，从未使用的密钥超过 100 个时可能挡住用过的。
+- 列表页浏览器后退或前进后，表头排序箭头不跟随 URL。
+- 编辑密钥时，原本已过期的日期不改动也能保存。
+- `go generate ./cmd/server` 直接跑会失败（`go.sum` 缺 `github.com/google/subcommands`），重新生成 `wire_gen.go` 需要用备用 modfile。
+- 运行中的服务不能重试启动回填，出现"没有管理员"后需要重启。
+
+### 待办
+
+- 登录页的 label 缺 `for`、输入框缺 `id`（Chrome Issues 面板 4 条）。
+- 基础组件：`GxInput`、`GxTextArea`、`GxSelect` 透传 `aria-invalid`、`aria-describedby`、`min`；`GxDataTable` 骨架行数跟随每页条数；抽屉与弹窗内边距、表格单元格内边距按 AIStack 规范调整。
+- 前端接入真实接口时要改的契约差异：`scope_root` 含义、团队上下文的 `platform` 与 `native_user_id`、改密错误码 `INVALID_OLD_PASSWORD`、登录验证码流程（403 `GATEX_CHALLENGE_REQUIRED`）。

@@ -1,0 +1,137 @@
+package gatex
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/wire"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/handler"
+	"github.com/Wei-Shaw/sub2api/internal/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/server"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// ServerProviderSet replaces server.ProviderSet: the router provider depends on
+// the module, so the dependency graph builds the module (guard installed,
+// backfill done) before any route exists.
+var ServerProviderSet = wire.NewSet(
+	ProvideModule,
+	ProvideRouter,
+	server.ProvideHTTPServer,
+)
+
+// moduleStartTimeout bounds the construction-time database work (backfill).
+const moduleStartTimeout = 2 * time.Minute
+
+// ProvideModule builds the module from the real upstream services.
+func ProvideModule(
+	cfg *config.Config,
+	db *sql.DB,
+	rdb *redis.Client,
+	users service.UserRepository,
+	admin service.AdminService,
+	authService *service.AuthService,
+	settings *service.SettingService,
+	apiKeys service.APIKeyRepository,
+	authCache service.APIKeyAuthCacheInvalidator,
+	billingCache *service.BillingCacheService,
+	totp *service.TotpService,
+	refreshTokens service.RefreshTokenCache,
+	dashboard *service.DashboardService,
+	redeemCodes service.RedeemCodeRepository,
+	jwtAuth servermiddleware.JWTAuthMiddleware,
+	adminAuth servermiddleware.AdminAuthMiddleware,
+	auditLog servermiddleware.AuditLogMiddleware,
+) (*Module, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), moduleStartTimeout)
+	defer cancel()
+	panel := servermiddleware.NewPanelRateLimiter(rdb, settings)
+	return New(ctx, ModuleDeps{
+		Config: cfg, DB: db, Redis: rdb,
+		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys,
+		AuthCache: authCache, BillingCache: billingCache, Totp: totp, RefreshTokens: refreshTokens,
+		Dashboard: dashboard, RedeemCodes: redeemCodes,
+		Captcha:   &captchaAdapter{auth: authService, settings: settings},
+		JWTAuth:   gin.HandlerFunc(jwtAuth),
+		AdminAuth: gin.HandlerFunc(adminAuth),
+		AuditLog:  gin.HandlerFunc(auditLog),
+		LoginLimit: middleware.NewRateLimiter(rdb).LimitWithOptions("gatex-login", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}),
+		Heavy: panel.Heavy(),
+		// AdminCompliance is deliberately not wired: upstream's guard answers 423
+		// to a platform admin who has not acknowledged the compliance notice in
+		// the upstream console, which would lock a fresh install out of /admin.
+		Global:           panel.Global(),
+		BackendModeGuard: servermiddleware.BackendModeUserGuard(settings),
+	}, Options{})
+}
+
+// ProvideRouter is server.ProvideRouter plus the GateX routes. Depending on the
+// module is what orders the guard installation before route registration.
+func ProvideRouter(
+	m *Module,
+	cfg *config.Config,
+	handlers *handler.Handlers,
+	jwtAuth servermiddleware.JWTAuthMiddleware,
+	optionalJWTAuth servermiddleware.OptionalJWTAuthMiddleware,
+	adminAuth servermiddleware.AdminAuthMiddleware,
+	apiKeyAuth servermiddleware.APIKeyAuthMiddleware,
+	auditLog servermiddleware.AuditLogMiddleware,
+	stepUpAuth servermiddleware.StepUpAuthMiddleware,
+	apiKeyService *service.APIKeyService,
+	subscriptionService *service.SubscriptionService,
+	opsService *service.OpsService,
+	settingService *service.SettingService,
+	compositeResolver *service.CompositeRouteResolver,
+	redisClient *redis.Client,
+) (*gin.Engine, error) {
+	r := server.ProvideRouter(cfg, handlers, jwtAuth, optionalJWTAuth, adminAuth, apiKeyAuth, auditLog, stepUpAuth,
+		apiKeyService, subscriptionService, opsService, settingService, compositeResolver, redisClient)
+	if err := m.RegisterRoutes(r); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// captchaAdapter reuses upstream's CAPTCHA verifier and settings.
+type captchaAdapter struct {
+	auth     *service.AuthService
+	settings *service.SettingService
+}
+
+func (a *captchaAdapter) Verify(ctx context.Context, proof service.CaptchaProof, ip string) error {
+	return a.auth.VerifyCaptcha(ctx, proof, ip)
+}
+
+// Info reports the configured provider and its PUBLIC identifiers only.
+func (a *captchaAdapter) Info(ctx context.Context) httpapi.CaptchaInfo {
+	cfg, err := a.settings.GetCaptchaProviderConfig(ctx)
+	if err != nil {
+		return httpapi.CaptchaInfo{}
+	}
+	switch {
+	case cfg.Tencent.Enabled:
+		return httpapi.CaptchaInfo{Provider: "tencent", SiteKey: cfg.Tencent.AppID}
+	case cfg.Aliyun.Enabled:
+		info := httpapi.CaptchaInfo{Provider: "aliyun", Extra: map[string]string{"scene_id": cfg.Aliyun.SceneID, "region": cfg.Aliyun.Region}}
+		if ps, err := a.settings.GetPublicSettings(ctx); err == nil && ps != nil {
+			info.Extra["prefix"] = ps.AliyunCaptchaPrefix
+		}
+		return info
+	case cfg.TurnstileEnabled:
+		info := httpapi.CaptchaInfo{Provider: "turnstile"}
+		if ps, err := a.settings.GetPublicSettings(ctx); err == nil && ps != nil {
+			info.SiteKey = ps.TurnstileSiteKey
+		}
+		return info
+	}
+	return httpapi.CaptchaInfo{}
+}

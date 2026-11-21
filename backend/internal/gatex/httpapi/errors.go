@@ -1,0 +1,224 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
+)
+
+// Reasons that are not carried by a service error.
+const (
+	ReasonNotFound        = "GATEX_NOT_FOUND"
+	ReasonUnavailable     = "GATEX_UNAVAILABLE"
+	ReasonInvalidRequest  = "GATEX_INVALID_REQUEST"
+	ReasonBodyTooLarge    = "GATEX_BODY_TOO_LARGE"
+	ReasonSessionInvalid  = "GATEX_SESSION_INVALID"
+	ReasonForbidden       = "GATEX_FORBIDDEN"
+	ReasonNotMember       = "GATEX_NOT_A_MEMBER"
+	ReasonJWTRequired     = "GATEX_JWT_REQUIRED"
+	ReasonPending         = "GATEX_PROJECTION_PENDING"
+	ReasonRevocationOpen  = "GATEX_REVOCATION_OPEN"
+	ReasonPurgeIncomplete = "GATEX_PURGE_INCOMPLETE"
+	reasonInternal        = "INTERNAL_ERROR"
+)
+
+// errKind selects how an entry is rendered.
+type errKind int
+
+const (
+	kindPlain      errKind = iota
+	kindRetryable          // 503 + Retry-After
+	kindPending            // 202, the change is recorded
+	kindWithReport         // 500 carrying the service's report as data
+)
+
+type errEntry struct {
+	err    error
+	status int
+	reason string
+	msg    string
+	kind   errKind
+}
+
+// errTable is the single mapping from service errors to HTTP. Entries are
+// matched in order with errors.Is, so a specific error must precede the more
+// general error it also matches (ErrIdempotencyConflict before
+// domain.ErrConflict, ErrRevocationOpen before ErrProjectionPending before
+// ErrProjectionIncomplete, ...). errors_test.go fails when an exported Err*
+// variable of the service packages is missing here.
+var errTable = []errEntry{
+	// --- teamsvc: projection outcomes (before the generic ones they also match)
+	{err: teamsvc.ErrRevocationOpen, status: http.StatusInternalServerError, reason: ReasonRevocationOpen, msg: "a revoked grant is still active on some rows; see the report", kind: kindWithReport},
+	{err: teamsvc.ErrPurgeIncomplete, status: http.StatusInternalServerError, reason: ReasonPurgeIncomplete, msg: "the team purge is incomplete; run it again or reconcile", kind: kindWithReport},
+	{err: teamsvc.ErrProjectionPending, status: http.StatusAccepted, reason: ReasonPending, msg: "the change is recorded and will converge", kind: kindPending},
+	{err: teamsvc.ErrProjectionIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROJECTION_INCOMPLETE", msg: "the change is recorded but could not be applied to every row; reconcile"},
+
+	// --- teamsvc: forbidden family (403)
+	{err: teamsvc.ErrNotTeamAdmin, status: http.StatusForbidden, reason: "GATEX_NOT_TEAM_ADMIN", msg: "team administrator required"},
+	{err: teamsvc.ErrPlatformOnly, status: http.StatusForbidden, reason: "GATEX_PLATFORM_ONLY", msg: "platform administrator only"},
+	{err: teamsvc.ErrSelfTarget, status: http.StatusForbidden, reason: "GATEX_SELF_TARGET", msg: "you cannot target yourself"},
+	{err: teamsvc.ErrOwnTeam, status: http.StatusForbidden, reason: "GATEX_OWN_TEAM", msg: "you cannot target your own team"},
+	{err: teamsvc.ErrEscalation, status: http.StatusForbidden, reason: "GATEX_ESCALATION", msg: "groups exceed your own team's grants"},
+	{err: teamsvc.ErrRootReserved, status: http.StatusForbidden, reason: "GATEX_ROOT_RESERVED", msg: "reserved for platform administrators"},
+	{err: teamsvc.ErrForbidden, status: http.StatusForbidden, reason: ReasonForbidden, msg: "forbidden"},
+
+	// --- teamsvc: conflicts and validation
+	{err: teamsvc.ErrIdempotencyConflict, status: http.StatusConflict, reason: "GATEX_IDEMPOTENCY_CONFLICT", msg: "the idempotency key was used with different parameters"},
+	{err: teamsvc.ErrUpstreamEmailTaken, status: http.StatusConflict, reason: "GATEX_SYNTHETIC_EMAIL_CONFLICT", msg: "the generated account address (team code plus email) is already taken"},
+	{err: teamsvc.ErrCannotAddPerson, status: http.StatusConflict, reason: "GATEX_CANNOT_ADD_PERSON", msg: "this person cannot be added to the team"},
+	{err: teamsvc.ErrPlatformAdminHolder, status: http.StatusConflict, reason: "GATEX_PLATFORM_ADMIN_HOLDER", msg: "a platform administrator cannot be disabled or removed through GateX"},
+	{err: teamsvc.ErrTamperedAdminRow, status: http.StatusConflict, reason: "GATEX_TAMPERED_ADMIN_ROW", msg: "the member's upstream row has the admin role; fix it upstream first"},
+	{err: teamsvc.ErrInsufficientBalance, status: http.StatusConflict, reason: "GATEX_INSUFFICIENT_BALANCE", msg: "insufficient balance"},
+	{err: teamsvc.ErrRecipientBalanceNegative, status: http.StatusConflict, reason: "GATEX_RECIPIENT_BALANCE_NEGATIVE", msg: "the recipient's balance would remain negative"},
+	{err: teamsvc.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_INVALID_INPUT", msg: "invalid input"},
+	{err: teamsvc.ErrLockInTransaction, status: http.StatusInternalServerError, reason: reasonInternal, msg: "internal error"},
+
+	// --- domain
+	{err: domain.ErrNotFound, status: http.StatusNotFound, reason: ReasonNotFound, msg: "not found"},
+	{err: domain.ErrRetryable, status: http.StatusServiceUnavailable, reason: "GATEX_RETRY", msg: "concurrent update, please retry", kind: kindRetryable},
+	{err: domain.ErrInvalidTeamCode, status: http.StatusBadRequest, reason: "GATEX_INVALID_TEAM_CODE", msg: "invalid team code"},
+	{err: domain.ErrReservedTeamCode, status: http.StatusBadRequest, reason: "GATEX_RESERVED_TEAM_CODE", msg: "this team code is reserved"},
+	{err: domain.ErrInvalidEmail, status: http.StatusBadRequest, reason: "GATEX_INVALID_EMAIL", msg: "invalid email"},
+	{err: domain.ErrEmailTooLong, status: http.StatusBadRequest, reason: "GATEX_EMAIL_TOO_LONG", msg: "the generated account address exceeds 255 characters"},
+	{err: domain.ErrInvalidPath, status: http.StatusInternalServerError, reason: reasonInternal, msg: "internal error"},
+	{err: domain.ErrDepthExceeded, status: http.StatusBadRequest, reason: "GATEX_DEPTH_EXCEEDED", msg: "team depth exceeds the maximum"},
+	{err: domain.ErrCycle, status: http.StatusBadRequest, reason: "GATEX_CYCLE", msg: "a team cannot be moved under itself or its descendant"},
+	{err: domain.ErrHasChildren, status: http.StatusConflict, reason: "GATEX_HAS_CHILDREN", msg: "the team has child teams"},
+	{err: domain.ErrHasMembers, status: http.StatusConflict, reason: "GATEX_HAS_MEMBERS", msg: "the team has members"},
+	{err: domain.ErrRootImmutable, status: http.StatusForbidden, reason: "GATEX_ROOT_IMMUTABLE", msg: "operation not allowed on the root team"},
+	{err: domain.ErrImmutable, status: http.StatusInternalServerError, reason: reasonInternal, msg: "internal error"},
+	{err: domain.ErrNoTeam, status: http.StatusConflict, reason: "GATEX_NO_TEAM", msg: "a person must keep at least one team"},
+	{err: domain.ErrInvalidState, status: http.StatusConflict, reason: "GATEX_INVALID_STATE", msg: "invalid state transition"},
+	{err: domain.ErrInvalidReference, status: http.StatusBadRequest, reason: "GATEX_INVALID_REFERENCE", msg: "a referenced object does not exist"},
+	{err: domain.ErrTeamDisabled, status: http.StatusConflict, reason: "GATEX_TEAM_DISABLED", msg: "the team is disabled"},
+	{err: domain.ErrTeamDeleted, status: http.StatusConflict, reason: "GATEX_TEAM_DELETED", msg: "the team is deleted"},
+	{err: domain.ErrInvalidName, status: http.StatusBadRequest, reason: "GATEX_INVALID_NAME", msg: "invalid name"},
+	{err: domain.ErrInvalidAmount, status: http.StatusBadRequest, reason: "GATEX_INVALID_AMOUNT", msg: "invalid amount"},
+	{err: domain.ErrInvalidKind, status: http.StatusBadRequest, reason: "GATEX_INVALID_KIND", msg: "invalid transfer kind"},
+	{err: domain.ErrInvalidGroups, status: http.StatusBadRequest, reason: "GATEX_INVALID_GROUPS", msg: "some groups do not exist or are deleted"},
+	{err: domain.ErrConflict, status: http.StatusConflict, reason: "GATEX_CONFLICT", msg: "conflict"},
+
+	// --- authsvc
+	{err: authsvc.ErrInvalidCredentials, status: http.StatusUnauthorized, reason: "INVALID_CREDENTIALS", msg: "invalid email or password"},
+	{err: authsvc.ErrSessionInvalid, status: http.StatusUnauthorized, reason: ReasonSessionInvalid, msg: "session is invalid or expired"},
+	{err: authsvc.ErrTooManyAttempts, status: http.StatusTooManyRequests, reason: "GATEX_TOO_MANY_ATTEMPTS", msg: "too many attempts, please try again later"},
+	{err: authsvc.ErrChallengeRequired, status: http.StatusForbidden, reason: "GATEX_CHALLENGE_REQUIRED", msg: "verification challenge required"},
+	{err: authsvc.ErrTooManySessions, status: http.StatusTooManyRequests, reason: "GATEX_TOO_MANY_SESSIONS", msg: "too many team sessions, log out and in again"},
+	{err: authsvc.ErrMemberNotFound, status: http.StatusNotFound, reason: "GATEX_MEMBER_NOT_FOUND", msg: "membership not found"},
+	{err: authsvc.ErrPasswordChangeRequired, status: http.StatusForbidden, reason: "PASSWORD_CHANGE_REQUIRED", msg: "password change required"},
+	{err: authsvc.ErrBackendMode, status: http.StatusConflict, reason: "GATEX_BACKEND_MODE", msg: "backend mode is enabled; team login is unavailable"},
+	{err: authsvc.ErrTOTPRequired, status: http.StatusBadRequest, reason: "TOTP_REQUIRED", msg: "totp code required"},
+	{err: authsvc.ErrTOTPInvalid, status: http.StatusBadRequest, reason: "TOTP_INVALID", msg: "invalid totp code"},
+	{err: authsvc.ErrWrongOldPassword, status: http.StatusBadRequest, reason: "INVALID_OLD_PASSWORD", msg: "old password is incorrect"},
+	{err: authsvc.ErrInvalidPassword, status: http.StatusBadRequest, reason: "INVALID_PASSWORD", msg: "password must be 8 to 72 bytes"},
+	{err: authsvc.ErrPasswordUnchanged, status: http.StatusBadRequest, reason: "PASSWORD_UNCHANGED", msg: "new password must differ from the old one"},
+	{err: authsvc.ErrClientIPRequired, status: http.StatusInternalServerError, reason: reasonInternal, msg: "internal error"},
+
+	// --- session
+	{err: session.ErrNotFound, status: http.StatusUnauthorized, reason: ReasonSessionInvalid, msg: "session is invalid or expired"},
+	{err: session.ErrTooManyFamilies, status: http.StatusTooManyRequests, reason: "GATEX_TOO_MANY_SESSIONS", msg: "too many team sessions, log out and in again"},
+
+	// --- usage
+	{err: usage.ErrInvalidRange, status: http.StatusBadRequest, reason: "GATEX_INVALID_RANGE", msg: "end must be after start"},
+	{err: usage.ErrRangeTooLarge, status: http.StatusBadRequest, reason: "GATEX_RANGE_TOO_LARGE", msg: "the time range exceeds 93 days"},
+
+	// --- bootstrap
+	{err: bootstrap.ErrNoAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},
+	{err: bootstrap.ErrNoUsableAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},
+	{err: bootstrap.ErrEmailTaken, status: http.StatusConflict, reason: "GATEX_CONFLICT", msg: "conflict"},
+
+	// --- upstream errors that reach the handlers through authsvc
+	{err: service.ErrTotpTooManyAttempts, status: http.StatusTooManyRequests, reason: "TOTP_TOO_MANY_ATTEMPTS", msg: "too many verification attempts, please try again later"},
+
+	// --- request lifecycle
+	{err: context.DeadlineExceeded, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the request timed out"},
+	{err: context.Canceled, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the request was cancelled"},
+}
+
+// Mapped is the HTTP rendering of an error.
+type Mapped struct {
+	Status int
+	Reason string
+	// Message is safe to show to the client.
+	Message string
+	Kind    errKind
+	// Known is false for errors that are not in the table (rendered as 500).
+	Known bool
+}
+
+// MapError resolves err through the table.
+func MapError(err error) Mapped {
+	for i := range errTable {
+		e := &errTable[i]
+		if errors.Is(err, e.err) {
+			return Mapped{Status: e.status, Reason: e.reason, Message: e.msg, Kind: e.kind, Known: true}
+		}
+	}
+	// A typed upstream error below 500 is user-facing by design: keep its status
+	// and reason, and use only the typed error's own message (never a wrapped
+	// cause). Everything else stays a generic 500.
+	var ae *infraerrors.ApplicationError
+	if errors.As(err, &ae) && ae.Code >= 400 && ae.Code < 500 && ae.Reason != "" {
+		return Mapped{Status: int(ae.Code), Reason: ae.Reason, Message: ae.Message, Known: true}
+	}
+	return Mapped{Status: http.StatusInternalServerError, Reason: reasonInternal, Message: "internal error"}
+}
+
+func requestID(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	id, _ := c.Request.Context().Value(ctxkey.RequestID).(string)
+	return id
+}
+
+// fail renders err and aborts. data is the service's partial result: it is
+// attached for the outcomes that carry a report (pending, revocation open,
+// purge incomplete) and dropped for everything else.
+func fail(c *gin.Context, err error, data any) {
+	m := MapError(err)
+	body := response.Response{Code: m.Status, Message: m.Message, Reason: m.Reason}
+	switch m.Kind {
+	case kindPending:
+		if data == nil {
+			data = gin.H{}
+		}
+		body.Code = 0
+		body.Data = data
+		c.AbortWithStatusJSON(m.Status, body)
+		return
+	case kindWithReport:
+		slog.Error("gatex: incomplete operation", "reason", m.Reason, "request_id", requestID(c), "route", c.FullPath(), "error", logredact.RedactText(err.Error()))
+		body.Data = data
+	case kindRetryable:
+		c.Header("Retry-After", "1")
+	}
+	if !m.Known {
+		rid := requestID(c)
+		slog.Error("gatex: unhandled error", "request_id", rid, "method", c.Request.Method, "route", c.FullPath(), "error", logredact.RedactText(err.Error()))
+		if rid != "" {
+			body.Metadata = map[string]string{"request_id": rid}
+		}
+	}
+	c.AbortWithStatusJSON(m.Status, body)
+}
+
+// failReason renders a fixed error outside the service error vocabulary.
+func failReason(c *gin.Context, status int, reason, msg string) {
+	c.AbortWithStatusJSON(status, response.Response{Code: status, Message: msg, Reason: reason})
+}

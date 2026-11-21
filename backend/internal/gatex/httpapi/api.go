@@ -7,6 +7,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 
@@ -75,6 +76,10 @@ type Deps struct {
 type API struct {
 	d     Deps
 	scope *ScopeResolver
+
+	// Rate limit of the refused-body-read warning (handlers_reqlog.go).
+	bodyRefusalAt      atomic.Int64
+	bodyRefusalSkipped atomic.Int64
 }
 
 // New validates the dependencies.

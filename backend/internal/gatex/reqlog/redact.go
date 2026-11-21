@@ -128,6 +128,27 @@ func redactHeaders(h http.Header, allowed func(lower string) bool) (out map[stri
 	return out, size
 }
 
+// FilterStoredHeaders applies the write-side allowlist and bounds to headers
+// read back from a stored document (response selects the response allowlist).
+// A document written by this package already satisfies them; this keeps a
+// document that reached the index any other way from leaking a credential.
+// The result is never nil.
+func FilterStoredHeaders(stored map[string]string, response bool) map[string]string {
+	allowed := requestHeaderAllowed
+	if response {
+		allowed = responseHeaderAllowed
+	}
+	h := make(http.Header, len(stored))
+	for name, value := range stored {
+		h[name] = []string{value}
+	}
+	out, _ := redactHeaders(h, allowed)
+	if out == nil {
+		out = map[string]string{}
+	}
+	return out
+}
+
 func headerValue(values []string) string {
 	v, _ := cutText(values[0], maxHeaderValueBytes)
 	for _, more := range values[1:] {

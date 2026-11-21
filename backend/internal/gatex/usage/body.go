@@ -31,6 +31,30 @@ var (
 	ErrBodyUnavailable = errors.New("gatex usage: the request log store is unavailable")
 )
 
+// Why RecordBody answered domain.ErrNotFound. The causes are for the server's
+// own log only: a client must never be able to tell them apart.
+const (
+	BodyCauseMissing  = "record_missing"
+	BodyCauseRefused  = "not_allowed"
+	BodyCauseMismatch = "document_mismatch"
+)
+
+// bodyNotFound is domain.ErrNotFound with its cause attached.
+type bodyNotFound struct{ cause string }
+
+func (e *bodyNotFound) Error() string { return domain.ErrNotFound.Error() }
+func (e *bodyNotFound) Unwrap() error { return domain.ErrNotFound }
+
+// BodyNotFoundCause returns the cause of a not-found answer of RecordBody
+// ("" when err carries none).
+func BodyNotFoundCause(err error) string {
+	var e *bodyNotFound
+	if errors.As(err, &e) {
+		return e.cause
+	}
+	return ""
+}
+
 // BodyFetcher reads one stored document; *reqlog.Service implements it.
 type BodyFetcher interface {
 	Fetch(ctx context.Context, id string, at time.Time) (*reqlog.Document, error)
@@ -118,11 +142,14 @@ func (s *Service) RecordBody(ctx context.Context, caller BodyCaller, id int64) (
 		// The single-statement scope check of Record: the owner must be a member
 		// row inside the caller's scope and not an upstream-admin row.
 		if _, err := s.Record(ctx, caller.ScopePath, false, id); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return nil, &bodyNotFound{BodyCauseRefused}
+			}
 			return nil, err
 		}
 		out.Access = BodyAccessTeamAdmin
 	default:
-		return nil, domain.ErrNotFound
+		return nil, &bodyNotFound{BodyCauseRefused}
 	}
 
 	// From here on the caller is allowed to see the row, so telling it what kind
@@ -143,7 +170,7 @@ func (s *Service) RecordBody(ctx context.Context, caller BodyCaller, id int64) (
 	// A document under this id that was written for another user or key is not
 	// this row's body.
 	if doc.UserID != row.userID || doc.APIKeyID != row.apiKeyID {
-		return nil, domain.ErrNotFound
+		return nil, &bodyNotFound{BodyCauseMismatch}
 	}
 	out.Document = doc
 	return out, nil
@@ -157,7 +184,7 @@ func (s *Service) bodyRow(ctx context.Context, id int64) (*bodyRow, error) {
 FROM usage_logs ul WHERE ul.id = $1`, id).Scan(&r.id, &r.userID, &r.apiKeyID, &r.requestID, &r.createdAt)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, domain.ErrNotFound
+		return nil, &bodyNotFound{BodyCauseMissing}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("gatex usage: record body: %w", err)

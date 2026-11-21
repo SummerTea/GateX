@@ -127,6 +127,21 @@ func (f *bodyES) put(requestID string, user, key int64, at time.Time) {
 	}
 }
 
+// set replaces one field of a stored document; strip removes fields.
+func (f *bodyES) set(requestID string, at time.Time, field string, value any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.docs[indexOf(at)+"|"+requestID][field] = value
+}
+
+func (f *bodyES) strip(requestID string, at time.Time, fields ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, field := range fields {
+		delete(f.docs[indexOf(at)+"|"+requestID], field)
+	}
+}
+
 // bodyEnv: root > alpha > sub, root > beta.
 //
 //	alpha: alice (admin), bob, erin    sub: dave    beta: frank (admin), carol, bob again
@@ -339,6 +354,113 @@ func TestRequestBodyWhoMayRead(t *testing.T) {
 	for _, bad := range []string{"0", "abc", "-1", "client:req-1"} {
 		require.Equal(t, 400, b.do("GET", base+"/team/usage-records/"+bad+"/body", b.adm.jwt, nil).Status, bad)
 	}
+}
+
+// TestRequestBodyBoundaries: the edges of the read rule, and what happens to a
+// token whose holder lost its standing.
+func TestRequestBodyBoundaries(t *testing.T) {
+	es := newBodyES(t)
+	b := newBodyEnv(t, es, nil)
+	gina := b.firstLogin(b.createMember(b.adm, b.sub, "gina@example.com", "team_admin"))
+	mHank := b.createMember(b.adm, b.alpha, "hank@example.com", "team_admin")
+	aliceRow, _ := b.recorded(b.mAlice.NativeUserID)
+	bobRow, bobReq := b.recorded(b.mBob.NativeUserID)
+	erinRow, _ := b.recorded(b.mErin.NativeUserID)
+	daveRow, _ := b.recorded(b.mDave.NativeUserID)
+	hankRow, _ := b.recorded(mHank.NativeUserID)
+	admRow, _ := b.recorded(b.adm.native)
+	missing := b.body(b.alice, 999999)
+	require.Equal(t, 404, missing.Status)
+	refused := func(who string, r *reply) {
+		t.Helper()
+		require.Equal(t, 404, r.Status, "%s: %s", who, r.raw)
+		require.Equal(t, missing.raw, r.raw, who)
+	}
+
+	// A sub-team admin sees down, never up: not a member of the parent team,
+	// not the parent team's admin.
+	require.Equal(t, 200, b.body(gina, daveRow).Status)
+	refused("sub admin reads a parent-team member", b.body(gina, bobRow))
+	refused("sub admin reads the parent-team admin", b.body(gina, aliceRow))
+	// Intended: a team admin reads a fellow admin of the same team. The scope is
+	// the whole subtree, admins included (only upstream-admin rows are hidden).
+	require.Equal(t, 200, b.body(b.alice, hankRow).Status)
+	// Nobody but the platform admin reads the platform admin's own requests.
+	for who, s := range map[string]*session{"team admin": b.alice, "other team admin": b.frank, "sub admin": gina, "member": b.bob} {
+		refused(who+" reads the platform admin", b.body(s, admRow))
+	}
+	require.Equal(t, 200, b.body(b.adm, admRow).Status)
+
+	// Ids. Only plain decimal digits that fit a positive int64 are ids; leading
+	// zeros are the same number.
+	for _, bad := range []string{"9223372036854775808", "12345678901234567890", "+1", "1e3", "0x10", "%2B1", "1%20"} {
+		r := b.do("GET", base+"/team/usage-records/"+bad+"/body", b.adm.jwt, nil)
+		require.Equal(t, 400, r.Status, "%s: %s", bad, r.raw)
+		require.Equal(t, httpapi.ReasonInvalidRequest, r.Reason, bad)
+	}
+	padded := b.do("GET", fmt.Sprintf("%s/team/usage-records/00%d/body", base, bobRow), b.adm.jwt, nil)
+	require.Equal(t, 200, padded.Status, padded.raw)
+	require.Equal(t, bobReq, padded.field(t, "request_id"))
+	require.Equal(t, 1, b.count(`SELECT COUNT(*) FROM audit_logs WHERE action = $1 AND extra->'params'->>'id' = $2`, bodyReadAction, fmt.Sprint(bobRow)),
+		"the audit entry holds the parsed id, not the path text")
+	require.Zero(t, b.count(`SELECT COUNT(*) FROM audit_logs WHERE action = $1 AND extra::text LIKE '%"00%'`, bodyReadAction))
+	refused("the largest int64", b.do("GET", base+"/team/usage-records/9223372036854775807/body", b.adm.jwt, nil))
+
+	// A stored document without owner fields is nobody's body.
+	orphan, _ := b.row(b.mBob.NativeUserID, "client:orphan", b.at)
+	es.put("client:orphan", 0, 0, b.at)
+	es.strip("client:orphan", b.at, "user_id", "api_key_id")
+	refused("document without an owner", b.body(b.adm, orphan))
+	// Headers planted straight into the index never come out.
+	planted, key := b.row(b.mBob.NativeUserID, "client:planted", b.at)
+	es.put("client:planted", b.mBob.NativeUserID, key, b.at)
+	es.set("client:planted", b.at, "req_headers", map[string]string{"content-type": "application/json", "authorization": "Bearer CANARY-planted", "x-api-key": "CANARY-planted"})
+	es.set("client:planted", b.at, "resp_headers", map[string]string{"content-type": "text/event-stream", "set-cookie": "sid=CANARY-planted"})
+	pr := b.body(b.bob, planted)
+	require.Equal(t, 200, pr.Status, pr.raw)
+	require.NotContains(t, pr.raw, "CANARY")
+	require.NotContains(t, strings.ToLower(pr.raw), "authorization")
+	require.Equal(t, map[string]any{"content-type": "application/json"}, pr.field(t, "req_headers"))
+	require.Equal(t, map[string]any{"content-type": "text/event-stream"}, pr.field(t, "resp_headers"))
+
+	// A disabled subject team: its members cannot log in, but their history
+	// stays readable to the admins above it, exactly like the usage record list.
+	dis := b.do("PATCH", fmt.Sprintf("%s/team/teams/%d", base, b.sub), b.adm.jwt, map[string]any{"status": "disabled"})
+	require.Equal(t, 200, dis.Status, dis.raw)
+	require.Equal(t, 200, b.do("GET", fmt.Sprintf("%s/team/usage-records/%d", base, daveRow), b.alice.jwt, nil).Status)
+	require.Equal(t, 200, b.body(b.alice, daveRow).Status)
+	require.Equal(t, 200, b.body(b.adm, daveRow).Status)
+	// The disabled team's own admin is locked out with its token.
+	require.Equal(t, 401, b.body(gina, daveRow).Status)
+
+	audited := b.audits()
+	// A disabled member's token, and a removed member's token, read nothing,
+	// not even their own records.
+	off := b.do("PATCH", fmt.Sprintf("%s/team/members/%d", base, b.mErin.MemberID), b.adm.jwt, map[string]any{"status": "disabled"})
+	require.Equal(t, 200, off.Status, off.raw)
+	erinOwn := b.body(b.erin, erinRow)
+	require.Equal(t, 401, erinOwn.Status, erinOwn.raw)
+	require.NotContains(t, erinOwn.raw, "prompt")
+	rm := b.do("DELETE", fmt.Sprintf("%s/team/members/%d", base, b.mBob.MemberID), b.adm.jwt, nil)
+	require.Contains(t, []int{200, 204}, rm.Status, rm.raw)
+	bobOwn := b.body(b.bob, bobRow)
+	require.Equal(t, 401, bobOwn.Status, bobOwn.raw)
+	require.NotContains(t, bobOwn.raw, "prompt")
+	// The history of both stays readable to their team admin.
+	require.Equal(t, 200, b.body(b.alice, erinRow).Status)
+	require.Equal(t, 200, b.body(b.alice, bobRow).Status)
+	audited += 2
+
+	// A team admin that is demoted keeps no admin reach, with the very same token.
+	demote := b.do("PATCH", fmt.Sprintf("%s/team/members/%d", base, b.mAlice.MemberID), b.adm.jwt, map[string]any{"role": "team_member"})
+	require.Equal(t, 200, demote.Status, demote.raw)
+	refused("demoted admin reads a member", b.body(b.alice, erinRow))
+	refused("demoted admin reads a fellow admin", b.body(b.alice, hankRow))
+	require.Equal(t, audited, b.audits(), "none of the refusals is a read")
+	// It is an ordinary member now: its own record, nothing else.
+	require.Equal(t, 200, b.body(b.alice, aliceRow).Status)
+	_, canReadTeam := b.caps(b.alice)
+	require.False(t, canReadTeam)
 }
 
 func TestRequestBodyAuditEntry(t *testing.T) {

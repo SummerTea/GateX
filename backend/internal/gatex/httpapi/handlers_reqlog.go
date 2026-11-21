@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -76,16 +78,14 @@ func toRequestBodyDTO(d *reqlog.Document) requestBodyDTO {
 	out := requestBodyDTO{
 		RequestID: d.RequestID, StartedAt: d.StartedAt, CompletedAt: d.Timestamp, DurationMs: d.DurationMS,
 		Method: d.Method, Path: d.Path, PathTruncated: d.PathTruncated, Status: d.Status, Stream: d.Stream, ClientAborted: d.ClientAborted,
-		ReqHeaders: d.ReqHeaders, RespHeaders: d.RespHeaders, ReqContentType: d.ReqContentType,
-		ReqBytes: d.ReqBytes, ReqBody: d.ReqBody, ReqTruncated: d.ReqTruncated,
+		// Defence in depth: the stored headers pass the write-side allowlist
+		// again, whatever put the document into the index.
+		ReqHeaders:     reqlog.FilterStoredHeaders(d.ReqHeaders, false),
+		RespHeaders:    reqlog.FilterStoredHeaders(d.RespHeaders, true),
+		ReqContentType: d.ReqContentType,
+		ReqBytes:       d.ReqBytes, ReqBody: d.ReqBody, ReqTruncated: d.ReqTruncated,
 		RespBytes: d.RespBytes, RespBody: d.RespBody, RespTruncated: d.RespTruncated, RespTail: d.RespTail,
 		BodyOmittedReason: d.BodyOmittedReason,
-	}
-	if out.ReqHeaders == nil {
-		out.ReqHeaders = map[string]string{}
-	}
-	if out.RespHeaders == nil {
-		out.RespHeaders = map[string]string{}
 	}
 	return out
 }
@@ -113,6 +113,10 @@ func (a *API) usageRecordBody(c *gin.Context) {
 	}
 	res, err := a.d.Usage.RecordBody(c.Request.Context(), caller, id)
 	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			a.warnBodyRefused(sc, id, usage.BodyNotFoundCause(err))
+		}
+		// The client answer does not depend on the cause.
 		fail(c, err, nil)
 		return
 	}
@@ -121,6 +125,25 @@ func (a *API) usageRecordBody(c *gin.Context) {
 		return
 	}
 	response.Success(c, toRequestBodyDTO(res.Document))
+}
+
+// bodyRefusalLogEvery is the shortest gap between two refusal warnings.
+const bodyRefusalLogEvery = time.Second
+
+// warnBodyRefused leaves a trace of a body read that ended in "not found" for
+// an authenticated caller (missing record, no access, or a document that is
+// not the record's): someone walking ids shows up in the log. At most one line
+// per bodyRefusalLogEvery; the lines in between are counted in `suppressed`.
+func (a *API) warnBodyRefused(sc Scope, id int64, cause string) {
+	now := time.Now().UnixNano()
+	prev := a.bodyRefusalAt.Load()
+	if prev != 0 && now-prev < int64(bodyRefusalLogEvery) || !a.bodyRefusalAt.CompareAndSwap(prev, now) {
+		a.bodyRefusalSkipped.Add(1)
+		return
+	}
+	slog.Warn("gatex: request body read refused", "action", AuditActionRequestBodyRead,
+		"actor_user_id", sc.Detail.NativeUserID, "actor_member_id", sc.Detail.ID, "actor_team_id", sc.Detail.Team.ID,
+		"usage_record_id", id, "outcome", cause, "suppressed", a.bodyRefusalSkipped.Swap(0))
 }
 
 // auditBodyRead records who read whose body: a structured log line always, and
@@ -157,7 +180,8 @@ func (a *API) auditBodyRead(c *gin.Context, sc Scope, res *usage.BodyRead, took 
 		LatencyMs:        took.Milliseconds(),
 		Extra: map[string]any{
 			// Same shape as upstream's entries (path parameters under "params").
-			"params":            map[string]string{"id": c.Param("id")},
+			// The id is the parsed one, never the raw path text.
+			"params":            map[string]string{"id": strconv.FormatInt(res.RecordID, 10)},
 			"usage_record_id":   res.RecordID,
 			"usage_request_id":  res.RequestID,
 			"usage_created_at":  res.CreatedAt.UTC().Format(time.RFC3339),

@@ -119,11 +119,14 @@ func (s *Service) Fetch(ctx context.Context, id string, at time.Time) (*Document
 		case d.Found && len(d.Source) > 0:
 			var doc Document
 			if err := json.Unmarshal(d.Source, &doc); err != nil {
-				return nil, fmt.Errorf("%w: unreadable document", ErrUnavailable)
+				// This index gave no usable answer; another one may.
+				failed = true
+				continue
 			}
 			if doc.RequestID != id {
-				// Not the document that was asked for: never hand it out.
-				return nil, fmt.Errorf("%w: document id mismatch", ErrUnavailable)
+				// Not the document that was asked for: never hand it out, and
+				// keep looking in the other indices.
+				continue
 			}
 			return &doc, nil
 		case d.Error != nil && d.Error.Type != "index_not_found_exception":
@@ -131,7 +134,8 @@ func (s *Service) Fetch(ctx context.Context, id string, at time.Time) (*Document
 		}
 	}
 	if failed {
-		// An index exists but could not be read: "not recorded" would be a guess.
+		// No index held the document and at least one could not be read: "not
+		// recorded" would be a guess.
 		return nil, fmt.Errorf("%w: an index could not be read", ErrUnavailable)
 	}
 	return nil, ErrNotRecorded

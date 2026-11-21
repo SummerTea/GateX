@@ -139,7 +139,18 @@ func TestFetchOutcomes(t *testing.T) {
 		}, ErrNotRecorded},
 		{"indices exist, no document", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, missing, notFoundIndex(), missing) }, ErrNotRecorded},
 		{"an index cannot be read", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, missing, shardDown, notFoundIndex()) }, ErrUnavailable},
-		{"another document under the id", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, doc("client:other"), missing, missing) }, ErrUnavailable},
+		{"the same id in two indices", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, doc(id), doc(id), notFoundIndex()) }, nil},
+		{"a foreign document in one index, the right one in another", func(w http.ResponseWriter, _ *http.Request) {
+			mgetDocs(w, doc("client:other"), notFoundIndex(), doc(id))
+		}, nil},
+		{"an unreadable document in one index, the right one in another", func(w http.ResponseWriter, _ *http.Request) {
+			mgetDocs(w, map[string]any{"found": true, "_source": "not an object"}, doc(id), missing)
+		}, nil},
+		{"only a foreign document under the id", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, doc("client:other"), missing, missing) }, ErrNotRecorded},
+		{"a foreign document and a failing index", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w, doc("client:other"), shardDown, missing) }, ErrUnavailable},
+		{"only an unreadable document", func(w http.ResponseWriter, _ *http.Request) {
+			mgetDocs(w, map[string]any{"found": true, "_source": "not an object"}, missing, notFoundIndex())
+		}, ErrUnavailable},
 		{"empty answer", func(w http.ResponseWriter, _ *http.Request) { mgetDocs(w) }, ErrUnavailable},
 		{"not json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }, ErrUnavailable},
 		{"500", func(w http.ResponseWriter, _ *http.Request) {
@@ -179,6 +190,37 @@ func TestFetchOutcomes(t *testing.T) {
 		})
 	}
 	require.Zero(t, redirected.Load(), "the redirect target was contacted")
+}
+
+// A stored document without the owner fields is returned as it is: the zero
+// ids can never equal a usage row's, so the read endpoint refuses it.
+func TestFetchDocumentWithoutOwner(t *testing.T) {
+	es := newFakeES(t)
+	es.setMget(func(w http.ResponseWriter, _ *http.Request, _ []byte) bool {
+		mgetDocs(w, map[string]any{"found": true, "_source": map[string]any{"request_id": "client:abc", "req_body": "orphan"}})
+		return true
+	})
+	s := newService(t, es, svcOpt{noStart: true})
+	doc, err := s.Fetch(context.Background(), "client:abc", time.Now())
+	require.NoError(t, err)
+	require.Zero(t, doc.UserID)
+	require.Zero(t, doc.APIKeyID)
+	require.Nil(t, doc.GroupID)
+}
+
+func TestFilterStoredHeaders(t *testing.T) {
+	stored := map[string]string{
+		"content-type": "application/json", "user-agent": "ua", "x-stainless-os": "Linux", "x-request-id": "r1",
+		"authorization": "Bearer CANARY", "Authorization": "Bearer CANARY", "cookie": "a=CANARY", "x-api-key": "CANARY",
+		"x-my-token": "CANARY", "set-cookie": "s=CANARY", "accept": strings.Repeat("a", 5000),
+	}
+	req := FilterStoredHeaders(stored, false)
+	require.Equal(t, map[string]string{"content-type": "application/json", "user-agent": "ua", "x-stainless-os": "Linux",
+		"accept": strings.Repeat("a", maxHeaderValueBytes)}, req)
+	resp := FilterStoredHeaders(stored, true)
+	require.Equal(t, map[string]string{"content-type": "application/json", "x-request-id": "r1"}, resp)
+	require.NotNil(t, FilterStoredHeaders(nil, false))
+	require.Empty(t, FilterStoredHeaders(map[string]string{"authorization": "x"}, true))
 }
 
 func TestFetchTimeoutAndCancellation(t *testing.T) {

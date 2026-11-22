@@ -187,6 +187,10 @@ func (a *API) deleteTeam(c *gin.Context) {
 		logRowFailures(c, rep.Failed)
 	}
 	if err != nil {
+		if held := heldData(err); held != nil {
+			fail(c, err, held)
+			return
+		}
 		fail(c, err, toPurgeReport(rep))
 		return
 	}
@@ -342,6 +346,10 @@ func (a *API) removeMember(c *gin.Context) {
 	}
 	res, err := a.d.Team.RemoveMember(c.Request.Context(), scopeOf(c).Actor, id)
 	if err != nil {
+		if held := heldData(err); held != nil { // a hold that has not settled
+			fail(c, err, held)
+			return
+		}
 		fail(c, err, removeData(res))
 		return
 	}
@@ -352,7 +360,7 @@ func removeData(r *teamsvc.RemoveResult) any {
 	if r == nil {
 		return nil
 	}
-	return removeResultDTO{PersonDisabled: r.PersonDisabled, AdminRowUntouched: r.AdminRowUntouched}
+	return removeResultDTO{PersonDisabled: r.PersonDisabled, AdminRowUntouched: r.AdminRowUntouched, ReclaimedAmount: r.Reclaimed}
 }
 
 func (a *API) forceLogoutMember(c *gin.Context) {
@@ -430,20 +438,25 @@ func (a *API) memberBalance(c *gin.Context) {
 
 // transferFilter reads from/to; a date-only "to" is inclusive of that day.
 func transferFilter(c *gin.Context) (store.TransferFilter, bool) {
+	return ledgerFilter(c, "from", "to")
+}
+
+// ledgerFilter is transferFilter with the names of the two bounds.
+func ledgerFilter(c *gin.Context, fromName, toName string) (store.TransferFilter, bool) {
 	var f store.TransferFilter
 	loc := queryLocation(c)
-	if raw := c.Query("from"); raw != "" {
+	if raw := c.Query(fromName); raw != "" {
 		t, _, err := parseTimeParam(raw, loc)
 		if err != nil {
-			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid from")
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+fromName)
 			return f, false
 		}
 		f.From = &t
 	}
-	if raw := c.Query("to"); raw != "" {
+	if raw := c.Query(toName); raw != "" {
 		t, dateOnly, err := parseTimeParam(raw, loc)
 		if err != nil {
-			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid to")
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+toName)
 			return f, false
 		}
 		if dateOnly {

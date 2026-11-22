@@ -55,6 +55,8 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 		{"POST", "/admin/users/7/force-logout", "/admin/users/:id/force-logout"},
 		{"GET", "/admin/users/7/memberships", "/admin/users/:id/memberships"},
 		{"GET", "/admin/users", "/admin/users"},
+		{"POST", "/admin/users", "/admin/users"},
+		{"DELETE", "/admin/users/7", "/admin/users/:id"},
 	} {
 		trail = nil
 		w := httptest.NewRecorder()
@@ -62,6 +64,41 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 		require.Equal(t, http.StatusLocked, w.Code, rt.path)
 		key := " " + rt.method + " " + Prefix + rt.full
 		require.Equal(t, []string{"auth" + key, "limit" + key, "audit" + key, "compliance"}, trail, rt.path)
+	}
+}
+
+// The mutating /team routes run the audit middleware before anything of GateX:
+// JWT auth, backend-mode guard, limiter, audit, then the scope (which refuses
+// here, as nothing authenticated the request).
+func TestTeamMutationsAreAudited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var trail []string
+	step := func(name string) gin.HandlerFunc {
+		return func(c *gin.Context) { trail = append(trail, name+" "+c.Request.Method+" "+c.FullPath()) }
+	}
+	pass := func(c *gin.Context) { c.Next() }
+	api, err := New(Deps{
+		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{},
+		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{},
+		Ready:     func() error { return nil },
+		Preflight: func(context.Context) []WarningDTO { return nil },
+		AdminAuth: pass, LoginLimit: pass, Heavy: pass, AdminCompliance: pass,
+		JWTAuth: step("auth"), BackendModeGuard: step("mode"), Global: step("limit"), AuditLog: step("audit"),
+	})
+	require.NoError(t, err)
+	r := gin.New()
+	api.Register(r)
+	for _, rt := range []struct{ method, path, full string }{
+		{"PATCH", "/team/keys/7", "/team/keys/:id"},
+		{"PATCH", "/team/members/7/limits", "/team/members/:id/limits"},
+		{"PATCH", "/team/members/7", "/team/members/:id"},
+	} {
+		trail = nil
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(rt.method, Prefix+rt.path, nil))
+		require.Equal(t, http.StatusUnauthorized, w.Code, rt.path)
+		key := " " + rt.method + " " + Prefix + rt.full
+		require.Equal(t, []string{"auth" + key, "mode" + key, "limit" + key, "audit" + key}, trail, rt.path)
 	}
 }
 

@@ -82,9 +82,26 @@ type fakeCache struct {
 	mu      sync.Mutex
 	users   []int64
 	balance []int64
+	keys    []string // InvalidateAuthCacheByKey calls
 }
 
-func (f *fakeCache) InvalidateAuthCacheByKey(context.Context, string)    {}
+func (f *fakeCache) InvalidateAuthCacheByKey(_ context.Context, key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
+}
+
+func (f *fakeCache) keyInvalidations(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, k := range f.keys {
+		if k == key {
+			n++
+		}
+	}
+	return n
+}
 func (f *fakeCache) InvalidateAuthCacheByGroupID(context.Context, int64) {}
 func (f *fakeCache) InvalidateAuthCacheByUserID(_ context.Context, id int64) {
 	f.mu.Lock()

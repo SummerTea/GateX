@@ -1,0 +1,191 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+)
+
+func (a *API) teamKeys(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	q := teamsvc.KeyQuery{Page: pg.store()}
+	if q.Subtree, ok = queryBool(c, "subtree"); !ok {
+		return
+	}
+	if q.Query, ok = queryText(c, "q", teamsvc.MaxMemberQueryLen); !ok {
+		return
+	}
+	if q.MemberID, ok = queryID(c, "member_id"); !ok {
+		return
+	}
+	if q.GroupID, ok = queryID(c, "group_id"); !ok {
+		return
+	}
+	switch q.Status = c.Query("status"); q.Status {
+	case "", "active", "inactive", "disabled", "quota_exhausted", "expired":
+	default:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid status")
+		return
+	}
+	ks, total, err := a.d.Team.ListTeamKeys(c.Request.Context(), scopeOf(c).Actor, id, q)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Paginated(c, mapSlice(ks, toKey), int64(total), pg.Page, pg.Size)
+}
+
+// patchKeyReq carries the only thing a team admin may change on a member's key.
+type patchKeyReq struct {
+	Status string `json:"status" binding:"required,oneof=active inactive"`
+}
+
+func (a *API) patchKey(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req patchKeyReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	k, err := a.d.Team.SetKeyStatus(c.Request.Context(), scopeOf(c).Actor, id, req.Status)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toKey(*k))
+}
+
+// ownTransfers is the caller's own ledger; open to team members.
+func (a *API) ownTransfers(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	f, ok := ledgerFilter(c, "start", "end")
+	if !ok {
+		return
+	}
+	ts, total, err := a.d.Team.ListOwnTransfers(c.Request.Context(), scopeOf(c).Actor, f, pg.store())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Paginated(c, mapSlice(ts, toOwnTransfer), int64(total), pg.Page, pg.Size)
+}
+
+type createUserReq struct {
+	Email        string `json:"email" binding:"required,max=254"`
+	DisplayName  string `json:"display_name" binding:"max=100"`
+	TempPassword string `json:"temp_password" binding:"max=200"`
+}
+
+func (a *API) createUser(c *gin.Context) {
+	var req createUserReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := a.d.Team.CreatePerson(c.Request.Context(), scopeOf(c).Actor,
+		strings.TrimSpace(req.Email), strings.TrimSpace(req.DisplayName), req.TempPassword)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	// Shown once; the person must change it at the first login.
+	response.Created(c, createPersonResp{Person: toPerson(res.Person), TempPassword: res.TempPassword})
+}
+
+func (a *API) deleteUser(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	rep, err := a.d.Team.DeletePerson(c.Request.Context(), scopeOf(c).Actor, id)
+	if rep != nil {
+		logRowFailures(c, rep.Failed)
+	}
+	if err != nil {
+		if held := heldData(err); held != nil {
+			fail(c, err, held)
+			return
+		}
+		fail(c, err, toPurgeReport(rep))
+		return
+	}
+	response.Success(c, toPurgeReport(rep))
+}
+
+// settleMember zeroes the upstream row of a removed member (platform only).
+func (a *API) settleMember(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	res, err := a.d.Team.SettleMember(c.Request.Context(), scopeOf(c).Actor, id)
+	if err != nil {
+		fail(c, err, heldData(err))
+		return
+	}
+	response.Success(c, settleDTO{Direction: res.Direction, Amount: res.Amount})
+}
+
+func (a *API) teamLimits(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	sub, ok := queryBool(c, "subtree")
+	if !ok {
+		return
+	}
+	ls, total, err := a.d.Team.ListMemberLimits(c.Request.Context(), scopeOf(c).Actor, id, sub, pg.store())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Paginated(c, mapSlice(ls, toMemberLimits), int64(total), pg.Page, pg.Size)
+}
+
+// patchLimitsReq: platform_quotas is accepted only to answer it with a typed
+// refusal (see teamsvc.SetMemberLimits); null and absent mean "not given".
+type patchLimitsReq struct {
+	Concurrency    *int            `json:"concurrency" binding:"omitempty,gte=1"`
+	RPMLimit       *int            `json:"rpm_limit" binding:"omitempty,gte=0"`
+	PlatformQuotas json.RawMessage `json:"platform_quotas"`
+}
+
+func (a *API) patchMemberLimits(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req patchLimitsReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	given := len(req.PlatformQuotas) > 0 && string(req.PlatformQuotas) != "null"
+	l, err := a.d.Team.SetMemberLimits(c.Request.Context(), scopeOf(c).Actor, id,
+		teamsvc.LimitsInput{Concurrency: req.Concurrency, RPMLimit: req.RPMLimit, QuotasGiven: given})
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toMemberLimits(*l))
+}

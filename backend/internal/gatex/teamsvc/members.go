@@ -516,6 +516,95 @@ type RemoveResult struct {
 	// AdminRowUntouched: ForceLogout could not rotate a genuine platform-admin
 	// row's hash (already issued access tokens stay valid until they expire).
 	AdminRowUntouched bool
+	// Reclaimed is the balance that was on the member's upstream row and moved to
+	// the acting admin's own row with the removal (0 when there was none).
+	Reclaimed float64
+}
+
+// RemovalReclaimNote is the note of the ledger row a removal writes when it
+// reclaims the member's remaining balance. It is a fixed marker, not free text:
+// user-entered notes cannot be mistaken for it by accident, and a UI translates it.
+const RemovalReclaimNote = "gatex:removed_member"
+
+// removeInTx is the unit of work of a removal, inside the caller's transaction
+// (which holds the member's person and team row locks): the member becomes
+// removed, whatever positive balance its upstream row holds moves to the acting
+// admin's own upstream row (the platform admin's root-team row for the platform
+// actor) with a ledger row of kind reclaim and note RemovalReclaimNote, and the
+// row is queued for projection. Either all of it commits or none: a removal
+// never leaves money behind on a row that is about to be closed, and a reclaim
+// that cannot be done (the acting admin has no upstream row, or its own negative
+// balance would stay negative) fails the removal as a whole.
+//
+// A negative balance is left where it is and nothing is recorded: there is
+// nothing to hand to the admin, and a debt must not disappear silently. Such a
+// row later refuses a purge (BalanceHeldError) until it is settled.
+//
+// A non-zero frozen balance refuses the removal (BalanceHeldError of kind
+// ErrMemberHasFrozenBalance).
+//
+// Both upstream rows are locked FOR UPDATE in ascending id order, the order
+// every balance movement uses, BEFORE the balance is read: a deduction or a grant
+// that runs concurrently either finished before the lock, and is then part of
+// the amount read, or waits for this transaction. So the amount read is exactly
+// the amount moved, the member's row ends at zero, and the ledger says what
+// happened.
+func (s *Service) removeInTx(txCtx context.Context, a Actor, md *domain.MemberDetail) (personDisabled bool, reclaimed float64, err error) {
+	if personDisabled, err = s.st.RemoveMember(txCtx, md.ID); err != nil {
+		return false, 0, err
+	}
+	own, from := a.ownNativeID(), md.NativeUserID
+	ids := []int64{from}
+	if own > 0 && own != from {
+		ids = append(ids, own)
+	}
+	funds, err := s.st.LockNativeFunds(txCtx, ids...)
+	if err != nil {
+		return false, 0, err
+	}
+	// An upstream hold (frozen balance) settles later, into or out of the balance:
+	// removing the member now would leave that money to land on a closed row.
+	// The removal waits until the hold has settled.
+	if f := funds[from]; f.Frozen != 0 {
+		return false, 0, &BalanceHeldError{Kind: ErrMemberHasFrozenBalance, Held: []HeldBalance{{MemberID: md.ID, NativeUserID: from,
+			TeamID: md.Team.ID, TeamCode: md.Team.Code, Balance: f.Balance, Frozen: f.Frozen}}}
+	}
+	if amount := funds[from].Balance; amount > 0 {
+		if len(ids) != 2 {
+			return false, 0, fmt.Errorf("teamsvc: member %d holds balance but the acting admin has no upstream row to receive it", md.ID)
+		}
+		first, second := []any{from, -amount}, []any{own, amount}
+		if own < from {
+			first, second = second, first
+		}
+		for _, step := range [][]any{first, second} {
+			if _, err := s.d.Users.AdjustBalance(txCtx, step[0].(int64), step[1].(float64)); err != nil {
+				if errors.Is(err, service.ErrBalanceNegative) {
+					return false, 0, ErrRecipientBalanceNegative
+				}
+				return false, 0, err
+			}
+		}
+		row := &domain.BalanceTransfer{ActorMemberID: a.createdBy(), ActorNativeUserID: &own, FromNativeUserID: &from, ToNativeUserID: &own,
+			Amount: amount, Kind: domain.TransferKindReclaim, Notes: RemovalReclaimNote}
+		if err := s.st.InsertBalanceTransfer(txCtx, row); err != nil {
+			return false, 0, err
+		}
+		reclaimed = amount
+	}
+	return personDisabled, reclaimed, s.st.EnqueueProjectionMember(txCtx, md.ID, "member_removed")
+}
+
+// afterReclaim drops the cached balances of both rows once a removal that moved
+// money has committed (independent of the request's cancellation).
+func (s *Service) afterReclaim(ctx context.Context, a Actor, memberNativeID int64, reclaimed float64) {
+	if reclaimed <= 0 {
+		return
+	}
+	cctx, cancel := detach(ctx)
+	defer cancel()
+	s.invalidateUser(cctx, memberNativeID)
+	s.invalidateUser(cctx, a.ownNativeID())
 }
 
 // RemoveMember removes a member (not yourself). GateX is changed first, then the
@@ -538,16 +627,14 @@ func (s *Service) RemoveMember(ctx context.Context, a Actor, id int64) (*RemoveR
 		return nil, err
 	}
 	res := &RemoveResult{}
-	if err := s.withMember(ctx, a, id, true, func(ctx context.Context, _ *domain.MemberDetail) error {
+	if err := s.withMember(ctx, a, id, true, func(ctx context.Context, cur *domain.MemberDetail) error {
 		var e error
-		res.PersonDisabled, e = s.st.RemoveMember(ctx, id)
-		if e != nil {
-			return e
-		}
-		return s.st.EnqueueProjectionMember(ctx, id, "member_removed")
+		res.PersonDisabled, res.Reclaimed, e = s.removeInTx(ctx, a, cur)
+		return e
 	}); err != nil {
 		return nil, err
 	}
+	s.afterReclaim(ctx, a, md.NativeUserID, res.Reclaimed)
 	// Committed (and queued): the projection and, for a person left without a
 	// team, the forced logout no longer depend on the request.
 	ctx, cancel := detach(ctx)
@@ -671,26 +758,97 @@ func errCannotAdd() error {
 func errTampered() error { return conflictError{is: "tampered", msg: ErrTamperedAdminRow.Error()} }
 func errHolder() error   { return conflictError{is: "holder", msg: ErrPlatformAdminHolder.Error()} }
 
-// KeyView is an API key with its value masked.
+// KeyView is an API key with its value masked, as its owner sees it upstream
+// (handler/dto APIKey) minus the key itself, plus the membership that owns it.
 type KeyView struct {
-	ID         int64
-	Name       string
-	MaskedKey  string
-	GroupID    *int64
-	Status     string
-	LastUsedAt *time.Time
-	CreatedAt  time.Time
-	ExpiresAt  *time.Time
-	Quota      float64
-	QuotaUsed  float64
+	ID          int64
+	Name        string
+	MaskedKey   string
+	GroupID     *int64
+	GroupName   string
+	Status      string
+	IPWhitelist []string
+	IPBlacklist []string
+	LastUsedAt  *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	ExpiresAt   *time.Time
+	Quota       float64
+	QuotaUsed   float64
+	// AdminLocked: an administrator switched the key off; its owner cannot switch
+	// it on again until an administrator does (see SetKeyStatus).
+	AdminLocked bool
+
+	// Cost limits per rolling window in USD (0 = unlimited). Usage is the
+	// EFFECTIVE usage: 0 once the window has expired, as upstream reports it.
+	// Reset*At is set only while the window is running.
+	RateLimit5h, RateLimit1d, RateLimit7d       float64
+	Usage5h, Usage1d, Usage7d                   float64
+	Window5hStart, Window1dStart, Window7dStart *time.Time
+	Reset5hAt, Reset1dAt, Reset7dAt             *time.Time
+
+	MemberID          int64
+	MemberEmail       string
+	MemberDisplayName string
+	MemberStatus      string
+	TeamID            int64
+	TeamCode          string
+	TeamName          string
 }
 
-// MaskKey keeps at most the first 4 and last 4 characters of a key.
-func MaskKey(k string) string {
-	if len(k) <= 12 {
-		return "****"
+// keyView renders an upstream key. The key value goes through MaskKey here and
+// nowhere else; windows follow upstream's own DTO mapper (APIKeyFromService).
+func keyView(k *service.APIKey) KeyView {
+	v := KeyView{ID: k.ID, Name: k.Name, MaskedKey: MaskKey(strings.TrimSpace(k.Key)), GroupID: k.GroupID, Status: k.Status,
+		IPWhitelist: orEmpty(k.IPWhitelist), IPBlacklist: orEmpty(k.IPBlacklist),
+		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt, ExpiresAt: k.ExpiresAt,
+		Quota: k.Quota, QuotaUsed: k.QuotaUsed,
+		RateLimit5h: k.RateLimit5h, RateLimit1d: k.RateLimit1d, RateLimit7d: k.RateLimit7d,
+		Usage5h: k.EffectiveUsage5h(), Usage1d: k.EffectiveUsage1d(), Usage7d: k.EffectiveUsage7d(),
+		Window5hStart: k.Window5hStart, Window1dStart: k.Window1dStart, Window7dStart: k.Window7dStart}
+	if k.Group != nil {
+		v.GroupName = k.Group.Name
 	}
-	return k[:4] + "****" + k[len(k)-4:]
+	reset := func(start *time.Time, d time.Duration) *time.Time {
+		if service.IsWindowExpired(start, d) {
+			return nil
+		}
+		t := start.Add(d)
+		return &t
+	}
+	v.Reset5hAt = reset(k.Window5hStart, service.RateLimitWindow5h)
+	v.Reset1dAt = reset(k.Window1dStart, service.RateLimitWindow1d)
+	v.Reset7dAt = reset(k.Window7dStart, service.RateLimitWindow7d)
+	return v
+}
+
+func orEmpty(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+func (v *KeyView) setMember(md *domain.MemberDetail) {
+	v.MemberID, v.MemberEmail, v.MemberDisplayName, v.MemberStatus = md.ID, md.User.Email, md.User.DisplayName, md.Status
+	v.TeamID, v.TeamCode, v.TeamName = md.Team.ID, md.Team.Code, md.Team.Name
+}
+
+// MaskKey shows as little of a key as still identifies it, never more than a
+// third of it: the first 4 and last 4 characters only for a key of at least 24
+// characters, the first 4 only for a key of 12 to 23 characters (so a
+// 16-character custom key shows a quarter of itself, not half), and nothing of a
+// shorter one. store's maskedKeyExpr is the same rule in SQL; the two are tested
+// against each other.
+func MaskKey(k string) string {
+	r := []rune(k)
+	switch {
+	case len(r) >= 24:
+		return string(r[:4]) + "****" + string(r[len(r)-4:])
+	case len(r) >= 12:
+		return string(r[:4]) + "****"
+	}
+	return "****"
 }
 
 // ListMemberKeys pages a member's upstream API keys with the key value masked.
@@ -709,10 +867,18 @@ func (s *Service) ListMemberKeys(ctx context.Context, a Actor, memberID int64, p
 		return nil, 0, err
 	}
 	out := make([]KeyView, len(keys))
-	for i, k := range keys {
-		out[i] = KeyView{ID: k.ID, Name: k.Name, MaskedKey: MaskKey(strings.TrimSpace(k.Key)), GroupID: k.GroupID,
-			Status: k.Status, LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt,
-			Quota: k.Quota, QuotaUsed: k.QuotaUsed}
+	ids := make([]int64, len(keys))
+	for i := range keys {
+		ids[i] = keys[i].ID
+	}
+	locked, err := s.st.LockedKeys(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range keys {
+		out[i] = keyView(&keys[i])
+		out[i].setMember(md)
+		out[i].AdminLocked = locked[keys[i].ID]
 	}
 	total := int64(len(keys))
 	if res != nil {

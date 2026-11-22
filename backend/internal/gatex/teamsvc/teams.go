@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -325,6 +326,16 @@ func (s *Service) DeleteTeam(ctx context.Context, a Actor, id int64) (*PurgeRepo
 		if n > 0 {
 			return nil, domain.ErrHasMembers
 		}
+		// Money first: the purge deletes upstream rows together with their
+		// balance. Any balance left on a removed member refuses the deletion
+		// before anything changes (reclaim it, see Transfer).
+		held, err := s.heldInTeam(ctx, t, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(held) > 0 {
+			return nil, &BalanceHeldError{Kind: ErrTeamHasBalance, Held: held}
+		}
 	}
 	return s.finishDelete(ctx, t)
 }
@@ -363,6 +374,16 @@ func (s *Service) PurgeTeam(ctx context.Context, a Actor, id int64) (*PurgeRepor
 		if len(sub) > 1 {
 			return nil, domain.ErrHasChildren
 		}
+		// Money first, before anything changes: a removal reclaims a member's
+		// positive balance to the acting admin, so only what a removal cannot
+		// carry away refuses the purge (leftovers on removed members, negatives).
+		held, err := s.heldInTeam(ctx, t, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(held) > 0 {
+			return nil, &BalanceHeldError{Kind: ErrTeamHasBalance, Held: held}
+		}
 		members, err := s.collectMembers(ctx, t.ID)
 		if err != nil {
 			return nil, err
@@ -371,14 +392,15 @@ func (s *Service) PurgeTeam(ctx context.Context, a Actor, id int64) (*PurgeRepor
 			if m.Status == domain.StatusRemoved {
 				continue
 			}
-			if err := s.st.WithTx(ctx, func(txCtx context.Context) error {
-				if _, err := s.st.RemoveMember(txCtx, m.ID); err != nil {
-					return err
-				}
-				return s.st.EnqueueProjectionMember(txCtx, m.ID, "member_removed")
+			var reclaimed float64
+			if err := s.st.WithTxRetry(ctx, retryAttempts, func(txCtx context.Context) error {
+				var e error
+				_, reclaimed, e = s.removeInTx(txCtx, a, &m)
+				return e
 			}); err != nil && !errors.Is(err, domain.ErrInvalidState) {
 				return nil, err
 			}
+			s.afterReclaim(ctx, a, m.NativeUserID, reclaimed)
 			if _, err := s.projectRow(ctx, m.NativeUserID, projOpts{platform: true}); err != nil {
 				return nil, recorded(err)
 			}
@@ -407,71 +429,156 @@ type PurgeReport struct {
 	Failed []RowFailure
 }
 
+// finishDelete soft-deletes t (unless it already is) and purges its removed
+// members.
+//
+// For a live team NOTHING irreversible happens before every member is claimed:
+// each member is claimed first (store.ClaimMemberForPurge: still removed, no
+// balance, no frozen balance, decided under the person's lock). If any claim is
+// refused, the claims made by this call are released and the deletion is refused
+// with what is held, the team untouched. So balance that reached a row after the
+// caller's check (a late deduction settling, a hold being released) can never be
+// stranded behind a deleted team. Only when all are claimed is the team
+// soft-deleted and the upstream rows deleted.
+//
+// For a team that is already soft-deleted (an interrupted purge being repeated)
+// each pending member is purged on its own.
 func (s *Service) finishDelete(ctx context.Context, t *domain.Team) (*PurgeReport, error) {
-	if t.DeletedAt == nil {
-		if err := s.st.SoftDeleteTeam(ctx, t.ID); err != nil {
-			return nil, err
-		}
-		var err error
-		if t, err = s.st.GetTeamByIDRaw(ctx, t.ID); err != nil {
-			return nil, err
-		}
-	}
-	rep := &PurgeReport{}
 	members, err := s.purgeCandidates(ctx, t)
 	if err != nil {
-		return rep, err
+		return nil, err
 	}
+	rep := &PurgeReport{}
+	if t.DeletedAt != nil {
+		for _, m := range members {
+			if err := s.purgeMember(ctx, m); err != nil {
+				rep.Failed = append(rep.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: err.Error()})
+				continue
+			}
+			rep.Purged = append(rep.Purged, m.ID)
+		}
+		return rep, purgeErr(rep)
+	}
+	var claimed []domain.Member
+	release := func() {
+		rctx, cancel := detach(ctx)
+		defer cancel()
+		for _, m := range claimed {
+			if m.DeletedAt == nil { // only what this call claimed
+				_ = s.st.ReleaseMemberClaim(rctx, m.ID)
+			}
+		}
+	}
+	var held []HeldBalance
 	for _, m := range members {
-		if err := s.purgeMember(ctx, m); err != nil {
+		err := s.claimMember(ctx, m)
+		var np *notPurgeableError
+		switch {
+		case errors.As(err, &np) && np.status != domain.StatusRemoved:
+			release()
+			return nil, domain.ErrHasMembers // a member came back since the caller looked
+		case errors.As(err, &np):
+			held = append(held, HeldBalance{MemberID: m.ID, NativeUserID: m.NativeUserID, TeamID: t.ID, TeamCode: t.Code,
+				Balance: np.funds.Balance, Frozen: np.funds.Frozen})
+		case err != nil:
+			release()
+			return nil, err
+		default:
+			claimed = append(claimed, m)
+		}
+	}
+	if len(held) > 0 {
+		release()
+		return nil, &BalanceHeldError{Kind: ErrTeamHasBalance, Held: held}
+	}
+	if err := s.st.SoftDeleteTeam(ctx, t.ID); err != nil {
+		release()
+		return nil, err
+	}
+	for _, m := range claimed {
+		if err := s.purgeMember(ctx, m, true); err != nil {
 			rep.Failed = append(rep.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: err.Error()})
 			continue
 		}
 		rep.Purged = append(rep.Purged, m.ID)
 	}
+	return rep, purgeErr(rep)
+}
+
+func purgeErr(rep *PurgeReport) error {
 	if len(rep.Failed) > 0 {
-		return rep, fmt.Errorf("%w: %d member(s) failed", ErrPurgeIncomplete, len(rep.Failed))
+		return fmt.Errorf("%w: %d member(s) failed", ErrPurgeIncomplete, len(rep.Failed))
 	}
-	return rep, nil
+	return nil
 }
 
-// purgeCandidates lists the members of t that still await their purge
-// (deleted_at unset). The store lists members only for live teams, so for a
-// soft-deleted team they are found through the upstream user ids of the scope.
+// purgeCandidates lists the removed members of t whose purge is not finished:
+// not yet claimed, or claimed with the upstream row still present (a purge that
+// stopped between its claim and the upstream delete, e.g. a crash). The same
+// list serves a live team and a soft-deleted one.
 func (s *Service) purgeCandidates(ctx context.Context, t *domain.Team) ([]domain.Member, error) {
-	if t.DeletedAt == nil {
-		rows, err := s.collectMembers(ctx, t.ID)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]domain.Member, len(rows))
-		for i, r := range rows {
-			out[i] = r.Member
-		}
-		return out, nil
-	}
-	nids, err := s.st.ListNativeUserIDsByScope(ctx, t.Path)
-	if err != nil {
-		return nil, err
-	}
-	var out []domain.Member
-	for _, id := range nids {
-		m, err := s.st.GetMemberByNativeUserIDRaw(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if m.TeamID == t.ID && m.DeletedAt == nil {
-			out = append(out, *m)
-		}
-	}
-	return out, nil
+	return s.st.ListPurgePendingByTeam(ctx, t.ID)
 }
 
-// purgeMember deletes the upstream row of a removed member and marks the
-// member deleted. Each step is idempotent.
-func (s *Service) purgeMember(ctx context.Context, m domain.Member) error {
-	if m.Status != domain.StatusRemoved {
-		return fmt.Errorf("member %d is %s: %w", m.ID, m.Status, domain.ErrInvalidState)
+// notPurgeableError is the refusal of a purge claim: the member is no longer
+// removed (it was reactivated since the caller looked) or its upstream row holds
+// balance or frozen balance. Nothing was changed. It matches domain.ErrInvalidState.
+type notPurgeableError struct {
+	memberID int64
+	status   string
+	funds    store.NativeFunds
+}
+
+func (e *notPurgeableError) Error() string {
+	return fmt.Sprintf("member %d cannot be purged: status %s, balance %g, frozen %g", e.memberID, e.status, e.funds.Balance, e.funds.Frozen)
+}
+func (e *notPurgeableError) Is(target error) bool { return target == domain.ErrInvalidState }
+
+// Test hooks: purgeHook runs before every purge claim (between a caller's checks
+// and the claim); purgeCrashHook runs between a committed claim and the upstream
+// delete, and a non-nil error stops the purge there, as a crash would.
+var (
+	purgeHook      func(memberID int64)
+	purgeCrashHook func(memberID int64) error
+)
+
+// claimMember takes the purge decision for one member. It never trusts the
+// member the caller read: store.ClaimMemberForPurge decides again from fresh
+// rows, under the person's row lock (the lock a reactivation takes), requires
+// "removed" and no balance of either kind, and marks the member deleted in the
+// same transaction. From that commit on the row can no longer come back. A re-add
+// or balance that got in first makes the claim fail (*notPurgeableError) and
+// nothing is changed.
+func (s *Service) claimMember(ctx context.Context, m domain.Member) error {
+	if purgeHook != nil {
+		purgeHook(m.ID)
+	}
+	claimed, status, funds, err := s.st.ClaimMemberForPurge(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return &notPurgeableError{memberID: m.ID, status: status, funds: funds}
+	}
+	return nil
+}
+
+// purgeMember claims a removed member (claimMember; skipped when the caller
+// holds the claim already) and then deletes its upstream row. If the delete
+// fails, or the process dies before it, the claim STAYS: the member cannot be
+// reactivated, and purgeCandidates keeps listing it (claimed, upstream row
+// present) so that repeating the deletion, DeletePerson or Reconcile finishes
+// it. Each step is idempotent.
+func (s *Service) purgeMember(ctx context.Context, m domain.Member, claimed ...bool) error {
+	if len(claimed) == 0 || !claimed[0] {
+		if err := s.claimMember(ctx, m); err != nil {
+			return err
+		}
+	}
+	if purgeCrashHook != nil {
+		if err := purgeCrashHook(m.ID); err != nil {
+			return err
+		}
 	}
 	// Close the row first so a failing DeleteUser leaves it disabled (platform:
 	// DeleteUser refuses admin rows, so a tampered one is demoted here).
@@ -479,7 +586,46 @@ func (s *Service) purgeMember(ctx context.Context, m domain.Member) error {
 	if err := s.d.Admin.DeleteUser(ctx, m.NativeUserID); err != nil && !errors.Is(err, service.ErrUserNotFound) {
 		return err
 	}
-	return s.st.MarkMemberDeleted(ctx, m.ID)
+	return nil
+}
+
+// ErrTeamHasBalance: a member row the deletion would purge still holds balance
+// (see BalanceHeldError); reclaim it first.
+var ErrTeamHasBalance = errors.New("teamsvc: a member of the team still holds balance")
+
+// heldInTeam lists the member rows of t (any status) whose upstream row holds a
+// balance the purge could not carry away: any non-zero balance of a removed
+// member, and with onlyRemoved=false also a negative balance of a member that is
+// still to be removed (its positive balance is reclaimed by the removal).
+//
+// A non-zero frozen balance (an upstream hold that has not settled) is held in
+// every case: neither a removal nor a purge can carry it away.
+func (s *Service) heldInTeam(ctx context.Context, t *domain.Team, onlyRemoved bool) ([]HeldBalance, error) {
+	members, err := s.collectMembers(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(members))
+	for i, m := range members {
+		ids[i] = m.NativeUserID
+	}
+	funds, err := s.st.NativeFundsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []HeldBalance
+	for _, m := range members {
+		f := funds[m.NativeUserID]
+		removed := m.Status == domain.StatusRemoved
+		switch {
+		case f.Zero(), !removed && onlyRemoved:
+			continue
+		case !removed && f.Frozen == 0 && f.Balance > 0:
+			continue // the removal reclaims it
+		}
+		out = append(out, HeldBalance{MemberID: m.ID, NativeUserID: m.NativeUserID, TeamID: t.ID, TeamCode: t.Code, Balance: f.Balance, Frozen: f.Frozen})
+	}
+	return out, nil
 }
 
 // Counts returns member counts per status for a team or its subtree. For

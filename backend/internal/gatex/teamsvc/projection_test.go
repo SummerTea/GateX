@@ -245,7 +245,9 @@ func TestPurgeTeamIsResumableAfterMidwayFailure(t *testing.T) {
 	require.Equal(t, 1, e.count(`SELECT COUNT(*) FROM users WHERE id = $1 AND deleted_at IS NOT NULL`, m1.NativeUserID))
 	require.Equal(t, 1, e.count(`SELECT COUNT(*) FROM gatex_members WHERE id = $1 AND deleted_at IS NOT NULL`, m1.ID))
 	require.Equal(t, 0, e.count(`SELECT COUNT(*) FROM users WHERE id = $1 AND deleted_at IS NOT NULL`, m2.NativeUserID))
-	require.Equal(t, 0, e.count(`SELECT COUNT(*) FROM gatex_members WHERE id = $1 AND deleted_at IS NOT NULL`, m2.ID))
+	// m2 stays claimed (it can no longer come back); its upstream row is still
+	// there, which is what marks the purge as unfinished.
+	require.Equal(t, 1, e.count(`SELECT COUNT(*) FROM gatex_members WHERE id = $1 AND deleted_at IS NOT NULL`, m2.ID))
 	require.Equal(t, domain.StatusRemoved, e.detail(m2.ID).Status)
 	// access is closed throughout: the leftover row is disabled
 	require.Equal(t, service.StatusDisabled, e.status(m2))

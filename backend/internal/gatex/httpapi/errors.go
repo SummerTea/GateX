@@ -51,6 +51,7 @@ const (
 	kindRetryable          // 503 + Retry-After
 	kindPending            // 202, the change is recorded
 	kindWithReport         // 500 carrying the service's report as data
+	kindWithData           // an ordinary refusal that carries data explaining it (not logged)
 )
 
 type errEntry struct {
@@ -88,6 +89,13 @@ var errTable = []errEntry{
 	// --- teamsvc: conflicts and validation
 	{err: teamsvc.ErrIdempotencyConflict, status: http.StatusConflict, reason: "GATEX_IDEMPOTENCY_CONFLICT", msg: "the idempotency key was used with different parameters"},
 	{err: teamsvc.ErrUpstreamEmailTaken, status: http.StatusConflict, reason: "GATEX_SYNTHETIC_EMAIL_CONFLICT", msg: "the generated account address (team code plus email) is already taken"},
+	{err: teamsvc.ErrPersonExists, status: http.StatusConflict, reason: "GATEX_PERSON_EXISTS", msg: "a person with this email already exists"},
+	{err: teamsvc.ErrPersonHasBalance, status: http.StatusConflict, reason: "GATEX_PERSON_HAS_BALANCE", msg: "a removed membership still holds balance; reclaim it first", kind: kindWithData},
+	{err: teamsvc.ErrMemberHasFrozenBalance, status: http.StatusConflict, reason: "GATEX_MEMBER_HAS_FROZEN_BALANCE", msg: "the member has a frozen balance that has not settled yet; try again later", kind: kindWithData},
+	{err: teamsvc.ErrKeyAdminLocked, status: http.StatusForbidden, reason: teamsvc.KeyAdminLockedReason, msg: "this key was disabled by an administrator"},
+	{err: teamsvc.ErrTeamHasBalance, status: http.StatusConflict, reason: "GATEX_TEAM_HAS_BALANCE", msg: "a member of the team still holds balance; reclaim it first", kind: kindWithData},
+	{err: teamsvc.ErrPersonHasMemberships, status: http.StatusConflict, reason: "GATEX_PERSON_HAS_MEMBERSHIPS", msg: "the person still has memberships; remove them first"},
+	{err: teamsvc.ErrQuotasUnsupported, status: http.StatusNotImplemented, reason: "GATEX_PLATFORM_QUOTAS_UNSUPPORTED", msg: "platform quotas cannot be changed here; use the upstream console"},
 	{err: teamsvc.ErrCannotAddPerson, status: http.StatusConflict, reason: "GATEX_CANNOT_ADD_PERSON", msg: "this person cannot be added to the team"},
 	{err: teamsvc.ErrPlatformAdminHolder, status: http.StatusConflict, reason: "GATEX_PLATFORM_ADMIN_HOLDER", msg: "a platform administrator cannot be demoted, disabled or removed through GateX"},
 	{err: teamsvc.ErrTamperedAdminRow, status: http.StatusConflict, reason: "GATEX_TAMPERED_ADMIN_ROW", msg: "the member's upstream row has the admin role; fix it upstream first"},
@@ -219,6 +227,8 @@ func fail(c *gin.Context, err error, data any) {
 		return
 	case kindWithReport:
 		slog.Error("gatex: incomplete operation", "reason", m.Reason, "request_id", requestID(c), "route", c.FullPath(), "error", logredact.RedactText(err.Error()))
+		body.Data = data
+	case kindWithData:
 		body.Data = data
 	case kindRetryable:
 		c.Header("Retry-After", "1")

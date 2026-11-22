@@ -109,6 +109,17 @@ var methodOf = map[string]string{
 	"EnableMember": "SetMemberStatus", "RemoveMember": "RemoveMember", "ForceLogout": "ForceLogoutMember",
 	"ListKeys": "ListMemberKeys", "ListMemberTransfers": "ListMemberTransfers", "TransferTo": "Transfer",
 	"ReclaimFrom": "Transfer", "Mint": "Mint", "ContainTampered": "ContainTamperedAdminRow",
+	"ListTeamKeys": "ListTeamKeys", "ListTeamKeysSubtree": "ListTeamKeys", "ListMemberLimits": "ListMemberLimits",
+	"SetKeyStatus": "SetKeyStatus", "SetMemberLimits": "SetMemberLimits",
+}
+
+// keyOf gives the member an API key and returns its id.
+func (e *env) keyOf(nativeID int64) int64 {
+	e.t.Helper()
+	var id int64
+	require.NoError(e.t, e.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) VALUES ($1, $2, 'k') RETURNING id`,
+		nativeID, "sk-"+uniq("authz-key-value-")).Scan(&id))
+	return id
 }
 
 func teamOps() []teamOp {
@@ -178,6 +189,18 @@ func teamOps() []teamOp {
 			_, err := e.svc.SetTeamGroups(bg, a, t.ID, nil)
 			return err
 		}},
+		{name: "ListTeamKeys", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
+			_, _, err := e.svc.ListTeamKeys(bg, a, t.ID, teamsvc.KeyQuery{})
+			return err
+		}},
+		{name: "ListTeamKeysSubtree", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
+			_, _, err := e.svc.ListTeamKeys(bg, a, t.ID, teamsvc.KeyQuery{Subtree: true})
+			return err
+		}},
+		{name: "ListMemberLimits", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
+			_, _, err := e.svc.ListMemberLimits(bg, a, t.ID, true, store.Page{})
+			return err
+		}},
 	}
 }
 
@@ -218,6 +241,15 @@ func memberOps() []memberOp {
 		}},
 		{name: "ReclaimFrom", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
 			_, err := e.svc.Transfer(bg, a, teamsvc.TransferInput{MemberID: m.ID, Amount: 0.5, Direction: teamsvc.DirectionReclaim})
+			return err
+		}},
+		{name: "SetKeyStatus", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			_, err := e.svc.SetKeyStatus(bg, a, e.keyOf(m.NativeUserID), teamsvc.KeyStatusInactive)
+			return err
+		}},
+		{name: "SetMemberLimits", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			n := 7
+			_, err := e.svc.SetMemberLimits(bg, a, m.ID, teamsvc.LimitsInput{Concurrency: &n})
 			return err
 		}},
 		{name: "ContainTampered", platformOnly: true, run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
@@ -384,7 +416,8 @@ func TestAuthorizationMatrix(t *testing.T) {
 	// Coverage: every exported Service method must appear in this matrix (or be
 	// listed as exempt) so a new operation cannot ship without an isolation case.
 	covered := map[string]bool{"ListPeople": true, "SetPersonStatus": true, "ResetPersonPassword": true,
-		"ListPersonMemberships": true, "ForceLogoutPerson": true, "Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true, "ListTeamSummaries": true}
+		"ListPersonMemberships": true, "ForceLogoutPerson": true, "CreatePerson": true, "DeletePerson": true, "SettleMember": true,
+		"ListOwnTransfers": true, "Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true, "ListTeamSummaries": true}
 	for _, op := range teamOps() {
 		covered[methodOf[op.name]] = true
 	}
@@ -427,6 +460,19 @@ func TestAuthorizationMatrix(t *testing.T) {
 			require.Equal(t, want, classify(err))
 			_, err = e.svc.ForceLogoutPerson(bg, ac.a, uid)
 			require.Equal(t, want, classify(err))
+			created, err := e.svc.CreatePerson(bg, ac.a, uniq("np")+"@example.com", "", "")
+			require.Equal(t, want, classify(err))
+			if created == nil { // a refused caller cannot delete either, whoever the target is
+				created, err = e.svc.CreatePerson(bg, e.rootAdm, uniq("np")+"@example.com", "", "")
+				require.NoError(t, err)
+			}
+			_, err = e.svc.DeletePerson(bg, ac.a, created.Person.ID)
+			require.Equal(t, want, classify(err))
+			_, gone := e.member(tr.a, domain.RoleTeamMember)
+			_, err = e.svc.RemoveMember(bg, e.rootAdm, gone.ID)
+			require.NoError(t, err)
+			_, err = e.svc.SettleMember(bg, ac.a, gone.ID)
+			require.Equal(t, want, classify(err))
 			_, err = e.svc.Reconcile(bg, ac.a, tr.a.Path)
 			require.Equal(t, want, classify(err))
 			_, err = e.svc.ReconcileWith(bg, ac.a, tr.a.Path, teamsvc.ReconcileOptions{})
@@ -434,11 +480,13 @@ func TestAuthorizationMatrix(t *testing.T) {
 		})
 	}
 
-	// Context is the only operation open to a team_member.
+	// Context and the caller's own ledger are the only operations open to a team_member.
 	for _, ac := range actors {
 		cx, err := e.svc.Context(context.Background(), ac.a)
 		require.NoError(t, err, ac.name)
 		require.Equal(t, ac.a.IsPlatform(), cx.Platform)
+		_, _, err = e.svc.ListOwnTransfers(context.Background(), ac.a, store.TransferFilter{}, store.Page{})
+		require.NoError(t, err, ac.name)
 	}
 }
 

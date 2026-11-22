@@ -521,6 +521,45 @@ func (s *Service) rotateLocked(ctx context.Context, nativeID int64) error {
 	return nil
 }
 
+// writeRowLimits changes ONLY the concurrency and/or RPM limit of an upstream
+// row (SetMemberLimits). It lives here because this file is the one place that
+// writes upstream rows. No row lock is needed: upstream's UpdateUser writes just
+// the columns whose input field is set, so it can neither clobber a concurrent
+// status/groups projection nor be clobbered by one (the same argument as for
+// authsvc.ForceLogout above), and neither column is part of the projected truth.
+//
+// UpdateUser stores the row and THEN invalidates the auth cache, in one call. A
+// request that is already gone starts nothing; once started the call ignores the
+// caller's cancellation (bounded by cleanupTimeout), so a client that disconnects
+// between the two steps cannot leave the old limit cached.
+//
+// actorAdminID is upstream's UpdateUserInput.ActorAdminID. Upstream uses it only
+// in its role-change audit line, which a limits change never emits; the
+// "admin_concurrency" redeem_codes row it writes for a concurrency change has no
+// actor column at all (used_by is the TARGET user), so who changed a limit is
+// recorded by the audited GateX route, not there. The value passed is the
+// platform admin's own upstream row when the platform admin acts, and 0 for a
+// team admin: upstream means "an upstream admin's user id", and a team admin's
+// row is not one, so 0 ("no upstream admin") is the honest value.
+func (s *Service) writeRowLimits(ctx context.Context, nativeID int64, concurrency, rpmLimit *int, actorAdminID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := detach(ctx)
+	defer cancel()
+	_, err := s.d.Admin.UpdateUser(ctx, nativeID, &service.UpdateUserInput{Concurrency: concurrency, RPMLimit: rpmLimit, ActorAdminID: actorAdminID})
+	return err
+}
+
+// writeKeyStatus stores a new status on an upstream API key (SetKeyStatus),
+// through the repository's field mask: only the status column is written. A key
+// is not a users row and is not projected; the write sits here with the other
+// upstream writes.
+func (s *Service) writeKeyStatus(ctx context.Context, key *service.APIKey, status string) error {
+	key.Status = status
+	return s.d.APIKeys.Update(ctx, key, service.APIKeyUpdateFields{Status: true})
+}
+
 // ContainResult says what ContainTamperedAdminRow did.
 type ContainResult struct {
 	Demoted         bool   // the row had upstream role admin and was demoted to user

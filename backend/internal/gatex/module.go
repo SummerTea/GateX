@@ -195,6 +195,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	st := store.New(d.DB)
 	// Fail closed from here on: upstream logins of member rows are denied.
 	authsvc.MustInstallGuard(st)
+	// An administrator's "key off" must hold against the key's owner.
+	teamsvc.InstallKeyStatusGuard(st)
 
 	sessions, err := session.New(d.Redis, ttl)
 	if err != nil {

@@ -440,6 +440,7 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/auth_email_oauth_auto.go":   1,
 		"internal/service/auth_oauth_email_flow.go":   2, // ValidatePasswordCredentials, RecordSuccessfulLogin
 		"internal/service/passkey.go":                 1,
+		"internal/service/api_key_service.go":         2, // Update, Delete: the key guards (admin lock), not token-issue paths
 		"internal/handler/auth_handler.go":            1,
 		"internal/handler/auth_oauth_pending_flow.go": 2,
 		"internal/handler/auth_wechat_oauth.go":       1,

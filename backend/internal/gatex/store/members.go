@@ -776,6 +776,91 @@ func (s *Store) MarkMemberDeleted(ctx context.Context, id int64) error {
 	})
 }
 
+// ClaimMemberForPurge is the decision point of a purge: under the person's row
+// lock (the lock every reactivation and removal of the member takes) it requires
+// the member to be removed and its upstream row to hold exactly zero balance, and
+// then sets deleted_at. From that commit on the row can no longer be reactivated,
+// so the caller may delete the upstream row without racing a re-add.
+//
+// "Zero balance" includes the frozen balance (upstream's holds): a hold that has
+// not settled is money that may still come back to the row.
+//
+// It reports claimed=false, leaving everything as it was, with the member's
+// current status and funds when either condition fails. A member that is
+// already marked deleted is claimed again (the purge is being repeated) under
+// the same conditions.
+func (s *Store) ClaimMemberForPurge(ctx context.Context, id int64) (claimed bool, status string, funds NativeFunds, err error) {
+	err = s.WithTx(ctx, func(ctx context.Context) error {
+		m, err := s.LockMemberRaw(ctx, id)
+		if err != nil {
+			return err
+		}
+		status = m.Status
+		locked, err := s.LockNativeFunds(ctx, m.NativeUserID)
+		if err != nil {
+			return err
+		}
+		funds = locked[m.NativeUserID]
+		if m.Status != domain.StatusRemoved || !funds.Zero() {
+			return nil
+		}
+		claimed = true
+		if m.DeletedAt != nil {
+			return nil
+		}
+		return execOne(ctx, s.ex(ctx), `UPDATE gatex_members SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1`, id)
+	})
+	return claimed, status, funds, err
+}
+
+// LockMemberRaw takes the member's person row FOR UPDATE inside the transaction
+// carried by ctx (the lock every removal, reactivation and purge claim of the
+// member takes, whether or not the person or the member is soft-deleted) and
+// returns the member as it is under that lock.
+func (s *Store) LockMemberRaw(ctx context.Context, id int64) (*domain.Member, error) {
+	m, err := s.GetMemberByIDRaw(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := queryOne(ctx, s.ex(ctx), scanUser,
+		`SELECT `+userCols+` FROM gatex_users WHERE id = $1 FOR UPDATE`, m.GatexUserID); err != nil {
+		return nil, err
+	}
+	return s.GetMemberByIDRaw(ctx, id) // re-read under the lock
+}
+
+// purgePendingCond selects the removed member rows whose purge is not finished:
+// not yet claimed (deleted_at unset), or claimed but with the upstream row still
+// present (a purge that stopped between its claim and the upstream delete).
+const purgePendingCond = ` AND m.status = 'removed' AND (m.deleted_at IS NULL
+  OR EXISTS (SELECT 1 FROM users nu WHERE nu.id = m.native_user_id AND nu.deleted_at IS NULL))`
+
+func (s *Store) purgePending(ctx context.Context, where string, arg int64) ([]domain.Member, error) {
+	return queryAll(ctx, s.ex(ctx), scanMember, `SELECT m.id, m.gatex_user_id, m.team_id, m.role, m.native_user_id, m.status, m.created_by_member_id, m.created_at, m.updated_at, m.deleted_at
+FROM gatex_members m WHERE `+where+purgePendingCond+` ORDER BY m.id`, arg)
+}
+
+// ListPurgePendingByTeam lists the removed members of a team whose purge is not
+// finished (see purgePendingCond), whether or not the team is soft-deleted.
+func (s *Store) ListPurgePendingByTeam(ctx context.Context, teamID int64) ([]domain.Member, error) {
+	return s.purgePending(ctx, `m.team_id = $1`, teamID)
+}
+
+// ListPurgePendingByUser is ListPurgePendingByTeam for all memberships of one
+// person, in any team (soft-deleted teams included).
+func (s *Store) ListPurgePendingByUser(ctx context.Context, gatexUserID int64) ([]domain.Member, error) {
+	return s.purgePending(ctx, `m.gatex_user_id = $1`, gatexUserID)
+}
+
+// ReleaseMemberClaim undoes ClaimMemberForPurge for a member whose upstream row
+// could not be deleted, so the next purge finds it again. Only removed members
+// are touched.
+func (s *Store) ReleaseMemberClaim(ctx context.Context, id int64) error {
+	_, err := s.ex(ctx).ExecContext(ctx,
+		`UPDATE gatex_members SET deleted_at = NULL, updated_at = NOW() WHERE id = $1 AND status = 'removed'`, id)
+	return mapErr(err)
+}
+
 // ReplaceTeamGroups makes the team's granted groups exactly groupIDs: missing
 // rows are inserted, extra rows deleted, unchanged rows keep their metadata.
 // The team row is locked FOR UPDATE and must not be soft-deleted. Every id must

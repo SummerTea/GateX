@@ -227,7 +227,7 @@ func TestSameHumanInTwoTeamsIsIsolated(t *testing.T) {
 	require.Len(t, keysB, 1)
 	require.Equal(t, "ka", keysA[0].Name)
 	require.Equal(t, "kb", keysB[0].Name)
-	require.Equal(t, "sk-a****aaaa", keysA[0].MaskedKey)
+	require.Equal(t, "sk-a****", keysA[0].MaskedKey, "a 19-character key shows its first 4 only")
 
 	// removing from A leaves B untouched
 	_, err = e.svc.RemoveMember(bg, e.rootAdm, ma.ID)

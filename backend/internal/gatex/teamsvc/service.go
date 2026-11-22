@@ -51,9 +51,13 @@ type Settings interface {
 	IsBackendModeEnabled(ctx context.Context) bool
 }
 
-// AuthCacheInvalidator is satisfied by the upstream API-key auth cache.
+// AuthCacheInvalidator is satisfied by the upstream API-key auth cache
+// (service.APIKeyAuthCacheInvalidator).
 type AuthCacheInvalidator interface {
 	InvalidateAuthCacheByUserID(ctx context.Context, userID int64)
+	// InvalidateAuthCacheByKey drops one key's cached auth entry, so a status
+	// change is seen by the gateway at once.
+	InvalidateAuthCacheByKey(ctx context.Context, key string)
 }
 
 // BalanceCacheInvalidator is satisfied by *service.BillingCacheService.
@@ -61,9 +65,13 @@ type BalanceCacheInvalidator interface {
 	InvalidateUserBalance(ctx context.Context, userID int64) error
 }
 
-// APIKeyLister is the read side of service.APIKeyRepository.
+// APIKeyLister is the part of service.APIKeyRepository used: listing, and the
+// two calls upstream's own APIKeyService.Update makes to change a key's status
+// (GetByID, then Update with a field mask; the auth cache is invalidated after).
 type APIKeyLister interface {
 	ListByUserID(ctx context.Context, userID int64, params pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error)
+	GetByID(ctx context.Context, id int64) (*service.APIKey, error)
+	Update(ctx context.Context, key *service.APIKey, fields service.APIKeyUpdateFields) error
 }
 
 // PersonCredentials is satisfied by *authsvc.Service. Contract:

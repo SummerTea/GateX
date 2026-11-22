@@ -60,6 +60,56 @@ func checkGatexTokenGuard(ctx context.Context, user *User, familyID string) erro
 	return nil
 }
 
+// GatexAPIKeyStatusGuard decides whether an API key's owner may set the key to
+// newStatus through the user-facing key update. A non-nil error refuses the
+// update and is returned to the caller unchanged.
+type GatexAPIKeyStatusGuard func(ctx context.Context, keyID int64, newStatus string) error
+
+var gatexAPIKeyStatusGuard atomic.Pointer[GatexAPIKeyStatusGuard]
+
+// SetGatexAPIKeyStatusGuard installs the guard once at startup (nil uninstalls).
+func SetGatexAPIKeyStatusGuard(g GatexAPIKeyStatusGuard) {
+	if g == nil {
+		gatexAPIKeyStatusGuard.Store(nil)
+		return
+	}
+	gatexAPIKeyStatusGuard.Store(&g)
+}
+
+// checkGatexAPIKeyStatusGuard runs the guard for a status change requested
+// through APIKeyService.Update. With no guard installed it is a no-op.
+func checkGatexAPIKeyStatusGuard(ctx context.Context, keyID int64, newStatus string) error {
+	if g := gatexAPIKeyStatusGuard.Load(); g != nil {
+		return (*g)(ctx, keyID, newStatus)
+	}
+	return nil
+}
+
+// GatexAPIKeyDeleteGuard decides whether an API key's owner may delete the key
+// through the user-facing key delete. A non-nil error refuses the delete and is
+// returned to the caller unchanged.
+type GatexAPIKeyDeleteGuard func(ctx context.Context, keyID int64) error
+
+var gatexAPIKeyDeleteGuard atomic.Pointer[GatexAPIKeyDeleteGuard]
+
+// SetGatexAPIKeyDeleteGuard installs the guard once at startup (nil uninstalls).
+func SetGatexAPIKeyDeleteGuard(g GatexAPIKeyDeleteGuard) {
+	if g == nil {
+		gatexAPIKeyDeleteGuard.Store(nil)
+		return
+	}
+	gatexAPIKeyDeleteGuard.Store(&g)
+}
+
+// checkGatexAPIKeyDeleteGuard runs the guard for a delete requested through
+// APIKeyService.Delete. With no guard installed it is a no-op.
+func checkGatexAPIKeyDeleteGuard(ctx context.Context, keyID int64) error {
+	if g := gatexAPIKeyDeleteGuard.Load(); g != nil {
+		return (*g)(ctx, keyID)
+	}
+	return nil
+}
+
 // GatexGuardUserID applies the guard to a user identified by id, for paths that
 // only hold an id. An unknown user is not guarded; a lookup failure denies.
 func (s *AuthService) GatexGuardUserID(ctx context.Context, id int64) error {

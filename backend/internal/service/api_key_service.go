@@ -854,6 +854,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	}
 
 	if req.Status != nil {
+		if err := checkGatexAPIKeyStatusGuard(ctx, apiKey.ID, *req.Status); err != nil { // GATEX-HOOK
+			return nil, err
+		}
 		apiKey.Status = *req.Status
 		fields.Status = true
 	}
@@ -955,6 +958,9 @@ func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) erro
 	// 验证当前用户是否为该 API Key 的所有者
 	if ownerID != userID {
 		return ErrInsufficientPerms
+	}
+	if err := checkGatexAPIKeyDeleteGuard(ctx, id); err != nil { // GATEX-HOOK
+		return err
 	}
 
 	// 事务内:写审计 + 软删除(tombstone)。

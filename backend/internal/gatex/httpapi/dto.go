@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"log/slog"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
+	"github.com/Wei-Shaw/sub2api/internal/handler/quotaview"
 	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 )
 
@@ -138,11 +140,92 @@ type keyDTO struct {
 	ExpiresAt  *time.Time `json:"expires_at"`
 	Quota      float64    `json:"quota"`
 	QuotaUsed  float64    `json:"quota_used"`
+
+	// AdminLocked: an administrator switched the key off; its owner cannot switch
+	// it on again until an administrator does.
+	AdminLocked bool `json:"admin_locked"`
+
+	// What upstream shows the key's owner (handler/dto APIKey), never the key.
+	GroupName   string    `json:"group_name"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	IPWhitelist []string  `json:"ip_whitelist"`
+	IPBlacklist []string  `json:"ip_blacklist"`
+	// Cost limits per rolling window in USD (0 = unlimited) and the usage of the
+	// running window (0 once it has expired).
+	RateLimit5h   float64    `json:"rate_limit_5h"`
+	RateLimit1d   float64    `json:"rate_limit_1d"`
+	RateLimit7d   float64    `json:"rate_limit_7d"`
+	Usage5h       float64    `json:"usage_5h"`
+	Usage1d       float64    `json:"usage_1d"`
+	Usage7d       float64    `json:"usage_7d"`
+	Window5hStart *time.Time `json:"window_5h_start"`
+	Window1dStart *time.Time `json:"window_1d_start"`
+	Window7dStart *time.Time `json:"window_7d_start"`
+	Reset5hAt     *time.Time `json:"reset_5h_at"`
+	Reset1dAt     *time.Time `json:"reset_1d_at"`
+	Reset7dAt     *time.Time `json:"reset_7d_at"`
+
+	// The membership that owns the key.
+	MemberID          int64  `json:"member_id"`
+	MemberEmail       string `json:"member_email"`
+	MemberDisplayName string `json:"member_display_name"`
+	MemberStatus      string `json:"member_status"`
+	TeamID            int64  `json:"team_id"`
+	TeamCode          string `json:"team_code"`
+	TeamName          string `json:"team_name"`
 }
 
 func toKey(k teamsvc.KeyView) keyDTO {
 	return keyDTO{ID: k.ID, Name: k.Name, MaskedKey: k.MaskedKey, GroupID: k.GroupID, Status: k.Status,
-		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt, Quota: k.Quota, QuotaUsed: k.QuotaUsed}
+		LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt, Quota: k.Quota, QuotaUsed: k.QuotaUsed,
+		AdminLocked: k.AdminLocked, GroupName: k.GroupName, UpdatedAt: k.UpdatedAt, IPWhitelist: strs(k.IPWhitelist), IPBlacklist: strs(k.IPBlacklist),
+		RateLimit5h: k.RateLimit5h, RateLimit1d: k.RateLimit1d, RateLimit7d: k.RateLimit7d,
+		Usage5h: k.Usage5h, Usage1d: k.Usage1d, Usage7d: k.Usage7d,
+		Window5hStart: k.Window5hStart, Window1dStart: k.Window1dStart, Window7dStart: k.Window7dStart,
+		Reset5hAt: k.Reset5hAt, Reset1dAt: k.Reset1dAt, Reset7dAt: k.Reset7dAt,
+		MemberID: k.MemberID, MemberEmail: k.MemberEmail, MemberDisplayName: k.MemberDisplayName, MemberStatus: k.MemberStatus,
+		TeamID: k.TeamID, TeamCode: k.TeamCode, TeamName: k.TeamName}
+}
+
+func strs(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+// ownTransferDTO is a ledger row seen by one of its two sides.
+type ownTransferDTO struct {
+	transferDTO
+	Direction string `json:"direction"`
+}
+
+func toOwnTransfer(t teamsvc.OwnTransfer) ownTransferDTO {
+	return ownTransferDTO{transferDTO: toTransferView(t.TransferView), Direction: t.Direction}
+}
+
+type createPersonResp struct {
+	Person       personDTO `json:"person"`
+	TempPassword string    `json:"temp_password"`
+}
+
+// memberLimitsDTO is a member with the request limits of its upstream row.
+// platform_quotas items carry upstream's own field names (see quotaview).
+type memberLimitsDTO struct {
+	memberViewDTO
+	Concurrency    int              `json:"concurrency"`
+	RPMLimit       int              `json:"rpm_limit"`
+	PlatformQuotas []map[string]any `json:"platform_quotas"`
+}
+
+func toMemberLimits(l teamsvc.MemberLimits) memberLimitsDTO {
+	now := time.Now().UTC()
+	qs := make([]map[string]any, 0, len(l.Quotas))
+	for _, q := range l.Quotas {
+		// Upstream's own rendering: an expired window reads as zero usage.
+		qs = append(qs, quotaview.LazyZeroQuotaForResponse(q, now, false))
+	}
+	return memberLimitsDTO{memberViewDTO: toMemberView(l.MemberView), Concurrency: l.Concurrency, RPMLimit: l.RPMLimit, PlatformQuotas: qs}
 }
 
 type transferDTO struct {
@@ -275,6 +358,43 @@ func toPurgeReport(r *teamsvc.PurgeReport) any {
 type removeResultDTO struct {
 	PersonDisabled    bool `json:"person_disabled"`
 	AdminRowUntouched bool `json:"admin_row_untouched"`
+	// ReclaimedAmount is the balance the removal moved from the member's row to
+	// the acting admin's own row (0 when there was none).
+	ReclaimedAmount float64 `json:"reclaimed_amount"`
+}
+
+// heldBalanceDTO is a member row whose upstream row still holds balance.
+type heldBalanceDTO struct {
+	MemberID     int64   `json:"member_id"`
+	NativeUserID int64   `json:"native_user_id"`
+	TeamID       int64   `json:"team_id"`
+	TeamCode     string  `json:"team_code"`
+	Balance      float64 `json:"balance"`
+	// Frozen is the row's frozen balance: an upstream hold that has not settled.
+	Frozen float64 `json:"frozen"`
+}
+
+func toHeldBalance(h teamsvc.HeldBalance) heldBalanceDTO {
+	return heldBalanceDTO{MemberID: h.MemberID, NativeUserID: h.NativeUserID, TeamID: h.TeamID, TeamCode: h.TeamCode,
+		Balance: h.Balance, Frozen: h.Frozen}
+}
+
+// settleDTO answers POST /admin/members/:id/settle.
+type settleDTO struct {
+	// Direction: "reclaimed" (a positive balance went to the platform admin's
+	// row), "covered" (a negative balance was written off by a mint) or "none".
+	Direction string  `json:"direction"`
+	Amount    float64 `json:"amount"`
+}
+
+// heldData is the data of a deletion refused because balance is still held, or
+// nil when err is not that refusal.
+func heldData(err error) any {
+	var held *teamsvc.BalanceHeldError
+	if !errors.As(err, &held) {
+		return nil
+	}
+	return gin.H{"held": mapSlice(held.Held, toHeldBalance)}
 }
 
 type personStatusDTO struct {

@@ -147,11 +147,19 @@ func TestAmountAndStateValidation(t *testing.T) {
 	_, err = b.svc.Mint(bg, b.rootAdm, teamsvc.MintInput{MemberID: b.mem.ID, Amount: 1})
 	require.ErrorIs(t, err, domain.ErrInvalidState)
 	require.NoError(t, b.svc.SetMemberStatus(bg, b.rootAdm, b.mem.ID, domain.StatusActive))
+	// A removal takes the member's balance with it (one ledger row). Nothing can
+	// be granted to a removed member; a reclaim is allowed but finds nothing left.
 	_, err = b.svc.RemoveMember(bg, b.rootAdm, b.mem.ID)
 	require.NoError(t, err)
-	_, err = b.svc.Transfer(bg, b.a, teamsvc.TransferInput{MemberID: b.mem.ID, Amount: 1, Direction: teamsvc.DirectionReclaim})
+	require.Equal(t, 1, b.ledger())
+	require.Zero(t, b.balance(b.mem.NativeUserID))
+	_, err = b.svc.Transfer(bg, b.a, teamsvc.TransferInput{MemberID: b.mem.ID, Amount: 1, Direction: teamsvc.DirectionGrant})
 	require.ErrorIs(t, err, domain.ErrInvalidState)
-	require.Zero(t, b.ledger())
+	_, err = b.svc.Mint(bg, b.rootAdm, teamsvc.MintInput{MemberID: b.mem.ID, Amount: 1})
+	require.ErrorIs(t, err, domain.ErrInvalidState)
+	_, err = b.svc.Transfer(bg, b.a, teamsvc.TransferInput{MemberID: b.mem.ID, Amount: 1, Direction: teamsvc.DirectionReclaim})
+	require.ErrorIs(t, err, teamsvc.ErrInsufficientBalance)
+	require.Equal(t, 1, b.ledger())
 }
 
 func TestConcurrentTransfersNeverOverdraw(t *testing.T) {

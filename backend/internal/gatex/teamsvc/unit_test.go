@@ -21,10 +21,20 @@ func TestMaskKey(t *testing.T) {
 	require.Equal(t, "sk-a****wxyz", MaskKey("sk-abcdefghijklmnopqrstuvwxyz"))
 	require.Equal(t, "****", MaskKey("short"))
 	require.Equal(t, "****", MaskKey(""))
-	require.Equal(t, "****", MaskKey("123456789012")) // 12 chars: nothing shown
-	require.Equal(t, "1234****0123", MaskKey("1234567890123"))
+	require.Equal(t, "****", MaskKey("12345678901")) // below 12: nothing shown
+	require.Equal(t, "1234****", MaskKey("123456789012"))
+	// A 16-character custom key never shows half of itself: the prefix only.
+	require.Equal(t, "1234****", MaskKey("1234567890123456"))
+	require.Equal(t, "1234****", MaskKey("12345678901234567890123")) // 23
+	require.Equal(t, "1234****1234", MaskKey("123456789012345678901234"))
+	require.Equal(t, "密钥密钥****", MaskKey("密钥密钥密钥密钥密钥密钥"), "characters, not bytes")
 	full := "sk-0123456789abcdef0123456789abcdef"
 	require.NotContains(t, MaskKey(full), full[4:len(full)-4])
+	for n := 0; n <= 40; n++ {
+		k := strings.Repeat("x", n)
+		shown := len(MaskKey(k)) - 4
+		require.LessOrEqual(t, shown*3, max(n, 1), "length %d shows %d characters: at most a third", n, shown)
+	}
 }
 
 func TestSetHelpers(t *testing.T) {

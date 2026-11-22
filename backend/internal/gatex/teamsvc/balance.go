@@ -86,7 +86,7 @@ func (s *Service) Transfer(ctx context.Context, a Actor, in TransferInput) (*dom
 	if md.NativeUserID == own {
 		return nil, ErrSelfTarget
 	}
-	if err := requireLive(md); err != nil {
+	if err := requireMovable(md, kind); err != nil {
 		return nil, err
 	}
 	from, to := own, md.NativeUserID
@@ -107,7 +107,7 @@ func (s *Service) Transfer(ctx context.Context, a Actor, in TransferInput) (*dom
 		if err := s.resolveMember(txCtx, a, cur); err != nil {
 			return err
 		}
-		if err := requireLive(cur); err != nil {
+		if err := requireMovable(cur, kind); err != nil {
 			return err
 		}
 		if cur.NativeUserID != md.NativeUserID {
@@ -353,6 +353,18 @@ func validateMovement(kind string, amount float64, notes, key string) error {
 		return fmt.Errorf("%w: idempotency key must be 1-100 characters of [A-Za-z0-9._:-]", ErrInvalidInput)
 	}
 	return nil
+}
+
+// requireMovable is requireLive for a transfer, with one exception: balance may
+// still be RECLAIMED from a removed member (not yet purged, in a live team), so
+// that money left on a closed row can be taken back and recorded. Nothing can be
+// granted to one.
+func requireMovable(md *domain.MemberDetail, kind string) error {
+	if kind == domain.TransferKindReclaim && md.Status == domain.StatusRemoved &&
+		md.DeletedAt == nil && md.Team.DeletedAt == nil {
+		return nil
+	}
+	return requireLive(md)
 }
 
 // requireLive rejects balance movement to or from a member that is not an

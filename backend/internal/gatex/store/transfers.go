@@ -23,6 +23,8 @@ func scanTransfer(r scanner) (domain.BalanceTransfer, error) {
 type TransferFilter struct {
 	From *time.Time
 	To   *time.Time
+	// Kind, when not empty, keeps only rows of that ledger kind.
+	Kind string
 }
 
 // InsertBalanceTransfer validates kind and amount (domain.ValidateTransfer),
@@ -100,20 +102,33 @@ func (s *Store) ListBalanceTransfersByMember(ctx context.Context, nativeUserID i
 	return s.listTransfers(ctx, []int64{nativeUserID}, f, p)
 }
 
+// ListAllBalanceTransfers pages the whole ledger (newest first), whoever the
+// two sides are: rows touching upstream users that are not member rows included.
+func (s *Store) ListAllBalanceTransfers(ctx context.Context, f TransferFilter, p Page) ([]domain.BalanceTransfer, int, error) {
+	return s.pageTransfers(ctx, false, nil, f, p)
+}
+
 func (s *Store) listTransfers(ctx context.Context, nativeIDs []int64, f TransferFilter, p Page) ([]domain.BalanceTransfer, int, error) {
 	if len(nativeIDs) == 0 {
 		return nil, 0, nil
 	}
-	const where = ` WHERE (from_native_user_id = ANY($1::bigint[]) OR to_native_user_id = ANY($1::bigint[]))
-  AND ($2::timestamptz IS NULL OR created_at >= $2) AND ($3::timestamptz IS NULL OR created_at < $3)`
-	args := []any{pq.Array(nativeIDs), f.From, f.To}
+	return s.pageTransfers(ctx, true, nativeIDs, f, p)
+}
+
+// pageTransfers: with bySides only rows whose sender or receiver is one of
+// nativeIDs; otherwise every row.
+func (s *Store) pageTransfers(ctx context.Context, bySides bool, nativeIDs []int64, f TransferFilter, p Page) ([]domain.BalanceTransfer, int, error) {
+	const where = ` WHERE (NOT $1::boolean OR from_native_user_id = ANY($2::bigint[]) OR to_native_user_id = ANY($2::bigint[]))
+  AND ($3::timestamptz IS NULL OR created_at >= $3) AND ($4::timestamptz IS NULL OR created_at < $4)
+  AND ($5::text = '' OR kind = $5)`
+	args := []any{bySides, pq.Array(nativeIDs), f.From, f.To, f.Kind}
 	total, err := queryCount(ctx, s.ex(ctx), `SELECT COUNT(*) FROM gatex_balance_transfers`+where, args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	limit, offset := p.norm()
 	rows, err := queryAll(ctx, s.ex(ctx), scanTransfer,
-		`SELECT `+transferCols+` FROM gatex_balance_transfers`+where+` ORDER BY id DESC LIMIT $4 OFFSET $5`,
+		`SELECT `+transferCols+` FROM gatex_balance_transfers`+where+` ORDER BY id DESC LIMIT $6 OFFSET $7`,
 		append(args, limit, offset)...)
 	return rows, total, err
 }

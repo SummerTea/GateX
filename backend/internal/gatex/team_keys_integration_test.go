@@ -763,6 +763,128 @@ VALUES ($1, 'anthropic', 10, 4, NOW(), 200, 50, NOW() - interval '100 days')`, k
 	require.Zero(t, quotaRows(k.bob.NativeUserID))
 }
 
+func TestBalancesAndGlobalLedgerOverHTTP(t *testing.T) {
+	k := newKeysEnv(t)
+	set := func(native int64, balance, frozen float64) {
+		_, err := k.db.Exec(`UPDATE users SET balance = $2, frozen_balance = $3 WHERE id = $1`, native, balance, frozen)
+		require.NoError(t, err)
+	}
+	set(k.alice.NativeUserID, 20, 0)
+	set(k.bob.NativeUserID, -1.5, 2)
+	set(k.dave.NativeUserID, 4, 0)
+	set(k.erin.NativeUserID, 9, 0)
+	balances := func(s *session, team int64, query string) *reply {
+		return k.call("GET", fmt.Sprintf("/team/teams/%d/balances%s", team, query), s, nil)
+	}
+
+	r := balances(k.as, k.alpha, "")
+	require.Equal(t, 200, r.Status, r.raw)
+	require.JSONEq(t, fmt.Sprintf(`{"items":[{"team":{"id":%d,"code":"alpha","name":"alpha","path":%q,"depth":1,"status":"active"},
+  "member_count":2,"balance_total":18.5,"frozen_total":2,"negative_count":1,"removed_with_balance":0}],
+  "total":1,"page":1,"page_size":20,"pages":1,
+  "totals":{"balance":18.5,"frozen":2,"members":2,"negative":1,"removed_with_balance":0}}`, k.alpha, fmt.Sprintf("/%d/%d/", k.adm.teamID, k.alpha)), string(r.Data))
+
+	// A removed member with a leftover is reported apart from the totals.
+	require.Equal(t, 200, k.call("DELETE", fmt.Sprintf("/team/members/%d", k.dave.MemberID), k.adm, nil).Status)
+	set(k.dave.NativeUserID, 3, 0)
+	r = balances(k.as, k.alpha, "?subtree=1&page_size=1&page=2")
+	require.Equal(t, 200, r.Status, r.raw)
+	var page struct {
+		Items []struct {
+			Team struct {
+				Code string `json:"code"`
+			} `json:"team"`
+			MemberCount        int     `json:"member_count"`
+			BalanceTotal       float64 `json:"balance_total"`
+			RemovedWithBalance int     `json:"removed_with_balance"`
+		} `json:"items"`
+		Total, Page, Pages int
+		Totals             map[string]float64 `json:"totals"`
+	}
+	r.into(t, &page)
+	require.Equal(t, []int{2, 2, 2}, []int{page.Total, page.Page, page.Pages})
+	require.Len(t, page.Items, 1)
+	require.Equal(t, []any{"sub", 0, 0.0, 1}, []any{page.Items[0].Team.Code, page.Items[0].MemberCount, page.Items[0].BalanceTotal, page.Items[0].RemovedWithBalance})
+	require.Equal(t, map[string]float64{"balance": 18.5, "frozen": 2, "members": 2, "negative": 1, "removed_with_balance": 1}, page.Totals,
+		"the totals are those of the scope, not of the page")
+
+	// The platform admin anywhere; a team admin only in scope; members never.
+	root := balances(k.adm, k.adm.teamID, "?subtree=true&page_size=100")
+	require.Equal(t, 200, root.Status, root.raw)
+	require.Equal(t, 4.0, root.field(t, "total"))
+	require.Equal(t, 404, balances(k.as, k.beta, "").Status)
+	require.Equal(t, 404, balances(k.cs, k.sub, "?subtree=1").Status)
+	require.Equal(t, 404, balances(k.as, k.adm.teamID, "").Status)
+	require.Equal(t, 404, balances(k.as, 999999, "").Status)
+	require.Equal(t, 403, balances(k.bs, k.alpha, "").Status)
+	require.Equal(t, 401, balances(nil, k.alpha, "").Status)
+	require.Equal(t, 400, balances(k.as, k.alpha, "?subtree=x").Status)
+	require.Equal(t, 400, k.call("GET", "/team/teams/abc/balances", k.as, nil).Status)
+
+	// The global ledger.
+	grant := func(s *session, member int64, amount float64, note string) {
+		got := k.call("POST", fmt.Sprintf("/team/members/%d/balance", member), s, gin.H{"amount": amount, "direction": "grant", "notes": note})
+		require.Equal(t, 200, got.Status, got.raw)
+	}
+	set(k.carol.NativeUserID, 30, 0)
+	set(k.bob.NativeUserID, 0, 0)
+	grant(k.as, k.bob.MemberID, 2, "to bob")
+	grant(k.cs, k.erin.MemberID, 5, "to erin")
+	ledger := func(s *session, query string) *reply { return k.call("GET", "/admin/transfers"+query, s, nil) }
+	type row struct {
+		Kind          string  `json:"kind"`
+		Amount        float64 `json:"amount"`
+		Notes         string  `json:"notes"`
+		From          *int64  `json:"from"`
+		To            *int64  `json:"to"`
+		ActorMemberID *int64  `json:"actor_member_id"`
+		FromExternal  bool    `json:"from_external"`
+		ToExternal    bool    `json:"to_external"`
+		ActorExternal bool    `json:"actor_external"`
+	}
+	read := func(query string) ([]row, int) {
+		t.Helper()
+		got := ledger(k.adm, query)
+		require.Equal(t, 200, got.Status, got.raw)
+		var p struct {
+			Items []row `json:"items"`
+			Total int   `json:"total"`
+		}
+		got.into(t, &p)
+		return p.Items, p.Total
+	}
+	all, total := read("")
+	require.Equal(t, 3, total)
+	require.Equal(t, []any{"to erin", "to bob", "gatex:removed_member"}, []any{all[0].Notes, all[1].Notes, all[2].Notes},
+		"newest first; the removal above reclaimed dave's 4 to the platform admin")
+	require.Equal(t, []any{"transfer", 5.0, k.carol.NativeUserID, k.erin.NativeUserID, k.carol.MemberID, false, false, false},
+		[]any{all[0].Kind, all[0].Amount, *all[0].From, *all[0].To, *all[0].ActorMemberID, all[0].FromExternal, all[0].ToExternal, all[0].ActorExternal},
+		"both teams, nothing masked")
+	one, total := read(fmt.Sprintf("?team_id=%d", k.beta))
+	require.Equal(t, []any{1, "to erin"}, []any{total, one[0].Notes})
+	_, total = read("?kind=reclaim")
+	require.Equal(t, 1, total)
+	_, total = read("?kind=mint")
+	require.Zero(t, total)
+	_, total = read("?kind=transfer&page_size=1")
+	require.Equal(t, 2, total)
+	_, total = read("?start=2020-01-01&end=2020-12-31")
+	require.Zero(t, total)
+	for query, want := range map[string][]any{
+		"?kind=gift":      {400, "GATEX_INVALID_INPUT"},
+		"?team_id=abc":    {400, httpapi.ReasonInvalidRequest},
+		"?team_id=999999": {404, httpapi.ReasonNotFound},
+		"?start=tomorrow": {400, httpapi.ReasonInvalidRequest},
+	} {
+		got := ledger(k.adm, query)
+		require.Equal(t, want, []any{got.Status, got.Reason}, "%s: %s", query, got.raw)
+	}
+	require.Equal(t, 403, ledger(k.as, "").Status)
+	require.Equal(t, 403, ledger(k.as, fmt.Sprintf("?team_id=%d", k.alpha)).Status)
+	require.Equal(t, 403, ledger(k.bs, "").Status)
+	require.Equal(t, 401, ledger(nil, "").Status)
+}
+
 func TestResolveNativeUsersOverHTTP(t *testing.T) {
 	k := newKeysEnv(t)
 	resolve := func(s *session, query string) *reply {

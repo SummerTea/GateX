@@ -101,6 +101,7 @@ type memberOp struct {
 // methodOf maps each matrix operation to the Service method it exercises.
 var methodOf = map[string]string{
 	"GetTeam": "GetTeam", "ListMembers": "ListMembers", "ListMembersSubtree": "ListMembers", "Counts": "Counts",
+	"TeamBalances": "TeamBalances", "TeamBalancesSubtree": "TeamBalances",
 	"ListTransfers": "ListTransfers", "CreateChildTeam": "CreateTeam", "RenameTeam": "RenameTeam",
 	"DisableTeam": "SetTeamStatus", "EnableTeam": "SetTeamStatus", "MoveTeam": "MoveTeam", "DeleteTeam": "DeleteTeam",
 	"PurgeTeam": "PurgeTeam", "CreateMemberNewHuman": "CreateMember", "CreateMemberExistingHuman": "CreateMember",
@@ -137,6 +138,14 @@ func teamOps() []teamOp {
 		}},
 		{name: "Counts", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
 			_, err := e.svc.Counts(bg, a, t.ID, true)
+			return err
+		}},
+		{name: "TeamBalances", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
+			_, err := e.svc.TeamBalances(bg, a, t.ID, false, store.Page{})
+			return err
+		}},
+		{name: "TeamBalancesSubtree", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
+			_, err := e.svc.TeamBalances(bg, a, t.ID, true, store.Page{})
 			return err
 		}},
 		{name: "ListTransfers", run: func(e *env, a teamsvc.Actor, t *domain.Team) error {
@@ -431,7 +440,7 @@ func TestAuthorizationMatrix(t *testing.T) {
 	// Coverage: every exported Service method must appear in this matrix (or be
 	// listed as exempt) so a new operation cannot ship without an isolation case.
 	covered := map[string]bool{"ListPeople": true, "SetPersonStatus": true, "ResetPersonPassword": true,
-		"ListPersonMemberships": true, "ForceLogoutPerson": true, "CreatePerson": true, "DeletePerson": true, "SettleMember": true, "ResolveNativeUsers": true,
+		"ListPersonMemberships": true, "ForceLogoutPerson": true, "CreatePerson": true, "DeletePerson": true, "SettleMember": true, "ResolveNativeUsers": true, "ListAllTransfers": true,
 		"ListOwnTransfers": true, "Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true, "ListTeamSummaries": true}
 	for _, op := range teamOps() {
 		covered[methodOf[op.name]] = true
@@ -489,6 +498,8 @@ func TestAuthorizationMatrix(t *testing.T) {
 			_, err = e.svc.SettleMember(bg, ac.a, gone.ID)
 			require.Equal(t, want, classify(err))
 			_, err = e.svc.ResolveNativeUsers(bg, ac.a, []int64{gone.NativeUserID})
+			require.Equal(t, want, classify(err))
+			_, _, err = e.svc.ListAllTransfers(bg, ac.a, teamsvc.LedgerQuery{TeamID: tr.a.ID}, store.Page{})
 			require.Equal(t, want, classify(err))
 			_, err = e.svc.Reconcile(bg, ac.a, tr.a.Path)
 			require.Equal(t, want, classify(err))

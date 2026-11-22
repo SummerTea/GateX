@@ -14,6 +14,17 @@ describe('scale helpers', () => {
     expect(axisMax([-5, NaN, 7])).toBe(7)
   })
 
+  it('values below 1 (costs) scale to their own maximum, not to 1', () => {
+    expect(axisMax([0.0017, 0.0009])).toBe(0.0017)
+    mountReal(BarChart, { props: { items: [{ label: 'a', value: 0.0017 }, { label: 'b', value: 0.00085 }] } })
+    const bars = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-item]')]
+    expect(bars.map((b) => b.style.height)).toEqual(['100%', '50%'])
+    cleanup()
+    const top = coords([{ label: 'a', value: 0.002 }, { label: 'b', value: 0.001 }], 600, 160)
+    expect(top[0].y).toBe(6) // the largest point reaches the top padding
+    expect(top[1].y).toBe(80)
+  })
+
   it('a single point sits in the middle, two points span the box', () => {
     expect(coords([{ label: 'a', value: 3 }], 600, 160)[0].x).toBe(300)
     const two = coords([{ label: 'a', value: 0 }, { label: 'b', value: 10 }], 600, 160)

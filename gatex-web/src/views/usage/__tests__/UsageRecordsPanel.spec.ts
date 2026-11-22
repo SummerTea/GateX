@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { cleanup, mountReal } from '@/components/base/__tests__/real'
 import type { UsageRecord } from '@/api/usageRecords'
 import UsageRecordsPanel from '../UsageRecordsPanel.vue'
+import { usageFields } from '../usageFilters'
 import type { UsageListQuery, UsageSource } from '../usageSource'
 import { $, $$, click, loginAs, waitFor } from '../../team/__tests__/helpers'
 
@@ -48,6 +49,7 @@ function cursorSource() {
   const held: Array<() => void> = []
   const source: UsageSource = {
     paging: 'cursor',
+    range: () => ({ from: '2026-11-01', to: '2026-11-30' }),
     maxPageSize: 100,
     list: (q) => {
       calls.push(q)
@@ -66,7 +68,7 @@ function cursorSource() {
 
 async function open(source: UsageSource) {
   const { pinia } = await loginAs('bob@gatex.dev', 0)
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/usage', component: UsageRecordsPanel, props: () => ({ source, keyOptions: [] }) }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/usage', component: UsageRecordsPanel, props: () => ({ source, fields: usageFields }) }] })
   await router.push('/usage')
   mountReal(RouterView, { global: { plugins: [router, pinia] } })
   await flushPromises()

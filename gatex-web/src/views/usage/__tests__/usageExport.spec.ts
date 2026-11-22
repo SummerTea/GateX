@@ -8,6 +8,7 @@ import { listUsageRecords, type UsageRecord } from '@/api/usageRecords'
 import { ownUsageSource, type UsageSource } from '../usageSource'
 import { collectUsageRows, csvCell, downloadText, EXPORT_ROW_CAP, usageCsv } from '../usageExport'
 import UsageRecordsPanel from '../UsageRecordsPanel.vue'
+import { usageFields } from '../usageFilters'
 import { $, btn, captureRequests, click, loginAs, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 20000 })
@@ -22,6 +23,7 @@ const readBlob = (b: Blob): Promise<string> =>
   })
 
 const filters = { range: { from: '', to: '' }, key: null, model: '', kind: '', billing: '' } as const
+const range = () => ({ from: '2026-11-01', to: '2026-11-30' })
 const row = (id: number, over: Partial<UsageRecord> = {}): UsageRecord => ({
   id,
   request_id: `req_${id}`,
@@ -98,6 +100,7 @@ describe('usageCsv', () => {
 describe('collectUsageRows', () => {
   const paged = (total: number, size: number): UsageSource => ({
     paging: 'page',
+    range,
     maxPageSize: size,
     list: vi.fn(async (q) => {
       const from = (q.page - 1) * q.pageSize
@@ -131,6 +134,7 @@ describe('collectUsageRows', () => {
     const calls: Array<string | null> = []
     const src: UsageSource = {
       paging: 'cursor',
+      range,
       maxPageSize: 100,
       list: async (q) => {
         calls.push(q.cursor)
@@ -160,7 +164,7 @@ describe('collectUsageRows', () => {
     // Newest first, ids 10..1. Two new rows (12, 11) are recorded after page 1 was read: page 2 starts two rows early.
     const pages: Record<number, number[]> = { 1: [10, 9, 8, 7], 2: [8, 7, 6, 5], 3: [4, 3, 2, 1] }
     const totals: Record<number, number> = { 1: 10, 2: 12, 3: 12 }
-    const src: UsageSource = { paging: 'page', maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
+    const src: UsageSource = { paging: 'page', range, maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
     const seen: Array<[number, number | null]> = []
     const res = await collectUsageRows(src, { ...filters }, { onProgress: (d, t) => seen.push([d, t]) })
     expect(res.rows.map((r) => r.id)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
@@ -173,6 +177,7 @@ describe('collectUsageRows', () => {
   it('a cursor source that repeats a row is de-duplicated too', async () => {
     const src: UsageSource = {
       paging: 'cursor',
+      range,
       maxPageSize: 2,
       list: async (q) => (q.cursor === null ? { items: [row(3), row(2)], nextCursor: 'a' } : { items: [row(2), row(1)], nextCursor: null })
     }
@@ -190,6 +195,7 @@ describe('collectUsageRows: 429 (fake timers)', () => {
     const calls: number[] = []
     const src: UsageSource = {
       paging: 'page',
+      range,
       maxPageSize: 2,
       list: async (q) => {
         calls.push(q.page)
@@ -281,12 +287,61 @@ describe('collectUsageRows: 429 (fake timers)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('any other failure is thrown at once, without a wait', async () => {
-    const { src, calls } = source({ 2: [{ status: 500, message: 'boom' }] })
+  it('a cursor source: the refused page is asked again with the same cursor, and giving up keeps the pages before', async () => {
+    const cursors: Array<string | null> = []
+    let refusals = 1
+    const src: UsageSource = {
+      paging: 'cursor',
+      range,
+      maxPageSize: 2,
+      list: async (q) => {
+        cursors.push(q.cursor)
+        if (q.cursor === 'c2' && refusals-- > 0) throw limited(2)
+        const from = q.cursor ? Number(q.cursor.slice(1)) : 0
+        return { items: [row(from + 1), row(from + 2)], nextCursor: from < 4 ? `c${from + 2}` : null }
+      }
+    }
+    const run = collectUsageRows(src, { ...filters })
+    await vi.advanceTimersByTimeAsync(2000)
+    const res = await run
+    expect(cursors).toEqual([null, 'c2', 'c2', 'c4'])
+    expect(res.rows.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(res.partial).toBe(false)
+
+    cursors.length = 0
+    refusals = 99
+    const second = collectUsageRows(src, { ...filters })
+    await vi.advanceTimersByTimeAsync(20_000)
+    const partial = await second
+    expect(cursors).toEqual([null, 'c2', 'c2', 'c2', 'c2', 'c2'])
+    expect(partial).toMatchObject({ partial: true, capped: false })
+    expect(partial.rows.map((r) => r.id)).toEqual([1, 2])
+  })
+
+  it('any other failure ends the export at once, without a wait or a retry: the pages before are kept as partial, with the error', async () => {
+    const failure = { status: 500, message: 'boom' }
+    const { src, calls } = source({ 2: [failure] })
     const waits: number[] = []
-    await expect(collectUsageRows(src, { ...filters }, { onWait: (s) => waits.push(s) })).rejects.toMatchObject({ status: 500 })
+    const res = await collectUsageRows(src, { ...filters }, { onWait: (s) => waits.push(s) })
     expect(calls).toEqual([1, 2])
     expect(waits).toEqual([])
+    expect(res.partial).toBe(true)
+    expect(res.capped).toBe(false)
+    expect(res.error).toBe(failure)
+    expect(res.rows.map((r) => r.id)).toEqual([1, 2])
+  })
+
+  it('a failure before anything was read is thrown (there is nothing to offer)', async () => {
+    const { src, calls } = source({ 1: [{ status: 500, message: 'boom' }] })
+    await expect(collectUsageRows(src, { ...filters })).rejects.toMatchObject({ status: 500 })
+    expect(calls).toEqual([1])
+  })
+
+  it('a give-up after five 429s carries the 429 as its error', async () => {
+    const { src } = source({ 2: [limited(1), limited(1), limited(1), limited(1), limited(1)] })
+    const run = collectUsageRows(src, { ...filters })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await run).toMatchObject({ partial: true, error: { status: 429 } })
   })
 })
 
@@ -337,7 +392,7 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
   async function open(props: Record<string, unknown> = {}, url = '/usage') {
     const { pinia } = await loginAs('bob@gatex.dev', 0)
     cap = captureRequests()
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/usage', component: UsageRecordsPanel, props: () => ({ source: ownUsageSource, keyOptions: [], ...props }) }] })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/usage', component: UsageRecordsPanel, props: () => ({ source: ownUsageSource, fields: usageFields, ...props }) }] })
     await router.push(url)
     mountReal(RouterView, { global: { plugins: [router, pinia] } })
     // Rows are in and the export button is usable (it stays disabled while the first page loads).

@@ -1,7 +1,7 @@
 import type { UsageErrorParams, UsageFilterParams } from '@/api/usageRecords'
 import { REQUEST_TYPES, USAGE_ERROR_CATEGORIES } from '@/api/usageRecords'
 import { formatDate } from '@/components/house'
-import { dateRangeField, enumField, idField, numberField, textField, type FilterValues } from '@/composables/listFields'
+import { boolField, dateRangeField, enumField, idField, numberField, textField, type FilterValues } from '@/composables/listFields'
 
 /** The filters of the call list; the key is also the URL key. */
 export const usageFields = {
@@ -49,6 +49,47 @@ export function effectiveRange(r: { from: string; to: string }): { from: string;
   const end = (r.to && dayOf(r.to)) || today
   const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (DEFAULT_RANGE_DAYS - 1))
   return { from: formatDate(start), to: r.to || formatDate(end) }
+}
+
+/** 流式 / 非流式 as a URL value. */
+export const STREAM_VALUES = ['1', '0'] as const
+const BILLING_VALUES = ['0', '1'] as const
+
+/**
+ * The filters of the team list (GET /gatex/team/teams/:id/usage-records). `team` unset = the actor's own
+ * team. `model` and `request` are exact matches on the server.
+ */
+export const teamUsageFields = {
+  team: idField(),
+  subtree: boolField(),
+  range: dateRangeField(),
+  member: idField(),
+  model: textField('', { maxLength: 200 }),
+  request: textField('', { maxLength: 255 }),
+  stream: enumField(STREAM_VALUES),
+  billing: enumField(BILLING_VALUES)
+}
+export type TeamUsageFilterValues = FilterValues<typeof teamUsageFields>
+
+/** The filters of the platform-wide list (upstream GET /admin/usage). */
+export const platformUsageFields = {
+  range: dateRangeField(),
+  user: idField(),
+  key: idField(),
+  account: idField(),
+  model: textField('', { maxLength: 200 }),
+  request: textField('', { maxLength: 255 }),
+  stream: enumField(STREAM_VALUES),
+  billing: enumField(BILLING_VALUES)
+}
+export type PlatformUsageFilterValues = FilterValues<typeof platformUsageFields>
+
+/** usage.MaxRange: the team endpoints refuse more than 93 days; the dates are inclusive. */
+export const TEAM_RANGE_MAX_DAYS = 93
+
+/** Inclusive number of days of a `YYYY-MM-DD` pair. */
+export function rangeDays(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1
 }
 
 export const browserTimezone = (): string => {

@@ -1,13 +1,18 @@
 <template>
   <div class="flex flex-col gap-4">
-    <UsageFilterBar mode="calls" :filters="list.filters" :key-options="keyOptions" @search="list.search" @reset="list.reset()" @apply="(p) => list.apply(p)" @draft="(p) => Object.assign(list.filters, p)" />
+    <!-- The filter bar of the list: it edits `list.filters` and calls search / apply / reset. -->
+    <slot name="filters" :list="list" />
 
     <section v-if="source.stats" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="usage-stats">
       <template v-if="stats">
-        <GxStatCard :title="t('usage.stat.requests')" :value="formatNumber(stats.total_requests)" :icon="icon('chartBar')" />
-        <GxStatCard :title="t('usage.stat.tokens')" :value="formatNumber(stats.total_tokens)" :icon="icon('grid')" icon-variant="success" />
-        <GxStatCard :title="t('usage.stat.cost')" :value="totalCost(stats.total_actual_cost)" :icon="icon('inbox')" icon-variant="warning" />
-        <GxStatCard :title="t('usage.stat.duration')" :value="durationLabel(stats.average_duration_ms)" :icon="icon('clock')" />
+        <GxStatCard :title="t('usage.stat.requests')" :value="formatNumber(stats.requests)" :icon="icon('chartBar')" />
+        <GxStatCard :title="t('usage.stat.tokens')" :value="formatNumber(stats.tokens)" :icon="icon('grid')" icon-variant="success" />
+        <GxStatCard :title="t('usage.stat.cost')" :value="totalCost(stats.cost)" :icon="icon('inbox')" icon-variant="warning" />
+        <GxStatCard v-if="stats.durationMs !== undefined" :title="t('usage.stat.duration')" :value="durationLabel(stats.durationMs)" :icon="icon('clock')" />
+        <GxStatCard v-else-if="stats.members !== undefined" :title="t('usage.stat.members')" :value="formatNumber(stats.members)" :icon="icon('users')" />
+      </template>
+      <template v-else-if="statsState === 'na'">
+        <p class="col-span-full rounded-lg border border-border bg-surface px-4 py-3 text-body text-fg-muted" data-test="usage-stats-na">{{ t('usage.stat.notApplicable') }}</p>
       </template>
       <template v-else-if="statsError">
         <div class="col-span-full flex items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 text-body" data-test="usage-stats-error">
@@ -31,11 +36,11 @@
       </div>
       <p v-if="exportNote" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="export-note">{{ exportNote }}</p>
       <div v-if="partial" class="flex flex-wrap items-center justify-between gap-3 border-b border-warning-500 bg-warning-50 px-4 py-2 text-body" data-test="export-partial">
-        <span>{{ t('usage.export.partial', { n: formatNumber(partial.rows.length) }) }}</span>
+        <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
         <GxButton size="sm" data-test="export-partial-download" @click="downloadPartial">{{ t('usage.export.partialDownload') }}</GxButton>
       </div>
-      <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" @detail="openDetail">
-        <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.empty')" @retry="list.reload" @reset="list.reset()" /></template>
+      <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" :columns="source.columns" @detail="openDetail">
+        <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.empty')" @retry="list.reload" @reset="list.reset(resetKeep)" /></template>
       </UsageRecordsTable>
       <GxPagination
         v-if="source.paging === 'page' && list.total.value > 0"
@@ -53,43 +58,55 @@
       </div>
     </div>
 
-    <UsageDetailDrawer :show="drawer.open" :record="drawer.row" :load="source.detail" :show-upstream-endpoint="source.showUpstreamEndpoint" @close="drawer.open = false">
-      <template #extra="slotProps"><slot name="detail-extra" v-bind="slotProps" /></template>
-    </UsageDetailDrawer>
+    <UsageDetailDrawer
+      :show="drawer.open"
+      :record="drawer.row"
+      :load="source.detail"
+      :show-upstream="source.showUpstream"
+      :body-allowed="bodyAllowed()"
+      @close="drawer.open = false"
+    />
   </div>
 </template>
 
-<script setup lang="ts">
+<script setup lang="ts" generic="F extends FieldMap">
 import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
-import type { UsageRecord, UsageStats } from '@/api/usageRecords'
+import type { UsageRecord } from '@/api/usageRecords'
 import { GxButton, GxPagination, GxSkeleton, GxStatCard, useToast } from '@/components/base'
 import { formatNumber, TableEmpty } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
+import type { FieldMap, FilterValues } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
+import { useSessionStore } from '@/stores/session'
 import UsageDetailDrawer from './UsageDetailDrawer.vue'
-import UsageFilterBar from './UsageFilterBar.vue'
 import UsageRecordsTable from './UsageRecordsTable.vue'
 import { collectUsageRows, downloadText, EXPORT_ROW_CAP, usageCsv } from './usageExport'
-import { effectiveRange, usageFields } from './usageFilters'
 import { durationLabel, totalCost } from './usageLabels'
-import type { UsageSource } from './usageSource'
+import type { UsageSource, UsageSummary } from './usageSource'
 
+/**
+ * A call list: stats strip, table, paging, CSV export and the detail drawer over a UsageSource. The list's
+ * own filters (`fields`, also its URL keys) and filter bar (slot `filters`) come from the page.
+ */
 const props = withDefaults(
   defineProps<{
-    source: UsageSource
-    keyOptions: Array<{ value: number; label: string }>
+    source: UsageSource<FilterValues<F>>
+    fields: F
+    /** Filters 重置 leaves alone (the team picker of the team list). */
+    resetKeep?: Array<keyof F & string>
     /** Rows an export may collect at most (EXPORT_ROW_CAP); a smaller value is for tests. */
     exportCap?: number
   }>(),
-  { exportCap: EXPORT_ROW_CAP }
+  { exportCap: EXPORT_ROW_CAP, resetKeep: () => [] }
 )
 const { t } = useI18n()
 const toast = useToast()
+const session = useSessionStore()
 
 const list = useListPage({
-  fields: usageFields,
+  fields: props.fields,
   paging: props.source.paging,
   sort: { allowed: ['created_at'], default: { by: 'created_at', order: 'desc' } },
   fetch: ({ page, pageSize, cursor, sort, filters, signal }) => props.source.list({ page, pageSize, cursor, sort: { by: sort.by, order: sort.order }, filters, signal })
@@ -100,9 +117,11 @@ const refreshing = computed(() => list.loading.value && list.items.value.length 
 /*
  * ---- stats of the filtered range: refetched whenever the applied filters change ----
  * The cost here is a total and shows 4 decimals (totalCost); the rows and the detail show single calls
- * with 6 (rowCost). See usageLabels.ts.
+ * with 6 (rowCost). See usageLabels.ts. A source answers `null` when its summary cannot apply the filters
+ * in use: the strip then says so instead of showing the numbers of a wider set.
  */
-const stats = ref<UsageStats | null>(null)
+const stats = ref<UsageSummary | null>(null)
+const statsState = ref<'loading' | 'ok' | 'na' | 'error'>('loading')
 const statsError = ref('')
 let statsController: AbortController | null = null
 
@@ -112,11 +131,16 @@ async function loadStats(): Promise<void> {
   const mine = (statsController = new AbortController())
   statsError.value = ''
   stats.value = null
+  statsState.value = 'loading'
   try {
     const res = await props.source.stats(list.applied.value, mine.signal)
-    if (!mine.signal.aborted) stats.value = res
+    if (mine.signal.aborted) return
+    stats.value = res
+    statsState.value = res ? 'ok' : 'na'
   } catch (e) {
-    if (!mine.signal.aborted) statsError.value = errorMessage(e)
+    if (mine.signal.aborted) return
+    statsError.value = errorMessage(e)
+    statsState.value = 'error'
   }
 }
 watch(() => JSON.stringify(list.applied.value), loadStats, { immediate: true })
@@ -132,14 +156,26 @@ function openDetail(row: UsageRecord): void {
   drawer.open = true
 }
 
+/**
+ * Whether the 请求 / 响应 tabs are offered (`request_log` of the team context). The request log must be
+ * on. In the own list every row is the viewer's, which the server always lets them read. In the team and
+ * platform lists the tabs are there for someone who may read other members' bodies (`can_read_team`), on
+ * every row; who may read which one is the server's decision per read, and its typed answer is shown.
+ * (No guess from a row's member or user id: the own rows of upstream carry a `user` object too.)
+ */
+function bodyAllowed(): boolean {
+  const caps = session.member?.request_log
+  return caps?.enabled === true && (props.source.ownRecords === true || caps.can_read_team === true)
+}
+
 /* ---- CSV export of the filtered set ---- */
 const exporting = ref(false)
 const progress = reactive<{ done: number; total: number | null }>({ done: 0, total: null })
 const exportNote = ref('')
 /** Seconds of the rate-limit wait in progress (0 = not waiting). */
 const waiting = ref(0)
-/** What a rate-limited export had read when it gave up: offered as a file that says it is incomplete. */
-const partial = shallowRef<{ rows: UsageRecord[]; from: string; to: string } | null>(null)
+/** What an export had read when it gave up (rate limit, or a failed page): offered as a file that says it is incomplete. */
+const partial = shallowRef<{ rows: UsageRecord[]; from: string; to: string; rateLimited: boolean; message: string } | null>(null)
 // It belongs to the filters it ran under.
 watch(
   () => JSON.stringify(list.applied.value),
@@ -160,7 +196,7 @@ async function runExport(): Promise<void> {
   progress.done = 0
   progress.total = null
   const mine = (exportController = new AbortController())
-  const filters = JSON.parse(JSON.stringify(list.applied.value)) as typeof list.filters
+  const filters = JSON.parse(JSON.stringify(list.applied.value)) as FilterValues<F>
   try {
     const result = await collectUsageRows(props.source, filters, {
       cap: props.exportCap,
@@ -177,12 +213,13 @@ async function runExport(): Promise<void> {
       toast.info(t('usage.export.empty'))
       return
     }
-    const range = effectiveRange(filters.range)
+    const range = props.source.range(filters)
     if (result.partial) {
-      partial.value = { rows, from: range.from, to: range.to }
+      const rateLimited = (result.error as { status?: number } | null | undefined)?.status === 429
+      partial.value = { rows, from: range.from, to: range.to, rateLimited, message: errorMessage(result.error) }
       return
     }
-    downloadText(t('usage.export.file', { from: range.from, to: range.to }), usageCsv(rows))
+    downloadText(t('usage.export.file', { from: range.from, to: range.to }), usageCsv(rows, props.source.columns))
     toast.success(t('usage.export.done', { n: formatNumber(rows.length) }))
     if (capped) exportNote.value = t('usage.export.capped', { cap: formatNumber(props.exportCap) })
   } catch (e) {
@@ -197,7 +234,7 @@ async function runExport(): Promise<void> {
 function downloadPartial(): void {
   const p = partial.value
   if (!p) return
-  downloadText(t('usage.export.partialFile', { from: p.from, to: p.to }), usageCsv(p.rows))
+  downloadText(t('usage.export.partialFile', { from: p.from, to: p.to }), usageCsv(p.rows, props.source.columns))
 }
 
 function cancelExport(): void {

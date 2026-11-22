@@ -137,6 +137,16 @@ export interface TeamContext {
   platform: boolean
   /** Id of the team where the caller's scope starts (own team; the root team for the platform admin). */
   scope_root: number
+  /** Absent on a server without the request log. */
+  request_log?: RequestLogCaps
+}
+
+/** requestLogCaps (handlers_reqlog.go): what the caller can do with stored request / response bodies. */
+export interface RequestLogCaps {
+  /** The request log is on and readable on this server. Everyone may read the bodies of their own requests. */
+  enabled: boolean
+  /** The caller may also read other members' bodies (platform admin; team admin while the operator allows it). */
+  can_read_team: boolean
 }
 
 /** Persisted `gatex:member` value. */
@@ -150,6 +160,8 @@ export interface CurrentMember {
   platform: boolean
   /** `scope_root` of /gatex/team/context. */
   scope_root: number
+  /** `request_log` of /gatex/team/context (absent = off). */
+  request_log?: RequestLogCaps
 }
 
 /* ---- Upstream user-facing types (copied from frontend/src/types/index.ts and api/usage.ts) ---- */

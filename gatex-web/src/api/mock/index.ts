@@ -10,6 +10,7 @@ import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
 import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
+import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
 import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
 import { resetUserData, userRoutes } from './userData'
 
@@ -225,7 +226,8 @@ const routes: Record<string, Handler> = {
     // admin, whose row lives there).
     const { p, m } = accessMember(c)
     const team = teams[m.team_id]
-    return { member: selectedMember(m), team, role: m.role, platform: p.upstream_role === 'admin', scope_root: team.id }
+    const platform = p.upstream_role === 'admin'
+    return { member: selectedMember(m), team, role: m.role, platform, scope_root: team.id, request_log: mockRequestLogCaps({ platform, role: m.role }) }
   },
   'GET /auth/me': (c) => {
     const { p, m } = accessMember(c)
@@ -263,6 +265,15 @@ const routes: Record<string, Handler> = {
     resetPassword: (personId, temp) => {
       const st = state.get(personId)
       if (st) Object.assign(st, { password: temp, mustChange: true })
+    }
+  }),
+  ...teamUsageRoutes({
+    actor: (c) => {
+      const { p, m } = accessMember(c as InternalAxiosRequestConfig)
+      return { memberId: m.member_id, nativeId: nativeId(m), platform: p.upstream_role === 'admin', role: m.role, teamId: m.team_id }
+    },
+    fail: (status, reason, message, headers) => {
+      throw new MockHttpError(status, reason, message, headers ? { headers } : {})
     }
   }),
   ...teamRoutes({
@@ -403,6 +414,7 @@ export function resetMockState(): void {
   resetTeamData()
   resetAdminData()
   resetUsageRecords()
+  resetTeamUsageData()
   clearMockFaults()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false

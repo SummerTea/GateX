@@ -93,8 +93,49 @@ describe('router integration', () => {
   it('lets a platform admin into team routes', async () => {
     seed({ memberRole: 'team_admin', platform: true })
     const r = createAppRouter(createMemoryHistory())
-    await r.push('/team/usage')
-    expect(r.currentRoute.value.name).toBe('team-usage')
+    await r.push('/team/dashboard')
+    expect(r.currentRoute.value.name).toBe('team-dashboard')
+  })
+
+  it('the old 团队用量 address lands on the team dashboard and keeps its query', async () => {
+    seed({ memberRole: 'team_admin' })
+    const r = createAppRouter(createMemoryHistory())
+    await r.push('/team/usage?team=3&subtree=1&range_from=2026-11-01&range_to=2026-11-10')
+    expect(r.currentRoute.value.name).toBe('team-dashboard')
+    expect(r.currentRoute.value.query).toEqual({ team: '3', subtree: '1', range_from: '2026-11-01', range_to: '2026-11-10' })
+  })
+
+  it('调用明细 by role: a member typing the team or the platform address lands on 403', async () => {
+    seed({ memberRole: 'team_member' })
+    const member = createAppRouter(createMemoryHistory())
+    await member.push('/usage')
+    expect(member.currentRoute.value.name).toBe('usage')
+    await member.push('/usage/team?member=3')
+    expect(member.currentRoute.value.name).toBe('forbidden')
+    await member.push('/usage/all')
+    expect(member.currentRoute.value.name).toBe('forbidden')
+    await member.push('/team/dashboard')
+    expect(member.currentRoute.value.name).toBe('forbidden')
+    await member.push('/team/usage')
+    expect(member.currentRoute.value.name).toBe('forbidden')
+  })
+
+  it('调用明细 by role: a team admin reaches the team list but not the platform one; the platform admin both', async () => {
+    seed({ memberRole: 'team_admin' })
+    const admin = createAppRouter(createMemoryHistory())
+    await admin.push('/usage/team')
+    expect(admin.currentRoute.value.name).toBe('usage-team')
+    await admin.push('/usage/all')
+    expect(admin.currentRoute.value.name).toBe('forbidden')
+
+    localStorage.clear()
+    setActivePinia(createPinia())
+    seed({ memberRole: 'team_admin', platform: true })
+    const platform = createAppRouter(createMemoryHistory())
+    await platform.push('/usage/all')
+    expect(platform.currentRoute.value.name).toBe('usage-all')
+    await platform.push('/usage/team')
+    expect(platform.currentRoute.value.name).toBe('usage-team')
   })
 
   it('unknown paths render not-found without redirecting', async () => {

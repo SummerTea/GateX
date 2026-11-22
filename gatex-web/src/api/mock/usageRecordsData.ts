@@ -87,10 +87,15 @@ function records(memberId: number): UsageRecord[] {
       session_id: null,
       created_at: new Date(now - i * 3 * HOUR).toISOString(),
       api_key: key ? { id: key.id, name: key.name } : null,
+      // The real endpoint embeds the caller's own upstream user in every row.
+      user: { id: 1000 + memberId, email: `member-${memberId}@upstream.invalid` },
       group: null
     }
   })
 }
+
+/** The generated records of a member row (teamUsageData.ts builds the team and platform lists from them). */
+export const mockRecordsOf = (memberId: number): UsageRecord[] => records(memberId)
 
 const CATEGORIES: Array<[string, number]> = [
   ['auth', 401],

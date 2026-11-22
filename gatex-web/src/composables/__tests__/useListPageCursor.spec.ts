@@ -240,6 +240,37 @@ describe('useListPage cursor paging', () => {
     expect(calls[4].cursor).toBe('c2')
   })
 
+  it('a cursor the server no longer accepts (GATEX_INVALID_CURSOR) restarts from the first page instead of offering a retry with it', async () => {
+    const calls: Q[] = []
+    let dead = false
+    const ok = keyset(calls)
+    await setup(async (q) => {
+      if (dead && q.cursor !== null) {
+        calls.push(q)
+        throw { status: 400, reason: 'GATEX_INVALID_CURSOR', message: 'invalid cursor' }
+      }
+      return ok(q)
+    })
+    await api.nextPage()
+    dead = true
+    await api.nextPage()
+    expect(calls.map((c) => c.cursor)).toEqual([null, 'c2', 'c4', null])
+    expect(api.page.value).toBe(1)
+    expect(api.error.value).toBeNull()
+    expect(ids()).toEqual([1, 2])
+    expect(api.hasPrev.value).toBe(false)
+    expect(api.hasNext.value).toBe(true)
+  })
+
+  it('GATEX_INVALID_CURSOR on a first page (no cursor was sent) is an ordinary error: no loop', async () => {
+    const fetch = vi.fn(async () => {
+      throw { status: 400, reason: 'GATEX_INVALID_CURSOR', message: 'invalid cursor' }
+    })
+    await setup(fetch)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(api.error.value).toBe('翻页位置已失效，请重新查询')
+  })
+
   it('stale responses lose: only the latest request writes state', async () => {
     const resolvers: Array<() => void> = []
     const fetch = vi.fn((q: Q) => new Promise<{ items: Row[]; nextCursor: string | null }>((resolve) => resolvers.push(() => resolve({ items: [{ id: q.filters.q === 'a' ? 1 : 2 }], nextCursor: null }))))

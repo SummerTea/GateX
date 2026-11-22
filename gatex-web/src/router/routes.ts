@@ -71,6 +71,21 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.usage', access: 'member', layout: 'app' }
   },
   {
+    // 调用明细 of a team: the same page, another source. The role is on the route, so a typed address is refused too.
+    path: '/usage/team',
+    name: 'usage-team',
+    component: () => import('@/views/usage/UsageView.vue'),
+    props: { scope: 'team' },
+    meta: { titleKey: 'nav.usage', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/usage/all',
+    name: 'usage-all',
+    component: () => import('@/views/usage/UsageView.vue'),
+    props: { scope: 'all' },
+    meta: { titleKey: 'nav.usage', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/team/members',
     name: 'team-members',
     component: () => import('@/views/team/MembersView.vue'),
@@ -83,11 +98,13 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.teamTeams', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
   {
-    path: '/team/usage',
-    name: 'team-usage',
-    component: () => import('@/views/team/TeamUsageView.vue'),
-    meta: { titleKey: 'nav.teamUsage', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+    path: '/team/dashboard',
+    name: 'team-dashboard',
+    component: () => import('@/views/team/TeamDashboardView.vue'),
+    meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
+  // 团队用量 became the team dashboard; old links keep their team, range and 含下级.
+  { path: '/team/usage', redirect: (to) => ({ name: 'team-dashboard', query: to.query }) },
   {
     path: '/platform/users',
     name: 'platform-users',

@@ -20,7 +20,8 @@ import type {
   TeamNode,
   TeamStatus,
   TeamUsageResult,
-  TransferRow
+  TransferRow,
+  UsageMetrics
 } from './types'
 
 const T = '/gatex/team'
@@ -178,4 +179,50 @@ export interface UsageParams {
 
 export async function teamUsage(id: number, p: UsageParams, signal?: AbortSignal): Promise<TeamUsageResult> {
   return (await http.get<TeamUsageResult>(`${T}/teams/${id}/usage`, { params: { start: p.start, end: p.end, ...(p.subtree ? { subtree: 1 } : {}) }, signal })).data
+}
+
+/** usage/trend.go Totals: the request / token sums plus the billed cost. */
+export interface UsageTotals extends UsageMetrics {
+  cost: number
+}
+
+/** usage/trend.go Bucket: one day or hour; `start` is its first instant in the requested time zone. */
+export interface TrendBucket extends UsageTotals {
+  start: string
+}
+
+/** usage/trend.go TrendResult: contiguous, zero-filled buckets. */
+export interface TeamTrend {
+  granularity: 'day' | 'hour'
+  timezone: string
+  start: string
+  end: string
+  buckets: TrendBucket[]
+  totals: UsageTotals
+}
+
+export interface ModelUsage extends UsageTotals {
+  model: string
+}
+
+/** usage/trend.go ModelsResult: sorted by cost, highest first. */
+export interface TeamModels {
+  start: string
+  end: string
+  models: ModelUsage[]
+  totals: UsageTotals
+}
+
+/**
+ * GET /teams/:id/usage/trend. Hourly buckets only for a range of at most 7 days
+ * (400 GATEX_HOURLY_RANGE_TOO_LARGE). The time zone of the buckets is the `timezone` http.ts adds to every GET.
+ */
+export async function teamUsageTrend(id: number, p: UsageParams & { granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<TeamTrend> {
+  const params = { start: p.start, end: p.end, granularity: p.granularity, ...(p.subtree ? { subtree: 1 } : {}) }
+  return (await http.get<TeamTrend>(`${T}/teams/${id}/usage/trend`, { params, signal })).data
+}
+
+/** GET /teams/:id/usage/models: the split by requested model. */
+export async function teamUsageModels(id: number, p: UsageParams, signal?: AbortSignal): Promise<TeamModels> {
+  return (await http.get<TeamModels>(`${T}/teams/${id}/usage/models`, { params: { start: p.start, end: p.end, ...(p.subtree ? { subtree: 1 } : {}) }, signal })).data
 }

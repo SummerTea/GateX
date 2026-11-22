@@ -104,7 +104,9 @@ describe('mock mirrors the backend contract', () => {
       team: { id: 3, code: 'platform', name: '平台组', path: '/1/2/3/' },
       role: 'team_member',
       platform: false,
-      scope_root: 3
+      scope_root: 3,
+      // requestLogCaps (handlers_reqlog.go): a member reads only their own bodies
+      request_log: { enabled: true, can_read_team: false }
     })
     expect(storage.readMember()).toMatchObject({ platform: false, scope_root: 3, native_user_id: 1004 })
   })

@@ -48,7 +48,8 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
   it('a team admin', async () => {
     await open('alice@gatex.dev', 0)
     expect(sections()).toEqual(['总览', '用量与计费', '团队'])
-    expect(labels()).toEqual(['工作台', 'API 密钥', '调用明细', '团队用量', '团队管理'])
+    expect(labels()).toEqual(['工作台', '仪表盘', 'API 密钥', '调用明细', '团队管理'])
+    expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/team/dashboard')
     expect($$('[data-test=external-mark]')).toHaveLength(0)
   })
 
@@ -59,7 +60,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(labels()).toEqual([
       '工作台', '仪表盘', '运维监控', 'API 密钥',
       '模型目录', '模型供应商', '路由策略', '限流策略',
-      '调用明细', '账单 & 充值', '团队用量',
+      '调用明细', '账单 & 充值',
       '团队管理',
       '用户管理', '系统状态',
       '系统设置', '代理', '渠道监控', '内容审核', '提示词审计', '兑换码', '支付', '插件', '渠道'
@@ -69,6 +70,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(external.every((a) => a.getAttribute('href')!.startsWith('/console/'))).toBe(true)
     // the exact console targets, each of them once
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
+    expect(href('仪表盘')).toBe('/team/dashboard')
     expect(href('运维监控')).toBe('/console/admin/ops')
     expect(href('路由策略')).toBe('/console/admin/groups')
     expect(href('限流策略')).toBe('/console/admin/users')
@@ -198,6 +200,18 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
 })
 
 describe('AppSidebar highlight', () => {
+  it('调用明细 is highlighted on its team and platform lists too', async () => {
+    await open('admin@gatex.dev', 0, '/usage/all')
+    const link = () => $$('nav a').find((a) => a.textContent!.trim() === '调用明细')!
+    expect(link().className).toContain('text-brand-600')
+    cleanup()
+    await open('alice@gatex.dev', 0, '/usage/team')
+    expect(link().className).toContain('text-brand-600')
+    cleanup()
+    await open('alice@gatex.dev', 0, '/keys')
+    expect(link().className).not.toContain('text-brand-600')
+  })
+
   it('团队管理 is highlighted on both of its pages', async () => {
     await open('alice@gatex.dev', 0, '/team/members')
     const link = $$('nav a').find((a) => a.textContent!.trim() === '团队管理')!

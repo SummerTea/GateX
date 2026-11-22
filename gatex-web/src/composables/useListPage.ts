@@ -235,6 +235,13 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
       loading.value = false
     } catch (e) {
       if (id !== seq || disposed || isCanceled(e)) return
+      // The server no longer accepts the cursor of this page (400 GATEX_INVALID_CURSOR): asking again with
+      // it can never work, so the list starts over from the first page. Only when a cursor was sent, so a
+      // first page that answers this way is an ordinary error and cannot loop.
+      if (cursorMode && page.value > 1 && (e as { reason?: string } | null)?.reason === 'GATEX_INVALID_CURSOR') {
+        toFirstPage()
+        return load()
+      }
       items.value = []
       total.value = 0
       nextCursor.value = null

@@ -707,6 +707,52 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
   }
 }
 
+/* ---- for the usage-record, trend and model routes (teamUsageData.ts) ---- */
+
+export interface MockUsageMember {
+  member_id: number
+  native_user_id: number
+  email: string
+  display_name: string
+  status: string
+  team: { id: number; code: string; name: string; path: string }
+  /** The row is an upstream administrator's (hidden from team admins). */
+  upstreamAdmin: boolean
+}
+
+const upstreamAdminRow = (m: MMember) => people.some((p) => p.upstream_role === 'admin' && p.members.some((x) => x.member_id === m.id))
+
+function usageMember(m: MMember): MockUsageMember {
+  const t = teams.find((x) => x.id === m.team_id)!
+  const p = person(m.gatex_user_id)
+  return { member_id: m.id, native_user_id: m.native_user_id, email: p.email, display_name: p.display_name, status: m.status, team: { id: t.id, code: t.code, name: t.name, path: t.path }, upstreamAdmin: upstreamAdminRow(m) }
+}
+
+/** The path where the actor's scope starts. */
+export const mockScopePath = (a: TeamActor): string => (a.platform ? '/1/' : team(a.teamId)?.path ?? '/-/')
+
+/**
+ * usage.scopeIDs: the member rows a usage query of `teamId` covers (removed ones included; upstream-admin
+ * rows only for the platform). `null` = the team does not exist or lies outside the actor's scope.
+ */
+export function mockUsageScope(a: TeamActor, teamId: number, subtree: boolean): MockUsageMember[] | null {
+  const t = team(teamId)
+  if (!t || !inScope(mockScopePath(a), t.path)) return null
+  return members
+    .filter((m) => {
+      const mt = teams.find((x) => x.id === m.team_id)!
+      return !m.purged && (subtree ? mt.path.startsWith(t.path) : mt.id === t.id) && (a.platform || !upstreamAdminRow(m))
+    })
+    .map(usageMember)
+}
+
+/** Every member row (the platform-wide list), and one by id. */
+export const mockAllUsageMembers = (): MockUsageMember[] => members.filter((m) => !m.purged).map(usageMember)
+export const mockUsageMember = (memberId: number): MockUsageMember | null => {
+  const m = memberById(memberId)
+  return m ? usageMember(m) : null
+}
+
 /** The actor's own balance (upstream /auth/me `balance`). */
 export const balanceOf = (nativeId: number): number => balances.get(nativeId) ?? 0
 export const teamPlatformRow = (memberId: number): boolean => isPlatformRow(memberById(memberId)!)

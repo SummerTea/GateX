@@ -44,6 +44,19 @@ export interface UsageRecord {
   created_at: string
   api_key?: { id: number; name: string } | null
   group?: { id: number; name: string } | null
+
+  /* ---- only in the team list (GateX usage records) ---- */
+  /** The membership the call belongs to; `id` 0 when the member row has vanished. */
+  member?: { id: number; email: string; display_name: string; status: string } | null
+  team?: { id: number; code: string; name: string } | null
+
+  /* ---- only in the platform list (upstream's admin usage log) ---- */
+  /** The upstream user row. */
+  user?: { id: number; email: string } | null
+  /** The serving account. */
+  account?: { id: number; name: string } | null
+  /** The model actually sent upstream, when a mapping changed it. */
+  upstream_model?: string | null
 }
 
 /** service.UsageStats (GET /usage/stats) */
@@ -153,4 +166,244 @@ export async function listUsageErrors(params: UsageErrorParams, signal?: AbortSi
 
 export async function getUsageError(id: number, signal?: AbortSignal): Promise<UsageErrorDetail> {
   return (await http.get<UsageErrorDetail>(`/usage/errors/${id}`, { signal })).data
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Team records (GateX): backend/internal/gatex/httpapi/handlers_usage.go, usage/records.go.
+ * GET /gatex/team/teams/:id/usage-records (keyset cursor), GET /gatex/team/usage-records/:id.
+ * Errors: 400 GATEX_INVALID_REQUEST / GATEX_INVALID_RANGE / GATEX_RANGE_TOO_LARGE / GATEX_INVALID_CURSOR,
+ * 404 GATEX_NOT_FOUND (team outside the scope), 503 GATEX_USAGE_QUERY_TIMEOUT.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** usage.Record: one usage_logs row as a team admin may see it (nothing about the serving account). */
+export interface TeamUsageRecordRaw {
+  id: number
+  request_id: string
+  created_at: string
+  model: string
+  service_tier: string | null
+  inbound_endpoint: string | null
+  group_id: number | null
+  group_name: string
+  api_key_id: number
+  api_key_name: string
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  total_tokens: number
+  input_cost: number
+  output_cost: number
+  cache_creation_cost: number
+  cache_read_cost: number
+  total_cost: number
+  actual_cost: number
+  rate_multiplier: number
+  billing_type: number
+  billing_mode: string | null
+  request_type: string
+  stream: boolean
+  openai_ws_mode: boolean
+  duration_ms: number | null
+  first_token_ms: number | null
+  ip_address: string | null
+  user_agent: string | null
+  member_id: number
+  member_email: string
+  member_display_name: string
+  member_status: string
+  team_id: number
+  team_code: string
+  team_name: string
+}
+
+/** usage.RecordPage */
+export interface TeamUsagePage {
+  items: TeamUsageRecordRaw[]
+  /** '' on the last page */
+  next_cursor: string
+  has_more: boolean
+  page_size: number
+  total?: number
+  total_timed_out?: boolean
+}
+
+export interface TeamUsageRecordParams {
+  /** YYYY-MM-DD (read in `timezone`, the end day inclusive) or RFC 3339; required, at most 93 days. */
+  start: string
+  end: string
+  timezone?: string
+  subtree?: boolean
+  member_id?: number
+  api_key_id?: number
+  group_id?: number
+  /** exact */
+  model?: string
+  /** exact */
+  request_id?: string
+  stream?: boolean
+  billing_type?: number
+  sort_order?: 'asc' | 'desc'
+  cursor?: string
+  /** at most 100 */
+  page_size?: number
+  with_total?: boolean
+}
+
+/** The team shape as the record every list, the export and the drawer use. */
+export function fromTeamRecord(r: TeamUsageRecordRaw): UsageRecord {
+  return {
+    id: r.id,
+    request_id: r.request_id,
+    api_key_id: r.api_key_id,
+    group_id: r.group_id,
+    model: r.model,
+    service_tier: r.service_tier,
+    inbound_endpoint: r.inbound_endpoint,
+    input_tokens: r.input_tokens,
+    output_tokens: r.output_tokens,
+    cache_creation_tokens: r.cache_creation_tokens,
+    cache_read_tokens: r.cache_read_tokens,
+    input_cost: r.input_cost,
+    output_cost: r.output_cost,
+    cache_creation_cost: r.cache_creation_cost,
+    cache_read_cost: r.cache_read_cost,
+    total_cost: r.total_cost,
+    actual_cost: r.actual_cost,
+    rate_multiplier: r.rate_multiplier,
+    billing_type: r.billing_type,
+    billing_mode: r.billing_mode,
+    request_type: r.request_type,
+    stream: r.stream,
+    duration_ms: r.duration_ms,
+    first_token_ms: r.first_token_ms,
+    image_count: 0,
+    user_agent: r.user_agent,
+    ip_address: r.ip_address,
+    created_at: r.created_at,
+    api_key: r.api_key_name ? { id: r.api_key_id, name: r.api_key_name } : null,
+    group: r.group_id !== null && r.group_name ? { id: r.group_id, name: r.group_name } : null,
+    member: { id: r.member_id, email: r.member_email, display_name: r.member_display_name, status: r.member_status },
+    team: r.team_id ? { id: r.team_id, code: r.team_code, name: r.team_name } : null
+  }
+}
+
+const flag = (v: boolean | undefined): 1 | 0 | undefined => (v === undefined ? undefined : v ? 1 : 0)
+
+export async function listTeamUsageRecords(teamId: number, p: TeamUsageRecordParams, signal?: AbortSignal): Promise<TeamUsagePage> {
+  const params = clean({ ...p, subtree: p.subtree ? 1 : undefined, stream: flag(p.stream), with_total: p.with_total ? 1 : undefined })
+  return (await http.get<TeamUsagePage>(`/gatex/team/teams/${teamId}/usage-records`, { params, signal })).data
+}
+
+export async function getTeamUsageRecord(id: number, signal?: AbortSignal): Promise<UsageRecord> {
+  return fromTeamRecord((await http.get<TeamUsageRecordRaw>(`/gatex/team/usage-records/${id}`, { signal })).data)
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Stored request / response of one usage record (the request log): handlers_reqlog.go requestBodyDTO.
+ * GET /gatex/team/usage-records/:id/body, `:id` = the usage record id. The owner of the request, a team
+ * admin for members in scope (while the operator allows it) and the platform admin may read it; EVERY
+ * successful read is written to the audit log, so it is fetched only when someone asks to see it.
+ * Errors: 404 GATEX_NOT_FOUND, 404 GATEX_REQUEST_LOG_DISABLED, 404 GATEX_REQUEST_LOG_NO_DETAIL,
+ * 404 GATEX_REQUEST_LOG_NOT_RECORDED, 503 GATEX_REQUEST_LOG_UNAVAILABLE (Retry-After),
+ * 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
+ * ---------------------------------------------------------------------------------------------- */
+export interface RequestBody {
+  request_id: string
+  started_at: string
+  completed_at: string
+  duration_ms: number
+  method: string
+  path: string
+  path_truncated: boolean
+  status: number
+  stream: boolean
+  client_aborted: boolean
+  req_headers: Record<string, string>
+  resp_headers: Record<string, string>
+  req_content_type: string
+  /** Size on the wire; the stored `req_body` is shorter when `req_truncated`. */
+  req_bytes: number
+  req_body: string
+  req_truncated: boolean
+  resp_bytes: number
+  resp_body: string
+  resp_truncated: boolean
+  /** The last 16 KiB of a truncated stream; never contiguous with `resp_body`. */
+  resp_tail: string
+  /** '' | binary | multipart | budget | route */
+  body_omitted_reason: string
+}
+
+export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<RequestBody> {
+  return (await http.get<RequestBody>(`/gatex/team/usage-records/${id}/body`, { signal })).data
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Platform-wide records: upstream's admin endpoints (handler/admin/usage_handler.go), platform
+ * administrator only. GET /admin/usage, /admin/usage/stats, /admin/usage/search-users,
+ * /admin/usage/search-api-keys; accounts are searched with GET /admin/accounts.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** dto.AdminUsageLog: the user record plus what only an administrator may see. */
+export interface AdminUsageRecord extends UsageRecord {
+  user_id: number
+  account_id: number | null
+}
+
+export interface AdminUsageFilterParams {
+  user_id?: number
+  api_key_id?: number
+  account_id?: number
+  group_id?: number
+  model?: string
+  stream?: boolean
+  billing_type?: number
+  start_date?: string
+  end_date?: string
+  timezone?: string
+}
+
+export interface AdminUsageListParams extends AdminUsageFilterParams {
+  /** exact; the stats endpoint has no such filter */
+  request_id?: string
+  /**
+   * Count the matching rows exactly. Without it upstream answers a cheap lower bound ("this page and one
+   * more"), which a pager and an export cannot work with.
+   */
+  exact_total?: boolean
+  page?: number
+  page_size?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
+/** GET /admin/usage/stats */
+export interface AdminUsageStats extends UsageStats {
+  total_account_cost?: number
+}
+
+export async function listAdminUsage(params: AdminUsageListParams, signal?: AbortSignal): Promise<PaginatedResponse<AdminUsageRecord>> {
+  return (await http.get<PaginatedResponse<AdminUsageRecord>>('/admin/usage', { params: clean(params), signal })).data
+}
+
+export async function getAdminUsageStats(params: AdminUsageFilterParams, signal?: AbortSignal): Promise<AdminUsageStats> {
+  return (await http.get<AdminUsageStats>('/admin/usage/stats', { params: clean(params), signal })).data
+}
+
+/** At most 30 upstream users whose e-mail contains `q`; an empty `q` answers nothing. */
+export async function searchUsageUsers(q: string, signal?: AbortSignal): Promise<Array<{ id: number; email: string; deleted: boolean }>> {
+  return (await http.get<Array<{ id: number; email: string; deleted: boolean }>>('/admin/usage/search-users', { params: { q }, signal })).data
+}
+
+/** At most 30 keys, of one user when `userId` is given. */
+export async function searchUsageApiKeys(userId: number | null, q: string, signal?: AbortSignal): Promise<Array<{ id: number; name: string; user_id: number }>> {
+  const params = clean({ user_id: userId ?? undefined, q })
+  return (await http.get<Array<{ id: number; name: string; user_id: number }>>('/admin/usage/search-api-keys', { params, signal })).data
+}
+
+/** The first 20 accounts whose name matches (upstream GET /admin/accounts). */
+export async function searchUsageAccounts(q: string, signal?: AbortSignal): Promise<Array<{ id: number; name: string }>> {
+  const res = await http.get<PaginatedResponse<{ id: number; name: string }>>('/admin/accounts', { params: clean({ page: 1, page_size: 20, search: q }), signal })
+  return (res.data.items ?? []).map((a) => ({ id: a.id, name: a.name }))
 }

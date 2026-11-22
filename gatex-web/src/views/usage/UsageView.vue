@@ -1,38 +1,85 @@
 <template>
   <Page>
-    <PageHeader v-if="errorsOffered" :tabs="tabs" tab-query="tab" />
-    <UsageRecordsPanel v-if="tab === 'calls'" :source="ownUsageSource" :key-options="keyOptions" />
-    <UsageErrorsPanel v-else :key-options="keyOptions" />
+    <PageHeader v-if="scopes.length > 1 || tabs" :tabs="tabs" tab-query="tab">
+      <template v-if="scopes.length > 1" #scope>
+        <nav class="inline-flex overflow-hidden rounded border border-border-strong" :aria-label="t('usage.scope.label')" data-test="usage-scope">
+          <RouterLink
+            v-for="s in scopes"
+            :key="s.key"
+            :to="s.to"
+            :aria-current="s.key === scope ? 'page' : undefined"
+            :class="['flex h-ctl items-center px-3 text-body transition-colors', s.key === scope ? 'bg-brand-50 font-medium text-brand-600' : 'bg-surface text-fg hover:bg-canvas-hover']"
+            :data-test="`scope-${s.key}`"
+          >
+            {{ s.label }}
+          </RouterLink>
+        </nav>
+      </template>
+    </PageHeader>
+
+    <!-- Keyed by scope: each list has its own filters and URL keys, so nothing carries over. -->
+    <TeamUsagePanel v-if="scope === 'team'" key="team" />
+    <PlatformUsagePanel v-else-if="scope === 'all'" key="all" />
+    <template v-else>
+      <UsageRecordsPanel v-if="tab === 'calls'" key="mine" :source="ownUsageSource" :fields="usageFields">
+        <template #filters="{ list }">
+          <UsageFilterBar mode="calls" :filters="list.filters" :key-options="keyOptions" @search="list.search" @reset="list.reset()" @apply="(p) => list.apply(p)" @draft="(p) => Object.assign(list.filters, p)" />
+        </template>
+      </UsageRecordsPanel>
+      <UsageErrorsPanel v-else :key-options="keyOptions" />
+    </template>
   </Page>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { listKeys } from '@/api/keys'
 import { Page, PageHeader, type PageTab } from '@/components/house'
 import { decodeEntities } from '@/components/house'
 import { useFeaturesStore } from '@/stores/features'
+import { useSessionStore } from '@/stores/session'
+import PlatformUsagePanel from './PlatformUsagePanel.vue'
+import TeamUsagePanel from './TeamUsagePanel.vue'
 import UsageErrorsPanel from './UsageErrorsPanel.vue'
+import UsageFilterBar from './UsageFilterBar.vue'
 import UsageRecordsPanel from './UsageRecordsPanel.vue'
+import { usageFields } from './usageFilters'
 import { ownUsageSource } from './usageSource'
 
-/** 调用明细 of the signed-in member: upstream's own usage endpoints (see usageSource.ts). */
+/**
+ * 调用明细. Whose calls is the route: /usage (我的: upstream's own usage endpoints), /usage/team (团队) and
+ * /usage/all (全平台). The routes carry the roles, so the guard answers a typed address the same way the
+ * switch decides what to offer: a member has only 我的 and no switch at all.
+ */
+const props = withDefaults(defineProps<{ scope?: 'mine' | 'team' | 'all' }>(), { scope: 'mine' })
 const { t } = useI18n()
 const route = useRoute()
+const session = useSessionStore()
 const features = useFeaturesStore()
 
+const scopes = computed(() => {
+  const out = [{ key: 'mine', label: t('usage.scope.mine'), to: '/usage' }]
+  if (session.roles.includes('team_admin') || session.isPlatformAdmin) out.push({ key: 'team', label: t('usage.scope.team'), to: '/usage/team' })
+  if (session.isPlatformAdmin) out.push({ key: 'all', label: t('usage.scope.all'), to: '/usage/all' })
+  return out
+})
+
 /**
- * 错误请求 is offered unless the public settings say the administrator switched it off
+ * 错误请求 (own calls only) is offered unless the public settings say the administrator switched it off
  * (allow_user_view_error_requests). While that is unknown the tab stays, and the panel's own 403 handling
  * says so. Without it there is one list and no tab strip.
  */
-const errorsOffered = computed(() => features.userErrorView !== false)
-const tabs = computed<PageTab[]>(() => [
-  { key: 'calls', label: t('usage.tab.calls') },
-  { key: 'errors', label: t('usage.tab.errors') }
-])
+const errorsOffered = computed(() => props.scope === 'mine' && features.userErrorView !== false)
+const tabs = computed<PageTab[] | undefined>(() =>
+  errorsOffered.value
+    ? [
+        { key: 'calls', label: t('usage.tab.calls') },
+        { key: 'errors', label: t('usage.tab.errors') }
+      ]
+    : undefined
+)
 const tab = computed(() => (errorsOffered.value && route.query.tab === 'errors' ? 'errors' : 'calls'))
 
 /** Keys are listed 100 a page; a member has a handful, and the filter stops asking at this many. */
@@ -40,8 +87,8 @@ const KEY_PAGE_SIZE = 100
 const KEY_OPTION_CAP = 1000
 
 /**
- * The member's own keys for the key filter, all pages of them up to KEY_OPTION_CAP. A deleted key is not
- * in this list; its old records still show under its id.
+ * The member's own keys for the key filter of 我的, all pages of them up to KEY_OPTION_CAP. A deleted key
+ * is not in this list; its old records still show under its id.
  */
 const keyOptions = ref<Array<{ value: number; label: string }>>([])
 const keysController = new AbortController()
@@ -61,8 +108,16 @@ async function loadKeys(): Promise<void> {
   if (!keysController.signal.aborted) keyOptions.value = all.slice(0, KEY_OPTION_CAP)
 }
 
-onMounted(() => {
-  void features.ensure()
-  void loadKeys()
-})
+onMounted(() => void features.ensure())
+// Only 我的 has the key filter; the page instance can outlive a change of scope.
+let keysAsked = false
+watch(
+  () => props.scope,
+  (s) => {
+    if (s !== 'mine' || keysAsked) return
+    keysAsked = true
+    void loadKeys()
+  },
+  { immediate: true }
+)
 </script>

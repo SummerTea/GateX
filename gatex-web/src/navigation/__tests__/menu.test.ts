@@ -21,7 +21,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('a team admin adds 团队用量 and 团队管理 and nothing that has no page; no console link', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage', 'team-usage', 'team', 'team-manage'])
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'billing', 'usage', 'team', 'team-manage'])
     const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
     expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
@@ -30,7 +30,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
     const k = keys(['platform_admin', 'team_admin'], ALL)
     expect(k).toEqual(
-      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'p-catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-usage', 'team-manage', 'p-people', 'p-system', ...CONSOLE_KEYS])
+      expect.arrayContaining(['dashboard', 'team-dashboard', 'p-ops', 'keys', 'p-catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-system', ...CONSOLE_KEYS])
     )
   })
 
@@ -57,7 +57,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
       expect(keys(['platform_admin'], { risk_control_enabled: true })).toContain(k)
     }
     // the links with no switch are always offered
-    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
+    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'team-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
   })
 
   it('运维监控 follows ops_monitoring_enabled (the features store turns "could not be read" into on)', () => {
@@ -79,9 +79,19 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(items.map((i) => i.key)).not.toContain('c-users')
   })
 
-  it('团队用量 stays under 用量与计费 for team roles', () => {
-    const billing = visibleMenu(menu, ['team_admin']).find((s) => s.key === 'billing')!
-    expect(billing.children!.map((c) => c.key)).toEqual(['usage', 'team-usage'])
+  it('团队用量 is gone: team roles get 仪表盘 under 总览, and 调用明细 is one entry for all of its scopes', () => {
+    const team = visibleMenu(menu, ['team_admin'])
+    expect(team.find((s) => s.key === 'billing')!.children!.map((c) => c.key)).toEqual(['usage'])
+    const dash = team.find((s) => s.key === 'overview')!.children!.find((c) => c.key === 'team-dashboard')!
+    expect(dash.to).toBe('/team/dashboard')
+    expect(keys(['team_member'])).not.toContain('team-dashboard')
+    const usage = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'usage')!
+    expect(usage.activeFor).toEqual(['/usage'])
+    const all: string[] = []
+    const walk = (items: MenuItem[]) => items.forEach((i) => (all.push(i.key), i.children && walk(i.children)))
+    walk(menu)
+    expect(all).not.toContain('team-usage')
+    expect(all).not.toContain('p-dashboard')
   })
 
   it('the native pages come before the console group', () => {

@@ -44,7 +44,8 @@ export const menu: MenuItem[] = [
     icon: 'home',
     children: [
       { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'home', to: '/dashboard' },
-      { key: 'p-dashboard', labelKey: 'nav.platformDashboard', icon: 'dashboard', href: '/console/admin/dashboard', roles: PLATFORM },
+      // The team dashboard; the platform-wide one is still the console's and is linked from that page.
+      { key: 'team-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/team/dashboard', roles: TEAM_ROLES },
       { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', href: '/console/admin/ops', roles: PLATFORM, flag: 'ops_monitoring_enabled' },
       { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys' }
     ]
@@ -66,10 +67,9 @@ export const menu: MenuItem[] = [
     labelKey: 'nav.sectionBilling',
     icon: 'chartBar',
     children: [
-      { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage' },
-      { key: 'p-billing', labelKey: 'nav.billing', icon: 'inbox', href: '/console/admin/subscriptions', roles: PLATFORM },
-      // Stays until the team dashboard and the team view of 调用明细 exist (v1-plan §2).
-      { key: 'team-usage', labelKey: 'nav.teamUsage', icon: 'chartBar', to: '/team/usage', roles: TEAM_ROLES }
+      // One entry for the own, the team and the platform-wide list (/usage, /usage/team, /usage/all).
+      { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage', activeFor: ['/usage'] },
+      { key: 'p-billing', labelKey: 'nav.billing', icon: 'inbox', href: '/console/admin/subscriptions', roles: PLATFORM }
     ]
   },
   {

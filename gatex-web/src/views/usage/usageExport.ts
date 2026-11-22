@@ -1,9 +1,8 @@
 import type { UsageRecord } from '@/api/usageRecords'
 import { decodeEntities } from '@/components/house/entities'
 import { i18n } from '@/i18n'
-import type { UsageSource } from './usageSource'
-import type { UsageFilterValues } from './usageFilters'
-import { billingLabel, kindLabel } from './usageLabels'
+import type { UsageExtraColumn, UsageSource } from './usageSource'
+import { billingLabel, kindLabel, memberLabel } from './usageLabels'
 
 /**
  * Hard cap of an export. The list endpoint is limited to 60 heavy queries per user and minute by default
@@ -24,8 +23,10 @@ export interface Collected {
   rows: UsageRecord[]
   /** More rows matched than the cap allowed. */
   capped: boolean
-  /** The rate limit ended the export early: `rows` are only the newest part of the set. */
+  /** The export ended early (rate limit, or a page that failed): `rows` are only the newest part of the set. */
   partial: boolean
+  /** What ended it, when `partial`. */
+  error?: unknown
 }
 
 export interface CollectOptions {
@@ -68,9 +69,10 @@ function waitSeconds(e: unknown): number {
  * - Offset pages shift while new calls are recorded, so a row can come back on the next page: rows are
  *   de-duplicated by id.
  * - A 429 keeps what was read: the same page is read again after the wait. When one page is refused
- *   EXPORT_RATE_LIMIT_MAX_HITS times in a row the result is `partial` (or the 429 is thrown when nothing was read).
+ *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason, the result is
+ *   `partial` with the `error` (or the error is thrown when nothing was read).
  */
-export async function collectUsageRows(source: UsageSource, filters: UsageFilterValues, opts: CollectOptions = {}): Promise<Collected> {
+export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, opts: CollectOptions = {}): Promise<Collected> {
   const cap = opts.cap ?? EXPORT_ROW_CAP
   const size = Math.min(source.maxPageSize, cap)
   const signal = opts.signal ?? new AbortController().signal
@@ -85,14 +87,16 @@ export async function collectUsageRows(source: UsageSource, filters: UsageFilter
   let hits = 0
   while (more && rows.length < cap) {
     if (signal.aborted) throw cancelled()
-    let res: Awaited<ReturnType<UsageSource['list']>>
+    let res: Awaited<ReturnType<UsageSource<V>['list']>>
     try {
       res = await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal })
     } catch (e) {
-      if (!isRateLimited(e) || signal.aborted) throw e
-      if (++hits >= EXPORT_RATE_LIMIT_MAX_HITS) {
+      if (signal.aborted) throw e
+      // Any failure that ends the export keeps what was read: the caller offers it as an incomplete file
+      // and shows `error`. With nothing read there is nothing to offer, and the failure is the result.
+      if (!isRateLimited(e) || ++hits >= EXPORT_RATE_LIMIT_MAX_HITS) {
         if (rows.length === 0) throw e
-        return { rows: rows.slice(0, cap), capped: false, partial: true }
+        return { rows: rows.slice(0, cap), capped: false, partial: true, error: e }
       }
       const seconds = waitSeconds(e)
       opts.onWait?.(seconds)
@@ -137,13 +141,25 @@ const localTime = (iso: string): string => {
 /** U+FEFF written as a code point: an editor or a tool that rewrites the source must not turn it into an invisible character. */
 const BOM = String.fromCodePoint(0xfeff)
 
-/** The CSV text (UTF-8 BOM so spreadsheets read the Chinese headers), CRLF line ends. */
-export function usageCsv(rows: UsageRecord[]): string {
+/** What an extra column writes: its header key and its cell(s). */
+const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
+  member: { head: ['member', 'memberEmail'], cells: (r) => [r.member ? memberLabel(r.member) : '', r.member?.email ?? ''] },
+  team: { head: ['team'], cells: (r) => [r.team ? `${r.team.name}（${r.team.code}）` : ''] },
+  user: { head: ['user'], cells: (r) => [r.user?.email ?? ''] },
+  account: { head: ['account', 'upstreamModel'], cells: (r) => [r.account?.name ?? '', r.upstream_model ?? ''] }
+}
+
+/**
+ * The CSV text (UTF-8 BOM so spreadsheets read the Chinese headers), CRLF line ends. `columns` are the
+ * source's extra columns (member / team / user / account), written after the time.
+ */
+export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []): string {
   const t = (k: string) => i18n.global.t(`usage.csv.${k}`)
-  const head = ['time', 'requestId', 'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'].map(t)
+  const head = ['time', ...columns.flatMap((c) => EXTRA[c].head), 'requestId', 'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'].map(t)
   const lines = rows.map((r) =>
     [
       localTime(r.created_at),
+      ...columns.flatMap((c) => EXTRA[c].cells(r)),
       r.request_id,
       r.model,
       // Key names are stored html-escaped (entities.ts); the file gets the name as it was typed.
@@ -171,8 +187,8 @@ export function usageCsv(rows: UsageRecord[]): string {
 const REVOKE_AFTER_MS = 10_000
 
 /** Hands the text to the browser as a file download. */
-export function downloadText(filename: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+export function downloadText(filename: string, text: string, type = 'text/csv;charset=utf-8'): void {
+  const url = URL.createObjectURL(new Blob([text], { type }))
   const a = document.createElement('a')
   a.href = url
   a.download = filename

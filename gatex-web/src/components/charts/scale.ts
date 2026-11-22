@@ -12,9 +12,13 @@ export interface Coord {
 
 const finite = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0)
 
-/** The top of the value axis: the largest value, never 0 (an all-zero series still has a baseline). */
+/**
+ * The top of the value axis: the largest value, whatever its magnitude (costs are often far below 1), and 1
+ * when nothing is positive (an all-zero series still has a baseline).
+ */
 export function axisMax(values: number[]): number {
-  return Math.max(1, ...values.map(finite))
+  const max = Math.max(0, ...values.map(finite))
+  return max > 0 ? max : 1
 }
 
 /**

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import * as gatexAuth from '@/api/gatexAuth'
 import { refreshAuthTokens } from '@/api/tokenRefresh'
 import { i18n } from '@/i18n'
-import type { CaptchaProof, CurrentMember, Membership, Role, UpstreamUser } from '@/api/types'
+import type { CaptchaProof, CurrentMember, Membership, RequestLogCaps, Role, TeamContext, UpstreamUser } from '@/api/types'
 import * as storage from '@/session/storage'
 import type { GatexSessionState } from '@/session/storage'
 
@@ -16,6 +16,12 @@ function isExpired(expiresAt: string | number): boolean {
   const ms = typeof expiresAt === 'number' ? (expiresAt < 1e12 ? expiresAt * 1000 : expiresAt) : Date.parse(expiresAt)
   return Number.isFinite(ms) && ms <= Date.now()
 }
+
+/** `request_log` of the team context, normalised (a server without the request log sends nothing). */
+const requestLogOf = (context: TeamContext): RequestLogCaps => ({
+  enabled: context.request_log?.enabled === true,
+  can_read_team: context.request_log?.can_read_team === true
+})
 
 /** Identity epoch shared with http.ts through hooks; not reactive on purpose. */
 let epoch = 0
@@ -208,7 +214,8 @@ export const useSessionStore = defineStore('session', () => {
       team: resp.team,
       native_user_id: resp.member.native_user_id,
       platform: context.platform === true,
-      scope_root: context.scope_root
+      scope_root: context.scope_root,
+      request_log: requestLogOf(context)
     }
     // Same synchronous block so other tabs see a consistent pair when their events fire.
     storage.writeUpstreamSession(resp, user)
@@ -315,7 +322,8 @@ export const useSessionStore = defineStore('session', () => {
         role: context.role,
         team: { ...member.value.team, ...context.team },
         platform: context.platform === true,
-        scope_root: context.scope_root
+        scope_root: context.scope_root,
+        request_log: requestLogOf(context)
       }
       if (JSON.stringify(next) !== JSON.stringify(member.value)) {
         storage.writeMember(next)

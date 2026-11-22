@@ -8,7 +8,7 @@ import TeamGroupsDialog from '../TeamGroupsDialog.vue'
 import TransfersDrawer from '../TransfersDrawer.vue'
 import TeamsView from '../TeamsView.vue'
 import MembersView from '../MembersView.vue'
-import TeamUsageView from '../TeamUsageView.vue'
+import TeamDashboardView from '../TeamDashboardView.vue'
 import { $, $$, captureRequests, click, loginAs, menuItem, mountView, setInput, waitFor } from './helpers'
 
 vi.setConfig({ testTimeout: 15000 })
@@ -325,7 +325,7 @@ describe('UI labels (the label rule) and result dialogs', () => {
     expect($$('label').map((l) => l.textContent!.trim())).not.toContain('团队')
     expect(document.body.textContent).toContain('包含下级团队')
     cleanup()
-    await mountView(TeamUsageView, '/team/usage', 'admin@gatex.dev')
+    await mountView(TeamDashboardView, '/team/dashboard', 'admin@gatex.dev')
     await waitFor(() => !!$('[data-test=usage-stats]'))
     expect($$('label').map((l) => l.textContent!.trim())).not.toContain('范围')
     expect($('[id^=qf-]')!.getAttribute('aria-label')).toBe('团队')
@@ -345,7 +345,7 @@ describe('UI labels (the label rule) and result dialogs', () => {
   })
 
   it('the usage page keeps the picked team on 重置, and its empty state does not blame the time range', async () => {
-    const { router } = await mountView(TeamUsageView, '/team/usage', 'alice@gatex.dev', 0, '/team/usage?team=3&subtree=1&range_from=2026-11-01&range_to=2026-11-10')
+    const { router } = await mountView(TeamDashboardView, '/team/dashboard', 'alice@gatex.dev', 0, '/team/dashboard?team=3&subtree=1&range_from=2026-11-01&range_to=2026-11-10')
     await waitFor(() => !!$('[data-test=usage-members]') && rows('[data-test=usage-members] tbody tr').length > 0)
     click($('[data-test=qf-reset]'))
     await waitFor(() => Object.keys(router.currentRoute.value.query).join() === 'team')

@@ -443,6 +443,9 @@ func (s *Service) ListTransfers(ctx context.Context, a Actor, teamID int64, f st
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := validLedgerKind(f.Kind); err != nil {
+		return nil, 0, err
+	}
 	rows, n, err := s.st.ListBalanceTransfersByScope(ctx, t.Path, f, p)
 	if err != nil {
 		return nil, 0, err
@@ -459,6 +462,9 @@ func (s *Service) ListMemberTransfers(ctx context.Context, a Actor, memberID int
 	}
 	md, err := s.memberInScope(ctx, a, memberID)
 	if err != nil {
+		return nil, 0, err
+	}
+	if err := validLedgerKind(f.Kind); err != nil {
 		return nil, 0, err
 	}
 	rows, n, err := s.st.ListBalanceTransfersByMember(ctx, md.NativeUserID, f, p)

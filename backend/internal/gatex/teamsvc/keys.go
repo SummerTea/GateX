@@ -322,6 +322,9 @@ func (s *Service) ListOwnTransfers(ctx context.Context, a Actor, f store.Transfe
 	if err := a.valid(); err != nil {
 		return nil, 0, err
 	}
+	if err := validLedgerKind(f.Kind); err != nil {
+		return nil, 0, err
+	}
 	own := a.ownNativeID()
 	if own <= 0 {
 		return []OwnTransfer{}, 0, nil

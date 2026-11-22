@@ -323,7 +323,7 @@ func (m *Module) warnings(ctx context.Context) []httpapi.WarningDTO {
 		out = append(out, httpapi.WarningDTO{Source: "authsvc", Code: w.Code, Message: w.Message})
 	}
 	for _, w := range m.Team.Preflight(ctx) {
-		out = append(out, httpapi.WarningDTO{Source: "teamsvc", Code: w.Code, Message: w.Message})
+		out = append(out, httpapi.WarningDTO{Source: "teamsvc", Code: w.Code, Message: w.Message, Count: w.Count})
 	}
 	return out
 }

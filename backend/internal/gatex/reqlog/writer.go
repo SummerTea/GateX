@@ -174,7 +174,7 @@ func (s *Service) run() {
 // Without it bodies would be indexed by dynamic mapping, so nothing is written
 // before: while it fails the circuit is open and documents are dropped.
 func (s *Service) ensureTemplate() bool {
-	body, err := json.Marshal(indexTemplate(s.cfg.IndexPrefix))
+	body, err := json.Marshal(templateBody(s.cfg.IndexPrefix, s.cfg.ES.NumberOfReplicas))
 	if err != nil {
 		s.log.Error("gatex reqlog: building the index template failed", "error", err)
 		return false
@@ -198,6 +198,20 @@ func (s *Service) ensureTemplate() bool {
 		}
 		wait = min(wait*2, s.tun.templateRetryMx)
 	}
+}
+
+// templateBody is indexTemplate plus the configured index settings. With
+// replicas nil the template carries no "settings" at all (Elasticsearch's
+// defaults apply); otherwise index.number_of_replicas is set, which is what a
+// single-node cluster needs (0) to keep its indices green.
+func templateBody(prefix string, replicas *int) map[string]any {
+	tmpl := indexTemplate(prefix)
+	if replicas != nil {
+		if inner, ok := tmpl["template"].(map[string]any); ok {
+			inner["settings"] = map[string]any{"index": map[string]any{"number_of_replicas": *replicas}}
+		}
+	}
+	return tmpl
 }
 
 // indexTemplate is the composable template of <prefix>-*: nothing is mapped

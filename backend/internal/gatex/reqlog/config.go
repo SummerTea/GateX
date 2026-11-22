@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ const (
 	KeyESCAFile            = keyPrefix + "es.ca_file"
 	KeyESProxyURL          = keyPrefix + "es.proxy_url"
 	KeyESManageTemplate    = keyPrefix + "es.manage_template"
+	KeyESNumberOfReplicas  = keyPrefix + "es.number_of_replicas"
 	KeyIndexPrefix         = keyPrefix + "index_prefix"
 	KeyQueueSize           = keyPrefix + "queue_size"
 	KeyMaxRequestBytes     = keyPrefix + "max_request_bytes"
@@ -73,6 +75,12 @@ type ESConfig struct {
 	// ManageTemplate (default true) lets GateX PUT the index template of
 	// <index_prefix>-*. When false the operator owns the mapping.
 	ManageTemplate bool
+	// NumberOfReplicas, when set, is written to the index template as
+	// index.number_of_replicas. Nil (the default) sends no setting at all, so
+	// Elasticsearch's own default (1) applies. A single-node cluster needs 0, or
+	// its indices stay yellow. Ignored when ManageTemplate is false. It applies to
+	// indices created after the template is written (from the next day's index).
+	NumberOfReplicas *int
 }
 
 // Config is the request-log configuration. It holds credentials: never log it.
@@ -129,6 +137,14 @@ func LoadConfig(v *viper.Viper) Config {
 	if v.IsSet(KeyESManageTemplate) {
 		c.ES.ManageTemplate = v.GetBool(KeyESManageTemplate)
 	}
+	// An empty value (a blank environment variable) is "not set".
+	if v.IsSet(KeyESNumberOfReplicas) && strings.TrimSpace(v.GetString(KeyESNumberOfReplicas)) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v.GetString(KeyESNumberOfReplicas)))
+		if err != nil {
+			n = -1 // rejected by validate, with the key's name and without the value
+		}
+		c.ES.NumberOfReplicas = &n
+	}
 	if v.IsSet(KeyIndexPrefix) {
 		c.IndexPrefix = strings.TrimSpace(v.GetString(KeyIndexPrefix))
 	}
@@ -166,6 +182,7 @@ const (
 	minBulkBytes     = 64 << 10
 	maxBulkBytes     = 64 << 20
 	maxInflightBytes = 4 << 30
+	maxReplicas      = 10
 )
 
 // validate checks the configuration of an enabled feature and replaces
@@ -187,6 +204,9 @@ func (c *Config) validate() error {
 		c.ES.ProxyURL = ""
 	}
 
+	if n := c.ES.NumberOfReplicas; n != nil && (*n < 0 || *n > maxReplicas) {
+		return fmt.Errorf("es.number_of_replicas must be a whole number between 0 and %d", maxReplicas)
+	}
 	if c.IndexPrefix == "" {
 		c.IndexPrefix = d.IndexPrefix
 	}

@@ -441,9 +441,10 @@ func transferFilter(c *gin.Context) (store.TransferFilter, bool) {
 	return ledgerFilter(c, "from", "to")
 }
 
-// ledgerFilter is transferFilter with the names of the two bounds.
+// ledgerFilter is transferFilter with the names of the two bounds. Every ledger
+// listing also takes kind (transfer|reclaim|mint), which the service validates.
 func ledgerFilter(c *gin.Context, fromName, toName string) (store.TransferFilter, bool) {
-	var f store.TransferFilter
+	f := store.TransferFilter{Kind: c.Query("kind")}
 	loc := queryLocation(c)
 	if raw := c.Query(fromName); raw != "" {
 		t, _, err := parseTimeParam(raw, loc)

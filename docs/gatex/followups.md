@@ -89,6 +89,7 @@
 | `es.ca_file` | 空 | 自签 CA 的 PEM 文件 |
 | `es.proxy_url` | 空 | 只有这里配了才走代理；环境变量 `HTTP(S)_PROXY` 一律不用 |
 | `es.manage_template` | `true` | 关闭后 GateX 不写索引模板，映射由运维负责（正文字段不能被索引） |
+| `es.number_of_replicas` | 不设 | 写进索引模板的副本数，0 到 10。不设时模板不带这个设置，用 ES 的默认值 1。单节点 ES 设 `0`。`manage_template` 关闭时无效 |
 | `index_prefix` | `gatex-reqlog` | 按完成时间（UTC）写入 `<前缀>-YYYY.MM.DD` |
 | `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
 | `max_request_bytes` | `262144` | 请求正文保留上限 |
@@ -220,7 +221,7 @@
 ### 部署清单（追加）
 
 - `jwt.access_token_expire_minutes` 不超过 15。启动自检有两档告警：超过 15 分钟报 `ACCESS_TOKEN_LIFETIME`，超过 60 分钟再报一条更重的 `ACCESS_TOKEN_LIFETIME_EXCESSIVE`。这个键没配（≤ 0）时按 `jwt.expire_hour × 60` 算，上游默认 24 小时，两条都会报。登出、停用后旧访问令牌最长还能用这么久。
-- 请求体日志用单节点 Elasticsearch 时，`<前缀>-*` 索引要设 `number_of_replicas: 0`。GateX 写的索引模板只有字段映射，不带任何 `settings`，副本数用 ES 的默认值 1，单节点上副本分配不出去，索引一直是黄色。运维另建一个模板或在集群上改默认值即可；以后可以给模板加一个副本数配置键（要改 `reqlog/`，还没做）。30 天保留期由运维配 ILM 策略，GateX 不创建。
+- 请求体日志用单节点 Elasticsearch 时，配置 `gatex.request_log.es.number_of_replicas: 0`（或环境变量 `GATEX_REQUEST_LOG_ES_NUMBER_OF_REPLICAS=0`），改后重启。不设时模板不带副本设置，用 ES 的默认值 1，单节点上副本分配不出去，索引一直是黄色。这个设置只对写入模板之后新建的索引生效（按天建索引，即从下一天起）；已有的索引要运维手工改一次。30 天保留期由运维配 ILM 策略，GateX 不创建。
 - 上游设置 `allow_user_view_error_requests`（默认关）控制上游接口 `GET /api/v1/usage/errors` 和 `/usage/errors/:id`：关闭时返回 403，读设置失败也按关闭处理。成员的"错误请求"页签用的就是这两个接口，要显示就得打开。
 - 上游设置 `model_plaza_enabled`（默认关）控制 `GET /api/v1/model-plaza`：关闭时返回 404，模型目录页拿不到数据。另有 `model_plaza_require_auth` 决定未登录能否访问。
 - 迁移 `gatex_0005` 在 `api_keys` 上建触发器时要短暂拿表锁，设了 5 秒 `lock_timeout`，被长事务挡住会直接失败，重跑即可。
@@ -231,6 +232,8 @@
 - `POST /api/v1/gatex/team/members/:id/limits/reset-quota {platform, window}`：把一个平台一个窗口（`daily` / `weekly` / `monthly`）的用量清零并重新起算。
 - `GET /api/v1/gatex/team/teams/:id/balances?subtree&page&page_size`（B14）：余额总览，范围内每个团队一行（本团队成员的人数、余额合计、冻结合计、负余额人数、已移除但仍有余额的人数），外加整个范围的 `totals`。按团队分页，`totals` 不随分页变。已移除成员不进合计。
 - `GET /api/v1/gatex/admin/transfers?start&end&kind&team_id&page&page_size`（B14）：全平台划拨流水，仅平台管理员，不做遮蔽。
+- `GET /api/v1/gatex/admin/leftovers?page&page_size`（B15）：平台管理员的待处理清单。列出已移除或清除中断的成员（任何团队，含已删除的团队），条件是上游行还在，并且有余额或冻结余额、或清除没做完。有余额的用平台结算处理，清除没做完的重复删除操作或跑对账。清单非空时 `/admin/preflight` 多一条告警，代码 `leftovers_pending`，带 `count`。
+- 三个流水列表（`/team/teams/:id/transfers`、`/team/members/:id/transfers`、`/team/me/transfers`）都支持 `kind=transfer|reclaim|mint`（B15）。
 - `GET /api/v1/gatex/admin/native-users/resolve?ids=1,2,3`：平台管理员把上游用户 id 换成真实的人和团队，逗号分隔，一次最多 200 个。是读接口，不写审计。
 
 ### 已知缺口

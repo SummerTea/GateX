@@ -37,7 +37,38 @@ func TestLoadConfigDefaults(t *testing.T) {
 	require.True(t, c.CaptureErrors)
 	require.True(t, c.ES.ManageTemplate)
 	require.Empty(t, c.ES.ProxyURL, "no proxy by default")
+	require.Nil(t, c.ES.NumberOfReplicas, "no replica setting by default")
 	require.Equal(t, DefaultConfig(), LoadConfig(nil))
+}
+
+func TestNumberOfReplicasConfig(t *testing.T) {
+	load := func(raw string) Config {
+		t.Setenv("GATEX_REQUEST_LOG_ES_NUMBER_OF_REPLICAS", raw)
+		c := LoadConfig(newViper())
+		c.ES.URL = "http://es:9200"
+		return c
+	}
+	for raw, want := range map[string]int{"0": 0, " 1 ": 1, "10": 10} {
+		c := load(raw)
+		require.NotNil(t, c.ES.NumberOfReplicas, raw)
+		require.Equal(t, want, *c.ES.NumberOfReplicas, raw)
+		require.NoError(t, c.validate(), raw)
+	}
+	blank := load("")
+	require.Nil(t, blank.ES.NumberOfReplicas, "a blank value is not set")
+	require.NoError(t, blank.validate())
+	for _, raw := range []string{"-1", "11", "two", "0.5"} {
+		c := load(raw)
+		err := c.validate()
+		require.ErrorContains(t, err, "es.number_of_replicas", raw)
+		require.NotContains(t, err.Error(), raw, "the value is not echoed")
+	}
+	// From a file.
+	v := newViper()
+	v.Set(KeyESNumberOfReplicas, 0)
+	c := LoadConfig(v)
+	require.NotNil(t, c.ES.NumberOfReplicas)
+	require.Zero(t, *c.ES.NumberOfReplicas)
 }
 
 func TestLoadConfigFromEnv(t *testing.T) {

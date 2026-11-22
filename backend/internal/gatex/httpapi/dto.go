@@ -531,4 +531,6 @@ type WarningDTO struct {
 	Source  string `json:"source"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Count is present for warnings that count something (leftovers_pending).
+	Count int `json:"count,omitempty"`
 }

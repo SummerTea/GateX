@@ -171,6 +171,7 @@ func (a *API) Register(r gin.IRouter) {
 	ad.POST("/members/:id/settle", a.settleMember)
 	ad.GET("/native-users/resolve", a.resolveNativeUsers)
 	ad.GET("/transfers", a.adminTransfers)
+	ad.GET("/leftovers", a.leftovers)
 	ad.POST("/reconcile", a.reconcile)
 	ad.GET("/pending", a.pending)
 	ad.POST("/pending/drain", a.drain)

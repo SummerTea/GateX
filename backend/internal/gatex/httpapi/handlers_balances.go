@@ -86,6 +86,48 @@ func (a *API) teamBalances(c *gin.Context) {
 		Totals: balanceTotalsDTO{Balance: t.Balance, Frozen: t.Frozen, Members: t.Members, Negative: t.Negative, RemovedWithBalance: t.RemovedWithBalance}})
 }
 
+// leftoverDTO is one line of the platform admin's work list for settling and
+// for finishing stuck purges.
+type leftoverDTO struct {
+	MemberID     int64             `json:"member_id"`
+	NativeUserID int64             `json:"native_user_id"`
+	Person       resolvedPersonDTO `json:"person"`
+	Team         leftoverTeamDTO   `json:"team"`
+	MemberStatus string            `json:"member_status"`
+	// Claimed: the member row is claimed for purge (the purge did not finish).
+	Claimed bool    `json:"claimed"`
+	Balance float64 `json:"balance"`
+	Frozen  float64 `json:"frozen"`
+}
+
+type leftoverTeamDTO struct {
+	ID      int64  `json:"id"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Deleted bool   `json:"deleted"`
+}
+
+func toLeftover(l store.Leftover) leftoverDTO {
+	return leftoverDTO{MemberID: l.MemberID, NativeUserID: l.NativeUserID,
+		Person:       resolvedPersonDTO{ID: l.PersonID, Email: l.PersonEmail, DisplayName: l.PersonDisplayName, Deleted: l.PersonDeleted},
+		Team:         leftoverTeamDTO{ID: l.TeamID, Code: l.TeamCode, Name: l.TeamName, Deleted: l.TeamDeleted},
+		MemberStatus: l.MemberStatus, Claimed: l.MemberPurged, Balance: l.Balance, Frozen: l.Frozen}
+}
+
+// leftovers: GET /admin/leftovers?page&page_size (platform only).
+func (a *API) leftovers(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	ls, total, err := a.d.Team.ListLeftovers(c.Request.Context(), scopeOf(c).Actor, pg.store())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Paginated(c, mapSlice(ls, toLeftover), int64(total), pg.Page, pg.Size)
+}
+
 // adminTransfers: GET /admin/transfers?start&end&kind&team_id&page&page_size,
 // the ledger of the whole platform.
 func (a *API) adminTransfers(c *gin.Context) {
@@ -98,7 +140,6 @@ func (a *API) adminTransfers(c *gin.Context) {
 		return
 	}
 	q := teamsvc.LedgerQuery{TransferFilter: f}
-	q.Kind = c.Query("kind")
 	if raw := c.Query("team_id"); raw != "" {
 		id, ok := parseID(raw)
 		if !ok {

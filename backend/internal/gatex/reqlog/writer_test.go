@@ -368,6 +368,44 @@ func TestIndexTemplate(t *testing.T) {
 	for k := range d.src {
 		require.Contains(t, props, k)
 	}
+	// Without es.number_of_replicas no setting is sent: Elasticsearch decides.
+	var raw struct {
+		Template map[string]json.RawMessage `json:"template"`
+	}
+	require.NoError(t, json.Unmarshal(tmpl[0].body, &raw))
+	require.NotContains(t, raw.Template, "settings")
+	require.NotContains(t, string(tmpl[0].body), "number_of_replicas")
+}
+
+// es.number_of_replicas goes into the template's settings, and only that.
+func TestIndexTemplateReplicas(t *testing.T) {
+	for _, n := range []int{0, 2} {
+		es := newFakeES(t)
+		s := newService(t, es, svcOpt{cfg: func(c *Config) { c.ES.NumberOfReplicas = &n }})
+		timedCall(t, okGateway(t, s))
+		es.waitDocs(1)
+		tmpl := es.templateCalls()
+		require.Len(t, tmpl, 1)
+		var body struct {
+			Template struct {
+				Settings map[string]any `json:"settings"`
+				Mappings struct {
+					Dynamic    any            `json:"dynamic"`
+					Properties map[string]any `json:"properties"`
+				} `json:"mappings"`
+			} `json:"template"`
+		}
+		require.NoError(t, json.Unmarshal(tmpl[0].body, &body))
+		require.Equal(t, map[string]any{"index": map[string]any{"number_of_replicas": float64(n)}}, body.Template.Settings)
+		require.Equal(t, false, body.Template.Mappings.Dynamic, "the mapping is unchanged")
+		require.Contains(t, body.Template.Mappings.Properties, "req_body")
+	}
+	// The pure builder: nil sends nothing, and the two bodies differ only by the settings.
+	zero := 0
+	without, with := templateBody("p", nil), templateBody("p", &zero)
+	require.NotContains(t, without["template"], "settings")
+	delete(with["template"].(map[string]any), "settings")
+	require.Equal(t, without, with)
 }
 
 func TestTemplateFailureDropsUntilItSucceeds(t *testing.T) {

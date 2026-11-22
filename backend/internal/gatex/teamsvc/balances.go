@@ -46,6 +46,15 @@ func (s *Service) TeamBalances(ctx context.Context, a Actor, teamID int64, subtr
 	return &BalanceOverview{Teams: rows, TeamCount: n, Totals: totals}, nil
 }
 
+// validLedgerKind checks the kind filter of every ledger listing: empty (all
+// kinds) or one of the ledger kinds.
+func validLedgerKind(kind string) error {
+	if kind != "" && !domain.ValidTransferKind(kind) {
+		return fmt.Errorf("%w: kind must be transfer, reclaim or mint", ErrInvalidInput)
+	}
+	return nil
+}
+
 // LedgerQuery filters ListAllTransfers.
 type LedgerQuery struct {
 	store.TransferFilter
@@ -62,8 +71,8 @@ func (s *Service) ListAllTransfers(ctx context.Context, a Actor, q LedgerQuery, 
 	if err := a.requirePlatform(); err != nil {
 		return nil, 0, err
 	}
-	if q.Kind != "" && !domain.ValidTransferKind(q.Kind) {
-		return nil, 0, fmt.Errorf("%w: kind must be transfer, reclaim or mint", ErrInvalidInput)
+	if err := validLedgerKind(q.Kind); err != nil {
+		return nil, 0, err
 	}
 	var (
 		rows []domain.BalanceTransfer

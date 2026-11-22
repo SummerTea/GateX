@@ -488,6 +488,9 @@ func (s *Service) collectMembers(ctx context.Context, teamID int64) ([]domain.Me
 type Warning struct {
 	Code    string
 	Message string
+	// Count is how many things the warning is about, for the warnings that count
+	// something (0 otherwise).
+	Count int
 }
 
 // Preflight reports upstream settings that weaken GateX's guarantees. B6 calls
@@ -503,23 +506,23 @@ func (s *Service) Preflight(ctx context.Context) []Warning {
 	maxOpen := s.st.DB().Stats().MaxOpenConnections
 	switch {
 	case maxOpen == 0:
-		out = append(out, Warning{"pool_unlimited", "the database pool is unlimited: the projection limit assumed 16 concurrent projections; bound the pool (SetMaxOpenConns) BEFORE teamsvc.New so the limit can be derived from it"})
+		out = append(out, Warning{Code: "pool_unlimited", Message: "the database pool is unlimited: the projection limit assumed 16 concurrent projections; bound the pool (SetMaxOpenConns) BEFORE teamsvc.New so the limit can be derived from it"})
 	case (maxOpen-poolReserve)/2 < s.ProjectionLimit():
-		out = append(out, Warning{"pool_shrunk", fmt.Sprintf("the database pool now allows %d connections but the projection limit %d assumes more; the pool must be final before teamsvc.New (a smaller pool can deadlock projections)", maxOpen, s.ProjectionLimit())})
+		out = append(out, Warning{Code: "pool_shrunk", Message: fmt.Sprintf("the database pool now allows %d connections but the projection limit %d assumes more; the pool must be final before teamsvc.New (a smaller pool can deadlock projections)", maxOpen, s.ProjectionLimit())})
 	}
 	if n := s.ProjectionLimit(); n < maxProjections {
-		out = append(out, Warning{"projection_concurrency", fmt.Sprintf("the database pool limits concurrent upstream projections to %d (default %d); raise the pool size for more throughput", n, maxProjections)})
+		out = append(out, Warning{Code: "projection_concurrency", Message: fmt.Sprintf("the database pool limits concurrent upstream projections to %d (default %d); raise the pool size for more throughput", n, maxProjections)})
 	}
 	if s.d.Settings.IsUngroupedKeySchedulingAllowed(ctx) {
-		out = append(out, Warning{"ungrouped_key_scheduling", "ungrouped key scheduling is ON: API keys without a group bypass team group grants; turn it off"})
+		out = append(out, Warning{Code: "ungrouped_key_scheduling", Message: "ungrouped key scheduling is ON: API keys without a group bypass team group grants; turn it off"})
 	}
 	if s.d.Settings.IsRegistrationEnabled(ctx) {
-		out = append(out, Warning{"registration_enabled", "self-registration is ON: predictable synthetic member addresses can be registered by outsiders; turn it off"})
+		out = append(out, Warning{Code: "registration_enabled", Message: "self-registration is ON: predictable synthetic member addresses can be registered by outsiders; turn it off"})
 	}
 	if s.d.Settings.IsBackendModeEnabled(ctx) {
-		out = append(out, Warning{"backend_mode", "backend mode is ON: it blocks every non-admin user, so team member rows cannot work; turn it off"})
+		out = append(out, Warning{Code: "backend_mode", Message: "backend mode is ON: it blocks every non-admin user, so team member rows cannot work; turn it off"})
 	}
-	return out
+	return append(out, s.leftoversWarning(ctx)...)
 }
 
 func projectionErr(failed int) error {

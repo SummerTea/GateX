@@ -885,6 +885,87 @@ func TestBalancesAndGlobalLedgerOverHTTP(t *testing.T) {
 	require.Equal(t, 401, ledger(nil, "").Status)
 }
 
+func TestLeftoversAndLedgerKindOverHTTP(t *testing.T) {
+	k := newKeysEnv(t)
+	leftoverWarning := func() (float64, bool) {
+		r := k.call("GET", "/admin/preflight", k.adm, nil)
+		require.Equal(t, 200, r.Status, r.raw)
+		var ws []map[string]any
+		require.NoError(t, json.Unmarshal(r.Data, &ws))
+		for _, w := range ws {
+			if w["code"] == "leftovers_pending" {
+				require.Equal(t, "teamsvc", w["source"])
+				n, _ := w["count"].(float64)
+				return n, true
+			}
+			require.NotContains(t, w, "count", "only counting warnings carry a count")
+		}
+		return 0, false
+	}
+	empty := k.call("GET", "/admin/leftovers", k.adm, nil)
+	require.Equal(t, 200, empty.Status, empty.raw)
+	require.Equal(t, 0.0, empty.field(t, "total"))
+	_, found := leftoverWarning()
+	require.False(t, found)
+
+	// A removed member that got money afterwards.
+	require.Equal(t, 200, k.call("DELETE", fmt.Sprintf("/team/members/%d", k.dave.MemberID), k.adm, nil).Status)
+	_, err := k.db.Exec(`UPDATE users SET balance = 6, frozen_balance = 1 WHERE id = $1`, k.dave.NativeUserID)
+	require.NoError(t, err)
+	r := k.call("GET", "/admin/leftovers?page_size=5", k.adm, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	var page struct {
+		Items []json.RawMessage `json:"items"`
+		Total int               `json:"total"`
+	}
+	r.into(t, &page)
+	require.Equal(t, []int{1, 1}, []int{page.Total, len(page.Items)})
+	require.JSONEq(t, fmt.Sprintf(`{"member_id":%d,"native_user_id":%d,
+  "person":{"id":%d,"email":"dave@example.com","display_name":"dave@example.com","deleted":false},
+  "team":{"id":%d,"code":"sub","name":"sub","deleted":false},
+  "member_status":"removed","claimed":false,"balance":6,"frozen":1}`,
+		k.dave.MemberID, k.dave.NativeUserID, k.dave.PersonID, k.sub), string(page.Items[0]))
+	n, found := leftoverWarning()
+	require.Equal(t, []any{1.0, true}, []any{n, found})
+	require.Equal(t, 403, k.call("GET", "/admin/leftovers", k.as, nil).Status)
+	require.Equal(t, 403, k.call("GET", "/admin/leftovers", k.bs, nil).Status)
+	require.Equal(t, 401, k.call("GET", "/admin/leftovers", nil, nil).Status)
+	// With nothing left on the row it is off the list.
+	_, err = k.db.Exec(`UPDATE users SET balance = 0, frozen_balance = 0 WHERE id = $1`, k.dave.NativeUserID)
+	require.NoError(t, err)
+	require.Equal(t, 0.0, k.call("GET", "/admin/leftovers", k.adm, nil).field(t, "total"))
+	_, found = leftoverWarning()
+	require.False(t, found)
+
+	// kind on the team, member and own ledgers.
+	_, err = k.db.Exec(`UPDATE users SET balance = 50 WHERE id = $1`, k.alice.NativeUserID)
+	require.NoError(t, err)
+	move := func(dir string, amount float64) {
+		got := k.call("POST", fmt.Sprintf("/team/members/%d/balance", k.bob.MemberID), k.as, gin.H{"amount": amount, "direction": dir})
+		require.Equal(t, 200, got.Status, got.raw)
+	}
+	move("grant", 5)
+	move("grant", 2)
+	move("reclaim", 1)
+	routes := map[string]*session{
+		fmt.Sprintf("/team/teams/%d/transfers", k.alpha):          k.as,
+		fmt.Sprintf("/team/members/%d/transfers", k.bob.MemberID): k.as,
+		"/team/me/transfers": k.bs,
+	}
+	for route, s := range routes {
+		for kind, want := range map[string]float64{"": 3, "transfer": 2, "reclaim": 1, "mint": 0} {
+			got := k.call("GET", route+"?kind="+kind, s, nil)
+			require.Equal(t, 200, got.Status, "%s kind=%s: %s", route, kind, got.raw)
+			require.Equal(t, want, got.field(t, "total"), "%s kind=%s", route, kind)
+			if kind != "" && want > 0 {
+				require.NotContains(t, strings.ReplaceAll(got.raw, `"kind":"`+kind+`"`, ""), `"kind":`, "%s: only %s rows", route, kind)
+			}
+		}
+		bad := k.call("GET", route+"?kind=gift", s, nil)
+		require.Equal(t, []any{400, "GATEX_INVALID_INPUT"}, []any{bad.Status, bad.Reason}, "%s: %s", route, bad.raw)
+	}
+}
+
 func TestResolveNativeUsersOverHTTP(t *testing.T) {
 	k := newKeysEnv(t)
 	resolve := func(s *session, query string) *reply {

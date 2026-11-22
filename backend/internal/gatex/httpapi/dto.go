@@ -102,15 +102,30 @@ func toMember(m domain.Member) memberDTO {
 
 type memberViewDTO struct {
 	memberDTO
-	Person          personDTO `json:"person"`
-	Team            teamDTO   `json:"team"`
-	EffectiveStatus string    `json:"effective_status"`
-	Balance         float64   `json:"balance"`
+	Person personDTO `json:"person"`
+	Team   teamDTO   `json:"team"`
+	// EffectiveStatus is the status the member's UPSTREAM row must have, which
+	// is what the projection writes: only "active" or "disabled". A removed
+	// member reads "disabled" here (its upstream row is switched off).
+	EffectiveStatus string `json:"effective_status"`
+	// DisplayStatus describes the membership itself, for a badge: "removed" for
+	// a removed member, otherwise the effective status ("active" or "disabled",
+	// the latter also when the person, the team or an ancestor is what is off).
+	DisplayStatus string  `json:"display_status"`
+	Balance       float64 `json:"balance"`
+}
+
+// displayStatus: a removed row is "removed" whatever its upstream row must be.
+func displayStatus(v teamsvc.MemberView) string {
+	if v.Member.Status == domain.StatusRemoved {
+		return domain.StatusRemoved
+	}
+	return v.EffectiveStatus
 }
 
 func toMemberView(v teamsvc.MemberView) memberViewDTO {
 	return memberViewDTO{memberDTO: toMember(v.Member), Person: toPerson(v.Person), Team: toTeam(v.Team), EffectiveStatus: v.EffectiveStatus,
-		Balance: v.Balance}
+		DisplayStatus: displayStatus(v), Balance: v.Balance}
 }
 
 type createMemberResp struct {

@@ -102,6 +102,7 @@ func TestAdminUserMemberships(t *testing.T) {
 		Role            string   `json:"role"`
 		Status          string   `json:"status"`
 		EffectiveStatus string   `json:"effective_status"`
+		DisplayStatus   string   `json:"display_status"`
 		NativeUserID    int64    `json:"native_user_id"`
 		Balance         *float64 `json:"balance"`
 		Team            struct {
@@ -139,6 +140,13 @@ func TestAdminUserMemberships(t *testing.T) {
 		{p.bobB.MemberID, p.bobB.NativeUserID, p.beta, "beta", "team_member", "active", "active", 12.5},
 		{p.bobG.MemberID, p.bobG.NativeUserID, p.gamma, "gamma", "team_member", "removed", "disabled", 0},
 	}, got)
+	// display_status describes the membership: a removed one says so, while its
+	// effective status stays what its upstream row must be.
+	shown := map[string]string{}
+	for _, x := range rows {
+		shown[x.Team.Code] = x.DisplayStatus
+	}
+	require.Equal(t, map[string]string{"alpha": "active", "beta": "active", "gamma": "removed"}, shown)
 	require.True(t, sort.StringsAreSorted(paths), "ordered by team path: %v", paths)
 	require.NotContains(t, r.raw, "password_hash")
 	p.refused("GET", path)
@@ -151,18 +159,24 @@ func TestAdminUserMemberships(t *testing.T) {
 	r = p.do("GET", base+path, p.adm.jwt, nil)
 	require.Equal(t, 200, r.Status, r.raw)
 	r.into(t, &rows)
-	state := map[string][2]string{}
+	state := map[string][3]string{}
 	for _, x := range rows {
-		state[x.Team.Code] = [2]string{x.Status, x.EffectiveStatus}
+		state[x.Team.Code] = [3]string{x.Status, x.EffectiveStatus, x.DisplayStatus}
 	}
-	require.Equal(t, map[string][2]string{"alpha": {"disabled", "disabled"}, "beta": {"active", "disabled"}, "gamma": {"removed", "disabled"}}, state)
+	require.Equal(t, map[string][3]string{
+		"alpha": {"disabled", "disabled", "disabled"},
+		"beta":  {"active", "disabled", "disabled"}, // its team is what is off
+		"gamma": {"removed", "disabled", "removed"},
+	}, state)
 
 	// A person whose only membership was removed still lists it; nobody else's shows.
 	dv := p.do("GET", fmt.Sprintf("%s/admin/users/%d/memberships", base, p.dave.PersonID), p.adm.jwt, nil)
 	require.Equal(t, 200, dv.Status, dv.raw)
 	dv.into(t, &rows)
 	require.Len(t, rows, 1)
-	require.Equal(t, []any{p.dave.MemberID, "removed"}, []any{rows[0].ID, rows[0].Status})
+	require.Equal(t, []any{p.dave.MemberID, "removed", "disabled", "removed"},
+		[]any{rows[0].ID, rows[0].Status, rows[0].EffectiveStatus, rows[0].DisplayStatus},
+		"the person has no team left: the row is still shown as removed, not as disabled")
 
 	// Unknown person and malformed ids.
 	nf := p.do("GET", base+"/admin/users/999999/memberships", p.adm.jwt, nil)

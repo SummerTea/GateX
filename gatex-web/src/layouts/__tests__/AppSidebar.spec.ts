@@ -41,14 +41,15 @@ const settled = async () => {
 describe('AppSidebar menu per role (v1-plan section 2)', () => {
   it('a member', async () => {
     await open('bob@gatex.dev', 0)
-    expect(sections()).toEqual(['总览', '用量与计费'])
-    expect(labels()).toEqual(['工作台', 'API 密钥', '调用明细'])
+    expect(sections()).toEqual(['总览', '模型服务', '用量与计费'])
+    expect(labels()).toEqual(['工作台', 'API 密钥', '模型目录', '调用明细'])
+    expect($$('nav a').find((a) => a.textContent!.trim() === '模型目录')!.getAttribute('href')).toBe('/catalog')
   })
 
   it('a team admin', async () => {
     await open('alice@gatex.dev', 0)
-    expect(sections()).toEqual(['总览', '用量与计费', '团队'])
-    expect(labels()).toEqual(['工作台', '仪表盘', 'API 密钥', '调用明细', '团队管理'])
+    expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队'])
+    expect(labels()).toEqual(['工作台', '仪表盘', 'API 密钥', '模型目录', '调用明细', '团队管理'])
     expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/team/dashboard')
     expect($$('[data-test=external-mark]')).toHaveLength(0)
   })
@@ -62,16 +63,19 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
       '模型目录', '模型供应商', '路由策略', '限流策略',
       '调用明细', '账单 & 充值',
       '团队管理',
-      '用户管理', '系统状态',
+      '用户管理', '公告管理', '审计日志', '系统状态',
       '系统设置', '代理', '渠道监控', '内容审核', '提示词审计', '兑换码', '支付', '插件', '渠道'
     ])
     const external = $$('nav a').filter((a) => a.querySelector('[data-test=external-mark]'))
-    expect(external).toHaveLength(labels().length - 7) // the 7 native pages are plain router links
+    expect(external).toHaveLength(labels().length - 11) // the 11 native pages are plain router links
     expect(external.every((a) => a.getAttribute('href')!.startsWith('/console/'))).toBe(true)
     // the exact console targets, each of them once
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
-    expect(href('仪表盘')).toBe('/team/dashboard')
-    expect(href('运维监控')).toBe('/console/admin/ops')
+    expect(href('仪表盘')).toBe('/platform/dashboard')
+    expect(href('运维监控')).toBe('/platform/ops')
+    expect(href('模型目录')).toBe('/catalog')
+    expect(href('公告管理')).toBe('/platform/announcements')
+    expect(href('审计日志')).toBe('/platform/audit')
     expect(href('路由策略')).toBe('/console/admin/groups')
     expect(href('限流策略')).toBe('/console/admin/users')
     expect(href('系统设置')).toBe('/console/admin/settings')
@@ -101,14 +105,14 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
   })
 })
 
-describe('AppSidebar: 运维监控 follows ops_monitoring_enabled of the admin settings', () => {
-  it('off: the link is not offered', async () => {
+describe('AppSidebar: 运维监控 is a native page, offered whatever ops_monitoring_enabled says', () => {
+  it('off: the entry stays (the page says the switch is off) and leads to the native page', async () => {
     const { cap, answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ ops_monitoring_enabled: false }))
     await waitFor(() => labels().includes('支付'))
     await answered()
     await settled()
     expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
-    expect(labels()).not.toContain('运维监控')
+    expect($$('nav a').find((a) => a.textContent!.trim() === '运维监控')!.getAttribute('href')).toBe('/platform/ops')
     expect(labels()).toContain('仪表盘')
   })
 
@@ -150,7 +154,7 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
     await waitFor(() => labels().includes('运维监控'))
     await answered()
     expect(labels()).not.toContain('支付')
-    expect(labels()).not.toContain('模型目录')
+    expect(labels()).not.toContain('内容审核')
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
 
     // Navigations inside the backoff send nothing: no tight loop.
@@ -167,7 +171,7 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
     now.mockImplementation(() => start + FEATURES_RETRY_BASE_MS + 1000)
     await router.push('/dashboard')
     await waitFor(() => labels().includes('支付'))
-    expect(labels()).toContain('模型目录')
+    expect(labels()).toContain('内容审核')
     expect(cap.where('GET', '/settings/public')).toHaveLength(2)
 
     // Read: later navigations ask for neither settings again.
@@ -210,6 +214,16 @@ describe('AppSidebar highlight', () => {
     cleanup()
     await open('alice@gatex.dev', 0, '/keys')
     expect(link().className).not.toContain('text-brand-600')
+  })
+
+  it('the platform administrator\'s 仪表盘 is highlighted on the platform and on the team view', async () => {
+    const link = () => $$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!
+    await open('admin@gatex.dev', 0, '/team/dashboard')
+    expect(link().className).toContain('text-brand-600')
+    expect($$('nav a').filter((a) => a.textContent!.trim() === '仪表盘')).toHaveLength(1)
+    cleanup()
+    await open('admin@gatex.dev', 0, '/platform/dashboard')
+    expect(link().className).toContain('text-brand-600')
   })
 
   it('团队管理 is highlighted on both of its pages', async () => {

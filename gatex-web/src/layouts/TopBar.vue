@@ -11,15 +11,18 @@
       </button>
       <h1 class="truncate text-emphasis font-medium text-fg">{{ title }}</h1>
     </div>
-    <GxDropdown align="right" :items="userItems" @select="onSelect">
-      <template #trigger>
-        <button type="button" class="flex h-ctl items-center gap-1.5 rounded px-2 text-body text-fg transition-colors hover:bg-canvas-hover">
-          <GxIcon name="user" size="16px" class="text-icon" />
-          <span class="max-w-[160px] truncate max-sm:hidden">{{ session.displayName }}</span>
-          <GxIcon name="chevronDown" size="14px" class="text-icon" />
-        </button>
-      </template>
-    </GxDropdown>
+    <div class="flex shrink-0 items-center gap-1">
+      <AnnouncementBell />
+      <GxDropdown align="right" :items="userItems" @select="onSelect">
+        <template #trigger>
+          <button type="button" class="flex h-ctl items-center gap-1.5 rounded px-2 text-body text-fg transition-colors hover:bg-canvas-hover">
+            <GxIcon name="user" size="16px" class="text-icon" />
+            <span class="max-w-[160px] truncate max-sm:hidden">{{ session.displayName }}</span>
+            <GxIcon name="chevronDown" size="14px" class="text-icon" />
+          </button>
+        </template>
+      </GxDropdown>
+    </div>
   </header>
 </template>
 
@@ -31,6 +34,7 @@ import { GxDropdown } from '@/components/base'
 import type { DropdownItem } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { useSessionStore } from '@/stores/session'
+import AnnouncementBell from './AnnouncementBell.vue'
 
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
 

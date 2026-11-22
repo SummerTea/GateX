@@ -106,6 +106,38 @@ export const routes: RouteRecordRaw[] = [
   // 团队用量 became the team dashboard; old links keep their team, range and 含下级.
   { path: '/team/usage', redirect: (to) => ({ name: 'team-dashboard', query: to.query }) },
   {
+    // Not `/models`: the gateway answers GET /models itself (the root alias of /v1/models), so a reload
+    // or a typed address would never reach this page.
+    path: '/catalog',
+    name: 'model-catalog',
+    component: () => import('@/views/models/ModelCatalogView.vue'),
+    meta: { titleKey: 'nav.modelCatalog', access: 'member', layout: 'app' }
+  },
+  {
+    path: '/platform/dashboard',
+    name: 'platform-dashboard',
+    component: () => import('@/views/dashboard/PlatformDashboardView.vue'),
+    meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/ops',
+    name: 'platform-ops',
+    component: () => import('@/views/platform/OpsView.vue'),
+    meta: { titleKey: 'nav.platformOps', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/announcements',
+    name: 'platform-announcements',
+    component: () => import('@/views/platform/AnnouncementsView.vue'),
+    meta: { titleKey: 'nav.announcements', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/audit',
+    name: 'platform-audit',
+    component: () => import('@/views/platform/AuditLogView.vue'),
+    meta: { titleKey: 'nav.auditLog', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/platform/users',
     name: 'platform-users',
     component: () => import('@/views/platform/UsersView.vue'),

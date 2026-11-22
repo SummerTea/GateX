@@ -193,12 +193,18 @@ describe('TeamDashboardView: trend, model split and top members', () => {
     expect($('[data-test=top-members] h3')!.textContent).toBe('费用最高的成员')
   })
 
-  it('only the platform administrator gets the link to the console dashboard', async () => {
+  it('only the platform administrator gets the 全平台 / 团队 tabs (团队 current here); a team administrator has no tabs and no console link', async () => {
     await mount('admin@gatex.dev', 0)
-    expect($('[data-test=platform-dashboard-link]')!.getAttribute('href')).toBe('/console/admin/dashboard')
+    const tabs = $$('[data-test=dashboard-tabs] a')
+    expect(tabs.map((a) => [a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])).toEqual([
+      ['全平台', '/platform/dashboard', null],
+      ['团队', '/team/dashboard', 'page']
+    ])
+    expect($$('a[href^="/console/"]')).toHaveLength(0)
     cleanup()
     await mount('alice@gatex.dev', 0)
-    expect($('[data-test=platform-dashboard-link]')).toBeNull()
+    expect($('[data-test=dashboard-tabs]')).toBeNull()
+    expect($$('a[href^="/console/"]')).toHaveLength(0)
   })
 })
 

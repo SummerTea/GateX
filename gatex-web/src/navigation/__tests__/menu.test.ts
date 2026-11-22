@@ -15,13 +15,13 @@ const ALL: Partial<Record<MenuFlag, boolean>> = { payment_enabled: true, model_p
 const CONSOLE_KEYS = ['c-settings', 'c-proxies', 'c-monitor', 'c-risk', 'c-audit', 'c-redeem', 'c-plugins', 'c-channels']
 
 describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
-  it('a member sees exactly: 总览 (工作台, API 密钥) and 用量与计费 (调用明细)', () => {
-    expect(sections(['team_member'])).toEqual(['overview', 'billing'])
-    expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage'])
+  it('a member sees exactly: 总览 (工作台, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细)', () => {
+    expect(sections(['team_member'])).toEqual(['overview', 'models', 'billing'])
+    expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage'])
   })
 
-  it('a team admin adds 团队用量 and 团队管理 and nothing that has no page; no console link', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'billing', 'usage', 'team', 'team-manage'])
+  it('a team admin adds 仪表盘 and 团队管理 and nothing that has no page; no console link', () => {
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'team', 'team-manage'])
     const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
     expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
@@ -30,13 +30,18 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
     const k = keys(['platform_admin', 'team_admin'], ALL)
     expect(k).toEqual(
-      expect.arrayContaining(['dashboard', 'team-dashboard', 'p-ops', 'keys', 'p-catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-system', ...CONSOLE_KEYS])
+      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
     )
   })
 
-  it('the 系统 section holds the two native pages; the 高级控制台 group holds only console links', () => {
+  it('the 系统 section holds the four native pages; the 高级控制台 group holds only console links', () => {
     const all = visibleMenu(menu, ['platform_admin'])
-    expect(all.find((s) => s.key === 'system')!.children!.map((c) => c.key)).toEqual(['p-people', 'p-system'])
+    expect(all.find((s) => s.key === 'system')!.children!.map((c) => c.key)).toEqual(['p-people', 'p-announcements', 'p-audit', 'p-system'])
+    expect(all.find((s) => s.key === 'system')!.children!.every((c) => !c.href && typeof c.to === 'string' && c.to.startsWith('/platform/'))).toBe(true)
+    for (const role of [['team_admin'], ['team_member']] as Role[][]) {
+      expect(keys(role)).not.toEqual(expect.arrayContaining(['p-announcements']))
+      expect(keys(role)).not.toContain('p-audit')
+    }
     const withFlags = visibleMenu(menu, ['platform_admin'], ALL)
     const consoleGroup = withFlags.find((s) => s.key === 'console')!.children!
     expect(consoleGroup.map((c) => c.key)).toEqual([...CONSOLE_KEYS.slice(0, 6), 'c-payment', ...CONSOLE_KEYS.slice(6)])
@@ -50,21 +55,39 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('the console redirects away from these pages while the feature is off, so the links follow their flags', () => {
-    expect(keys(['platform_admin'])).not.toEqual(expect.arrayContaining(['p-catalog']))
-    expect(keys(['platform_admin'], { model_plaza_enabled: true })).toContain('p-catalog')
     for (const k of ['c-risk', 'c-audit']) {
       expect(keys(['platform_admin'])).not.toContain(k)
       expect(keys(['platform_admin'], { risk_control_enabled: true })).toContain(k)
     }
     // the links with no switch are always offered
-    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'team-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
+    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
   })
 
-  it('运维监控 follows ops_monitoring_enabled (the features store turns "could not be read" into on)', () => {
-    expect(keys(['platform_admin'])).not.toContain('p-ops')
-    expect(keys(['platform_admin'], { ops_monitoring_enabled: false })).not.toContain('p-ops')
-    expect(keys(['platform_admin'], { ops_monitoring_enabled: true })).toContain('p-ops')
+  it('运维监控 and 模型目录 are native pages offered whatever their switch says (the page explains an off switch)', () => {
+    const all = menu.flatMap((s) => s.children ?? [])
+    const ops = all.find((i) => i.key === 'p-ops')!
+    expect(ops).toMatchObject({ to: '/platform/ops', roles: ['platform_admin'] })
+    expect(ops.href).toBeUndefined()
+    expect(ops.flag).toBeUndefined()
+    expect(keys(['platform_admin'], { ops_monitoring_enabled: false })).toContain('p-ops')
     expect(keys(['team_admin'], { ops_monitoring_enabled: true })).not.toContain('p-ops')
+    const catalog = all.find((i) => i.key === 'catalog')!
+    expect(catalog).toMatchObject({ to: '/catalog' })
+    expect(catalog.href ?? catalog.flag ?? catalog.roles).toBeUndefined()
+    for (const role of [['team_member'], ['team_admin'], ['platform_admin', 'team_admin']] as Role[][]) expect(keys(role, { model_plaza_enabled: false })).toContain('catalog')
+    expect(all.map((i) => i.key)).not.toContain('p-catalog')
+  })
+
+  it('仪表盘 is one entry per role: 全平台 for the platform administrator (highlighted on both views), the team view for a team administrator', () => {
+    const admin = keys(['platform_admin', 'team_admin'])
+    expect(admin).toContain('p-dashboard')
+    expect(admin).not.toContain('team-dashboard')
+    const entry = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'p-dashboard')!
+    expect(entry.to).toBe('/platform/dashboard')
+    expect(entry.activeFor).toEqual(['/platform/dashboard', '/team/dashboard'])
+    expect(keys(['team_admin'])).toContain('team-dashboard')
+    expect(keys(['team_admin'])).not.toContain('p-dashboard')
+    expect(keys(['team_member'])).not.toEqual(expect.arrayContaining(['p-dashboard']))
   })
 
   it('no console page is linked twice: 路由策略 and 限流策略 are the only links to the groups and users pages', () => {
@@ -91,7 +114,6 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     const walk = (items: MenuItem[]) => items.forEach((i) => (all.push(i.key), i.children && walk(i.children)))
     walk(menu)
     expect(all).not.toContain('team-usage')
-    expect(all).not.toContain('p-dashboard')
   })
 
   it('the native pages come before the console group', () => {
@@ -107,15 +129,17 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('anonymous sees only what has no role', () => {
-    expect(keys([])).toEqual(['overview', 'dashboard', 'keys', 'billing', 'usage'])
+    expect(keys([])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage'])
   })
 
-  it('every href points into the console admin pages (or the public model plaza)', () => {
+  it('every href points into the console admin pages', () => {
     const hrefs: string[] = []
     const walk = (items: MenuItem[]) => items.forEach((i) => (i.href && hrefs.push(i.href), i.children && walk(i.children)))
     walk(menu)
     expect(hrefs.length).toBeGreaterThan(10)
-    hrefs.forEach((h) => expect(h.startsWith('/console/admin/') || h === '/console/model-plaza').toBe(true))
+    hrefs.forEach((h) => expect(h.startsWith('/console/admin/')).toBe(true))
+    // The pages that became native are no longer linked into the console.
+    for (const gone of ['/console/admin/ops', '/console/model-plaza', '/console/admin/dashboard', '/console/admin/announcements', '/console/admin/audit-logs']) expect(hrefs).not.toContain(gone)
   })
 
   it('团队管理 stays highlighted on both of its pages', () => {

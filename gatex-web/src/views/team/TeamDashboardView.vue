@@ -1,14 +1,6 @@
 <template>
   <Page>
-    <!-- The platform-wide dashboard is still the console's; only the platform administrator can open it. -->
-    <PageHeader v-if="session.isPlatformAdmin">
-      <template #actions>
-        <a href="/console/admin/dashboard" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="platform-dashboard-link">
-          {{ t('team.dashboard.platformLink') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
-      </template>
-    </PageHeader>
+    <DashboardTabs />
 
     <QueryFilter @search="list.search" @reset="onReset">
       <QueryField :label="t('team.members.team')">
@@ -137,13 +129,13 @@ import { errorMessage } from '@/api/errors'
 import { teamUsage, teamUsageModels, teamUsageTrend, type TeamModels, type TeamTrend } from '@/api/team'
 import { GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
 import { BarChart, DonutChart, LineChart } from '@/components/charts'
-import { formatCompact, formatDate, formatMoney, Page, PageHeader, QueryField, QueryFilter, TableEmpty, TeamPicker } from '@/components/house'
+import { formatCompact, formatDate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { boolField, dateRangeField, idField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
-import Segmented from './Segmented.vue'
+import DashboardTabs from '@/views/dashboard/DashboardTabs.vue'
 
 /**
  * 仪表盘 of a team (team administrators; the platform administrator at any team): totals, trend, split by

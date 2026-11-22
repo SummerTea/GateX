@@ -63,6 +63,9 @@ export function setMockFlags(patch: Partial<ReturnType<typeof defaultFlags>>): v
   flags = { ...flags, ...patch }
 }
 
+/** The switches as they are now (other mock modules answer by them). */
+export const mockFlags = (): Readonly<ReturnType<typeof defaultFlags>> => flags
+
 let lockBeforeRole = false
 let complianceVersion = MOCK_COMPLIANCE_VERSION
 

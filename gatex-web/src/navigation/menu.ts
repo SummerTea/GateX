@@ -18,6 +18,8 @@ export interface MenuItem {
   /** Plain `<a>` (full page load into the console SPA); platform_admin only, shown with an external-link icon. */
   href?: `/console/${string}`
   roles?: Role[]
+  /** Hidden from these roles (another entry covers them), whatever `roles` says. */
+  notRoles?: Role[]
   /**
    * Shown only while the upstream flag is on (unknown counts as off): the console itself redirects away from
    * these pages while the feature is off, so a link would be a dead end.
@@ -44,9 +46,12 @@ export const menu: MenuItem[] = [
     icon: 'home',
     children: [
       { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'home', to: '/dashboard' },
-      // The team dashboard; the platform-wide one is still the console's and is linked from that page.
-      { key: 'team-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/team/dashboard', roles: TEAM_ROLES },
-      { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', href: '/console/admin/ops', roles: PLATFORM, flag: 'ops_monitoring_enabled' },
+      // 仪表盘 is one entry: the platform administrator's opens on 全平台 and switches to 团队 on the page;
+      // a team administrator's is the team dashboard.
+      { key: 'p-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/platform/dashboard', activeFor: ['/platform/dashboard', '/team/dashboard'], roles: PLATFORM },
+      { key: 'team-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/team/dashboard', roles: TEAM_ROLES, notRoles: PLATFORM },
+      // No flag: while ops monitoring is off the page itself says so and where to turn it on.
+      { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', to: '/platform/ops', roles: PLATFORM },
       { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys' }
     ]
   },
@@ -54,9 +59,9 @@ export const menu: MenuItem[] = [
     key: 'models',
     labelKey: 'nav.sectionModels',
     icon: 'grid',
-    roles: PLATFORM,
     children: [
-      { key: 'p-catalog', labelKey: 'nav.modelCatalog', icon: 'grid', href: '/console/model-plaza', roles: PLATFORM, flag: 'model_plaza_enabled' },
+      // Every role; while the model plaza is off the page says so and who can turn it on.
+      { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog' },
       { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', href: '/console/admin/accounts', roles: PLATFORM },
       { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', href: '/console/admin/groups', roles: PLATFORM },
       { key: 'p-limits', labelKey: 'nav.limits', icon: 'lock', href: '/console/admin/users', roles: PLATFORM }
@@ -86,6 +91,8 @@ export const menu: MenuItem[] = [
     roles: PLATFORM,
     children: [
       { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'users', to: '/platform/users', roles: PLATFORM },
+      { key: 'p-announcements', labelKey: 'nav.announcements', icon: 'bell', to: '/platform/announcements', roles: PLATFORM },
+      { key: 'p-audit', labelKey: 'nav.auditLog', icon: 'eye', to: '/platform/audit', roles: PLATFORM },
       { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'settings', to: '/platform/system', roles: PLATFORM }
     ]
   },
@@ -112,6 +119,7 @@ function isVisible(item: MenuItem, roles: Role[], flags: Partial<Record<MenuFlag
   // href entries lead into the console: platform_admin only, regardless of declared roles.
   if (item.href && !roles.includes('platform_admin')) return false
   if (item.flag && !flags[item.flag]) return false
+  if (item.notRoles?.some((r) => roles.includes(r))) return false
   return !item.roles || item.roles.some((r) => roles.includes(r))
 }
 

@@ -16,10 +16,11 @@ function readOnce<T>(read: () => Promise<T>, done: (value: T) => void, failed: (
   let pending: Promise<void> | null = null
   let failures = 0
   let notBefore = 0
-  return function ensure(): Promise<void> {
-    if (ok) return Promise.resolve()
+  /** `force`: read again although a value is held (and whatever the backoff says); a read in flight is joined. */
+  return function ensure(force = false): Promise<void> {
+    if (ok && !force) return Promise.resolve()
     if (pending) return pending
-    if (Date.now() < notBefore) return Promise.resolve()
+    if (!force && Date.now() < notBefore) return Promise.resolve()
     pending = read()
       .then(
         (value) => {
@@ -83,5 +84,13 @@ export const useFeaturesStore = defineStore('features', () => {
     await Promise.all([ensurePublic(), opts.admin ? ensureAdmin() : Promise.resolve()])
   }
 
-  return { flags, loaded, userErrorView, ensure }
+  /**
+   * Read the admin settings again (a page that showed "switched off" asks whether that is still so).
+   * A failed re-read leaves `ops_monitoring_enabled` as "on": the page's own endpoints then decide.
+   */
+  async function refreshAdmin(): Promise<void> {
+    await ensureAdmin(true)
+  }
+
+  return { flags, loaded, userErrorView, ensure, refreshAdmin }
 })

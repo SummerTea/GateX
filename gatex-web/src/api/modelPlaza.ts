@@ -1,0 +1,95 @@
+/**
+ * 模型目录: upstream's model plaza, unchanged (GET /model-plaza; backend/internal/handler/model_plaza_handler.go,
+ * mirrors frontend/src/api/modelPlaza.ts). The caller's visible groups with their models and prices; which
+ * groups those are is decided on the server (a team member sees the groups granted to the team).
+ * 404 while the upstream switch `model_plaza_enabled` is off.
+ */
+import { http } from './http'
+
+/** One long-context tier. Prices are USD per token; a tier gives absolute prices or multipliers of the base price. */
+export interface PlazaPricingInterval {
+  min_tokens: number
+  max_tokens: number | null
+  tier_label?: string
+  input_price: number | null
+  output_price: number | null
+  cache_write_price: number | null
+  cache_read_price: number | null
+  input_multiplier?: number | null
+  output_multiplier?: number | null
+  cache_write_multiplier?: number | null
+  cache_read_multiplier?: number | null
+  per_request_price: number | null
+}
+
+/** The price the group charges before its rate multiplier (standard hours). USD per token. */
+export interface PlazaPricing {
+  /** 'token' | 'per_request' | 'image' | 'video'; empty counts as 'token'. */
+  billing_mode: string
+  input_price: number | null
+  output_price: number | null
+  cache_write_price: number | null
+  cache_read_price: number | null
+  image_input_price?: number | null
+  image_output_price?: number | null
+  per_request_price: number | null
+  intervals?: PlazaPricingInterval[] | null
+}
+
+/** The provider's list price (USD per token); a missing field = not in the price catalogue. */
+export interface PlazaOfficialPricing {
+  input_price: number | null
+  output_price: number | null
+  cache_write_price: number | null
+  cache_read_price: number | null
+}
+
+/** Time-of-day multipliers that billing applies: within [start_time, end_time) of `timezone` the charge is multiplied. */
+export interface PlazaTimePricing {
+  timezone: string
+  weekdays_only?: boolean
+  periods: Array<{ start_time: string; end_time: string; multiplier: number }>
+}
+
+export interface PlazaModel {
+  name: string
+  platform: string
+  pricing: PlazaPricing | null
+  official_pricing: PlazaOfficialPricing | null
+  time_pricing?: PlazaTimePricing
+}
+
+export interface PlazaGroup {
+  id: number
+  name: string
+  description: string
+  platform: string
+  /** 'standard' | 'subscription' */
+  subscription_type: string
+  rate_multiplier: number
+  /** Set when the administrator gave this user a rate of their own; it then replaces `rate_multiplier`. */
+  user_rate_multiplier?: number
+  peak_rate_enabled: boolean
+  peak_start: string
+  peak_end: string
+  peak_rate_multiplier: number
+  is_exclusive: boolean
+  /** True: a model billed per image is charged at `image_rate_multiplier`, not at the group's / user's rate. */
+  image_rate_independent?: boolean
+  image_rate_multiplier?: number | null
+  /** The same for models billed per video. */
+  video_rate_independent?: boolean
+  video_rate_multiplier?: number | null
+  models: PlazaModel[]
+}
+
+export interface ModelPlaza {
+  /** The administrator's note on prices (Markdown). */
+  description: string
+  groups: PlazaGroup[]
+}
+
+export async function getModelPlaza(signal?: AbortSignal): Promise<ModelPlaza> {
+  const { data } = await http.get<ModelPlaza>('/model-plaza', { signal })
+  return { description: data?.description ?? '', groups: data?.groups ?? [] }
+}

@@ -9,6 +9,7 @@ import { http } from '../http'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
+import { MockText, platformRoutes, resetPlatformData } from './platformData'
 import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
 import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
@@ -267,6 +268,13 @@ const routes: Record<string, Handler> = {
       if (st) Object.assign(st, { password: temp, mustChange: true })
     }
   }),
+  ...platformRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+    nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
+    fail: (status, reason, message) => {
+      throw new MockHttpError(status, reason, message)
+    }
+  }),
   ...teamUsageRoutes({
     actor: (c) => {
       const { p, m } = accessMember(c as InternalAxiosRequestConfig)
@@ -393,6 +401,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   try {
     if (!handler) throw new MockHttpError(404, 'NOT_FOUND', `mock: no handler for ${method} ${path}`)
     const result = handler(config, body)
+    // The body as text: axios then runs the request's own transformResponse on it, as over the network.
+    if (result instanceof MockText) return respond(config, 200, result.text)
     if (result instanceof MockReply) {
       const res = respond(config, result.status, result.body)
       if (result.status >= 400) throw new AxiosError(String(result.body.message ?? ''), String(result.status), config, null, res)
@@ -413,6 +423,7 @@ export function resetMockState(): void {
   resetUserData()
   resetTeamData()
   resetAdminData()
+  resetPlatformData()
   resetUsageRecords()
   resetTeamUsageData()
   clearMockFaults()

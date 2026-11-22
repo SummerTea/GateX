@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -549,6 +550,50 @@ func (s *Service) writeRowLimits(ctx context.Context, nativeID int64, concurrenc
 	defer cancel()
 	_, err := s.d.Admin.UpdateUser(ctx, nativeID, &service.UpdateUserInput{Concurrency: concurrency, RPMLimit: rpmLimit, ActorAdminID: actorAdminID})
 	return err
+}
+
+// invalidateRowQuotas drops the row's cached quota state for every platform, as
+// upstream's handler does after a quota write (a replacement can soft-delete a
+// platform that the request did not name). A failure is logged, not returned:
+// the write is stored and the cache expires by itself (up to an hour).
+func (s *Service) invalidateRowQuotas(ctx context.Context, nativeID int64, platforms []string) {
+	for _, p := range platforms {
+		if err := s.d.QuotaCache.DeleteUserPlatformQuotaCache(ctx, nativeID, p); err != nil {
+			slog.Error("ALERT: gatex quota cache invalidation failed; the change may take up to 1h to apply",
+				"native_user_id", nativeID, "platform", p, "err", err)
+		}
+	}
+}
+
+// writeRowQuotas replaces the per-platform cost quotas of an upstream row and
+// invalidates its quota cache, in upstream's order. Detached like writeRowLimits:
+// once started, the write and its invalidation are not cut short by the request.
+func (s *Service) writeRowQuotas(ctx context.Context, nativeID int64, records []service.UserPlatformQuotaRecord) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := detach(ctx)
+	defer cancel()
+	if err := s.d.Quotas.UpsertForUser(ctx, nativeID, records); err != nil {
+		return err
+	}
+	s.invalidateRowQuotas(ctx, nativeID, service.AllowedQuotaPlatforms)
+	return nil
+}
+
+// resetRowQuotaWindow zeroes one window's usage of one platform quota of an
+// upstream row and invalidates that platform's cache, in upstream's order.
+func (s *Service) resetRowQuotaWindow(ctx context.Context, nativeID int64, platform, window string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := detach(ctx)
+	defer cancel()
+	if err := s.d.Quotas.ResetExpiredWindow(ctx, nativeID, platform, window, time.Now().UTC()); err != nil {
+		return err
+	}
+	s.invalidateRowQuotas(ctx, nativeID, []string{platform})
+	return nil
 }
 
 // writeKeyStatus stores a new status on an upstream API key (SetKeyStatus),

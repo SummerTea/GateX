@@ -65,6 +65,19 @@ type BalanceCacheInvalidator interface {
 	InvalidateUserBalance(ctx context.Context, userID int64) error
 }
 
+// PlatformQuotaStore is the part of service.UserPlatformQuotaRepository that
+// upstream's admin handler uses to change a user's per-platform cost quotas.
+type PlatformQuotaStore interface {
+	UpsertForUser(ctx context.Context, userID int64, records []service.UserPlatformQuotaRecord) error
+	ResetExpiredWindow(ctx context.Context, userID int64, platform string, window string, newStart time.Time) error
+}
+
+// PlatformQuotaCache is the call upstream's admin handler makes after a quota
+// write (satisfied by service.BillingCache, the cache itself).
+type PlatformQuotaCache interface {
+	DeleteUserPlatformQuotaCache(ctx context.Context, userID int64, platform string) error
+}
+
 // APIKeyLister is the part of service.APIKeyRepository used: listing, and the
 // two calls upstream's own APIKeyService.Update makes to change a key's status
 // (GetByID, then Update with a field mask; the auth cache is invalidated after).
@@ -102,6 +115,11 @@ type Deps struct {
 	AuthCache      AuthCacheInvalidator
 	BillingCache   BalanceCacheInvalidator
 	PersonSessions PersonCredentials
+	// Quotas and QuotaCache are what per-platform quota writes go through. They
+	// are set together; without them quota writes answer ErrQuotasUnavailable
+	// (the module wiring requires both).
+	Quotas     PlatformQuotaStore
+	QuotaCache PlatformQuotaCache
 	// RedeemCodes is REQUIRED: Mint writes upstream's admin-balance adjustment row
 	// (redeem_codes, upstream's balance history) best-effort AFTER the mint
 	// committed, and a silently missing history row is worse than a startup error.
@@ -139,6 +157,8 @@ func New(st *store.Store, d Deps) (*Service, error) {
 	case d.Users == nil, d.Admin == nil, d.Sessions == nil, d.Settings == nil, d.APIKeys == nil,
 		d.AuthCache == nil, d.BillingCache == nil, d.PersonSessions == nil:
 		return nil, errors.New("teamsvc: Users, Admin, Sessions, Settings, APIKeys, AuthCache, BillingCache and PersonSessions are required")
+	case (d.Quotas == nil) != (d.QuotaCache == nil):
+		return nil, errors.New("teamsvc: Quotas and QuotaCache are set together (a quota write without its cache invalidation takes effect up to an hour late)")
 	case d.RedeemCodes == nil && !d.NoBalanceHistory:
 		return nil, errors.New("teamsvc: RedeemCodes is required (set NoBalanceHistory to run without upstream balance history)")
 	}

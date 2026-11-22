@@ -83,6 +83,25 @@ type fakeCache struct {
 	users   []int64
 	balance []int64
 	keys    []string // InvalidateAuthCacheByKey calls
+	quota   []string // DeleteUserPlatformQuotaCache calls, "userID/platform"
+	// quotaErr fails every quota invalidation (the write itself must still stand).
+	quotaErr error
+}
+
+func (f *fakeCache) DeleteUserPlatformQuotaCache(_ context.Context, userID int64, platform string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quota = append(f.quota, fmt.Sprintf("%d/%s", userID, platform))
+	return f.quotaErr
+}
+
+// takeQuota returns and clears the recorded quota invalidations.
+func (f *fakeCache) takeQuota() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.quota
+	f.quota = nil
+	return out
 }
 
 func (f *fakeCache) InvalidateAuthCacheByKey(_ context.Context, key string) {
@@ -329,6 +348,9 @@ func newEnvPool(t *testing.T, pool int) *env {
 	svc, err := teamsvc.New(st, teamsvc.WithTestPasswordCost(teamsvc.Deps{
 		Users: e.flaky, Admin: e.admin, Sessions: e.sessions, Settings: e.settings,
 		APIKeys: apiKeys, AuthCache: e.cache, BillingCache: e.cache, PersonSessions: e.people, RedeemCodes: redeem,
+		// upstream's real quota repository; only the cache is recorded
+		Quotas:     repository.NewUserPlatformQuotaServiceAdapter(repository.NewUserPlatformQuotaRepository(client)),
+		QuotaCache: e.cache,
 	}, bcrypt.MinCost))
 	require.NoError(t, err)
 	e.svc = svc

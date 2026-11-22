@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -16,9 +18,12 @@ var (
 	// ErrPersonHasMemberships: the person still has a membership that is not
 	// removed; remove the memberships first.
 	ErrPersonHasMemberships = errors.New("teamsvc: the person still has memberships")
-	// ErrQuotasUnsupported: per-platform cost quotas cannot be written through
-	// GateX yet (see SetMemberLimits).
-	ErrQuotasUnsupported = errors.New("teamsvc: platform quotas cannot be changed here")
+	// ErrQuotasUnavailable: this Service was built without the quota store (as
+	// upstream's handler answers when it has no quota repository).
+	ErrQuotasUnavailable = errors.New("teamsvc: the platform quota service is not available")
+	// ErrQuotaNotFound: the member has no quota configured for that platform, so
+	// there is no window to reset.
+	ErrQuotaNotFound = errors.New("teamsvc: the member has no quota for this platform")
 )
 
 // CreatePersonResult is the outcome of CreatePerson.
@@ -325,28 +330,85 @@ func (s *Service) withLimits(ctx context.Context, views []MemberView) ([]MemberL
 // only requires them to be non-negative).
 const MaxLimitValue = 1_000_000
 
+// PlatformQuotaInput is the cost quota of one platform. A nil limit means "no
+// limit for that window", 0 means "nothing allowed" (upstream's semantics).
+type PlatformQuotaInput struct {
+	Platform        string
+	DailyLimitUSD   *float64
+	WeeklyLimitUSD  *float64
+	MonthlyLimitUSD *float64
+}
+
 // LimitsInput changes a member's request limits; nil fields stay as they are.
 type LimitsInput struct {
 	Concurrency *int
 	RPMLimit    *int
-	// QuotasGiven: the request carried platform quotas (not writable, see SetMemberLimits).
-	QuotasGiven bool
+	// Quotas, when non-nil, REPLACES all per-platform cost quotas of the member
+	// (upstream's semantics): a platform that is not listed, or is listed with no
+	// limit at all, ends up without a quota and its accumulated usage is dropped.
+	// An empty list removes every quota.
+	Quotas *[]PlatformQuotaInput
 }
 
-// SetMemberLimits changes the concurrency and/or RPM limit of a member's
-// upstream row through upstream's own AdminService.UpdateUser, so validation,
-// the column mask and the cache invalidation are upstream's.
+// quotaRecords applies the validation rules of upstream's admin handler
+// (UpdateUserPlatformQuotas) and builds the records it would store.
+func quotaRecords(nativeID int64, quotas []PlatformQuotaInput) ([]service.UserPlatformQuotaRecord, error) {
+	if len(quotas) > len(service.AllowedQuotaPlatforms) {
+		return nil, fmt.Errorf("%w: platform_quotas length must be <= %d", ErrInvalidInput, len(service.AllowedQuotaPlatforms))
+	}
+	seen := make(map[string]bool, len(quotas))
+	records := make([]service.UserPlatformQuotaRecord, 0, len(quotas))
+	for _, q := range quotas {
+		if !service.IsAllowedQuotaPlatform(q.Platform) {
+			return nil, fmt.Errorf("%w: invalid platform: %q", ErrInvalidInput, q.Platform)
+		}
+		if seen[q.Platform] {
+			return nil, fmt.Errorf("%w: duplicate platform: %s", ErrInvalidInput, q.Platform)
+		}
+		seen[q.Platform] = true
+		for _, f := range []struct {
+			name string
+			val  *float64
+		}{{"daily_limit_usd", q.DailyLimitUSD}, {"weekly_limit_usd", q.WeeklyLimitUSD}, {"monthly_limit_usd", q.MonthlyLimitUSD}} {
+			if f.val == nil {
+				continue
+			}
+			if *f.val < 0 {
+				return nil, fmt.Errorf("%w: %s must be >= 0", ErrInvalidInput, f.name)
+			}
+			// An infinite limit would never be reached: the quota would silently not apply.
+			if math.IsNaN(*f.val) || math.IsInf(*f.val, 0) {
+				return nil, fmt.Errorf("%w: %s must be a finite number", ErrInvalidInput, f.name)
+			}
+		}
+		rec := service.UserPlatformQuotaRecord{UserID: nativeID, Platform: q.Platform,
+			DailyLimitUSD: q.DailyLimitUSD, WeeklyLimitUSD: q.WeeklyLimitUSD, MonthlyLimitUSD: q.MonthlyLimitUSD}
+		if rec.HasAnyLimit() { // a platform with no limit at all is not stored
+			records = append(records, rec)
+		}
+	}
+	return records, nil
+}
+
+// SetMemberLimits changes the concurrency limit, the RPM limit and/or the
+// per-platform cost quotas of a member's upstream row.
+//
+// Concurrency and RPM go through upstream's own AdminService.UpdateUser, so
+// validation, the column mask and the cache invalidation are upstream's.
+// Quotas follow the sequence of upstream's admin handler
+// (UpdateUserPlatformQuotas), which has no service behind it: the same
+// validation rules, UserPlatformQuotaRepository.UpsertForUser, then the quota
+// cache of every platform is invalidated.
+//
+// Everything is validated before anything is written. The two writes are not
+// one transaction (they are not upstream either): request limits first, then
+// quotas; an error says which one failed by its message and the stored state is
+// what a following read shows.
 //
 // A team admin may change any member in scope except themselves
 // (ErrSelfTarget); the platform admin may change anyone. Upstream admin rows are
 // invisible to non-platform actors as everywhere else. A removed member's row is
 // not changed (domain.ErrInvalidState).
-//
-// Per-platform cost quotas are NOT writable here (ErrQuotasUnsupported):
-// upstream changes them in its HTTP handler directly on a repository
-// (UserPlatformQuotaRepository.UpsertForUser) and a billing-cache call that the
-// GateX module does not hold, not through a service; they can be read
-// (ListMemberLimits) and are changed in the upstream console.
 func (s *Service) SetMemberLimits(ctx context.Context, a Actor, memberID int64, in LimitsInput) (*MemberLimits, error) {
 	if err := a.requireAdmin(); err != nil {
 		return nil, err
@@ -355,11 +417,17 @@ func (s *Service) SetMemberLimits(ctx context.Context, a Actor, memberID int64, 
 	if err != nil {
 		return nil, err
 	}
-	if in.QuotasGiven {
-		return nil, ErrQuotasUnsupported
+	if in.Concurrency == nil && in.RPMLimit == nil && in.Quotas == nil {
+		return nil, fmt.Errorf("%w: provide concurrency, rpm_limit or platform_quotas", ErrInvalidInput)
 	}
-	if in.Concurrency == nil && in.RPMLimit == nil {
-		return nil, fmt.Errorf("%w: provide concurrency or rpm_limit", ErrInvalidInput)
+	var records []service.UserPlatformQuotaRecord
+	if in.Quotas != nil {
+		if s.d.Quotas == nil {
+			return nil, ErrQuotasUnavailable
+		}
+		if records, err = quotaRecords(md.NativeUserID, *in.Quotas); err != nil {
+			return nil, err
+		}
 	}
 	// Upstream reads concurrency 0 as "no limit", so the smallest limit is 1
 	// (createMembership never writes less either). rpm_limit 0 does mean
@@ -377,13 +445,28 @@ func (s *Service) SetMemberLimits(ctx context.Context, a Actor, memberID int64, 
 	if a.platform {
 		actorAdmin = a.nativeID
 	}
-	if err := s.writeRowLimits(ctx, md.NativeUserID, in.Concurrency, in.RPMLimit, actorAdmin); err != nil {
-		if errors.Is(err, service.ErrUserNotFound) {
-			return nil, domain.ErrNotFound
+	if in.Concurrency != nil || in.RPMLimit != nil {
+		if err := s.writeRowLimits(ctx, md.NativeUserID, in.Concurrency, in.RPMLimit, actorAdmin); err != nil {
+			if errors.Is(err, service.ErrUserNotFound) {
+				return nil, domain.ErrNotFound
+			}
+			return nil, err
 		}
-		return nil, err
 	}
-	// The limit is stored: the answer no longer depends on the request either.
+	if in.Quotas != nil {
+		if err := s.writeRowQuotas(ctx, md.NativeUserID, records); err != nil {
+			return nil, fmt.Errorf("platform quotas: %w", err)
+		}
+		slog.Info("gatex.quota_updated", "actor_member_id", actorMemberID(a), "actor_native_user_id", a.ownNativeID(),
+			"target_member_id", md.ID, "target_native_user_id", md.NativeUserID,
+			"submitted_count", len(*in.Quotas), "platform_count", len(records))
+	}
+	return s.limitsAfterWrite(ctx, a, memberID)
+}
+
+// limitsAfterWrite reads the member back once a limit is stored: the answer no
+// longer depends on the request either.
+func (s *Service) limitsAfterWrite(ctx context.Context, a Actor, memberID int64) (*MemberLimits, error) {
 	ctx, cancel := detach(ctx)
 	defer cancel()
 	v, err := s.GetMember(ctx, a, memberID)
@@ -395,4 +478,58 @@ func (s *Service) SetMemberLimits(ctx context.Context, a Actor, memberID int64, 
 		return nil, err
 	}
 	return &out[0], nil
+}
+
+// actorMemberID is the acting member's id for a log line (0: none recorded).
+func actorMemberID(a Actor) int64 {
+	if id := a.createdBy(); id != nil {
+		return *id
+	}
+	return 0
+}
+
+// Quota windows that can be reset.
+const (
+	QuotaWindowDaily   = "daily"
+	QuotaWindowWeekly  = "weekly"
+	QuotaWindowMonthly = "monthly"
+)
+
+// ResetMemberQuotaWindow zeroes the usage of one window of one platform quota
+// of a member and starts that window anew, as upstream's admin handler does
+// (ResetUserPlatformQuotaWindow: UserPlatformQuotaRepository.ResetExpiredWindow,
+// then that platform's quota cache is invalidated). Scope and self rules are
+// those of SetMemberLimits. ErrQuotaNotFound when the member has no quota for
+// the platform.
+func (s *Service) ResetMemberQuotaWindow(ctx context.Context, a Actor, memberID int64, platform, window string) (*MemberLimits, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	md, err := s.memberTarget(ctx, a, memberID)
+	if err != nil {
+		return nil, err
+	}
+	if !service.IsAllowedQuotaPlatform(platform) {
+		return nil, fmt.Errorf("%w: invalid platform: %q", ErrInvalidInput, platform)
+	}
+	switch window {
+	case QuotaWindowDaily, QuotaWindowWeekly, QuotaWindowMonthly:
+	default:
+		return nil, fmt.Errorf("%w: window must be daily, weekly or monthly", ErrInvalidInput)
+	}
+	if md.Status == domain.StatusRemoved {
+		return nil, domain.ErrInvalidState
+	}
+	if s.d.Quotas == nil {
+		return nil, ErrQuotasUnavailable
+	}
+	if err := s.resetRowQuotaWindow(ctx, md.NativeUserID, platform, window); err != nil {
+		if errors.Is(err, service.ErrUserPlatformQuotaNotFound) {
+			return nil, ErrQuotaNotFound
+		}
+		return nil, err
+	}
+	slog.Info("gatex.quota_window_reset", "actor_member_id", actorMemberID(a), "actor_native_user_id", a.ownNativeID(),
+		"target_member_id", md.ID, "target_native_user_id", md.NativeUserID, "platform", platform, "window", window)
+	return s.limitsAfterWrite(ctx, a, memberID)
 }

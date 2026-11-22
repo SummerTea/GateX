@@ -110,7 +110,8 @@ var methodOf = map[string]string{
 	"ListKeys": "ListMemberKeys", "ListMemberTransfers": "ListMemberTransfers", "TransferTo": "Transfer",
 	"ReclaimFrom": "Transfer", "Mint": "Mint", "ContainTampered": "ContainTamperedAdminRow",
 	"ListTeamKeys": "ListTeamKeys", "ListTeamKeysSubtree": "ListTeamKeys", "ListMemberLimits": "ListMemberLimits",
-	"SetKeyStatus": "SetKeyStatus", "SetMemberLimits": "SetMemberLimits",
+	"SetKeyStatus": "SetKeyStatus", "SetMemberLimits": "SetMemberLimits", "SetMemberQuotas": "SetMemberLimits",
+	"ResetMemberQuotaWindow": "ResetMemberQuotaWindow",
 }
 
 // keyOf gives the member an API key and returns its id.
@@ -250,6 +251,20 @@ func memberOps() []memberOp {
 		{name: "SetMemberLimits", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
 			n := 7
 			_, err := e.svc.SetMemberLimits(bg, a, m.ID, teamsvc.LimitsInput{Concurrency: &n})
+			return err
+		}},
+		{name: "SetMemberQuotas", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			lim := 3.0
+			qs := []teamsvc.PlatformQuotaInput{{Platform: "anthropic", DailyLimitUSD: &lim}}
+			_, err := e.svc.SetMemberLimits(bg, a, m.ID, teamsvc.LimitsInput{Quotas: &qs})
+			return err
+		}},
+		{name: "ResetMemberQuotaWindow", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			// The target has a quota whoever asks, so a permitted reset succeeds.
+			_, err := e.db.Exec(`INSERT INTO user_platform_quotas (user_id, platform, daily_limit_usd)
+SELECT $1, 'anthropic', 5 WHERE NOT EXISTS (SELECT 1 FROM user_platform_quotas WHERE user_id = $1 AND platform = 'anthropic' AND deleted_at IS NULL)`, m.NativeUserID)
+			require.NoError(e.t, err)
+			_, err = e.svc.ResetMemberQuotaWindow(bg, a, m.ID, "anthropic", teamsvc.QuotaWindowDaily)
 			return err
 		}},
 		{name: "ContainTampered", platformOnly: true, run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
@@ -416,7 +431,7 @@ func TestAuthorizationMatrix(t *testing.T) {
 	// Coverage: every exported Service method must appear in this matrix (or be
 	// listed as exempt) so a new operation cannot ship without an isolation case.
 	covered := map[string]bool{"ListPeople": true, "SetPersonStatus": true, "ResetPersonPassword": true,
-		"ListPersonMemberships": true, "ForceLogoutPerson": true, "CreatePerson": true, "DeletePerson": true, "SettleMember": true,
+		"ListPersonMemberships": true, "ForceLogoutPerson": true, "CreatePerson": true, "DeletePerson": true, "SettleMember": true, "ResolveNativeUsers": true,
 		"ListOwnTransfers": true, "Reconcile": true, "ReconcileWith": true, "Context": true, "ListTeams": true, "ListTeamSummaries": true}
 	for _, op := range teamOps() {
 		covered[methodOf[op.name]] = true
@@ -472,6 +487,8 @@ func TestAuthorizationMatrix(t *testing.T) {
 			_, err = e.svc.RemoveMember(bg, e.rootAdm, gone.ID)
 			require.NoError(t, err)
 			_, err = e.svc.SettleMember(bg, ac.a, gone.ID)
+			require.Equal(t, want, classify(err))
+			_, err = e.svc.ResolveNativeUsers(bg, ac.a, []int64{gone.NativeUserID})
 			require.Equal(t, want, classify(err))
 			_, err = e.svc.Reconcile(bg, ac.a, tr.a.Path)
 			require.Equal(t, want, classify(err))

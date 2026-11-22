@@ -91,6 +91,9 @@ func (noopCache) InvalidateAuthCacheByKey(context.Context, string)    {}
 func (noopCache) InvalidateAuthCacheByGroupID(context.Context, int64) {}
 func (noopCache) InvalidateAuthCacheByUserID(context.Context, int64)  {}
 func (noopCache) InvalidateUserBalance(context.Context, int64) error  { return nil }
+func (noopCache) DeleteUserPlatformQuotaCache(context.Context, int64, string) error {
+	return nil
+}
 
 // fakeStats is the batch usage source: cost = 1.5 per upstream id, so usage
 // is attributable to exactly the ids the service asked for.
@@ -266,6 +269,7 @@ func newEnv(t *testing.T, eo envOpts) *env {
 		Config: cfg, DB: svcDB, Redis: rdb, Users: e.upUsers, Admin: admin, Auth: auth, Settings: e.settings,
 		APIKeys: apiKeys, AuthCache: cache, BillingCache: cache, Totp: e.totp, RefreshTokens: refresh,
 		Dashboard: e.stats, RedeemCodes: redeem, Captcha: e.captcha,
+		Quotas: repository.NewUserPlatformQuotaServiceAdapter(repository.NewUserPlatformQuotaRepository(ent)), QuotaCache: cache,
 		JWTAuth: jwtAuth, AdminAuth: adminAuth, LoginLimit: loginLimit, Heavy: noop, Global: noop, BackendModeGuard: backendGuard,
 		AdminCompliance: servermiddleware.AdminComplianceGuard(settingSvc),
 	}

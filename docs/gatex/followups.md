@@ -162,3 +162,88 @@
 - 用量记录列表里的"查看详情"入口。
 - 详情页面（请求体抽屉、流式响应在前端拼装）。
 - 在真实的 ES 或 OpenSearch 上验证模板和读取。
+
+## 2026-11-22 补充（B10–B13）
+
+### 对上游的改动清单
+
+合并上游新版本后逐项复查。代码里的改动点都带 `GATEX-HOOK` 标记（`grep -rn GATEX-HOOK backend deploy`），`backend/internal/service/gatex_tripwire_test.go` 按文件登记了标记数量，数量对不上测试就失败。
+
+上游文件里的改动：
+
+| 文件 | 用途 |
+|---|---|
+| `backend/cmd/server/main.go` | 启动时要求令牌守卫已安装（未安装一律拒绝签发）；`/console/` 下的初始化向导；退出时先停 GateX 模块 |
+| `backend/cmd/server/wire.go`、`wire_gen.go` | 注入 GateX 模块；用 `gatex.ServerProviderSet` 替换 `server.ProviderSet`，保证守卫先于路由 |
+| `backend/internal/service/auth_service.go`（6 处） | 登录、刷新、重置密码等签发令牌的路径先过令牌守卫：成员行不能直接登录上游 |
+| `backend/internal/service/auth_oauth_email_flow.go`（2 处）、`auth_email_oauth_auto.go`、`passkey.go` | 同上（OAuth 邮箱流程、自动登录、通行密钥） |
+| `backend/internal/handler/auth_handler.go`、`auth_oauth_pending_flow.go`（2 处）、`auth_wechat_oauth.go` | 同上（处理器里直接签发的路径） |
+| `backend/internal/service/api_key_service.go`（2 处） | `Update` 改状态前、`Delete` 删除前问密钥守卫（管理员锁，见下） |
+| `backend/internal/setup/setup.go` | 初始化时在同一事务里建管理员行和 GateX 根团队、用户、成员；默认管理员邮箱固定为 `admin@aistack.gatex`（上游是随机地址） |
+| `backend/internal/server/router.go` | 两个前端同时提供（新前端在根路径，上游控制台在 `/console/`） |
+| `backend/internal/server/routes/gateway.go` | 网关链路上挂请求体日志的采集点 |
+| `deploy/Dockerfile` | 前端构建内存上限改为构建参数；上游控制台按 `/console/` 构建并校验；增加 gatex-web 构建阶段 |
+
+放在上游包里的 GateX 自有文件（上游没有，合并时不会冲突，但依赖上游的内部符号）：`backend/internal/service/gatex_hook.go`（三个守卫的定义与安装）、`gatex_hook_testonly.go`、`backend/internal/server/middleware/gatex_hook.go`、`backend/internal/web/gatex_frontend.go`、`gatex_frontend_off.go`、`gatex_routes.go`、`gatexdist/`，以及这些包里 `gatex_*_test.go` 的测试。
+
+数据库：
+
+- `gatex_0005_key_lock_trigger.sql` 在上游的 `api_keys` 表上建触发器 `gatex_key_lock_keep_off`（`BEFORE UPDATE OF status`）：被管理员锁住的密钥，写入 `active` 时改存 `inactive`。只在写 `status` 列的语句上触发，计费热路径不经过它。上游改 `api_keys.status` 的取值或改表名时要跟着改。
+- `gatex_0001_core.sql` 的外键指向上游的 `users(id)` 和 `groups(id)`。
+- 其余迁移只动 `gatex_*` 表。
+
+不带标记、但依赖上游表结构或处理器行为的地方：
+
+- 直接读上游表：`users`（余额、冻结余额、并发、RPM）、`api_keys`、`user_platform_quotas`、用量表。
+- 直接写上游表：`api_keys.status`（管理员锁定和解锁，为了和锁记录在同一事务里）、`audit_logs`（请求体查看审计）。
+- 平台限额写入照搬上游处理器 `UpdateUserPlatformQuotas`、`ResetUserPlatformQuotaWindow` 的步骤（校验规则、`UpsertForUser` / `ResetExpiredWindow`、清缓存）。上游改这两个处理器时，`teamsvc/people_admin.go` 的 `quotaRecords` 和 `projector.go` 的 `writeRowQuotas` 要对照着改。
+
+### 密钥的管理员锁
+
+- 管理员在 GateX 里把**别人的**密钥停用（`PATCH /team/keys/:id {status: inactive}`），会同时记一把锁（表 `gatex_key_locks`），列表里 `admin_locked: true`。
+- 谁能锁、谁能解：范围内的任何团队管理员和平台管理员。管理员之间不分级，谁锁的不重要。
+- 密钥的主人解不了锁，走哪条路都不行：在上游自己的密钥页启用返回 403 `GATEX_KEY_ADMIN_LOCKED`；主人自己是团队管理员、在 GateX 里启用自己被锁的密钥，同样 403。
+- 主人也不能删除被锁的密钥（同一个 403）。否则删掉再用原来的值新建，就得到一个没锁的同值密钥。
+- 数据库触发器兜底：被锁的密钥无论谁写 `active`（包括上游"重置配额后自动恢复"），存下来都是 `inactive`。
+- 主人自己停用自己的密钥不产生锁，可以自己再启用。
+- **不拦新建密钥**：被锁的人仍可以新建别的密钥继续用。要切断某人的访问，停用成员，不要只锁密钥。
+
+### 余额规则
+
+- 移除成员时，该成员上游行的正余额在同一事务里回收到**执行操作的管理员**自己的行，流水备注 `gatex:removed_member`，接口返回 `reclaimed_amount`。
+- 冻结余额（上游对进行中批量任务的预扣）不为 0 时不能移除成员：409 `GATEX_MEMBER_HAS_FROZEN_BALANCE`，等预扣结算后再操作。
+- 持有余额时拒绝删除：删除团队 409 `GATEX_TEAM_HAS_BALANCE`，删除用户 409 `GATEX_PERSON_HAS_BALANCE`，都在 `data.held` 里列出成员、余额 `balance` 和冻结余额 `frozen`。负余额和冻结余额同样算"持有"。删除团队先确认所有成员都可清除才动手，有一个不行就什么都不删。
+- 已移除成员仍可被回收余额（`POST /team/members/:id/balance`，`direction: reclaim`），不能再发放。
+- 平台结算 `POST /api/v1/gatex/admin/members/:id/settle`（仅平台管理员，仅已移除的成员，团队已删除或清除中断的也可以）：正余额回收到平台管理员在根团队的行；**负余额由一笔增发补平，等于核销欠款，系统里的钱会多出这一笔**。两种都记流水，备注 `gatex:settle`。冻结余额不为 0 时拒绝。
+- 清除中断（已标记、上游行还在）的成员不会丢：重复删除操作或对账会接着做完；期间这个成员不能被重新加入，余额只能用平台结算处理。
+
+### 部署清单（追加）
+
+- `jwt.access_token_expire_minutes` 不超过 15，超过时启动自检告警。登出、停用后旧访问令牌最长还能用这么久。
+- 请求体日志用单节点 Elasticsearch 时，`<前缀>-*` 索引要设 `number_of_replicas: 0`，否则索引一直是黄色。30 天保留期由运维配 ILM 策略，GateX 不创建。
+- 上游设置 `allow_user_view_error_requests` 决定成员能否看到"错误请求"页签。
+- 模型广场要打开上游设置 `model_plaza_enabled`。
+- 迁移 `gatex_0005` 在 `api_keys` 上建触发器时要短暂拿表锁，设了 5 秒 `lock_timeout`，被长事务挡住会直接失败，重跑即可。
+
+### 新增接口（B13）
+
+- `PATCH /api/v1/gatex/team/members/:id/limits` 接受 `platform_quotas`（原来的 501 已去掉）。给了就**整体替换**该成员的全部平台限额：没列出的平台、或三档都没填的平台被删除，累计用量一并丢弃（上游的语义）；空数组清空全部；`null` 或不传表示不改。
+- `POST /api/v1/gatex/team/members/:id/limits/reset-quota {platform, window}`：把一个平台一个窗口（`daily` / `weekly` / `monthly`）的用量清零并重新起算。
+- `GET /api/v1/gatex/admin/native-users/resolve?ids=1,2,3`：平台管理员把上游用户 id 换成真实的人和团队，逗号分隔，一次最多 200 个。是读接口，不写审计。
+
+### 已知缺口
+
+- 锁密钥不拦新建密钥（见上）。
+- 管理员之间不分级：下级团队管理员可以解开上级管理员在其范围内加的锁（主人自己除外）。
+- 主人的启用请求和管理员的锁定同时到达时，主人可能收到"已启用"的应答，而实际存的是 `inactive`，刷新后才对。
+- 被锁的密钥经管理员路径删除后，锁记录留在 `gatex_key_locks` 里（无外键，不影响功能）。
+- 并发、RPM 与平台限额是两次写入，不在一个事务里：前一个成功、后一个失败时，以随后读到的为准。
+- 限额写入后清缓存失败只记错误日志，新限额最迟 1 小时生效（与上游一致）。
+- 团队管理员不能改自己的并发、RPM 和平台限额，只能由上级或平台管理员改。
+- 并发上限不能设为 0（上游把 0 当作不限）；并发和 RPM 除了 100 万的合理性上限外不设业务上限。
+- 平台管理员新建的用户在加入团队前是停用状态（原因 `no_team`）。
+- 密钥列表不返回 `last_used_ip`。
+- 平台结算因冻结余额被拒时，`held` 里的 `team_code` 为空。
+- 上游全平台用量和工作台页面还没接 `native-users/resolve`，仍显示合成邮箱。
+- 这次 `wire_gen.go` 是手工改的一行（给 `gatex.ProvideModule` 多传两个已有的依赖），原因见上文 `go generate` 的限制；下次能跑 wire 时重新生成核对一遍。
+- B10–B13 没跑 `golangci-lint`（开发机没装）。

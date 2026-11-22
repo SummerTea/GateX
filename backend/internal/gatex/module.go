@@ -61,6 +61,10 @@ type ModuleDeps struct {
 	RefreshTokens authsvc.RefreshTokens
 	Dashboard     usage.BatchStatsSource
 	RedeemCodes   teamsvc.RedeemCodeWriter // optional
+	// Quotas and QuotaCache: per-platform cost quota writes, as upstream's admin
+	// handler makes them (service.UserPlatformQuotaRepository, service.BillingCache).
+	Quotas     teamsvc.PlatformQuotaStore
+	QuotaCache teamsvc.PlatformQuotaCache
 
 	Captcha httpapi.Captcha
 
@@ -209,7 +213,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, fmt.Errorf("gatex: auth service: %w", err)
 	}
 	team, err := teamsvc.New(st, teamsvc.Deps{Users: d.Users, Admin: d.Admin, Sessions: d.Auth, Settings: d.Settings,
-		APIKeys: d.APIKeys, AuthCache: d.AuthCache, BillingCache: d.BillingCache, PersonSessions: auth, RedeemCodes: d.RedeemCodes})
+		APIKeys: d.APIKeys, AuthCache: d.AuthCache, BillingCache: d.BillingCache, PersonSessions: auth, RedeemCodes: d.RedeemCodes,
+		Quotas: d.Quotas, QuotaCache: d.QuotaCache})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: team service: %w", err)
 	}
@@ -259,7 +264,7 @@ func (d ModuleDeps) validate() error {
 	switch {
 	case d.Config == nil, d.DB == nil, d.Redis == nil, d.Users == nil, d.Admin == nil, d.Auth == nil,
 		d.Settings == nil, d.APIKeys == nil, d.AuthCache == nil, d.BillingCache == nil, d.Totp == nil,
-		d.RefreshTokens == nil, d.Dashboard == nil, d.Captcha == nil,
+		d.RefreshTokens == nil, d.Dashboard == nil, d.Captcha == nil, d.Quotas == nil, d.QuotaCache == nil,
 		d.JWTAuth == nil, d.AdminAuth == nil, d.LoginLimit == nil, d.Heavy == nil,
 		d.Global == nil, d.BackendModeGuard == nil, d.AdminCompliance == nil:
 		return errors.New("gatex: missing module dependency")

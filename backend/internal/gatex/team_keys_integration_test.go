@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -681,8 +682,14 @@ VALUES ($1, 'anthropic', 10, 4, NOW(), 200, 50, NOW() - interval '100 days')`, k
 		"zero, platform":  {k.adm, k.bob.MemberID, gin.H{"concurrency": 0, "rpm_limit": 5}, 400, httpapi.ReasonInvalidRequest},
 		"not a number":    {k.as, k.bob.MemberID, gin.H{"rpm_limit": "fast"}, 400, httpapi.ReasonInvalidRequest},
 		"absurd":          {k.as, k.bob.MemberID, gin.H{"rpm_limit": 5000000}, 400, "GATEX_INVALID_INPUT"},
-		"quotas":          {k.as, k.bob.MemberID, gin.H{"concurrency": 5, "platform_quotas": []gin.H{{"platform": "anthropic", "daily_limit_usd": 1}}}, 501, "GATEX_PLATFORM_QUOTAS_UNSUPPORTED"},
-		"quotas, cleared": {k.adm, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{}}, 501, "GATEX_PLATFORM_QUOTAS_UNSUPPORTED"},
+		"quota platform":  {k.as, k.bob.MemberID, gin.H{"concurrency": 5, "platform_quotas": []gin.H{{"platform": "nope", "daily_limit_usd": 1}}}, 400, "GATEX_INVALID_INPUT"},
+		"quota negative":  {k.as, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{{"platform": "anthropic", "daily_limit_usd": -1}}}, 400, "GATEX_INVALID_INPUT"},
+		"quota duplicate": {k.as, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{{"platform": "openai", "daily_limit_usd": 1}, {"platform": "openai"}}}, 400, "GATEX_INVALID_INPUT"},
+		"quota overflow":  {k.as, k.bob.MemberID, json.RawMessage(`{"platform_quotas":[{"platform":"openai","daily_limit_usd":1e999}]}`), 400, httpapi.ReasonInvalidRequest},
+		"quota a string":  {k.as, k.bob.MemberID, gin.H{"platform_quotas": "all"}, 400, httpapi.ReasonInvalidRequest},
+		"own quotas":      {k.as, k.alice.MemberID, gin.H{"platform_quotas": []gin.H{}}, 403, "GATEX_SELF_TARGET"},
+		"quotas, sibling": {k.cs, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{}}, 404, httpapi.ReasonNotFound},
+		"quotas, member":  {k.bs, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{}}, 403, "GATEX_NOT_TEAM_ADMIN"},
 	} {
 		got := patch(tc.s, tc.member, tc.body)
 		require.Equal(t, []any{tc.status, tc.reason}, []any{got.Status, got.Reason}, "%s: %s", name, got.raw)
@@ -698,4 +705,121 @@ VALUES ($1, 'anthropic', 10, 4, NOW(), 200, 50, NOW() - interval '100 days')`, k
 	require.Equal(t, 200, patch(k.adm, k.alice.MemberID, gin.H{"concurrency": 20}).Status)
 	c, _ = stored(k.alice.NativeUserID)
 	require.Equal(t, 20, c)
+
+	// Quotas: a replacement of the whole set; the answer is the updated item.
+	quotaRows := func(native int64) int {
+		return k.count(`SELECT COUNT(*) FROM user_platform_quotas WHERE user_id = $1 AND deleted_at IS NULL`, native)
+	}
+	set := patch(k.as, k.bob.MemberID, gin.H{"rpm_limit": 45, "platform_quotas": []gin.H{
+		{"platform": "anthropic", "daily_limit_usd": 25, "weekly_limit_usd": nil},
+		{"platform": "openai", "monthly_limit_usd": 0}}})
+	require.Equal(t, 200, set.Status, set.raw)
+	set.into(t, &one)
+	require.Equal(t, 45, *one.RPMLimit)
+	require.Len(t, one.PlatformQuotas, 2)
+	require.Equal(t, []any{"anthropic", 25.0, 4.0, nil, nil}, []any{one.PlatformQuotas[0]["platform"], one.PlatformQuotas[0]["daily_limit_usd"],
+		one.PlatformQuotas[0]["daily_usage_usd"], one.PlatformQuotas[0]["weekly_limit_usd"], one.PlatformQuotas[0]["monthly_limit_usd"]},
+		"usage is kept; a limit that was not sent is removed (the set is replaced, as in the upstream console)")
+	require.Equal(t, []any{"openai", 0.0}, []any{one.PlatformQuotas[1]["platform"], one.PlatformQuotas[1]["monthly_limit_usd"]})
+	require.Equal(t, 1, k.count(`SELECT COUNT(*) FROM user_platform_quotas WHERE user_id = $1 AND platform = 'anthropic' AND deleted_at IS NULL
+  AND daily_limit_usd = 25 AND weekly_limit_usd IS NULL AND monthly_limit_usd IS NULL AND daily_usage_usd = 4`, k.bob.NativeUserID))
+	_, r = stored(k.bob.NativeUserID)
+	require.Equal(t, 45, r)
+
+	// Reset one window's usage.
+	reset := func(s *session, member int64, body any) *reply {
+		return k.call("POST", fmt.Sprintf("/team/members/%d/limits/reset-quota", member), s, body)
+	}
+	done := reset(k.as, k.bob.MemberID, gin.H{"platform": "anthropic", "window": "daily"})
+	require.Equal(t, 200, done.Status, done.raw)
+	done.into(t, &one)
+	require.Equal(t, []any{"anthropic", 0.0, 25.0}, []any{one.PlatformQuotas[0]["platform"], one.PlatformQuotas[0]["daily_usage_usd"], one.PlatformQuotas[0]["daily_limit_usd"]})
+	require.Equal(t, 1, k.count(`SELECT COUNT(*) FROM user_platform_quotas WHERE user_id = $1 AND platform = 'anthropic' AND daily_usage_usd = 0`, k.bob.NativeUserID))
+	for name, tc := range map[string]struct {
+		s      *session
+		member int64
+		body   any
+		status int
+		reason string
+	}{
+		"no quota":       {k.as, k.bob.MemberID, gin.H{"platform": "gemini", "window": "daily"}, 404, "GATEX_PLATFORM_QUOTA_NOT_FOUND"},
+		"bad platform":   {k.as, k.bob.MemberID, gin.H{"platform": "nope", "window": "daily"}, 400, "GATEX_INVALID_INPUT"},
+		"bad window":     {k.as, k.bob.MemberID, gin.H{"platform": "anthropic", "window": "hourly"}, 400, "GATEX_INVALID_INPUT"},
+		"missing fields": {k.as, k.bob.MemberID, gin.H{"platform": "anthropic"}, 400, httpapi.ReasonInvalidRequest},
+		"own":            {k.as, k.alice.MemberID, gin.H{"platform": "anthropic", "window": "daily"}, 403, "GATEX_SELF_TARGET"},
+		"sibling admin":  {k.cs, k.bob.MemberID, gin.H{"platform": "anthropic", "window": "daily"}, 404, httpapi.ReasonNotFound},
+		"member":         {k.bs, k.bob.MemberID, gin.H{"platform": "anthropic", "window": "daily"}, 403, "GATEX_NOT_TEAM_ADMIN"},
+	} {
+		got := reset(tc.s, tc.member, tc.body)
+		require.Equal(t, []any{tc.status, tc.reason}, []any{got.Status, got.Reason}, "%s: %s", name, got.raw)
+	}
+	require.Equal(t, 401, reset(nil, k.bob.MemberID, gin.H{"platform": "anthropic", "window": "daily"}).Status)
+
+	// An empty list removes every quota.
+	cleared := patch(k.adm, k.bob.MemberID, gin.H{"platform_quotas": []gin.H{}})
+	require.Equal(t, 200, cleared.Status, cleared.raw)
+	cleared.into(t, &one)
+	require.Empty(t, one.PlatformQuotas)
+	require.Zero(t, quotaRows(k.bob.NativeUserID))
+}
+
+func TestResolveNativeUsersOverHTTP(t *testing.T) {
+	k := newKeysEnv(t)
+	resolve := func(s *session, query string) *reply {
+		return k.call("GET", "/admin/native-users/resolve"+query, s, nil)
+	}
+	csv := func(ids ...int64) string {
+		parts := make([]string, len(ids))
+		for i, id := range ids {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		return "?ids=" + strings.Join(parts, ",")
+	}
+	require.Equal(t, 200, k.call("DELETE", fmt.Sprintf("/team/members/%d", k.dave.MemberID), k.adm, nil).Status)
+	var stranger int64
+	require.NoError(t, k.db.QueryRow(`INSERT INTO users (email, password_hash, role) VALUES ('stranger@upstream.test', 'x', 'user') RETURNING id`).Scan(&stranger))
+
+	r := resolve(k.adm, csv(k.bob.NativeUserID, stranger, k.dave.NativeUserID, k.bob.NativeUserID, k.adm.native))
+	require.Equal(t, 200, r.Status, r.raw)
+	var out struct {
+		Resolved []map[string]any `json:"resolved"`
+		Unknown  []int64          `json:"unknown"`
+	}
+	r.into(t, &out)
+	require.Equal(t, []int64{stranger}, out.Unknown)
+	require.Len(t, out.Resolved, 3)
+	by := map[int64]map[string]any{}
+	for _, it := range out.Resolved {
+		require.Equal(t, []string{"member_id", "member_purged", "member_status", "native_user_id", "person", "team"}, jsonKeys(it))
+		by[int64(it["native_user_id"].(float64))] = it
+	}
+	bob := by[k.bob.NativeUserID]
+	require.Equal(t, []any{float64(k.bob.MemberID), "active", false}, []any{bob["member_id"], bob["member_status"], bob["member_purged"]})
+	person, team := bob["person"].(map[string]any), bob["team"].(map[string]any)
+	require.Equal(t, []string{"deleted", "display_name", "email", "id"}, jsonKeys(person))
+	require.Equal(t, []string{"code", "deleted", "id", "name", "path"}, jsonKeys(team))
+	require.Equal(t, []any{"bob@example.com", false}, []any{person["email"], person["deleted"]})
+	require.Equal(t, []any{float64(k.alpha), "alpha", false}, []any{team["id"], team["code"], team["deleted"]})
+	require.Equal(t, "removed", by[k.dave.NativeUserID]["member_status"])
+	require.Equal(t, adminEmail, by[k.adm.native]["person"].(map[string]any)["email"])
+
+	spaced := resolve(k.adm, fmt.Sprintf("?ids=%d,%%20%d", k.bob.NativeUserID, stranger))
+	require.Equal(t, 200, spaced.Status, "spaces around an id are tolerated: %s", spaced.raw)
+	empty := resolve(k.adm, "?ids=")
+	require.Equal(t, 200, empty.Status, empty.raw)
+	require.JSONEq(t, `{"resolved":[],"unknown":[]}`, string(empty.Data))
+	many := make([]int64, 201)
+	over := resolve(k.adm, csv(many...))
+	require.Equal(t, []any{400, "GATEX_INVALID_INPUT"}, []any{over.Status, over.Reason}, over.raw)
+	require.Equal(t, 200, resolve(k.adm, csv(many[:200]...)).Status)
+	for _, bad := range []string{"", "?other=1", "?ids=x", "?ids=1,,2", "?ids=1;2", "?ids=1.5", "?ids=99999999999999999999"} {
+		got := resolve(k.adm, bad)
+		require.Equal(t, []any{400, httpapi.ReasonInvalidRequest}, []any{got.Status, got.Reason}, "%q: %s", bad, got.raw)
+	}
+	require.Equal(t, 403, resolve(k.as, csv(k.bob.NativeUserID)).Status)
+	require.Equal(t, 403, resolve(k.bs, csv(k.bob.NativeUserID)).Status)
+	require.Equal(t, 401, resolve(nil, csv(k.bob.NativeUserID)).Status)
+	// It is a read: the POST is gone.
+	post := k.call("POST", "/admin/native-users/resolve", k.adm, gin.H{"ids": []int64{k.bob.NativeUserID}})
+	require.Contains(t, []int{404, 405}, post.Status, post.raw)
 }

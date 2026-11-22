@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -170,6 +171,70 @@ func (a *API) contain(c *gin.Context) {
 		return
 	}
 	response.Success(c, containDTO{Demoted: res.Demoted, Status: res.Status, SessionsRevoked: res.SessionsRevoked, PasswordRotated: res.PasswordRotated})
+}
+
+type resolvedPersonDTO struct {
+	ID          int64  `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Deleted     bool   `json:"deleted"`
+}
+
+type resolvedTeamDTO struct {
+	ID      int64  `json:"id"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted"`
+}
+
+type resolvedDTO struct {
+	NativeUserID int64  `json:"native_user_id"`
+	MemberID     int64  `json:"member_id"`
+	MemberStatus string `json:"member_status"`
+	// MemberPurged: the member row is purged or claimed for purge.
+	MemberPurged bool              `json:"member_purged"`
+	Person       resolvedPersonDTO `json:"person"`
+	Team         resolvedTeamDTO   `json:"team"`
+}
+
+type resolveResp struct {
+	Resolved []resolvedDTO `json:"resolved"`
+	Unknown  []int64       `json:"unknown"`
+}
+
+func toResolved(r store.ResolvedNativeUser) resolvedDTO {
+	return resolvedDTO{NativeUserID: r.NativeUserID, MemberID: r.MemberID, MemberStatus: r.MemberStatus, MemberPurged: r.MemberPurged,
+		Person: resolvedPersonDTO{ID: r.PersonID, Email: r.PersonEmail, DisplayName: r.PersonDisplayName, Deleted: r.PersonDeleted},
+		Team:   resolvedTeamDTO{ID: r.TeamID, Code: r.TeamCode, Name: r.TeamName, Path: r.TeamPath, Deleted: r.TeamDeleted}}
+}
+
+// resolveNativeUsers maps upstream user ids to their person and team (platform
+// only). A read: GET ?ids=1,2,3 (comma-separated). The parameter is required;
+// an empty value is an empty question.
+func (a *API) resolveNativeUsers(c *gin.Context) {
+	raw, given := c.GetQuery("ids")
+	if !given {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "ids is required")
+		return
+	}
+	ids := []int64{}
+	if raw = strings.TrimSpace(raw); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil {
+				failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid ids")
+				return
+			}
+			ids = append(ids, id)
+		}
+	}
+	res, err := a.d.Team.ResolveNativeUsers(c.Request.Context(), scopeOf(c).Actor, ids)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, resolveResp{Resolved: mapSlice(res.Resolved, toResolved), Unknown: res.Unknown})
 }
 
 type reconcileReq struct {

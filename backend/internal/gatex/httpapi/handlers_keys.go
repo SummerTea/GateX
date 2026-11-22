@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -163,12 +162,44 @@ func (a *API) teamLimits(c *gin.Context) {
 	response.Paginated(c, mapSlice(ls, toMemberLimits), int64(total), pg.Page, pg.Size)
 }
 
-// patchLimitsReq: platform_quotas is accepted only to answer it with a typed
-// refusal (see teamsvc.SetMemberLimits); null and absent mean "not given".
+// platformQuotaReq carries upstream's own field names. A limit that is null or
+// absent means "no limit for that window"; 0 means "nothing allowed".
+type platformQuotaReq struct {
+	Platform        string   `json:"platform"`
+	DailyLimitUSD   *float64 `json:"daily_limit_usd"`
+	WeeklyLimitUSD  *float64 `json:"weekly_limit_usd"`
+	MonthlyLimitUSD *float64 `json:"monthly_limit_usd"`
+}
+
+// patchLimitsReq: platform_quotas, when given, REPLACES all quotas of the member
+// (an empty array removes them all); null and absent mean "not given".
 type patchLimitsReq struct {
-	Concurrency    *int            `json:"concurrency" binding:"omitempty,gte=1"`
-	RPMLimit       *int            `json:"rpm_limit" binding:"omitempty,gte=0"`
-	PlatformQuotas json.RawMessage `json:"platform_quotas"`
+	Concurrency    *int                `json:"concurrency" binding:"omitempty,gte=1"`
+	RPMLimit       *int                `json:"rpm_limit" binding:"omitempty,gte=0"`
+	PlatformQuotas *[]platformQuotaReq `json:"platform_quotas"`
+}
+
+type resetQuotaReq struct {
+	Platform string `json:"platform" binding:"required"`
+	Window   string `json:"window" binding:"required"`
+}
+
+// resetMemberQuota zeroes one window's usage of one platform quota of a member.
+func (a *API) resetMemberQuota(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req resetQuotaReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	l, err := a.d.Team.ResetMemberQuotaWindow(c.Request.Context(), scopeOf(c).Actor, id, req.Platform, req.Window)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toMemberLimits(*l))
 }
 
 func (a *API) patchMemberLimits(c *gin.Context) {
@@ -180,9 +211,16 @@ func (a *API) patchMemberLimits(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	given := len(req.PlatformQuotas) > 0 && string(req.PlatformQuotas) != "null"
-	l, err := a.d.Team.SetMemberLimits(c.Request.Context(), scopeOf(c).Actor, id,
-		teamsvc.LimitsInput{Concurrency: req.Concurrency, RPMLimit: req.RPMLimit, QuotasGiven: given})
+	in := teamsvc.LimitsInput{Concurrency: req.Concurrency, RPMLimit: req.RPMLimit}
+	if req.PlatformQuotas != nil {
+		qs := make([]teamsvc.PlatformQuotaInput, len(*req.PlatformQuotas))
+		for i, q := range *req.PlatformQuotas {
+			qs[i] = teamsvc.PlatformQuotaInput{Platform: q.Platform, DailyLimitUSD: q.DailyLimitUSD,
+				WeeklyLimitUSD: q.WeeklyLimitUSD, MonthlyLimitUSD: q.MonthlyLimitUSD}
+		}
+		in.Quotas = &qs
+	}
+	l, err := a.d.Team.SetMemberLimits(c.Request.Context(), scopeOf(c).Actor, id, in)
 	if err != nil {
 		fail(c, err, nil)
 		return

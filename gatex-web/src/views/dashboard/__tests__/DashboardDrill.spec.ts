@@ -277,8 +277,8 @@ describe('user page', () => {
 
   it('the model split of the user: its models, no filter; a model opens that model of that user, with the window', async () => {
     const { router } = await mountUser()
-    // by the raw column, like every filter: Alice's mapped model shows the name the row records, not the one that was asked for
-    expect($$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent).sort()).toEqual(['claude-haiku-4-5-20251001', 'claude-sonnet-4-5'])
+    // by the `model` column, like every filter: Alice's mapped haiku row is known by the requested name
+    expect($$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent).sort()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5'])
     expect($('[data-test=dash-model-filter]')).toBeNull()
     click($$('[data-test=dash-model-link]').find((e) => e.textContent === 'claude-sonnet-4-5'))
     await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/users/1002/models')
@@ -384,16 +384,15 @@ describe('user x model page', () => {
     expect(text('[data-test=drill-title]')).toBe('claude-sonnet-4-5')
   })
 
-  it('a mapped model, by the raw name the user page lists: the figures and the trends are not zero (the filter and the split agree)', async () => {
-    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5-20251001&${WIN}`)
+  it('a mapped model is known by the name the row records (the requested one): the page the user page lists is not zero; the mapped name (upstream_model) finds nothing', async () => {
+    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5&${WIN}`)
     // Alice's mapped haiku row of 09:20: one request, 500 + 100 cache read in, 200 out
     expect(value('requests')).toBe('1')
     expect(value('total')).toBe('800')
     expect($$('[data-test=drill-trend-token] [data-test=chart-legend] li')).toHaveLength(4)
-    // and the asked-for name is no model of the raw column at all: nothing there
     cleanup()
     cap.stop()
-    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5&${WIN}`)
+    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5-20251001&${WIN}`)
     expect(value('requests')).toBe('0')
   })
 

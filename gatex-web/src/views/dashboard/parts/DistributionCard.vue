@@ -22,7 +22,7 @@
                 <span class="truncate text-fg" :title="r.name">{{ r.name }}</span>
               </span>
             </td>
-            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatCompact(r.requests) }}</td>
+            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatNumber(r.requests) }}</td>
             <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatCompact(r.tokens) }}</td>
           </tr>
         </tbody>
@@ -38,7 +38,7 @@ import { useI18n } from 'vue-i18n'
 import { GxSkeleton } from '@/components/base'
 import { DonutChart } from '@/components/charts'
 import { SERIES_CLASSES } from '@/components/charts/scale'
-import { formatCompact } from '@/components/house'
+import { formatCompact, formatNumber } from '@/components/house'
 import type { DistRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'

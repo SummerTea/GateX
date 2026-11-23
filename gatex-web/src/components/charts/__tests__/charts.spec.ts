@@ -104,6 +104,13 @@ describe('LineChart with several series', () => {
     expect(top('a')).toEqual(top('b'))
   })
 
+  it('without a chart formatter the left axis is named in the first left series\' own unit (as its tooltip is); the chart\'s formatter wins when there is one', () => {
+    mountReal(LineChart, { props: { series: [mk('a', 'A', [10, 476147, 10], { formatValue: (n: number) => `${(n / 1000).toFixed(1)}K` }), mk('b', 'B', [1, 2, 1], { axis: 'right', formatValue: (n: number) => `${n}ms` })] } })
+    expect(html().querySelector('[data-test=chart-axis-left]')!.textContent).toBe('476.1K')
+    expect(html().querySelector('[data-test=chart-axis-right]')!.textContent).toBe('2ms')
+    expect(html().querySelectorAll('[data-test=chart-hover]')[1].getAttribute('title')).toContain('A 476.1K')
+  })
+
   it('a hover column is centred on its point; touching it (or pointing at it) writes the values under the legend', async () => {
     mountReal(LineChart, { props: { series: [mk('a', 'A', [1, 2, 3])] } })
     const cols = [...html().querySelectorAll<HTMLElement>('[data-test=chart-hover]')]

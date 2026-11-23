@@ -124,7 +124,7 @@ const grid = computed(() => [6, props.height / 2, props.height - 6])
 /** A value that is not a number (a gap in the series) reads `-`, never `NaN`. */
 const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
   if (!Number.isFinite(n)) return '-'
-  const f = axis === 'right' ? rightFormat.value : props.formatValue
+  const f = axis === 'right' ? rightFormat.value : leftFormat.value
   return f ? f(n) : String(n)
 }
 
@@ -134,6 +134,8 @@ const labels = computed(() => (series.value[0]?.points ?? []).map((p) => p.label
 const leftMax = computed(() => axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value))))
 const hasRight = computed(() => series.value.some((s) => s.axis === 'right'))
 const rightMax = computed(() => series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))))
+/** The left axis is formatted by the chart's formatter, else by the first left series' own (a chart whose series each know their unit). */
+const leftFormat = computed(() => props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
 const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatValue)
 const drawn = computed(() =>
   series.value.map((s) => {

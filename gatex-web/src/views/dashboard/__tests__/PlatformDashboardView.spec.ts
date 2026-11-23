@@ -293,6 +293,9 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
     expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('含缓存读写')
+    // the left axis is named in the unit of the tokens it measures (compact), not as a raw count
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d)?K$/)
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
   })
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
@@ -307,8 +310,8 @@ describe('PlatformDashboardView: what is shown', () => {
     const names = $$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent)
     const split = await getModelStats(WIN)
     expect(names).toEqual(split.map((m) => m.model))
-    // by the raw column: the mapped model shows as the name its rows record (claude-haiku-4-5-20251001), beside the unmapped one
-    expect(new Set(names)).toEqual(new Set(['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001']))
+    // by the `model` column: a mapped model is its requested name (its mapped name is in upstream_model only), one row with the unmapped requests
+    expect(new Set(names)).toEqual(new Set(['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5']))
     expect($$('[data-test=dash-models] [data-test=chart-arc]').length).toBeGreaterThan(0)
     click($$('[data-test=dash-model-link]').find((e) => e.textContent === 'gpt-5'))
     await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/models')
@@ -337,7 +340,7 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount()
     click(document.getElementById('dash-model'))
     await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim()).sort()).toEqual(['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-4-5', 'gpt-5'])
+    expect($$('[role=option]').map((o) => o.textContent!.trim()).sort()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5', 'gpt-5'])
   })
 
   it('the model comes from the address', async () => {

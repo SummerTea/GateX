@@ -64,6 +64,8 @@ interface Row {
   user: number
   key: number
   model: string
+  /** The name the model was mapped to, when it was (kept in the table's `upstream_model`; no dashboard read groups or filters by it). */
+  upstreamModel?: string
   input: number
   output: number
   cacheCreation: number
@@ -80,9 +82,11 @@ const SLOTS = [9, 10, 15]
 const TEMPLATES: Array<Omit<Row, 'at'>> = [
   { user: 1002, key: 11, model: 'claude-sonnet-4-5', input: 4000, output: 1000, cacheCreation: 0, cacheRead: 6000, cost: 1.2, actual: 1, ttft: 300, duration: 2300, stream: true },
   { user: 1004, key: 21, model: 'gpt-5', input: 3000, output: 800, cacheCreation: 0, cacheRead: 0, cost: 0.8, actual: 0.6, ttft: 500, duration: 3100, stream: true },
-  // A mapped model: the client asked for `claude-haiku-4-5` and the row records `claude-haiku-4-5-20251001`. GateX groups and
-  // filters by the raw column everywhere, so this row is that name on every dashboard read (upstream's own split would say the requested one).
-  { user: 1002, key: 12, model: 'claude-haiku-4-5-20251001', input: 500, output: 200, cacheCreation: 0, cacheRead: 100, cost: 0.1, actual: 0.08, ttft: 0, duration: 900, stream: false },
+  // A mapped model, as the real table records it (walk-through, usage_logs): `model` (and requested_model) is the name the client
+  // asked for, `claude-haiku-4-5`; the name it was mapped to, `claude-haiku-4-5-20251001`, is in `upstream_model` only.
+  // GateX groups and filters by the `model` column everywhere, so the dashboard knows this row by the requested name and
+  // a filter by the mapped name finds nothing.
+  { user: 1002, key: 12, model: 'claude-haiku-4-5', upstreamModel: 'claude-haiku-4-5-20251001', input: 500, output: 200, cacheCreation: 0, cacheRead: 100, cost: 0.1, actual: 0.08, ttft: 0, duration: 900, stream: false },
   { user: 1001, key: 1, model: 'gpt-5', input: 1200, output: 300, cacheCreation: 100, cacheRead: 400, cost: 0.4, actual: 0.3, ttft: 700, duration: 4000, stream: true },
   { user: 9001, key: 91, model: 'claude-haiku-4-5', input: 90, output: 5, cacheCreation: 0, cacheRead: 0, cost: 0.01, actual: 0.01, ttft: 150, duration: 400, stream: true }
 ]

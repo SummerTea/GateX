@@ -51,7 +51,7 @@ import type { Group } from '@/api/types'
 import { getMyModels, getMySnapshot, type MySnapshot } from '@/api/usageDashboard'
 import { getUsageStats, type UsageStats } from '@/api/usageRecords'
 import { GxButton, GxDateRangePicker, GxSelect, GxSkeleton, GxStatCard } from '@/components/base'
-import { decodeEntities, formatCompact, formatMoney, Page, Segmented } from '@/components/house'
+import { decodeEntities, formatCompact, formatMoney, formatNumber, Page, Segmented } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { loaded } from '@/views/platform/ops/loaded'
 import { msText, trendRows, totalsOf, type DistRow, type TrendRow } from './dashboardMetrics'
@@ -236,7 +236,7 @@ const cards = computed<Array<{ key: string; title: string; value: string; hint?:
   if (!s) return []
   const c = totalsOf({ requests: s.total_requests, input: s.total_input_tokens, cacheCreation: s.total_cache_creation_tokens, cacheRead: s.total_cache_read_tokens, output: s.total_output_tokens })
   return [
-    { key: 'requests', title: t('dash.my.requests'), value: formatCompact(s.total_requests), icon: 'chartBar', variant: 'success' },
+    { key: 'requests', title: t('dash.my.requests'), value: formatNumber(s.total_requests), icon: 'chartBar', variant: 'success' },
     { key: 'tokens', title: 'Token', value: formatCompact(s.total_tokens), hint: t('dash.my.tokensDetail', { input: formatCompact(s.total_input_tokens), output: formatCompact(s.total_output_tokens) }), icon: 'grid', variant: 'warning' },
     { key: 'cache', title: t('dash.my.cache'), value: `${c.cacheHitRate.toFixed(1)}%`, hint: t('dash.my.cacheDetail', { read: formatCompact(s.total_cache_read_tokens), write: formatCompact(s.total_cache_creation_tokens) }), icon: 'inbox', variant: 'brand' },
     { key: 'cost', title: t('dash.my.cost'), value: formatMoney(s.total_actual_cost), hint: t('dash.my.costStandard', { cost: formatMoney(s.total_cost) }), icon: 'link', variant: 'brand' },

@@ -111,6 +111,19 @@ describe('工作台: what is shown', () => {
     expect($('[data-test=my-cards]')!.textContent).not.toMatch(/NaN|undefined/)
   })
 
+  it('request counts are whole numbers with thousands separators (1,998, not 2K), in the card and in the distribution tables; Tokens stay compact', async () => {
+    const ok = (data: object) => ({ code: 0, message: 'success', data })
+    await mount('alice@gatex.dev', 0, () => {
+      setMockFault({ method: 'GET', path: '/usage/stats', body: ok({ total_requests: 1998, total_input_tokens: 76700, total_output_tokens: 87800, total_cache_tokens: 0, total_cache_creation_tokens: 0, total_cache_read_tokens: 0, total_tokens: 164500, total_cost: 0.56, total_actual_cost: 0.56, average_duration_ms: 1600 }) })
+      setMockFault({ method: 'GET', path: '/usage/dashboard/snapshot-v2', body: ok({ granularity: 'day', trend: [], groups: [{ group_id: 2, group_name: '分组', requests: 1998, total_tokens: 164500, cost: 0.56, actual_cost: 0.56 }], models: [{ model: 'gpt-4o', requests: 1019, input_tokens: 1, output_tokens: 1, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 83900, cost: 0, actual_cost: 0 }] }) })
+    })
+    expect(text('[data-test=my-card-requests] .font-semibold')).toBe('1,998')
+    expect(text('[data-test=my-card-tokens] .font-semibold')).toBe('164.5K')
+    expect($('[data-test=my-models] [data-test=dist-row] td:nth-child(2)')!.textContent).toBe('1,019')
+    expect($('[data-test=my-models] [data-test=dist-row] td:nth-child(3)')!.textContent).toBe('83.9K')
+    expect($('[data-test=my-groups] [data-test=dist-row] td:nth-child(2)')!.textContent).toBe('1,998')
+  })
+
   it('the token trend: input, output, cache write, cache read and the hit rate, on the seven days', async () => {
     await mount()
     expect($$('[data-test=my-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存写入', '缓存读取', '缓存命中率'])

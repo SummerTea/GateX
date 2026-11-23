@@ -237,6 +237,8 @@ let rowLimitsStore = new Map<number, { concurrency: number; rpm: number }>()
 let quotas = new Map<number, MockQuota[]>()
 /** member id -> frozen balance (an upstream hold that has not settled). */
 let frozen = new Map<number, number>()
+/** Removed members whose purge did not finish (the leftovers list shows them with `claimed`). */
+let claimed = new Set<number>()
 
 function rowLimits(nativeId: number): { concurrency: number; rpm: number } {
   let l = rowLimitsStore.get(nativeId)
@@ -302,6 +304,7 @@ function resetLimitsData(): void {
     ]
   ])
   frozen = new Map()
+  claimed = new Set()
 }
 // The first fill, here because every piece of state above must be declared before it runs.
 resetTeamData()
@@ -313,12 +316,39 @@ export function setMockBalance(memberId: number, amount: number): void {
 export function setMockFrozen(memberId: number, amount: number): void {
   frozen.set(memberId, amount)
 }
+/** Test hook: the member row is claimed for a purge that did not finish. */
+export function setMockClaimed(memberId: number): void {
+  claimed.add(memberId)
+}
+/** The frozen hold of a member's upstream row (upstream `GET /auth/me` reports it as `frozen_balance`). */
+export const frozenOfMember = (memberId: number): number => frozen.get(memberId) ?? 0
 
 function paginate<T>(rows: T[], q: Record<string, string>): PaginatedResponse<T> {
   const num = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : NaN)
   const page = num(q.page) > 0 ? num(q.page) : 1
   const size = num(q.page_size) > 0 ? Math.min(num(q.page_size), 100) : 20
   return { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, page_size: size, pages: Math.max(1, Math.ceil(rows.length / size)) }
+}
+
+/** The instant a `YYYY-MM-DD` day begins in an IANA time zone (UTC when the zone is missing or unknown). */
+function startOfDay(day: string, timeZone: string | undefined): number {
+  const utc = Date.parse(`${day}T00:00:00Z`)
+  if (!timeZone) return utc
+  try {
+    const offsetAt = (at: number): number => {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          .formatToParts(new Date(at))
+          .map((x) => [x.type, x.value])
+      )
+      return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - at
+    }
+    // Two passes settle zones whose offset changes between the guess and the answer.
+    const first = utc - offsetAt(utc)
+    return utc - offsetAt(first)
+  } catch {
+    return utc
+  }
 }
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string>
@@ -464,6 +494,22 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
   }
 
   const memberOfNative = (nid: number) => members.find((m) => m.native_user_id === nid)
+
+  /** The `kind`, `start` and `end` filters of the own and the platform ledgers (ledgerFilter in handlers_team.go). */
+  const ledgerWindow = (rows: typeof ledger, c: Req): typeof ledger => {
+    const p = q(c)
+    if (p.kind && !['transfer', 'reclaim', 'mint'].includes(p.kind)) fail(400, 'GATEX_INVALID_INPUT', 'kind must be transfer, reclaim or mint')
+    // A date without a time is a day of the request's own time zone (`timezone`, which http.ts adds to every GET).
+    const bound = (s: string, name: string) => {
+      const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? startOfDay(s, p.timezone) : Date.parse(s)
+      if (Number.isNaN(t)) fail(400, 'GATEX_INVALID_REQUEST', `invalid ${name}`)
+      return t
+    }
+    let out = p.kind ? rows.filter((r) => r.kind === p.kind) : rows
+    if (p.start) out = out.filter((r) => Date.parse(r.created_at) >= bound(p.start, 'start'))
+    if (p.end) out = out.filter((r) => Date.parse(r.created_at) < bound(p.end, 'end') + (/^\d{4}-\d{2}-\d{2}$/.test(p.end) ? DAY : 0))
+    return out
+  }
 
   function movement(c: Req, body: Record<string, unknown>, kind: 'transfer' | 'reclaim' | 'mint', memberId: number): LedgerRow {
     const { a, m } = kind === 'mint' ? { a: ctx.actor(c), m: memberById(memberId) } : target(c, memberId)
@@ -789,8 +835,79 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     },
     'GET /gatex/team/teams/:id/transfers': (c) => {
       const { a, scope, t } = scopedTeam(c, idOf(c, 'teams'))
-      const natives = new Set(members.filter((m) => m.team_id === t.id).map((m) => m.native_user_id))
+      // The ledger of a team covers the team and every team below it (teamsvc/balance.go: path LIKE), deleted ones too.
+      const natives = new Set(members.filter((m) => inScope(t.path, teams.find((x) => x.id === m.team_id)?.path ?? '')).map((m) => m.native_user_id))
       return transferRows(ledger.filter((r) => (r.from !== null && natives.has(r.from)) || (r.to !== null && natives.has(r.to))), c, a, scope)
+    },
+
+    /* ---- 账单 & 充值 (handlers_balances.go, handlers_keys.go ownTransfers) ---- */
+    'GET /gatex/team/me/transfers': (c) => {
+      const a = ctx.actor(c)
+      const scope = a.platform ? '/1/' : team(a.teamId)?.path ?? '/-/'
+      const page = transferRows(ledgerWindow(ledger.filter((r) => r.from === a.nativeId || r.to === a.nativeId), c), c, a, scope)
+      // The direction is the caller's own side of the row, read before any masking.
+      return { ...page, items: page.items.map((r) => ({ ...r, direction: ledger.find((x) => x.id === r.id)!.to === a.nativeId ? 'in' : 'out' })) }
+    },
+    'GET /gatex/team/teams/:id/balances': (c) => {
+      const { a, t } = scopedTeam(c, idOf(c, 'teams'))
+      const sub = ['1', 'true'].includes(String(q(c).subtree))
+      const inScopeTeams = liveTeams()
+        .filter((x) => x.id === t.id || (sub && inScope(t.path, x.path)))
+        .sort((x, y) => x.path.localeCompare(y.path))
+      const rows = inScopeTeams.map((x) => {
+        const mine = members.filter((m) => m.team_id === x.id && (a.platform || !isUpstreamAdmin(m)))
+        const live = mine.filter((m) => m.status !== 'removed')
+        const bal = (m: MMember) => balances.get(m.native_user_id) ?? 0
+        return {
+          team: { id: x.id, code: x.code, name: x.name, path: x.path, depth: x.depth, status: x.status },
+          member_count: live.length,
+          balance_total: +live.reduce((s, m) => s + bal(m), 0).toFixed(8),
+          frozen_total: +live.reduce((s, m) => s + (frozen.get(m.id) ?? 0), 0).toFixed(8),
+          negative_count: live.filter((m) => bal(m) < 0).length,
+          removed_with_balance: mine.filter((m) => m.status === 'removed' && (bal(m) !== 0 || (frozen.get(m.id) ?? 0) !== 0)).length
+        }
+      })
+      const sum = (f: (r: (typeof rows)[number]) => number) => +rows.reduce((s, r) => s + f(r), 0).toFixed(8)
+      return {
+        ...paginate(rows, q(c)),
+        totals: { balance: sum((r) => r.balance_total), frozen: sum((r) => r.frozen_total), members: sum((r) => r.member_count), negative: sum((r) => r.negative_count), removed_with_balance: sum((r) => r.removed_with_balance) }
+      }
+    },
+    'GET /gatex/admin/transfers': (c) => {
+      if (!ctx.actor(c).platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      let rows = ledger
+      if (q(c).team_id) {
+        if (!/^\d+$/.test(q(c).team_id)) fail(400, 'GATEX_INVALID_REQUEST', 'invalid team_id')
+        const root = teams.find((x) => x.id === Number(q(c).team_id))
+        if (!root) fail(404, 'GATEX_NOT_FOUND', 'not found')
+        const natives = new Set(members.filter((m) => inScope(root.path, teams.find((x) => x.id === m.team_id)?.path ?? '')).map((m) => m.native_user_id))
+        rows = rows.filter((r) => (r.from !== null && natives.has(r.from)) || (r.to !== null && natives.has(r.to)))
+      }
+      rows = ledgerWindow(rows, c)
+      const out = rows.slice().sort((x, y) => y.id - x.id).map(({ key: _k, actorNative: _a, sig: _s, ...r }) => (void _k, void _a, void _s, r))
+      return paginate(out, q(c))
+    },
+    'GET /gatex/admin/leftovers': (c) => {
+      if (!ctx.actor(c).platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      const rows = members
+        // store/leftovers.go: a balance, a hold, an unfinished purge, or a team that was deleted around the row.
+        .filter((m) => m.status === 'removed' && ((balances.get(m.native_user_id) ?? 0) !== 0 || (frozen.get(m.id) ?? 0) !== 0 || claimed.has(m.id) || !!teams.find((x) => x.id === m.team_id)?.deleted))
+        .sort((x, y) => x.id - y.id)
+        .map((m) => {
+          const p = person(m.gatex_user_id)
+          const t = teams.find((x) => x.id === m.team_id)!
+          return {
+            member_id: m.id,
+            native_user_id: m.native_user_id,
+            person: { id: p.id, email: p.email, display_name: p.display_name, deleted: false },
+            team: { id: t.id, code: t.code, name: t.name, deleted: t.deleted },
+            member_status: m.status,
+            claimed: claimed.has(m.id),
+            balance: balances.get(m.native_user_id) ?? 0,
+            frozen: frozen.get(m.id) ?? 0
+          }
+        })
+      return paginate(rows, q(c))
     },
     'GET /gatex/team/teams/:id/usage': (c) => {
       const { a, t } = scopedTeam(c, idOf(c, 'teams'))

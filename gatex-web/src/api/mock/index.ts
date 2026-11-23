@@ -6,11 +6,12 @@
  */
 import axios, { AxiosError, CanceledError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { http } from '../http'
+import type { SubscriptionItem } from '../billing'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
-import { balanceOf, MockReply, resetTeamData, teamRoutes } from './teamData'
+import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
 import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
 import { resetUserData, userRoutes } from './userData'
@@ -67,6 +68,17 @@ export const MOCK_CHALLENGE_AFTER = 2
 /** Configured CAPTCHA provider (null = none: the threshold is then a lockout). */
 let captcha: CaptchaChallenge | null = null
 const loginFailures = new Map<string, number>()
+
+/** Active subscriptions by member id (bob, member 4, has one; everybody else none). */
+type MockSubscription = SubscriptionItem
+const seedSubscriptions = (): Map<number, MockSubscription[]> =>
+  new Map([[4, [{ id: 1, group_id: 1, group_name: 'Claude 标准', status: 'active', daily_used_usd: 1.25, daily_limit_usd: 10, monthly_used_usd: 18.5, monthly_limit_usd: 100, expires_at: new Date(Date.now() + 20 * 86400000).toISOString() }]]])
+let subscriptions = seedSubscriptions()
+const subscriptionsOf = (memberId: number): MockSubscription[] => subscriptions.get(memberId) ?? []
+/** Test hook: replace a member's active subscriptions. */
+export function setMockSubscriptions(memberId: number, items: MockSubscription[]): void {
+  subscriptions.set(memberId, items)
+}
 
 /** `?mock=backend-mode` on the page URL (read once at install) or VITE_GATEX_MOCK_BACKEND_MODE=1. */
 let backendMode = import.meta.env.VITE_GATEX_MOCK_BACKEND_MODE === '1'
@@ -232,7 +244,12 @@ const routes: Record<string, Handler> = {
   },
   'GET /auth/me': (c) => {
     const { p, m } = accessMember(c)
-    return { ...nativeUser(p, m), balance: balanceOf(nativeId(m)), run_mode: 'standard' }
+    return { ...nativeUser(p, m), balance: balanceOf(nativeId(m)), frozen_balance: frozenOfMember(m.member_id), run_mode: 'standard' }
+  },
+  // handler.SubscriptionHandler.GetSummary: the active subscriptions of the token's user (member row).
+  'GET /subscriptions/summary': (c) => {
+    const subs = subscriptionsOf(accessMember(c).m.member_id)
+    return { active_count: subs.length, total_used_usd: subs.reduce((sum, x) => sum + (x.monthly_used_usd ?? 0), 0), subscriptions: subs }
   },
   'POST /auth/refresh': (_c, body) => {
     const t = /^mockrt\.(\d+)\.(\d+)\.\w+$/.exec(String(body?.refresh_token ?? ''))
@@ -444,6 +461,7 @@ export function resetMockState(): void {
   resetUsageRecords()
   resetTeamUsageData()
   clearMockFaults()
+  subscriptions = seedSubscriptions()
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false
   captcha = null

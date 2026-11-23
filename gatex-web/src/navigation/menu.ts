@@ -37,7 +37,8 @@ const PLATFORM: Role[] = ['platform_admin']
  * platform administrator and absent for everyone else (no dead links, no placeholders).
  *
  * A console page appears once, under its §2 name: 路由策略 is the console's groups page, so the 高级控制台
- * group does not list it again. 限流策略 is native (member limits); the console's users page, which it used
+ * group does not list it again. 账单 & 充值 is native; the console's subscriptions page it used to link is
+ * reached by the link on that page (platform administrator), not by a second menu entry. 限流策略 is native (member limits); the console's users page, which it used
  * to link, is not in the menu any more (people are managed under 用户管理 and 团队管理).
  */
 export const menu: MenuItem[] = [
@@ -77,7 +78,9 @@ export const menu: MenuItem[] = [
     children: [
       // One entry for the own, the team and the platform-wide list (/usage, /usage/team, /usage/all).
       { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage', activeFor: ['/usage'] },
-      { key: 'p-billing', labelKey: 'nav.billing', icon: 'inbox', href: '/console/admin/subscriptions', roles: PLATFORM }
+      // One entry for the own, the team and the platform-wide figures (/billing, /billing/team, /billing/all).
+      // Subscription assignment stays in the console; the platform administrator's page links to it.
+      { key: 'bills', labelKey: 'nav.billing', icon: 'inbox', to: '/billing', activeFor: ['/billing'] }
     ]
   },
   {

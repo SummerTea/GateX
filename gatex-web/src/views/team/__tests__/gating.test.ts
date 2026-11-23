@@ -24,7 +24,7 @@ const state = (...roles: Role[]): AccessState => ({ hasGatexSession: true, hasUp
 const meta = (name: string) => routes.find((r) => r.name === name)!.meta!
 
 describe('team page role gating', () => {
-  it.each(['team-members', 'team-teams', 'team-dashboard', 'usage-team', 'keys-team', 'team-limits'])('%s: a team member gets the 403 page; team and platform admins pass', (name) => {
+  it.each(['team-members', 'team-teams', 'team-dashboard', 'usage-team', 'keys-team', 'team-limits', 'billing-team'])('%s: a team member gets the 403 page; team and platform admins pass', (name) => {
     expect(resolveAccess(meta(name), '/x', state('team_member'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('team_admin'))).toBe(true)
     expect(resolveAccess(meta(name), '/x', state('platform_admin', 'team_admin'))).toBe(true)
@@ -35,6 +35,13 @@ describe('team page role gating', () => {
     expect(resolveAccess(meta('usage-all'), '/x', state('team_admin'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta('usage-all'), '/x', state('platform_admin', 'team_admin'))).toBe(true)
     expect(resolveAccess(meta('usage'), '/x', state('team_member'))).toBe(true)
+  })
+
+  it('billing: every role has 我的 (/billing), team and platform administrators the team scope, the platform administrator the whole platform', () => {
+    expect(resolveAccess(meta('billing'), '/x', state('team_member'))).toBe(true)
+    expect(resolveAccess(meta('billing-all'), '/x', state('team_member'))).toEqual({ name: 'forbidden' })
+    expect(resolveAccess(meta('billing-all'), '/x', state('team_admin'))).toEqual({ name: 'forbidden' })
+    expect(resolveAccess(meta('billing-all'), '/x', state('platform_admin', 'team_admin'))).toBe(true)
   })
 
   it.each(['platform-dashboard', 'platform-ops', 'platform-announcements', 'platform-audit'])('%s: the platform administrator only (a typed address is refused too)', (name) => {
@@ -74,6 +81,9 @@ describe('team page role gating', () => {
       ['team-dashboard', 'TeamDashboardView'],
       ['usage-team', 'UsageView'],
       ['usage-all', 'UsageView'],
+      ['billing', 'BillingView'],
+      ['billing-team', 'BillingView'],
+      ['billing-all', 'BillingView'],
       ['model-catalog', 'ModelCatalogView'],
       ['keys-team', 'TeamKeysView'],
       ['team-limits', 'LimitsView'],

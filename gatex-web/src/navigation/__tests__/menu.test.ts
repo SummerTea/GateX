@@ -15,13 +15,13 @@ const ALL: Partial<Record<MenuFlag, boolean>> = { payment_enabled: true, model_p
 const CONSOLE_KEYS = ['c-settings', 'c-proxies', 'c-monitor', 'c-risk', 'c-audit', 'c-redeem', 'c-plugins', 'c-channels']
 
 describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
-  it('a member sees exactly: 总览 (工作台, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细)', () => {
+  it('a member sees exactly: 总览 (工作台, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细, 账单 & 充值)', () => {
     expect(sections(['team_member'])).toEqual(['overview', 'models', 'billing'])
-    expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage'])
+    expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills'])
   })
 
   it('a team admin adds 仪表盘 and 团队管理 and nothing that has no page; no console link', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'team', 'team-manage'])
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'bills', 'team', 'team-manage'])
     const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
     expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
@@ -30,7 +30,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
     const k = keys(['platform_admin', 'team_admin'], ALL)
     expect(k).toEqual(
-      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
+      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'limits', 'usage', 'bills', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
     )
   })
 
@@ -116,7 +116,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
 
   it('团队用量 is gone: team roles get 仪表盘 under 总览, and 调用明细 is one entry for all of its scopes', () => {
     const team = visibleMenu(menu, ['team_admin'])
-    expect(team.find((s) => s.key === 'billing')!.children!.map((c) => c.key)).toEqual(['usage'])
+    expect(team.find((s) => s.key === 'billing')!.children!.map((c) => c.key)).toEqual(['usage', 'bills'])
     const dash = team.find((s) => s.key === 'overview')!.children!.find((c) => c.key === 'team-dashboard')!
     expect(dash.to).toBe('/team/dashboard')
     expect(keys(['team_member'])).not.toContain('team-dashboard')
@@ -141,7 +141,19 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('anonymous sees only what has no role', () => {
-    expect(keys([])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage'])
+    expect(keys([])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills'])
+  })
+
+  it('账单 & 充值 is one native entry for every role (the page switches 我的 / 团队 / 全平台); the console subscriptions link is gone from the menu', () => {
+    const all: MenuItem[] = []
+    const walk = (list: MenuItem[]) => list.forEach((i) => (all.push(i), i.children && walk(i.children)))
+    walk(menu)
+    const bills = all.find((i) => i.key === 'bills')!
+    expect(bills).toMatchObject({ to: '/billing', activeFor: ['/billing'] })
+    expect(bills.href ?? bills.roles ?? bills.flag).toBeUndefined()
+    expect(all.map((i) => i.key)).not.toContain('p-billing')
+    expect(all.filter((i) => i.href === '/console/admin/subscriptions')).toEqual([])
+    for (const role of [['team_member'], ['team_admin'], ['platform_admin', 'team_admin']] as Role[][]) expect(keys(role)).toContain('bills')
   })
 
   it('every href points into the console admin pages', () => {

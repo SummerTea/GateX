@@ -1098,5 +1098,55 @@ export default {
       rangeTooLarge: '时间范围不能超过 {max} 天',
       col: { member: '成员', input: '输入 Token', output: '输出 Token', cache: '缓存 Token', team: '团队', ownCost: '本团队费用', subtreeCost: '含下级费用' }
     }
+  },
+  billing: {
+    tab: { balances: '余额', transfers: '流水', leftovers: '余留' },
+    balance: '余额',
+    frozen: '冻结余额',
+    consumption: '近 30 天消费',
+    toUsage: '调用明细',
+    subscriptions: '订阅',
+    subscriptionsEmpty: '没有生效的订阅',
+    expires: '{date} 到期',
+    window: { daily: '日', weekly: '周', monthly: '月' },
+    retry: '重试',
+    kind: '类型',
+    allKinds: '全部',
+    allTeams: '全部团队',
+    transfersEmpty: '暂无记录',
+    col: {
+      time: '时间',
+      kind: '类型',
+      amount: '金额',
+      counterparty: '对方',
+      from: '转出',
+      to: '转入',
+      notes: '备注',
+      team: '团队',
+      members: '成员',
+      balance: '余额',
+      frozen: '冻结',
+      negative: '欠款成员',
+      removed: '已移除仍有余额',
+      person: '成员',
+      state: '状态',
+      actions: '操作'
+    },
+    overview: {
+      empty: '该范围内没有团队',
+      transfers: '划拨记录',
+      transfersTitle: '调拨记录（含下级）'
+    },
+    leftovers: {
+      empty: '没有需要处理的余留',
+      settle: '结清',
+      frozenBlocked: '有冻结余额未结算，稍后再试',
+      teamDeleted: '团队已删除',
+      claimed: '清除未完成',
+      claimedHint: '清除没有做完：在用户管理里重新删除该用户，或在系统状态里运行对账。',
+      goUsers: '用户管理',
+      goSystem: '系统状态'
+    },
+    console: '订阅分配'
   }
 }

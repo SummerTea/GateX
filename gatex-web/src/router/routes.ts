@@ -99,6 +99,27 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.usage', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
+    path: '/billing',
+    name: 'billing',
+    component: () => import('@/views/billing/BillingView.vue'),
+    meta: { titleKey: 'nav.billing', access: 'member', layout: 'app' }
+  },
+  {
+    // 账单 & 充值 of a team: the same page, another scope. The role is on the route, so a typed address is refused too.
+    path: '/billing/team',
+    name: 'billing-team',
+    component: () => import('@/views/billing/BillingView.vue'),
+    props: { scope: 'team' },
+    meta: { titleKey: 'nav.billing', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/billing/all',
+    name: 'billing-all',
+    component: () => import('@/views/billing/BillingView.vue'),
+    props: { scope: 'all' },
+    meta: { titleKey: 'nav.billing', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/team/members',
     name: 'team-members',
     component: () => import('@/views/team/MembersView.vue'),

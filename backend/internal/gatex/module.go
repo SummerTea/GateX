@@ -388,7 +388,8 @@ func (m *Module) startupTasks(ctx context.Context) {
 	}
 	attrs := []any{"scanned", rep.Scanned, "status_fixed", len(rep.StatusFixed), "overridden_upstream_disable", len(rep.OverriddenUpstreamDisable),
 		"groups_fixed", len(rep.GroupsFixed), "purged", len(rep.Purged), "failed", len(rep.Failed), "tampered", len(rep.Tampered),
-		"admin_row_anomalies", len(rep.AdminRowAnomalies), "contained_tampered", len(rep.ContainedTampered)}
+		"admin_row_anomalies", len(rep.AdminRowAnomalies), "contained_tampered", len(rep.ContainedTampered),
+		"dangling_grants_removed", len(rep.DanglingGrants)}
 	if len(rep.Failed) > 0 || len(rep.Tampered) > 0 || len(rep.AdminRowAnomalies) > 0 {
 		m.log.Warn("gatex: startup reconcile finished with findings", attrs...)
 		return

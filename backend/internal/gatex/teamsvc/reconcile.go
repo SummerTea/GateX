@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -20,6 +21,9 @@ type RowFailure struct {
 	// carries the revoked group.
 	Exposed bool
 }
+
+// DanglingGrant is a removed team grant of a deleted group.
+type DanglingGrant = store.DanglingGrant
 
 // RowChange is a repaired upstream status.
 type RowChange struct {
@@ -70,9 +74,14 @@ type ReconcileReport struct {
 	// (GateX is the source of truth).
 	OverriddenUpstreamDisable []RowChange
 	GroupsFixed               []int64 // member ids whose upstream allowed groups were repaired
-	Purged                    []int64 // member ids whose interrupted purge was finished
-	Failed                    []RowFailure
-	Tampered                  []Tamper
+	// DanglingGrants are the team grants removed because their group was
+	// soft-deleted upstream (housekeeping only: upstream's group deletion already
+	// took the group out of the members' allowed groups, and GateX's readers
+	// ignore such grants). Members are not re-projected for them.
+	DanglingGrants []DanglingGrant
+	Purged         []int64 // member ids whose interrupted purge was finished
+	Failed         []RowFailure
+	Tampered       []Tamper
 	// AdminRowAnomalies lists protected admin rows that are not genuine (see AdminRowAnomaly).
 	AdminRowAnomalies []AdminRowAnomaly
 	// ContainedTampered lists member rows demoted by ReconcileOptions.ContainTampered.
@@ -126,6 +135,19 @@ func (s *Service) sweep(ctx context.Context, scopePath string, o ReconcileOption
 		return nil, err
 	}
 	rep := &ReconcileReport{}
+	// Grants of deleted groups first: they are not part of any member's truth
+	// (the projector reads grants of live groups only), so this changes no row.
+	dangling, err := s.st.DeleteDanglingTeamGroups(ctx, scopePath)
+	if err != nil {
+		return rep, err
+	}
+	rep.DanglingGrants = dangling
+	for _, g := range dangling {
+		// The reconcile route is written to the audit log by the request-level
+		// audit middleware; the rows themselves are logged here (the startup
+		// reconcile has no request).
+		slog.Info("gatex reconcile: removed team grant of a deleted group", "team_id", g.TeamID, "group_id", g.GroupID)
+	}
 	for _, t := range subtree {
 		if t.DeletedAt != nil {
 			// interrupted purge: finish the leftover members of a deleted team

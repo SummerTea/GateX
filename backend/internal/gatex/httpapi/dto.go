@@ -519,24 +519,37 @@ type adminRowDTO struct {
 }
 
 type reconcileDTO struct {
-	Scanned                   int             `json:"scanned"`
-	StatusFixed               []rowChangeDTO  `json:"status_fixed"`
-	OverriddenUpstreamDisable []rowChangeDTO  `json:"overridden_upstream_disable"`
-	GroupsFixed               []int64         `json:"groups_fixed"`
-	Purged                    []int64         `json:"purged"`
-	Failed                    []rowFailureDTO `json:"failed"`
-	Tampered                  []tamperDTO     `json:"tampered"`
-	AdminRowAnomalies         []anomalyDTO    `json:"admin_row_anomalies"`
-	ContainedTampered         []int64         `json:"contained_tampered"`
-	AdminRows                 []adminRowDTO   `json:"admin_rows"`
+	Scanned                   int            `json:"scanned"`
+	StatusFixed               []rowChangeDTO `json:"status_fixed"`
+	OverriddenUpstreamDisable []rowChangeDTO `json:"overridden_upstream_disable"`
+	GroupsFixed               []int64        `json:"groups_fixed"`
+	// DanglingGrantsRemoved counts the team grants of soft-deleted groups that
+	// the reconcile removed; DanglingGrants lists them.
+	DanglingGrantsRemoved int                `json:"dangling_grants_removed"`
+	DanglingGrants        []danglingGrantDTO `json:"dangling_grants"`
+	Purged                []int64            `json:"purged"`
+	Failed                []rowFailureDTO    `json:"failed"`
+	Tampered              []tamperDTO        `json:"tampered"`
+	AdminRowAnomalies     []anomalyDTO       `json:"admin_row_anomalies"`
+	ContainedTampered     []int64            `json:"contained_tampered"`
+	AdminRows             []adminRowDTO      `json:"admin_rows"`
 }
 
 func toRowChange(c teamsvc.RowChange) rowChangeDTO {
 	return rowChangeDTO{MemberID: c.MemberID, NativeUserID: c.NativeUserID, From: c.From, To: c.To}
 }
 
+type danglingGrantDTO struct {
+	TeamID  int64 `json:"team_id"`
+	GroupID int64 `json:"group_id"`
+}
+
 func toReconcile(r *teamsvc.ReconcileReport) reconcileDTO {
 	return reconcileDTO{
+		DanglingGrantsRemoved: len(r.DanglingGrants),
+		DanglingGrants: mapSlice(r.DanglingGrants, func(d teamsvc.DanglingGrant) danglingGrantDTO {
+			return danglingGrantDTO{TeamID: d.TeamID, GroupID: d.GroupID}
+		}),
 		Scanned:                   r.Scanned,
 		StatusFixed:               mapSlice(r.StatusFixed, toRowChange),
 		OverriddenUpstreamDisable: mapSlice(r.OverriddenUpstreamDisable, toRowChange),

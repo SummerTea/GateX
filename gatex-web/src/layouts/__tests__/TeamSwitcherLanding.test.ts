@@ -54,8 +54,12 @@ describe('TeamSwitcher landing', () => {
     expect(await switchOn('/team/members', 'Child')).toHaveBeenCalledWith('/team/members')
   })
 
-  it('routes with params land on the dashboard (never carry one team\'s param to another)', async () => {
-    expect(await switchOn('/teams/7/keys?x=1', 'Child', true)).toHaveBeenCalledWith('/dashboard')
+  it('routes with params land on the dashboard of the new role (never carry one team\'s param to another): a team admin\'s is 团队', async () => {
+    expect(await switchOn('/teams/7/keys?x=1', 'Child', true)).toHaveBeenCalledWith('/team/dashboard')
+  })
+
+  it('a member row that may not open the route lands on 我的', async () => {
+    expect(await switchOn('/teams/7/keys?x=1', 'Plain', true)).toHaveBeenCalledWith('/dashboard')
   })
 
   it('same path, query dropped', async () => {

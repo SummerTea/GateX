@@ -56,7 +56,7 @@ export default {
     forbidden: '无权访问',
     notFound: '页面不存在',
     showcase: '组件展示',
-    dashboard: '工作台',
+    dashboard: '仪表盘',
     keys: 'API 密钥',
     usage: '调用明细',
     sectionOverview: '总览',

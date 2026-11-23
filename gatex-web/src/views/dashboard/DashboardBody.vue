@@ -1,5 +1,7 @@
 <template>
   <Page>
+    <DashboardTabs />
+
     <div class="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-4" data-test="my-filters">
       <div class="flex flex-col gap-1">
         <span class="text-caption text-fg-muted">{{ t('team.usage.range') }}</span>
@@ -59,6 +61,7 @@ import { getZone } from '@/utils/serverZone'
 import { dayText, parseWall } from '@/utils/zoned'
 import { addDays, bucketKeys, HOURLY_MAX_DAYS, startOfDay, type Granularity } from './dashboardRange'
 import { idlePanel, runPanel, type PanelView } from './panel'
+import DashboardTabs from './DashboardTabs.vue'
 import PanelError from './PanelError.vue'
 import DistributionCard from './parts/DistributionCard.vue'
 import { iconOf } from './parts/icon'

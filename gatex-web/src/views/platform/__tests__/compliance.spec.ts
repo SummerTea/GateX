@@ -137,9 +137,9 @@ describe('423 ADMIN_COMPLIANCE_ACK_REQUIRED', () => {
   })
 
   it.each([
-    ['//evil.example', '/dashboard'],
-    ['https://evil.example', '/dashboard'],
-    ['/\\evil.example', '/dashboard']
+    ['//evil.example', '/platform/dashboard'],
+    ['https://evil.example', '/platform/dashboard'],
+    ['/\\evil.example', '/platform/dashboard']
   ])('a crafted redirect %s lands on the dashboard and leaves nowhere', async (bad, landing) => {
     const assign = vi.spyOn(pageNav, 'assign').mockImplementation(() => {})
     const { router } = await open('admin@gatex.dev', `/platform/compliance?redirect=${encodeURIComponent(bad)}`)

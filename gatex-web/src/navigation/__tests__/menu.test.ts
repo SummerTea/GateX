@@ -15,13 +15,13 @@ const ALL: Partial<Record<MenuFlag, boolean>> = { payment_enabled: true, model_p
 const CONSOLE_KEYS = ['c-settings', 'c-proxies', 'c-monitor', 'c-risk', 'c-audit', 'c-redeem', 'c-plugins', 'c-channels']
 
 describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
-  it('a member sees exactly: 总览 (工作台, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细, 账单 & 充值)', () => {
+  it('a member sees exactly: 总览 (仪表盘, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细, 账单 & 充值)', () => {
     expect(sections(['team_member'])).toEqual(['overview', 'models', 'billing'])
     expect(keys(['team_member'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills'])
   })
 
-  it('a team admin adds 仪表盘 and 团队管理 and nothing that has no page; no console link', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'bills', 'team', 'team-manage'])
+  it('a team admin adds 限流策略 and 团队管理 and nothing that has no page; no console link', () => {
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'bills', 'team', 'team-manage'])
     const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
     expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
@@ -30,7 +30,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
     const k = keys(['platform_admin', 'team_admin'], ALL)
     expect(k).toEqual(
-      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'limits', 'usage', 'bills', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
+      expect.arrayContaining(['dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'limits', 'usage', 'bills', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
     )
   })
 
@@ -60,7 +60,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
       expect(keys(['platform_admin'], { risk_control_enabled: true })).toContain(k)
     }
     // the links with no switch are always offered
-    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'limits']))
+    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'dashboard', 'p-accounts', 'p-routing', 'limits']))
   })
 
   it('运维监控 and 模型目录 are native pages offered whatever their switch says (the page explains an off switch)', () => {
@@ -78,16 +78,16 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(all.map((i) => i.key)).not.toContain('p-catalog')
   })
 
-  it('仪表盘 is one entry per role: 全平台 for the platform administrator (highlighted on both views), the team view for a team administrator', () => {
-    const admin = keys(['platform_admin', 'team_admin'])
-    expect(admin).toContain('p-dashboard')
-    expect(admin).not.toContain('team-dashboard')
-    const entry = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'p-dashboard')!
-    expect(entry.to).toBe('/platform/dashboard')
-    expect(entry.activeFor).toEqual(['/platform/dashboard', '/team/dashboard'])
-    expect(keys(['team_admin'])).toContain('team-dashboard')
-    expect(keys(['team_admin'])).not.toContain('p-dashboard')
-    expect(keys(['team_member'])).not.toEqual(expect.arrayContaining(['p-dashboard']))
+  it('仪表盘 is ONE entry for every role (no 工作台, no separate team or platform entry); it opens on the widest view of the role and stays highlighted on all of them and their drill-downs', () => {
+    const entries = (roles: Role[]) => visibleMenu(menu, roles).flatMap((s) => s.children ?? []).filter((i) => i.labelKey === 'nav.dashboard' || i.labelKey === 'nav.teamDashboard')
+    for (const roles of [['team_member'], ['team_admin'], ['platform_admin', 'team_admin'], []] as Role[][]) expect(entries(roles), roles.join()).toHaveLength(1)
+    expect(keys(['platform_admin', 'team_admin'])).not.toEqual(expect.arrayContaining(['p-dashboard']))
+    expect(keys(['team_admin'])).not.toContain('team-dashboard')
+    expect(entries(['platform_admin', 'team_admin'])[0].to).toBe('/platform/dashboard')
+    expect(entries(['team_admin'])[0].to).toBe('/team/dashboard')
+    expect(entries(['team_member'])[0].to).toBe('/dashboard')
+    expect(entries([])[0].to).toBe('/dashboard')
+    expect(menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'dashboard')!.activeFor).toEqual(['/dashboard', '/team/dashboard', '/platform/dashboard'])
   })
 
   it('限流策略 is the native member-limits page for team and platform administrators; API 密钥 stays highlighted on its team tab', () => {
@@ -114,12 +114,11 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(items.map((i) => i.key)).not.toContain('c-users')
   })
 
-  it('团队用量 is gone: team roles get 仪表盘 under 总览, and 调用明细 is one entry for all of its scopes', () => {
+  it('团队用量 is gone: team roles get 仪表盘 under 总览 (opening on 团队), and 调用明细 is one entry for all of its scopes', () => {
     const team = visibleMenu(menu, ['team_admin'])
     expect(team.find((s) => s.key === 'billing')!.children!.map((c) => c.key)).toEqual(['usage', 'bills'])
-    const dash = team.find((s) => s.key === 'overview')!.children!.find((c) => c.key === 'team-dashboard')!
+    const dash = team.find((s) => s.key === 'overview')!.children!.find((c) => c.key === 'dashboard')!
     expect(dash.to).toBe('/team/dashboard')
-    expect(keys(['team_member'])).not.toContain('team-dashboard')
     const usage = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'usage')!
     expect(usage.activeFor).toEqual(['/usage'])
     const all: string[] = []

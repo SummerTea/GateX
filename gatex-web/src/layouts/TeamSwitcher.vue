@@ -37,6 +37,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { Membership, Role } from '@/api/types'
 import { GxDropdown, GxDropdownItem, GxTag, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
+import { dashboardHome } from '@/navigation/home'
 import { useSessionStore } from '@/stores/session'
 import { selectTeamAndEnter } from '@/session/enter'
 import { useTeamStore } from '@/stores/team'
@@ -55,7 +56,7 @@ const roleLabel = computed(() =>
 
 /**
  * Land on the same page of the other team when the new role may open it (`/keys` -> `/keys`), else on the
- * dashboard. The query is dropped: filters of one team do not carry over to another.
+ * dashboard view of the new role (全平台 / 团队 / 我的). The query is dropped: filters of one team do not carry over to another.
  */
 function landingFor(m: Membership): string {
   const roles: Role[] = [m.role, ...(session.isPlatformAdmin ? (['platform_admin'] as Role[]) : [])]
@@ -63,7 +64,7 @@ function landingFor(m: Membership): string {
   const allowed = route.meta.access === 'member' && (!needed || needed.some((r) => roles.includes(r)))
   // Routes with params (e.g. /teams/:id/...) point at one team's data: never carry them across teams.
   const hasParams = Object.keys(route.params).length > 0
-  return allowed && !hasParams && route.path !== '/' ? route.path : '/dashboard'
+  return allowed && !hasParams && route.path !== '/' ? route.path : dashboardHome(roles)
 }
 
 async function pick(m: Membership): Promise<void> {

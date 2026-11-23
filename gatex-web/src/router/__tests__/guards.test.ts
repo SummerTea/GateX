@@ -148,7 +148,7 @@ describe('router integration', () => {
     seed({ memberRole: 'team_member' })
     const r = createAppRouter(createMemoryHistory())
     await r.push('/dashboard')
-    expect(document.title).toBe('工作台 · GateX')
+    expect(document.title).toBe('仪表盘 · GateX')
     await r.push('/nope')
     expect(document.title).toBe('页面不存在 · GateX')
   })

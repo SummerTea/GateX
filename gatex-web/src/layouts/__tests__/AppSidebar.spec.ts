@@ -42,14 +42,17 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
   it('a member', async () => {
     await open('bob@gatex.dev', 0)
     expect(sections()).toEqual(['总览', '模型服务', '用量与计费'])
-    expect(labels()).toEqual(['工作台', 'API 密钥', '模型目录', '调用明细', '账单 & 充值'])
+    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '调用明细', '账单 & 充值'])
     expect($$('nav a').find((a) => a.textContent!.trim() === '模型目录')!.getAttribute('href')).toBe('/catalog')
+    // a member's one view is 我的
+    expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/dashboard')
   })
 
   it('a team admin', async () => {
     await open('alice@gatex.dev', 0)
     expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队'])
-    expect(labels()).toEqual(['工作台', '仪表盘', 'API 密钥', '模型目录', '限流策略', '调用明细', '账单 & 充值', '团队管理'])
+    // one 仪表盘 entry (no separate 工作台), opening on 团队
+    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '限流策略', '调用明细', '账单 & 充值', '团队管理'])
     expect($$('nav a').find((a) => a.textContent!.trim() === '限流策略')!.getAttribute('href')).toBe('/team/limits')
     expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/team/dashboard')
     expect($$('[data-test=external-mark]')).toHaveLength(0)
@@ -60,7 +63,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     await waitFor(() => labels().includes('支付') && labels().includes('运维监控')) // the flags arrive after the first render
     expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队', '系统', '高级控制台'])
     expect(labels()).toEqual([
-      '工作台', '仪表盘', '运维监控', 'API 密钥',
+      '仪表盘', '运维监控', 'API 密钥',
       '模型目录', '模型供应商', '路由策略', '限流策略',
       '调用明细', '账单 & 充值',
       '团队管理',
@@ -68,7 +71,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
       '系统设置', '代理', '渠道监控', '内容审核', '提示词审计', '兑换码', '支付', '插件', '渠道'
     ])
     const external = $$('nav a').filter((a) => a.querySelector('[data-test=external-mark]'))
-    expect(external).toHaveLength(labels().length - 13) // the 13 native pages are plain router links
+    expect(external).toHaveLength(labels().length - 12) // the 12 native pages are plain router links
     expect(external.every((a) => a.getAttribute('href')!.startsWith('/console/'))).toBe(true)
     // the exact console targets, each of them once
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
@@ -237,14 +240,22 @@ describe('AppSidebar highlight', () => {
     expect(link()[0].className).not.toContain('text-brand-600')
   })
 
-  it('the platform administrator\'s 仪表盘 is highlighted on the platform and on the team view', async () => {
+  it('仪表盘 is one entry that stays highlighted on every view and on the drill-downs', async () => {
     const link = () => $$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!
     await open('admin@gatex.dev', 0, '/team/dashboard')
     expect(link().className).toContain('text-brand-600')
     expect($$('nav a').filter((a) => a.textContent!.trim() === '仪表盘')).toHaveLength(1)
+    // it opens on the widest view of the role
+    expect(link().getAttribute('href')).toBe('/platform/dashboard')
+    for (const path of ['/platform/dashboard', '/dashboard', '/platform/dashboard/models', '/platform/dashboard/users/3', '/platform/dashboard/users/3/models']) {
+      cleanup()
+      await open('admin@gatex.dev', 0, path)
+      expect(link().className, path).toContain('text-brand-600')
+    }
     cleanup()
-    await open('admin@gatex.dev', 0, '/platform/dashboard')
+    await open('alice@gatex.dev', 0, '/dashboard')
     expect(link().className).toContain('text-brand-600')
+    expect(link().getAttribute('href')).toBe('/team/dashboard')
   })
 
   it('团队管理 is highlighted on both of its pages', async () => {

@@ -79,6 +79,25 @@ describe('工作台: what is asked, and of whom', () => {
   })
 })
 
+describe('工作台 is the 我的 tab of 仪表盘', () => {
+  const tabs = () => $$('[data-test=dashboard-tabs] a').map((a) => [a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])
+
+  it('a member has only 我的: no tab bar at all', async () => {
+    await mount('bob@gatex.dev', 0)
+    expect($('[data-test=dashboard-tabs]')).toBeNull()
+  })
+
+  it('a team administrator: 团队 / 我的, 我的 current', async () => {
+    await mount('alice@gatex.dev', 0)
+    expect(tabs()).toEqual([['团队', '/team/dashboard', null], ['我的', '/dashboard', 'page']])
+  })
+
+  it('the platform administrator: 全平台 / 团队 / 我的, 我的 current', async () => {
+    await mount('admin@gatex.dev', 0)
+    expect(tabs()).toEqual([['全平台', '/platform/dashboard', null], ['团队', '/team/dashboard', null], ['我的', '/dashboard', 'page']])
+  })
+})
+
 describe('工作台: the days are the server\'s', () => {
   it('the last seven days are counted in the server\'s zone, which every read names', async () => {
     const zone = browserZone() === 'Pacific/Kiritimati' ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati'

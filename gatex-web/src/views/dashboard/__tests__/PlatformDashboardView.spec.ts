@@ -424,9 +424,13 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T00:00', end: '2026-11-21T00:00', granularity: 'hour' })
   })
 
-  it('the platform administrator sees the 全平台 / 团队 tabs, and no AIStack-only block', async () => {
+  it('the platform administrator sees the 全平台 / 团队 / 我的 tabs (全平台 current), and no AIStack-only block', async () => {
     await mount()
-    expect($$('[data-test=dashboard-tabs] a').map((a) => [a.textContent!.trim(), a.getAttribute('aria-current')])).toEqual([['全平台', 'page'], ['团队', null]])
+    expect($$('[data-test=dashboard-tabs] a').map((a) => [a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])).toEqual([
+      ['全平台', '/platform/dashboard', 'page'],
+      ['团队', '/team/dashboard', null],
+      ['我的', '/dashboard', null]
+    ])
     expect($('main, body')!.textContent).not.toMatch(/南向|Provider|场景使用|导出|GPU/)
   })
 

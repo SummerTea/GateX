@@ -210,17 +210,21 @@ describe('TeamDashboardView: trend, model split and top members', () => {
     expect($('[data-test=top-members] h3')!.textContent).toBe('费用最高的成员')
   })
 
-  it('only the platform administrator gets the 全平台 / 团队 tabs (团队 current here); a team administrator has no tabs and no console link', async () => {
+  it('the tabs by role (团队 current here): the platform administrator 全平台 / 团队 / 我的, a team administrator 团队 / 我的; no console link', async () => {
     await mount('admin@gatex.dev', 0)
     const tabs = $$('[data-test=dashboard-tabs] a')
     expect(tabs.map((a) => [a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])).toEqual([
       ['全平台', '/platform/dashboard', null],
-      ['团队', '/team/dashboard', 'page']
+      ['团队', '/team/dashboard', 'page'],
+      ['我的', '/dashboard', null]
     ])
     expect($$('a[href^="/console/"]')).toHaveLength(0)
     cleanup()
     await mount('alice@gatex.dev', 0)
-    expect($('[data-test=dashboard-tabs]')).toBeNull()
+    expect($$('[data-test=dashboard-tabs] a').map((a) => [a.textContent!.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])).toEqual([
+      ['团队', '/team/dashboard', 'page'],
+      ['我的', '/dashboard', null]
+    ])
     expect($$('a[href^="/console/"]')).toHaveLength(0)
   })
 })

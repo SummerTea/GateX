@@ -1,6 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { Role } from '@/api/types'
 import type { GxIconName } from '@/components/icons'
+import { DASHBOARD_HOME, MY_DASHBOARD } from './home'
 
 /**
  * Upstream feature flags a menu entry can depend on: GET /settings/public, and `ops_monitoring_enabled`
@@ -13,6 +14,8 @@ export interface MenuItem {
   labelKey: string
   icon: GxIconName
   to?: RouteLocationRaw
+  /** Where the entry leads for the first of these role sets a person has (else `to`): one entry, a landing view per role. */
+  toFor?: Array<{ roles: Role[]; to: RouteLocationRaw }>
   /** Route path prefixes that keep this entry highlighted (the entry's own `to` always does). */
   activeFor?: string[]
   /** Plain `<a>` (full page load into the console SPA); platform_admin only, shown with an external-link icon. */
@@ -47,11 +50,9 @@ export const menu: MenuItem[] = [
     labelKey: 'nav.sectionOverview',
     icon: 'home',
     children: [
-      { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'home', to: '/dashboard' },
-      // 仪表盘 is one entry: the platform administrator's opens on 全平台 and switches to 团队 on the page;
-      // a team administrator's is the team dashboard.
-      { key: 'p-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/platform/dashboard', activeFor: ['/platform/dashboard', '/team/dashboard'], roles: PLATFORM },
-      { key: 'team-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/team/dashboard', roles: TEAM_ROLES, notRoles: PLATFORM },
+      // 仪表盘 is one entry for everybody. It opens on the widest view the role has (全平台, 团队, 我的: navigation/home.ts)
+      // and the page's tabs switch between the views; it stays highlighted on all of them and on their drill-downs.
+      { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'dashboard', to: MY_DASHBOARD, toFor: DASHBOARD_HOME, activeFor: ['/dashboard', '/team/dashboard', '/platform/dashboard'] },
       // No flag: while ops monitoring is off the page itself says so and where to turn it on.
       { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', to: '/platform/ops', roles: PLATFORM },
       // One entry for the own keys and the team's (/keys, /keys/team).
@@ -138,7 +139,8 @@ export function visibleMenu(items: MenuItem[], roles: Role[], flags: Partial<Rec
       const children = visibleMenu(item.children, roles, flags)
       if (children.length > 0) out.push({ ...item, children })
     } else {
-      out.push(item)
+      const to = item.toFor?.find((x) => x.roles.some((r) => roles.includes(r)))?.to ?? item.to
+      out.push(to === item.to ? item : { ...item, to })
     }
   }
   return out

@@ -1,5 +1,6 @@
+
 <template>
-  <nav v-if="session.isPlatformAdmin" class="inline-flex self-start overflow-hidden rounded border border-border-strong" :aria-label="t('nav.teamDashboard')" data-test="dashboard-tabs">
+  <nav v-if="tabs.length > 1" class="inline-flex self-start overflow-hidden rounded border border-border-strong" :aria-label="t('nav.dashboard')" data-test="dashboard-tabs">
     <RouterLink
       v-for="tab in tabs"
       :key="tab.to"
@@ -16,17 +17,20 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
+import { MY_DASHBOARD } from '@/navigation/home'
 import { useSessionStore } from '@/stores/session'
 
 /**
- * 仪表盘 has two views for the platform administrator, the whole platform and one team, each a route with its
- * own role guard. A team administrator has only the team view, and no switch.
+ * 仪表盘 has up to three views, each a route with its own role guard, and these tabs switch between them: 全平台 for the
+ * platform administrator, 团队 for a team or platform administrator, 我的 for everybody; in that order, the first is where
+ * the dashboard opens. A member has only 我的, and a single view has no tabs.
  */
 const { t } = useI18n()
 const route = useRoute()
 const session = useSessionStore()
 const tabs = computed(() => [
-  { to: '/platform/dashboard', label: t('usage.scope.all') },
-  { to: '/team/dashboard', label: t('usage.scope.team') }
+  ...(session.isPlatformAdmin ? [{ to: '/platform/dashboard', label: t('usage.scope.all') }] : []),
+  ...(session.isPlatformAdmin || session.roles.includes('team_admin') ? [{ to: '/team/dashboard', label: t('usage.scope.team') }] : []),
+  { to: MY_DASHBOARD, label: t('usage.scope.mine') }
 ])
 </script>

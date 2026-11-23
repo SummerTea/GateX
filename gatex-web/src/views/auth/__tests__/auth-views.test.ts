@@ -340,7 +340,8 @@ describe('SelectTeamView', () => {
     await vi.waitFor(() => expect(wrapper.find('input').exists()).toBe(true), opts)
     await wrapper.find('input').setValue('123456')
     await wrapper.findAll('button').find((b) => b.text() === '确认')!.trigger('click')
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/dashboard'), opts)
+    // the platform administrator lands on the widest view of the dashboard
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/platform/dashboard'), opts)
     expect(storage.getUpstreamUser()!.role).toBe('admin')
   })
 

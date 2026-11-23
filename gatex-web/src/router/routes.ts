@@ -1,5 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router'
 import type { Role } from '@/api/types'
+import { dashboardHome } from '@/navigation/home'
+import { useSessionStore } from '@/stores/session'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -27,7 +29,8 @@ const showcaseRoutes: RouteRecordRaw[] = import.meta.env.DEV
   : []
 
 export const routes: RouteRecordRaw[] = [
-  { path: '/', redirect: '/dashboard' },
+  // The dashboard view of the role (全平台 / 团队 / 我的); a visitor with no session is sent to sign in by the guard.
+  { path: '/', redirect: () => dashboardHome(useSessionStore().roles) },
   {
     path: '/login',
     name: 'login',

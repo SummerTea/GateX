@@ -102,13 +102,15 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(all.find((i) => i.key === 'keys')!.activeFor).toEqual(['/keys'])
   })
 
-  it('no console page is linked twice: 路由策略 is the only link to the groups page, and the users page is not linked', () => {
+  it('no console page is linked twice: 路由策略 is native (the groups page is linked from it, not from the menu), and the users page is not linked', () => {
     const items: MenuItem[] = []
     const walk = (list: MenuItem[]) => list.forEach((i) => (items.push(i), i.children && walk(i.children)))
     walk(menu)
     const hrefs = items.filter((i) => i.href).map((i) => i.href!)
     expect(new Set(hrefs).size).toBe(hrefs.length)
-    expect(items.filter((i) => i.href === '/console/admin/groups').map((i) => i.key)).toEqual(['p-routing'])
+    expect(items.find((i) => i.key === 'p-routing')).toMatchObject({ to: '/platform/routing', roles: ['platform_admin'] })
+    expect(items.find((i) => i.key === 'p-routing')!.href).toBeUndefined()
+    expect(items.filter((i) => i.href === '/console/admin/groups')).toEqual([])
     expect(items.filter((i) => i.href === '/console/admin/users')).toEqual([])
     expect(items.map((i) => i.key)).not.toEqual(expect.arrayContaining(['c-groups']))
     expect(items.map((i) => i.key)).not.toContain('c-users')
@@ -159,7 +161,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     const hrefs: string[] = []
     const walk = (items: MenuItem[]) => items.forEach((i) => (i.href && hrefs.push(i.href), i.children && walk(i.children)))
     walk(menu)
-    expect(hrefs.length).toBeGreaterThan(8)
+    expect(hrefs.length).toBeGreaterThan(5)
     hrefs.forEach((h) => expect(h.startsWith('/console/admin/')).toBe(true))
     // The pages that became native are no longer linked into the console.
     for (const gone of ['/console/admin/ops', '/console/model-plaza', '/console/admin/dashboard', '/console/admin/announcements', '/console/admin/audit-logs', '/console/admin/accounts']) expect(hrefs).not.toContain(gone)

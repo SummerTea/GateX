@@ -1,0 +1,276 @@
+<template>
+  <GxDrawer :show="show" :title="t('routing.drawer.title', { name: group?.name ?? '' })" size="md" @close="emit('close')">
+    <div v-if="loading" class="space-y-3" data-test="routing-loading">
+      <GxSkeleton height="34px" />
+      <GxSkeleton height="160px" />
+    </div>
+    <PanelError v-else-if="loadError" :message="loadError" data-test="routing-load-error" @retry="load" />
+
+    <form v-else-if="group" id="routing-form" class="space-y-6" novalidate @submit.prevent="submit">
+      <section class="space-y-3" data-test="routing-section">
+        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.modelRouting') }}</h4>
+        <p v-if="!supportsRouting(group.platform)" class="text-body text-fg-muted" data-test="routing-unsupported">
+          {{ t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
+        </p>
+        <template v-else>
+          <label class="flex items-center gap-2 text-body text-fg">
+            <GxToggle v-model="enabled" :aria-label="t('routing.drawer.routingEnabled')" data-test="routing-enabled" />
+            {{ t('routing.drawer.routingEnabled') }}
+          </label>
+
+          <p v-if="rules.length === 0" class="text-body text-fg-muted" data-test="routing-no-rules">{{ t('routing.drawer.noRules') }}</p>
+          <div v-for="rule in rules" :key="rule.key" class="space-y-2 rounded border border-border p-3" data-test="rule">
+            <div class="flex items-end gap-2">
+              <div class="min-w-0 flex-1">
+                <GxInput :id="`rule-pattern-${rule.key}`" v-model="rule.pattern" :label="t('routing.drawer.pattern')" :placeholder="t('routing.drawer.patternPlaceholder')" autocomplete="off" data-test="rule-pattern" />
+              </div>
+              <GxButton size="sm" :aria-label="t('routing.drawer.removeRule')" :title="t('routing.drawer.removeRule')" data-test="rule-remove" @click="removeRule(rule.key)">
+                <GxIcon name="trash" />
+              </GxButton>
+            </div>
+            <fieldset class="space-y-1">
+              <legend class="mb-1 text-body text-fg">{{ t('routing.drawer.ruleAccounts') }}</legend>
+              <p v-if="choicesOf(rule).length === 0" class="text-body text-fg-muted" data-test="rule-no-accounts">{{ t('routing.drawer.noAccounts') }}</p>
+              <div v-else class="max-h-44 space-y-0.5 overflow-y-auto rounded border border-border p-1">
+                <label v-for="c in choicesOf(rule)" :key="c.id" class="flex min-h-ctl cursor-pointer items-center gap-2 rounded px-2 text-body text-fg hover:bg-canvas-hover">
+                  <input type="checkbox" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
+                  <span class="min-w-0 truncate" :class="c.stale && 'text-warning-700'">{{ c.label }}</span>
+                  <span v-if="!c.stale" class="text-caption text-fg-muted tabular-nums">#{{ c.id }}</span>
+                </label>
+              </div>
+            </fieldset>
+            <p v-if="problems.get(rule.key)" class="text-caption text-danger-500" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
+          </div>
+          <GxButton size="sm" data-test="rule-add" @click="rules.push(newRule())">
+            <template #icon><GxIcon name="plus" /></template>
+            {{ t('routing.drawer.addRule') }}
+          </GxButton>
+        </template>
+      </section>
+
+      <section class="space-y-3" data-test="fallback-section">
+        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.fallbackSection') }}</h4>
+
+        <div class="space-y-1">
+          <label for="fallback-group" class="block text-body text-fg">{{ t('routing.drawer.fallbackLabel') }}</label>
+          <GxSelect id="fallback-group" v-model="fallback" :options="fallbackOptions" :disabled="!fallbackEditable" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.fallbackLabel')" />
+          <p v-if="!supportsFallback(group.platform)" class="text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
+          <p v-else-if="!fallbackEditable" class="text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
+        </div>
+
+        <div class="space-y-1">
+          <label for="invalid-fallback-group" class="block text-body text-fg">{{ t('routing.drawer.invalidLabel') }}</label>
+          <GxSelect id="invalid-fallback-group" v-model="invalidFallback" :options="invalidOptions" :disabled="!invalidSupported" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.invalidLabel')" />
+          <p v-if="!invalidSupported" class="text-caption text-fg-muted" data-test="invalid-unsupported">
+            {{ group.subscription_type === 'subscription' && supportsInvalidPlatform ? t('routing.drawer.invalidUnsupportedSubscription') : t('routing.drawer.invalidUnsupportedPlatform') }}
+          </p>
+        </div>
+      </section>
+
+      <p v-if="formError" class="text-caption text-danger-500" role="alert" data-test="routing-form-error">{{ formError }}</p>
+    </form>
+
+    <template #footer>
+      <span v-if="blocked" class="mr-auto text-caption" :class="blocked.danger ? 'text-danger-500' : 'text-fg-muted'" data-test="routing-save-blocked">{{ blocked.text }}</span>
+      <GxButton :disabled="submitting" @click="emit('close')">{{ t('common.cancel') }}</GxButton>
+      <GxButton type="submit" form="routing-form" variant="primary" :loading="submitting" :disabled="!group || !!blocked" data-test="routing-save">{{ t('routing.drawer.save') }}</GxButton>
+    </template>
+  </GxDrawer>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { errorKey, errorMessage } from '@/api/errors'
+import { platformLabel } from '@/api/limits'
+import { getRoutingGroup, listGroupAccounts, updateRoutingGroup, type GroupRoutingPatch, type RoutingGroup, type SchedulingAccount } from '@/api/routing'
+import { GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast } from '@/components/base'
+import { GxIcon } from '@/components/icons'
+import PanelError from '@/views/dashboard/PanelError.vue'
+import {
+  fallbackCandidates,
+  INVALID_FALLBACK_PLATFORMS,
+  invalidFallbackCandidates,
+  newRule,
+  ruleProblems,
+  rulesOf,
+  rulesPayload,
+  sameRules,
+  supportsFallback,
+  supportsInvalidFallback,
+  supportsRouting,
+  type Candidate,
+  type RuleDraft
+} from './routingRules'
+
+/**
+ * Edit the routing of one group: the model-routing rules and the two fallback groups. Never the group's
+ * platform, name, price or any other field: the request carries only what changed here.
+ *
+ * - The drawer starts from a fresh read of the group (not from the list row) and of its accounts; a rule can
+ *   choose among the accounts bound to this group (accounts of another platform never serve it).
+ * - Rules: `model_routing` goes out as the whole set only when a rule changed, and an empty set is `{}`
+ *   (`null` would change nothing upstream); the switch goes out alone (the rules are kept).
+ * - Fallbacks go out as a group id, or 0 to clear. The targets the server would refuse are shown with the
+ *   reason and cannot be picked; a refusal that still comes back is shown as it is.
+ */
+const props = defineProps<{ show: boolean; groupId: number | null; groups: RoutingGroup[] }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', group: RoutingGroup): void }>()
+const { t } = useI18n()
+const toast = useToast()
+
+const group = ref<RoutingGroup | null>(null)
+const accounts = ref<SchedulingAccount[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const submitting = ref(false)
+const formError = ref('')
+
+const enabled = ref(false)
+const rules = ref<RuleDraft[]>([])
+const fallback = ref<number | null>(null)
+const invalidFallback = ref<number | null>(null)
+
+function fill(g: RoutingGroup): void {
+  group.value = g
+  enabled.value = g.model_routing_enabled
+  rules.value = rulesOf(g.model_routing)
+  fallback.value = g.fallback_group_id
+  invalidFallback.value = g.fallback_group_id_on_invalid_request
+  formError.value = ''
+}
+
+let seq = 0
+async function load(): Promise<void> {
+  if (props.groupId === null) return
+  const mine = ++seq
+  loading.value = true
+  loadError.value = ''
+  group.value = null
+  try {
+    const [g, list] = await Promise.all([getRoutingGroup(props.groupId), listGroupAccounts(props.groupId)])
+    if (mine !== seq) return
+    accounts.value = list.filter((a) => a.platform === g.platform)
+    fill(g)
+  } catch (e) {
+    if (mine === seq) loadError.value = errorMessage(e, t('routing.drawer.loadFailed'))
+  } finally {
+    if (mine === seq) loading.value = false
+  }
+}
+watch(
+  () => [props.show, props.groupId] as const,
+  ([open]) => {
+    if (open) void load()
+    else seq++
+  },
+  { immediate: true }
+)
+
+/* ---- rules ---- */
+
+const problems = computed(() => ruleProblems(rules.value))
+
+interface Choice {
+  id: number
+  label: string
+  stale: boolean
+}
+/** The accounts of the group, and the ids a rule still holds that are not (any more): shown so they can be taken out. */
+function choicesOf(rule: RuleDraft): Choice[] {
+  const list: Choice[] = accounts.value.map((a) => ({ id: a.id, label: a.name, stale: false }))
+  for (const id of rule.accountIds) if (!list.some((c) => c.id === id)) list.push({ id, label: t('routing.drawer.notInGroup', { id }), stale: true })
+  return list
+}
+function toggleAccount(rule: RuleDraft, id: number, on: boolean): void {
+  rule.accountIds = on ? [...rule.accountIds.filter((x) => x !== id), id] : rule.accountIds.filter((x) => x !== id)
+}
+function removeRule(key: number): void {
+  rules.value = rules.value.filter((r) => r.key !== key)
+}
+
+/* ---- fallbacks ---- */
+
+const supportsInvalidPlatform = computed(() => !!group.value && (INVALID_FALLBACK_PLATFORMS as readonly string[]).includes(group.value.platform))
+const invalidSupported = computed(() => !!group.value && supportsInvalidFallback(group.value))
+/** The fallback only acts while the group is Claude Code only; a set one can always be cleared. */
+const fallbackEditable = computed(() => !!group.value && supportsFallback(group.value.platform) && (group.value.claude_code_only || group.value.fallback_group_id !== null))
+
+function options(cands: Candidate[], current: number | null) {
+  const list = cands.map((c) =>
+    c.blocked && c.group.id !== current
+      ? { value: c.group.id, label: t('routing.drawer.optionBlocked', { name: c.group.name, reason: t(`routing.drawer.blocked.${c.blocked}`) }), disabled: true }
+      : { value: c.group.id, label: c.group.name }
+  )
+  if (current !== null && !list.some((o) => o.value === current)) list.unshift({ value: current, label: t('routing.group.unknown', { id: current }) })
+  return list
+}
+const fallbackOptions = computed(() => (group.value ? options(fallbackCandidates(group.value, props.groups), group.value.fallback_group_id) : []))
+const invalidOptions = computed(() => (group.value ? options(invalidFallbackCandidates(group.value, props.groups), group.value.fallback_group_id_on_invalid_request) : []))
+
+/**
+ * The current invalid-request fallback no longer meets the server's rules. The server checks it again on every
+ * update of the group and refuses the whole update, whatever else was changed.
+ */
+const invalidBroken = computed(() => {
+  const g = group.value
+  const current = g?.fallback_group_id_on_invalid_request ?? null
+  // Without the list of groups nothing can be said.
+  if (!g || current === null || !invalidSupported.value || props.groups.length === 0) return false
+  const c = invalidFallbackCandidates(g, props.groups).find((x) => x.group.id === current)
+  return !c || c.blocked !== null
+})
+
+/* ---- what changed, and whether it can be saved ---- */
+
+const changes = computed(() => {
+  const g = group.value
+  if (!g) return { enabled: false, rules: false, fallback: false, invalid: false, any: false }
+  const routing = supportsRouting(g.platform)
+  const c = {
+    enabled: routing && enabled.value !== g.model_routing_enabled,
+    rules: routing && !sameRules(rules.value, g.model_routing),
+    fallback: fallbackEditable.value && fallback.value !== g.fallback_group_id,
+    invalid: invalidSupported.value && invalidFallback.value !== g.fallback_group_id_on_invalid_request
+  }
+  return { ...c, any: c.enabled || c.rules || c.fallback || c.invalid }
+})
+
+const blocked = computed<{ text: string; danger: boolean } | null>(() => {
+  if (!group.value) return null
+  if (changes.value.rules && problems.value.size > 0) return { text: t('routing.drawer.blockedProblem'), danger: true }
+  if (invalidBroken.value && !changes.value.invalid) return { text: t('routing.drawer.invalidBroken'), danger: true }
+  if (!changes.value.any) return { text: t('routing.drawer.nothingChanged'), danger: false }
+  return null
+})
+
+function build(): GroupRoutingPatch {
+  const patch: GroupRoutingPatch = {}
+  const c = changes.value
+  if (c.enabled) patch.model_routing_enabled = enabled.value
+  // The whole set; no rule left is `{}`, the only value that clears.
+  if (c.rules) patch.model_routing = rulesPayload(rules.value)
+  if (c.fallback) patch.fallback_group_id = fallback.value ?? 0
+  if (c.invalid) patch.fallback_group_id_on_invalid_request = invalidFallback.value ?? 0
+  return patch
+}
+
+async function submit(): Promise<void> {
+  const g = group.value
+  if (!g || submitting.value || blocked.value) return
+  const patch = build()
+  submitting.value = true
+  formError.value = ''
+  try {
+    const saved = await updateRoutingGroup(g.id, patch)
+    toast.success(t('routing.drawer.saved'))
+    emit('saved', saved)
+  } catch (e) {
+    // The fallback checks are plain errors upstream: 500 "internal error", no reason. Said as what it most likely is.
+    const touchesFallback = 'fallback_group_id' in patch || 'fallback_group_id_on_invalid_request' in patch || g.fallback_group_id_on_invalid_request !== null
+    formError.value = (e as { status?: number } | null)?.status === 500 && !errorKey(e) && touchesFallback ? t('routing.drawer.serverRefused') : `${t('routing.drawer.saveFailed')}：${errorMessage(e)}`
+  } finally {
+    submitting.value = false
+  }
+}
+</script>

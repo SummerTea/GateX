@@ -194,6 +194,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.platformOps', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
+    path: '/platform/routing',
+    name: 'platform-routing',
+    component: () => import('@/views/platform/RoutingView.vue'),
+    meta: { titleKey: 'nav.routing', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/platform/announcements',
     name: 'platform-announcements',
     component: () => import('@/views/platform/AnnouncementsView.vue'),

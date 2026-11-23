@@ -16,6 +16,7 @@ import { setMockServerTimezone } from './zone'
 
 export { setMockServerTimezone }
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
+import { resetRoutingData, routingRoutes } from './routingData'
 import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { mockActiveSubscriptionsOf, resetSubscriptionData, subscriptionRoutes } from './subscriptionData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
@@ -405,6 +406,12 @@ const routes: Record<string, Handler> = {
       throw new MockHttpError(status, reason, message)
     }
   }),
+  ...routingRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+    fail: (status, reason, message) => {
+      throw new MockHttpError(status, reason, message)
+    }
+  }),
   ...teamUsageRoutes({
     actor: (c) => {
       const { p, m } = accessMember(c as InternalAxiosRequestConfig)
@@ -572,6 +579,7 @@ export function resetMockState(): void {
   resetAdminData()
   resetAccountsData()
   resetPlatformData()
+  resetRoutingData()
   resetUsageRecords()
   setMockServerTimezone(null)
   resetSubscriptionData()

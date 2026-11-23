@@ -71,7 +71,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
       '系统设置', '代理', '渠道监控', '内容审核', '提示词审计', '兑换码', '支付', '插件', '渠道'
     ])
     const external = $$('nav a').filter((a) => a.querySelector('[data-test=external-mark]'))
-    expect(external).toHaveLength(labels().length - 13) // the 13 native pages are plain router links
+    expect(external).toHaveLength(labels().length - 14) // the 14 native pages are plain router links
     expect(external.every((a) => a.getAttribute('href')!.startsWith('/console/'))).toBe(true)
     // the exact console targets, each of them once
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
@@ -82,7 +82,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(href('审计日志')).toBe('/platform/audit')
     expect(href('账单 & 充值')).toBe('/billing')
     expect(href('模型供应商')).toBe('/platform/providers')
-    expect(href('路由策略')).toBe('/console/admin/groups')
+    expect(href('路由策略')).toBe('/platform/routing')
     expect(href('限流策略')).toBe('/team/limits')
     expect(href('系统设置')).toBe('/console/admin/settings')
     expect(href('代理')).toBe('/console/admin/proxies')

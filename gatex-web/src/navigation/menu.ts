@@ -39,9 +39,9 @@ const PLATFORM: Role[] = ['platform_admin']
  * docs/gatex/v1-plan.md §2. An entry whose native page does not exist yet is a console link for the
  * platform administrator and absent for everyone else (no dead links, no placeholders).
  *
- * A console page appears once, under its §2 name: 路由策略 is the console's groups page, so the 高级控制台
- * group does not list it again. 模型供应商 is native; the console's accounts page (OAuth, import, proxies) is
- * linked from that page and is not in the menu. 账单 & 充值 is native; the console's subscriptions page it used to link is
+ * A console page appears once, under its §2 name: 路由策略 is native and links the console's groups page from
+ * itself, so the 高级控制台 group does not list that page. 模型供应商 is native; the console's accounts page (OAuth,
+ * import, proxies) is linked from that page and is not in the menu. 账单 & 充值 is native; the console's subscriptions page it used to link is
  * reached by the link on that page (platform administrator), not by a second menu entry. 限流策略 is native (member limits); the console's users page, which it used
  * to link, is not in the menu any more (people are managed under 用户管理 and 团队管理).
  */
@@ -69,7 +69,8 @@ export const menu: MenuItem[] = [
       { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog' },
       // Native (API Key accounts); OAuth, import, proxies and the multi-protocol providers are linked from the page.
       { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', to: '/platform/providers', roles: PLATFORM },
-      { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', href: '/console/admin/groups', roles: PLATFORM },
+      // Native; the console's groups page (create / delete, the full form, composite routes, scheduling templates) is linked from the page.
+      { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', to: '/platform/routing', roles: PLATFORM },
       // 成员限额 is native (team administrators in their scope); group RPM and key quotas are linked from that page.
       { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', roles: TEAM_ROLES }
     ]

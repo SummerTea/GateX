@@ -6,6 +6,7 @@
  * `setMockComplianceRequired(true)` makes every `/gatex/admin/*` route answer 423
  * ADMIN_COMPLIANCE_ACK_REQUIRED until POST /admin/compliance/accept succeeds with the expected phrase.
  */
+import { mockSchedulerSettings } from './routingData'
 import { mockMembershipsOf, mockPersons } from './teamData'
 import { mockUserErrorViewAllowed } from './usageRecordsData'
 import { mockServerZone } from './zone'
@@ -154,7 +155,7 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
     },
     'GET /admin/settings': (c) => {
       admin(c)
-      return { ...flags, site_name: 'GateX mock' }
+      return { ...flags, site_name: 'GateX mock', ...mockSchedulerSettings() }
     },
     'GET /gatex/admin/users/:id/memberships': (c): MemberView[] => {
       admin(c)

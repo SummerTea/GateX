@@ -886,7 +886,37 @@ export default {
     lockedOut: '登录失败次数过多，该账号已被临时锁定，请稍后再试',
     retryIn: '{wait}后可重试',
     waitSec: '{s} 秒',
-    waitMinSec: '{m} 分 {s} 秒'
+    waitMinSec: '{m} 分 {s} 秒',
+    welcome: '欢迎回来',
+    loginSubtitle: '登录以继续使用 GateX',
+    emailPlaceholder: '输入邮箱',
+    optionsFailed: '登录配置加载失败，请稍后重试。',
+    captchaRefreshFirst: '请刷新图形验证码后再登录',
+    passwordPlaceholder: '请输入密码',
+    showPassword: '显示密码',
+    hidePassword: '隐藏密码',
+    loggingIn: '正在登录…',
+    captchaLabel: '图形验证码',
+    captchaPlaceholder: '输入验证码',
+    captchaRefresh: '刷新图形验证码',
+    captchaImage: '图形验证码',
+    captchaLoadingShort: '加载中...',
+    captchaNeeded: '请先完成图形验证码',
+    captchaExpired: '验证码已失效，请点击图片换一题',
+    /** The left side of the sign-in pages. */
+    brand: {
+      eyebrow: '团队 AI 网关',
+      titleBefore: '统一的 ',
+      titleAccent: 'AI',
+      titleAfter: ' 网关',
+      description: '按团队管理成员、额度与调用，在同一工作台完成密钥、用量与账单的日常运营。',
+      features: {
+        teams: { title: '团队与权限', description: '团队层级、成员角色与分组授权集中管理' },
+        billing: { title: '额度与计费', description: '余额划拨、订阅分配与账单一目了然' },
+        usage: { title: '用量可视', description: '调用、错误与延迟实时可见' }
+      },
+      footer: '安全访问模型与 API 能力'
+    }
   },
   /** Keyed by the backend's machine code (`reason`, or the string `code` of upstream middleware). */
   apiError: {
@@ -908,6 +938,11 @@ export default {
     TOTP_REQUIRED: '该账号已启用两步验证，请输入验证码',
     TOTP_INVALID: '验证码错误，请重试',
     TOTP_TOO_MANY_ATTEMPTS: '验证码尝试次数过多，请稍后再试',
+    GATEX_CAPTCHA_INVALID: '图形验证码错误或已过期，请重新输入',
+    GATEX_CAPTCHA_REQUIRED: '请先完成图形验证码',
+    GATEX_CAPTCHA_RATE_LIMITED: '图形验证码刷新过于频繁，请稍后重试',
+    GATEX_CAPTCHA_DISABLED: '当前环境未启用图形验证码',
+    GATEX_CAPTCHA_UNAVAILABLE: '验证码服务暂不可用，请稍后重试',
     TURNSTILE_VERIFICATION_FAILED: '人机验证未通过，请重试',
     TENCENT_CAPTCHA_VERIFICATION_FAILED: '人机验证未通过，请重试',
     GATEX_NOT_TEAM_ADMIN: '需要团队管理员权限',

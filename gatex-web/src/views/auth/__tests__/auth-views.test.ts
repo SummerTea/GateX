@@ -10,6 +10,7 @@ import {
   setMockBackendMode,
   setMockCaptcha,
   setMockFault,
+  setMockMathCaptcha,
   setMockTotpLocked
 } from '@/api/mock'
 import { createAppRouter } from '@/router'
@@ -27,6 +28,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   installMock()
   resetMockState()
+  // These flows predate the arithmetic question (its own suite is LoginCaptcha.test.ts).
+  setMockMathCaptcha(false)
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_n: string, cb: () => unknown) => cb() } })
 })
 afterEach(() => {

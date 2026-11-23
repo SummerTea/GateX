@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MOCK_CHALLENGE_AFTER, installMock, resetMockState, setMockCaptcha, setMockFault, setMockLatency } from '@/api/mock'
+import { MOCK_CHALLENGE_AFTER, installMock, resetMockState, setMockCaptcha, setMockFault, setMockLatency, setMockMathCaptcha } from '@/api/mock'
 import { createAppRouter } from '@/router'
 import { resetCaptchaLoaders } from '../captcha'
 import LoginView from '../LoginView.vue'
@@ -14,6 +14,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   installMock()
   resetMockState()
+  // These flows are about the countdown and the provider challenges, not the arithmetic question (its own suite).
+  setMockMathCaptcha(false)
   setMockLatency(0)
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_n: string, cb: () => unknown) => cb() } })
 })

@@ -28,7 +28,8 @@
         :aria-invalid="error ? 'true' : undefined"
         :aria-describedby="error || hint ? `${inputId}-desc` : undefined"
         :class="[
-          'h-ctl w-full rounded border bg-surface px-2.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted',
+          size === 'lg' ? 'h-ctl-lg' : 'h-ctl',
+          'w-full rounded border bg-surface px-2.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted',
           'focus:border-brand-500 focus-visible:outline-none',
           error ? 'border-danger-500 focus:border-danger-500' : 'border-border-strong',
           $slots.prefix ? 'pl-8' : '',
@@ -61,6 +62,8 @@ defineOptions({ inheritAttrs: false })
 interface Props {
   modelValue: string | number | null | undefined
   type?: string
+  /** `lg` = the sign-in pages' 40px field. */
+  size?: 'md' | 'lg'
   label?: string
   placeholder?: string
   disabled?: boolean
@@ -77,6 +80,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   type: 'text',
+  size: 'md',
   disabled: false,
   required: false,
   readonly: false

@@ -162,9 +162,85 @@ function mintPair(member: SeedMember) {
 
 type Handler = (config: InternalAxiosRequestConfig, body: any) => unknown
 
+/**
+ * The arithmetic login captcha (handlers_auth.go: login-options, captcha, and captcha_id / captcha_answer on login).
+ * `login-options` reports the `math` provider (always required) unless another provider is configured
+ * (`setMockCaptcha`) or the math one is switched off. The question is one fixed picture; its answer is fixed and
+ * a test can set it. Enforcement on login is OFF by default (the many helpers that sign in directly send no
+ * question); a login test switches it on.
+ */
+const MOCK_CAPTCHA_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="64"><rect width="180" height="64" fill="#fff"/><text x="90" y="42" font-size="28" text-anchor="middle" fill="#2d72d2" font-family="monospace">3 + 4 = ?</text></svg>')}`
+export const MOCK_CAPTCHA_EXPIRES_IN = 120
+export const MOCK_CAPTCHA_DEFAULT_ANSWER = '7'
+interface MockQuestion {
+  expired: boolean
+}
+let mathOn = true
+let mathEnforced = false
+let mathAnswer = MOCK_CAPTCHA_DEFAULT_ANSWER
+let mathIssued = new Map<string, MockQuestion>()
+let mathSeq = 0
+let mathRateLimited = 0
+let mathUnavailable = false
+let mathExpiresIn = MOCK_CAPTCHA_EXPIRES_IN
+/** The seconds a question is valid for (a test makes it short to see the out-of-time hint). */
+export function setMockCaptchaExpiresIn(seconds: number): void {
+  mathExpiresIn = seconds
+}
+/** Switch the math captcha on (the default) or off (`login-options` then reports `none`). */
+export function setMockMathCaptcha(on: boolean): void {
+  mathOn = on
+}
+/** Make a login check the question (missing / wrong / expired / used are 400 GATEX_CAPTCHA_*). */
+export function setMockCaptchaEnforced(on: boolean): void {
+  mathEnforced = on
+}
+/** The answer the mock accepts. */
+export function setMockCaptchaAnswer(answer: string): void {
+  mathAnswer = answer
+}
+/** The next `n` requests for a question are 429 GATEX_CAPTCHA_RATE_LIMITED with Retry-After 7. */
+export function setMockCaptchaRateLimited(n: number): void {
+  mathRateLimited = n
+}
+/** Requests for a question answer 503 GATEX_CAPTCHA_UNAVAILABLE. */
+export function setMockCaptchaUnavailable(on: boolean): void {
+  mathUnavailable = on
+}
+/** Every question issued so far is out of time. */
+export function expireMockCaptchas(): void {
+  for (const q of mathIssued.values()) q.expired = true
+}
+/** How many questions were asked of the mock (a refresh is one more). */
+export const mockCaptchasIssued = (): number => mathSeq
+
 const routes: Record<string, Handler> = {
+  'GET /gatex/auth/login-options': () => {
+    if (captcha) return { captcha: { provider: captcha.provider, required: false, ...(captcha.site_key ? { site_key: captcha.site_key } : {}), ...(captcha.region ? { extra: { region: captcha.region } } : {}) } }
+    return mathOn ? { captcha: { provider: 'math', required: true, expire_seconds: MOCK_CAPTCHA_EXPIRES_IN } } : { captcha: { provider: 'none', required: false } }
+  },
+  'POST /gatex/auth/captcha': () => {
+    if (!mathOn || captcha) throw new MockHttpError(404, 'GATEX_CAPTCHA_DISABLED', 'captcha is not enabled')
+    if (mathUnavailable) throw new MockHttpError(503, 'GATEX_CAPTCHA_UNAVAILABLE', 'captcha store unavailable')
+    if (mathRateLimited > 0) {
+      mathRateLimited--
+      throw new MockHttpError(429, 'GATEX_CAPTCHA_RATE_LIMITED', 'too many captcha requests', { headers: { 'Retry-After': '7' } })
+    }
+    const id = `mockcaptcha-${++mathSeq}`
+    mathIssued.set(id, { expired: false })
+    return new MockReply(201, { code: 0, message: 'success', data: { captcha_id: id, image: MOCK_CAPTCHA_IMAGE, expires_in: mathExpiresIn } })
+  },
   'POST /gatex/auth/login': (_c, body) => {
     const email = String(body?.email ?? '').trim().toLowerCase()
+    if (mathEnforced && mathOn && !captcha) {
+      const id = String(body?.captcha_id ?? '')
+      const answer = String(body?.captcha_answer ?? '').trim()
+      if (!id || !answer) throw new MockHttpError(400, 'GATEX_CAPTCHA_REQUIRED', 'captcha is required', { metadata: { type: 'captcha_required' } })
+      // A question is used up by the attempt that names it, whatever comes of the rest of the login.
+      const q = mathIssued.get(id)
+      mathIssued.delete(id)
+      if (!q || q.expired || answer !== mathAnswer) throw new MockHttpError(400, 'GATEX_CAPTCHA_INVALID', 'captcha is invalid or expired', { metadata: { type: 'invalid_captcha' } })
+    }
     // handlers_auth.go login: a supplied proof is verified first (upstream's verifier and reasons).
     const proofs = [body?.turnstile_token, body?.tencent_captcha_ticket].filter(Boolean)
     let passed = false
@@ -486,6 +562,14 @@ export function resetMockState(): void {
   latencyMs = DEFAULT_LATENCY_MS
   backendMode = false
   captcha = null
+  mathOn = true
+  mathEnforced = false
+  mathAnswer = MOCK_CAPTCHA_DEFAULT_ANSWER
+  mathIssued = new Map()
+  mathSeq = 0
+  mathRateLimited = 0
+  mathUnavailable = false
+  mathExpiresIn = MOCK_CAPTCHA_EXPIRES_IN
   loginFailures.clear()
   totpLocked = false
   unavailable = false

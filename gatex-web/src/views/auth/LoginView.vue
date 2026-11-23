@@ -1,30 +1,82 @@
 <template>
-  <form class="space-y-3" @submit.prevent="submit">
-    <h2 class="text-emphasis font-medium text-fg">{{ t('auth.loginTitle') }}</h2>
-    <GxInput
-      id="login-email"
-      v-model="email"
-      name="email"
-      type="email"
-      :label="t('auth.email')"
-      autocomplete="username"
-      required
-    />
-    <GxInput
-      id="login-password"
-      v-model="password"
-      name="password"
-      type="password"
-      :label="t('auth.password')"
-      autocomplete="current-password"
-      required
-      :error="error"
-    />
-    <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
-    <GxButton type="submit" variant="primary" class="w-full" :loading="loading" :disabled="cooldown > 0" data-test="login-submit">
-      {{ cooldown > 0 ? t('auth.retryIn', { wait: waitLabel }) : t('auth.login') }}
-    </GxButton>
-  </form>
+  <div>
+    <header class="mb-7">
+      <h2 class="text-[30px] font-semibold leading-tight text-fg sm:text-[36px]" data-test="login-title">{{ t('auth.welcome') }}</h2>
+      <p class="mt-2 text-body text-fg-muted">{{ t('auth.loginSubtitle') }}</p>
+    </header>
+
+    <!-- Whether the sign-in can be configured is told before anything else: without it the question is unknown. -->
+    <div v-if="optionsFailed" class="mb-5 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="login-options-error">
+      <span>{{ t('auth.optionsFailed') }}</span>
+      <button type="button" class="shrink-0 font-semibold hover:underline" data-test="login-options-retry" @click="loadOptions">{{ t('house.list.retry') }}</button>
+    </div>
+
+    <form class="space-y-5" novalidate @submit.prevent="submit">
+      <GxInput
+        id="login-email"
+        v-model="email"
+        name="email"
+        type="email"
+        inputmode="email"
+        size="lg"
+        :label="t('auth.email')"
+        :placeholder="t('auth.emailPlaceholder')"
+        autocomplete="username"
+        required
+      >
+        <template #prefix><GxIcon name="user" size="16px" /></template>
+      </GxInput>
+      <GxInput
+        id="login-password"
+        v-model="password"
+        name="password"
+        size="lg"
+        :type="showPassword ? 'text' : 'password'"
+        :label="t('auth.password')"
+        :placeholder="t('auth.passwordPlaceholder')"
+        autocomplete="current-password"
+        required
+      >
+        <template #prefix><GxIcon name="lock" size="16px" /></template>
+        <template #suffix>
+          <button
+            type="button"
+            class="flex h-6 w-6 items-center justify-center rounded text-icon hover:text-fg"
+            :aria-label="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            :title="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            data-test="toggle-password"
+            @click="showPassword = !showPassword"
+          >
+            <GxIcon :name="showPassword ? 'eyeOff' : 'eye'" size="16px" />
+          </button>
+        </template>
+      </GxInput>
+
+      <div v-if="captchaVisible" class="space-y-1" data-test="captcha-field">
+        <label for="login-captcha" class="block text-body text-fg">{{ t('auth.captchaLabel') }}</label>
+        <MathCaptchaInput
+          id="login-captcha"
+          v-model="mathCaptcha.answer.value"
+          :image="mathCaptcha.question.value?.image ?? null"
+          :loading="mathCaptcha.loading.value"
+          :refresh-disabled="loading"
+          :error="captchaError"
+          @refresh="void mathCaptcha.refresh()"
+          @enter="void submit()"
+        />
+        <p v-if="mathCaptcha.expired.value" class="text-caption text-warning-700" data-test="captcha-expired">{{ t('auth.captchaExpired') }}</p>
+      </div>
+
+      <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
+
+      <p v-if="error" role="alert" class="rounded border border-danger-500 bg-danger-50 px-3 py-2.5 text-body text-danger-700" data-test="login-error">{{ error }}</p>
+
+      <GxButton type="submit" variant="primary" size="lg" class="w-full" :loading="loading" :disabled="cooldown > 0 || optionsFailed" data-test="login-submit">
+        {{ cooldown > 0 ? t('auth.retryIn', { wait: waitLabel }) : loading ? t('auth.loggingIn') : t('auth.login') }}
+        <GxIcon v-if="!loading && cooldown === 0" name="arrowRight" size="16px" />
+      </GxButton>
+    </form>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -32,12 +84,22 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from '@/api/errors'
-import type { ApiError, CaptchaChallenge, CaptchaProof } from '@/api/types'
+import { getLoginOptions } from '@/api/gatexAuth'
+import type { ApiError, CaptchaChallenge, CaptchaProof, LoginOptions } from '@/api/types'
 import { GxButton, GxInput } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { enterApp, goToRedirect } from '@/session/enter'
 import { useSessionStore } from '@/stores/session'
 import LoginCaptcha from './LoginCaptcha.vue'
+import MathCaptchaInput from './MathCaptchaInput.vue'
+import { useLoginCaptcha } from './useLoginCaptcha'
 
+/**
+ * 登录: e-mail and password, and the arithmetic question the server asks on EVERY login (`login-options`: provider
+ * `math`, required). The question is asked as soon as the page opens, is changed by a click on its picture, and is
+ * used up by every attempt that sends it (right or wrong): after any attempt another is asked and the typed answer
+ * is cleared. The other providers (Turnstile, Tencent) keep their own challenge flow.
+ */
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
@@ -45,8 +107,29 @@ const session = useSessionStore()
 
 const email = ref('')
 const password = ref('')
+const showPassword = ref(false)
 const error = ref('')
 const loading = ref(false)
+
+/** How the sign-in is protected, read when the page opens (null until then). */
+const options = ref<LoginOptions | null>(null)
+const optionsFailed = ref(false)
+/** The arithmetic question's field: shown when the server asks it on every login. */
+const captchaVisible = computed(() => options.value?.captcha.provider === 'math' && options.value.captcha.required)
+/** The last failure was about the question (wrong, expired, missing): its field is marked. */
+const captchaError = ref(false)
+const mathCaptcha = useLoginCaptcha((e) => (error.value = errorMessage(e, t('auth.captchaLoadFailed'))))
+
+async function loadOptions(): Promise<void> {
+  optionsFailed.value = false
+  try {
+    options.value = await getLoginOptions()
+  } catch {
+    optionsFailed.value = true
+    return
+  }
+  if (captchaVisible.value) void mathCaptcha.refresh()
+}
 
 /** Set by 403 GATEX_CHALLENGE_REQUIRED; stays until a login succeeds (every further attempt needs a proof). */
 // (for `none` it is the per-email lockout of the current window)
@@ -114,7 +197,9 @@ onMounted(() => {
   if (session.isAuthenticated && session.hasMember) {
     const r = route.query.redirect
     void goToRedirect(router, Array.isArray(r) ? r[0] : r)
+    return
   }
+  void loadOptions()
 })
 
 function challengeOf(e: ApiError): CaptchaChallenge {
@@ -136,20 +221,49 @@ async function collectProof(): Promise<CaptchaProof | null> {
   return {}
 }
 
+/** The reasons that say the arithmetic question was missing, wrong, out of time or used. */
+const CAPTCHA_REASONS = ['GATEX_CAPTCHA_REQUIRED', 'GATEX_CAPTCHA_INVALID']
+
+/** What stands in the way of sending the attempt for want of the question, or '' (it is there and answered). */
+function questionProblem(): string {
+  if (!captchaVisible.value) return ''
+  // Asking for one is in flight, or it did not arrive / was used and not yet replaced.
+  if (!mathCaptcha.question.value) return mathCaptcha.consumed.value ? t('auth.captchaRefreshFirst') : t('auth.captchaNeeded')
+  if (mathCaptcha.expired.value) return t('auth.captchaExpired')
+  if (!mathCaptcha.answer.value) return t('auth.captchaNeeded')
+  return ''
+}
+
 async function submit(): Promise<void> {
-  if (loading.value || cooldown.value > 0) return
+  if (loading.value || cooldown.value > 0 || mathCaptcha.loading.value) return
   error.value = ''
+  captchaError.value = false
+  const problem = questionProblem()
+  if (problem) {
+    error.value = problem
+    captchaError.value = true
+    // Nothing is sent: an old question is replaced, a missing one is asked for again.
+    if ((!mathCaptcha.question.value || mathCaptcha.expired.value) && !mathCaptcha.loading.value) void mathCaptcha.refresh()
+    return
+  }
   loading.value = true
   try {
     // At most two rounds: the second one answers a challenge that the first one discovered.
     for (let round = 0; round < 2; round++) {
       const proof = await collectProof()
       if (!proof) return
+      // The question goes out with the attempt and is gone from here on (right or wrong, it is used up).
+      const asked = captchaVisible.value ? mathCaptcha.question.value : null
+      const withQuestion: CaptchaProof = asked ? { ...proof, captcha_id: asked.captcha_id, captcha_answer: mathCaptcha.answer.value } : proof
+      if (asked) mathCaptcha.consume()
       try {
-        await session.login(email.value.trim(), password.value, proof)
+        await session.login(email.value.trim(), password.value, withQuestion)
       } catch (e) {
         const err = e as ApiError
         captcha.value?.reset()
+        // Another question, and the typed answer is gone (after every failed attempt, whatever its reason).
+        if (asked) void mathCaptcha.refresh()
+        if (CAPTCHA_REASONS.includes(err.reason ?? '')) captchaError.value = true
         if (err.reason !== 'GATEX_CHALLENGE_REQUIRED') throw e
         const next = challengeOf(err)
         if (!challenge.value || challenge.value.provider !== next.provider || challenge.value.site_key !== next.site_key) {

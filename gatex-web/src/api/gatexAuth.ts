@@ -7,6 +7,8 @@ import type {
   CaptchaProof,
   GatexLoginResponse,
   GatexUser,
+  LoginCaptchaQuestion,
+  LoginOptions,
   Membership,
   SelectTeamResponse,
   TeamContext,
@@ -15,11 +17,27 @@ import type {
 
 /**
  * Errors: 401 INVALID_CREDENTIALS; 403 GATEX_CHALLENGE_REQUIRED (`data` = CaptchaChallenge: resend with
- * a proof); 429 GATEX_TOO_MANY_ATTEMPTS; 429 without code/reason from the route limiter (Retry-After);
+ * a proof); 400 GATEX_CAPTCHA_REQUIRED / GATEX_CAPTCHA_INVALID (the arithmetic question: `captcha_id` and
+ * `captcha_answer` ride in the proof; every attempt that names a question uses it up); 429
+ * GATEX_TOO_MANY_ATTEMPTS; 429 without code/reason from the route limiter (Retry-After);
  * a rejected proof answers with upstream's own reason (e.g. 400 TURNSTILE_VERIFICATION_FAILED).
  */
 export async function login(email: string, password: string, proof: CaptchaProof = {}): Promise<GatexLoginResponse> {
   return (await http.post<GatexLoginResponse>('/gatex/auth/login', { email, password, ...proof })).data
+}
+
+/** How the sign-in is protected (no login needed): the captcha provider and whether it is asked on every login. */
+export async function getLoginOptions(signal?: AbortSignal): Promise<LoginOptions> {
+  return (await http.get<LoginOptions>('/gatex/auth/login-options', { signal })).data
+}
+
+/**
+ * A fresh arithmetic question (201), single use and valid for `expires_in` seconds. Errors: 429
+ * GATEX_CAPTCHA_RATE_LIMITED (Retry-After), 404 GATEX_CAPTCHA_DISABLED (the provider is not `math`),
+ * 503 GATEX_CAPTCHA_UNAVAILABLE.
+ */
+export async function createLoginCaptcha(signal?: AbortSignal): Promise<LoginCaptchaQuestion> {
+  return (await http.post<LoginCaptchaQuestion>('/gatex/auth/captcha', undefined, { signal })).data
 }
 
 export async function listMemberships(): Promise<Membership[]> {

@@ -52,8 +52,29 @@ export interface CaptchaChallenge {
   region?: string
 }
 
+/** An arithmetic question for the sign-in page (POST /gatex/auth/captcha): a picture, valid for `expires_in` seconds, answered once. */
+export interface LoginCaptchaQuestion {
+  captcha_id: string
+  /** `data:image/png;base64,...` of "a + b = ?" or "a x b = ?" (the answer is a whole number of at most three digits). */
+  image: string
+  expires_in: number
+}
+
+/** GET /gatex/auth/login-options: how the sign-in is protected. `math` is asked on every login (`required`). */
+export interface LoginOptions {
+  captcha: {
+    provider: 'math' | 'none' | 'turnstile' | 'tencent' | string
+    required: boolean
+    expire_seconds?: number
+    site_key?: string
+    extra?: Record<string, unknown>
+  }
+}
+
 /** Proof sent with the next login attempt (handlers_auth.go:18 loginReq). */
 export interface CaptchaProof {
+  captcha_id?: string
+  captcha_answer?: string
   turnstile_token?: string
   tencent_captcha_ticket?: string
   tencent_captcha_randstr?: string

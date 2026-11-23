@@ -251,7 +251,7 @@ func TestUserRankingOrders(t *testing.T) {
 		return out
 	}
 	rank := func(by string, limit int) *usage.UserRanking {
-		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit)
+		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit, usage.DashboardFilter{})
 		require.NoError(t, err)
 		return r
 	}
@@ -262,7 +262,7 @@ func TestUserRankingOrders(t *testing.T) {
 
 	r := rank(usage.RankByTokens, 2)
 	require.Equal(t, []int64{e.u3, e.u1}, ids(r))
-	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175}, r.Ranking[1])
+	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175, InputTokens: 50, OutputTokens: 125}, r.Ranking[1])
 	// The totals cover every user of the range, not only the listed ones.
 	require.InDelta(t, 12.7, r.TotalActualCost, 1e-9)
 	require.EqualValues(t, 8, r.TotalRequests)
@@ -289,10 +289,10 @@ func TestUserRankingOrders(t *testing.T) {
 		limit int
 		err   error
 	}{{"price", 5, usage.ErrInvalidSortBy}, {"", 5, usage.ErrInvalidSortBy}, {"cost", 0, usage.ErrInvalidLimit}, {"cost", usage.MaxRankingLimit + 1, usage.ErrInvalidLimit}} {
-		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit)
+		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit, usage.DashboardFilter{})
 		require.ErrorIs(t, err, bad.err)
 	}
-	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5)
+	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5, usage.DashboardFilter{})
 	require.NoError(t, err)
 	require.NotNil(t, none.Ranking)
 	require.Empty(t, none.Ranking)

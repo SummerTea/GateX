@@ -231,16 +231,27 @@ type RankedUser struct {
 	Username   string  `json:"username"`
 	ActualCost float64 `json:"actual_cost"`
 	Requests   int64   `json:"requests"`
-	Tokens     int64   `json:"tokens"`
+	// Tokens is the sum of the four token kinds below, as upstream's.
+	Tokens int64 `json:"tokens"`
+	// The split of Tokens (GateX addition to upstream's row).
+	InputTokens         int64 `json:"input_tokens"`
+	OutputTokens        int64 `json:"output_tokens"`
+	CacheCreationTokens int64 `json:"cache_creation_tokens"`
+	CacheReadTokens     int64 `json:"cache_read_tokens"`
 }
 
 // UserRanking is the answer of UserRanking; the totals cover every user of the
-// range, not only the listed ones (as upstream's).
+// range (and filter), not only the listed ones (as upstream's).
 type UserRanking struct {
 	Ranking         []RankedUser `json:"ranking"`
 	TotalActualCost float64      `json:"total_actual_cost"`
 	TotalRequests   int64        `json:"total_requests"`
 	TotalTokens     int64        `json:"total_tokens"`
+
+	TotalInputTokens         int64 `json:"total_input_tokens"`
+	TotalOutputTokens        int64 `json:"total_output_tokens"`
+	TotalCacheCreationTokens int64 `json:"total_cache_creation_tokens"`
+	TotalCacheReadTokens     int64 `json:"total_cache_read_tokens"`
 }
 
 // rankOrder maps sort_by to a fixed ORDER BY: the chosen measure first, then
@@ -254,8 +265,10 @@ var rankOrder = map[string]string{
 // UserRanking lists the top limit upstream users of [start, end) by sortBy.
 // The aggregation is copied from upstream's GetUserSpendingRanking
 // (repository/usage_log_repo_trend.go, the user_spend and ranked CTEs), with a
-// selectable order; keep the two in step when upstream changes it.
-func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy string, limit int) (*UserRanking, error) {
+// selectable order, optional filters (api_key_id, group_id, raw model column;
+// f.UserID is ignored) and the token split (input/output/cache kinds, whose sum
+// is upstream's tokens) added; keep it in step when upstream changes it.
+func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy string, limit int, f DashboardFilter) (*UserRanking, error) {
 	if err := checkRange(start, end); err != nil {
 		return nil, err
 	}
@@ -266,34 +279,52 @@ func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy 
 	if limit < 1 || limit > MaxRankingLimit {
 		return nil, ErrInvalidLimit
 	}
+	f.UserID = 0
+	cond, args := f.where([]any{start, end}, "ul.model")
+	args = append(args, limit)
+	limitArg := "$" + strconv.Itoa(len(args))
 	query := `
 WITH user_spend AS (
-  SELECT u.user_id, COALESCE(us.email, '') AS email, COALESCE(us.username, '') AS username,
-         COALESCE(SUM(u.actual_cost), 0) AS actual_cost, COUNT(*) AS requests,
-         COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0) AS tokens
-  FROM usage_logs u LEFT JOIN users us ON u.user_id = us.id
-  WHERE u.created_at >= $1 AND u.created_at < $2
-  GROUP BY u.user_id, us.email, us.username
+  SELECT ul.user_id, COALESCE(us.email, '') AS email, COALESCE(us.username, '') AS username,
+         COALESCE(SUM(ul.actual_cost), 0) AS actual_cost, COUNT(*) AS requests,
+         COALESCE(SUM(ul.input_tokens + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens), 0) AS tokens,
+         COALESCE(SUM(ul.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(ul.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(ul.cache_creation_tokens), 0) AS cache_creation_tokens,
+         COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_tokens
+  FROM usage_logs ul LEFT JOIN users us ON ul.user_id = us.id
+  WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + `
+  GROUP BY ul.user_id, us.email, us.username
 ), ranked AS (
   SELECT user_id, email, username, actual_cost, requests, tokens,
+         input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
          COALESCE(SUM(actual_cost) OVER (), 0) AS total_actual_cost,
          COALESCE(SUM(requests) OVER (), 0) AS total_requests,
-         COALESCE(SUM(tokens) OVER (), 0) AS total_tokens
-  FROM user_spend ORDER BY ` + order + ` LIMIT $3
+         COALESCE(SUM(tokens) OVER (), 0) AS total_tokens,
+         COALESCE(SUM(input_tokens) OVER (), 0) AS total_input_tokens,
+         COALESCE(SUM(output_tokens) OVER (), 0) AS total_output_tokens,
+         COALESCE(SUM(cache_creation_tokens) OVER (), 0) AS total_cache_creation_tokens,
+         COALESCE(SUM(cache_read_tokens) OVER (), 0) AS total_cache_read_tokens
+  FROM user_spend ORDER BY ` + order + ` LIMIT ` + limitArg + `
 )
-SELECT user_id, email, username, actual_cost, requests, tokens, total_actual_cost, total_requests, total_tokens
+SELECT user_id, email, username, actual_cost, requests, tokens,
+       input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+       total_actual_cost, total_requests, total_tokens,
+       total_input_tokens, total_output_tokens, total_cache_creation_tokens, total_cache_read_tokens
 FROM ranked ORDER BY ` + order
 	res := &UserRanking{Ranking: []RankedUser{}}
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		return eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var r RankedUser
 			if err := rows.Scan(&r.UserID, &r.Email, &r.Username, &r.ActualCost, &r.Requests, &r.Tokens,
-				&res.TotalActualCost, &res.TotalRequests, &res.TotalTokens); err != nil {
+				&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
+				&res.TotalActualCost, &res.TotalRequests, &res.TotalTokens,
+				&res.TotalInputTokens, &res.TotalOutputTokens, &res.TotalCacheCreationTokens, &res.TotalCacheReadTokens); err != nil {
 				return err
 			}
 			res.Ranking = append(res.Ranking, r)
 			return nil
-		}, query, start, end, limit)
+		}, query, args...)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatex usage: user ranking: %w", err)

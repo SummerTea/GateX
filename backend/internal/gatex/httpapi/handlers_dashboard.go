@@ -114,6 +114,33 @@ func (a *API) dashboardLatency(c *gin.Context) {
 	})
 }
 
+// modelsResp is upstream's models payload (start_date/end_date are the first and
+// the last day of the range in the request's zone).
+type modelsResp struct {
+	Models    []usage.DashboardModelStat `json:"models"`
+	StartDate string                     `json:"start_date"`
+	EndDate   string                     `json:"end_date"`
+}
+
+func (a *API) dashboardModels(c *gin.Context) {
+	start, end, loc, ok := dashboardRange(c)
+	if !ok {
+		return
+	}
+	f, ok := dashboardFilter(c)
+	if !ok {
+		return
+	}
+	a.dashboardServe(c, dashboardKey("models", start, end, loc, f), func(ctx context.Context) (any, error) {
+		models, err := a.d.Usage.ModelStats(ctx, start, end, f)
+		if err != nil {
+			return nil, err
+		}
+		return modelsResp{Models: models, StartDate: start.In(loc).Format("2006-01-02"),
+			EndDate: end.Add(-time.Nanosecond).In(loc).Format("2006-01-02")}, nil
+	})
+}
+
 func (a *API) dashboardLatencyTrend(c *gin.Context) {
 	start, end, loc, ok := dashboardRange(c)
 	if !ok {
@@ -151,6 +178,13 @@ func (a *API) dashboardUserRanking(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// Filters: model (raw column), api_key_id, group_id. user_id has no meaning
+	// for a per-user ranking and is ignored.
+	f, ok := dashboardFilter(c)
+	if !ok {
+		return
+	}
+	f.UserID = 0
 	sortBy := c.DefaultQuery("sort_by", usage.RankByCost)
 	limit := int64(usage.DefaultRankingLimit)
 	if raw := c.Query("limit"); raw != "" {
@@ -163,8 +197,8 @@ func (a *API) dashboardUserRanking(c *gin.Context) {
 	if limit > usage.MaxRankingLimit {
 		limit = usage.MaxRankingLimit + 1 // the service refuses it
 	}
-	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, usage.DashboardFilter{}, sortBy, limit), func(ctx context.Context) (any, error) {
-		res, err := a.d.Usage.UserRanking(ctx, start, end, sortBy, int(limit))
+	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, f, sortBy, limit), func(ctx context.Context) (any, error) {
+		res, err := a.d.Usage.UserRanking(ctx, start, end, sortBy, int(limit), f)
 		if err != nil {
 			return nil, err
 		}

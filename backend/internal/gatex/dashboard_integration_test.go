@@ -49,6 +49,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/latency-summary?" + rng,
 		"/admin/dashboard/latency-trend?" + rng + "&granularity=hour",
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=requests&limit=5",
+		"/admin/dashboard/models?" + rng,
 	}
 	for _, p := range paths {
 		require.Equal(t, 200, k.call("GET", p, k.adm, nil).Status, p)
@@ -88,11 +89,31 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	r = k.call("GET", paths[2], k.adm, nil)
 	r.into(t, &rk)
 	require.Len(t, rk.Ranking, 2)
-	require.Equal(t, []string{"actual_cost", "email", "requests", "tokens", "user_id", "username"}, jsonKeys(rk.Ranking[0]))
+	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(rk.Ranking[0]))
 	require.EqualValues(t, k.bob.NativeUserID, rk.Ranking[0]["user_id"], "by requests: bob has two")
+	var md struct {
+		Models    []map[string]any `json:"models"`
+		StartDate string           `json:"start_date"`
+		EndDate   string           `json:"end_date"`
+	}
+	k.call("GET", paths[3], k.adm, nil).into(t, &md)
+	require.Len(t, md.Models, 1)
+	require.Equal(t, []string{"account_cost", "actual_cost", "cache_creation_tokens", "cache_read_tokens", "cost", "input_tokens", "model", "output_tokens", "requests", "total_tokens"}, jsonKeys(md.Models[0]))
+	require.Equal(t, []any{"m-a", float64(3), float64(30), float64(100), float64(130)},
+		[]any{md.Models[0]["model"], md.Models[0]["requests"], md.Models[0]["input_tokens"], md.Models[0]["output_tokens"], md.Models[0]["total_tokens"]})
+	require.Equal(t, []any{"2025-03-10", "2025-03-10"}, []any{md.StartDate, md.EndDate})
+	k.call("GET", paths[3]+"&api_key_id="+strconv.FormatInt(k.erinKey, 10), k.adm, nil).into(t, &md)
+	require.Len(t, md.Models, 1, "the filter reaches the query")
+	require.EqualValues(t, 1, md.Models[0]["requests"])
+	var splitRk struct {
+		Ranking []map[string]any `json:"ranking"`
+	}
+	k.call("GET", paths[2]+"&model=m-a", k.adm, nil).into(t, &splitRk)
+	require.Len(t, splitRk.Ranking, 2)
+	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(splitRk.Ranking[0]))
 	var whole map[string]any
 	require.NoError(t, json.Unmarshal(r.Data, &whole))
-	require.Equal(t, []string{"end_date", "ranking", "sort_by", "start_date", "total_actual_cost", "total_requests", "total_tokens"}, jsonKeys(whole))
+	require.Equal(t, []string{"end_date", "ranking", "sort_by", "start_date", "total_actual_cost", "total_cache_creation_tokens", "total_cache_read_tokens", "total_input_tokens", "total_output_tokens", "total_requests", "total_tokens"}, jsonKeys(whole))
 	require.Equal(t, "requests", whole["sort_by"])
 	require.Equal(t, "2025-03-10", whole["start_date"])
 	require.Equal(t, "2025-03-10", whole["end_date"])
@@ -156,6 +177,18 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.EqualValues(t, 0, sum["ttft"]["sample_count"], "a new parameter set queries the database")
 	tz := k.call("GET", paths[0]+"&timezone=Europe/Berlin", k.adm, nil)
 	require.Equal(t, "miss", tz.Header.Get("X-Dashboard-Cache"), "timezone is part of the key")
+	// The new parameters are part of the key (the rows are gone: a miss is empty).
+	require.Equal(t, "hit", k.call("GET", paths[3], k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	for _, p := range []string{
+		paths[3] + "&api_key_id=" + strconv.FormatInt(k.bobKey, 10),
+		paths[3] + "&model=m-a",
+		paths[3] + "&group_id=" + strconv.FormatInt(k.group, 10),
+		paths[2] + "&model=m-b",
+		paths[2] + "&api_key_id=" + strconv.FormatInt(k.erinKey, 10),
+		paths[2] + "&group_id=" + strconv.FormatInt(k.group, 10),
+	} {
+		require.Equal(t, "miss", k.call("GET", p, k.adm, nil).Header.Get("X-Dashboard-Cache"), p)
+	}
 	rank2 := k.call("GET", paths[2], k.adm, nil)
 	require.Equal(t, "hit", rank2.Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/users-ranking?"+rng+"&sort_by=requests&limit=6", k.adm, nil).Header.Get("X-Dashboard-Cache"))

@@ -169,7 +169,7 @@ type Handler = (config: InternalAxiosRequestConfig, body: any) => unknown
  * a test can set it (the dev preview's answer is 7). Enforcement on login is ON by default; the shared vitest setup
  * switches it off (the many helpers that sign in directly send no question) and a login test switches it on.
  */
-const MOCK_CAPTCHA_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="64"><rect width="180" height="64" fill="#fff"/><text x="90" y="42" font-size="28" text-anchor="middle" fill="#2d72d2" font-family="monospace">3 + 4 = ?</text></svg>')}`
+const MOCK_CAPTCHA_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="64" viewBox="0 0 260 64"><rect width="260" height="64" fill="#fff"/><text x="130" y="42" font-size="28" text-anchor="middle" fill="#2d72d2" font-family="monospace">3 + 4 = ?</text></svg>')}`
 export const MOCK_CAPTCHA_EXPIRES_IN = 120
 export const MOCK_CAPTCHA_DEFAULT_ANSWER = '7'
 interface MockQuestion {

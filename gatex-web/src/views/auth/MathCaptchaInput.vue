@@ -21,7 +21,7 @@
     <!-- The question is a picture; a click on it asks for another one. -->
     <button
       type="button"
-      class="flex h-ctl-lg w-[132px] shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-white transition-colors hover:border-border-strong disabled:cursor-wait"
+      class="flex h-ctl-lg w-[163px] shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-white transition-colors hover:border-border-strong disabled:cursor-wait"
       :disabled="loading || refreshDisabled"
       :aria-label="t('auth.captchaRefresh')"
       :title="t('auth.captchaRefresh')"
@@ -41,7 +41,7 @@ import { useI18n } from 'vue-i18n'
 import { GxIcon } from '@/components/icons'
 
 /**
- * 算术验证码: the answer (digits only, at most three) next to the question as a picture (132 x 40). Nothing is
+ * 算术验证码: the answer (digits only, at most three) next to the question as a picture (163 x 40, the 260 x 64 of the service). Nothing is
  * asked of the server here: the page owns the question and its refresh.
  */
 defineProps<{

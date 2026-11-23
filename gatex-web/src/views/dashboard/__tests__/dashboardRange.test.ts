@@ -1,86 +1,132 @@
-import { describe, expect, it } from 'vitest'
-import { bucketKeys, gatexWindow, hourlyAllowed, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
-import { latencyRows, rateRow, sumTrend, trendRows } from '../dashboardMetrics'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setServerZone } from '@/utils/serverZone'
+import { wallToMs } from '@/utils/zoned'
+import { bucketKeys, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
+import { latencyRows, rateRow, sumModels, trendRows } from '../dashboardMetrics'
 
-const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi)
+// The dashboards work in the server's zone whatever the browser's is: every case runs in several, whole-hour and
+// half-hour ones, west and east, and must come out the same on the wall clock.
+const ZONES = ['UTC', 'Asia/Shanghai', 'Asia/Kolkata', 'Asia/Kathmandu', 'America/Los_Angeles']
 
-describe('one window, two backends', () => {
-  it('11-20 00:00 ~ 11-21 00:00: GateX takes it as it is, upstream takes only 11-20 (its end day is included)', () => {
-    const r = { start: at(2026, 11, 20), end: at(2026, 11, 21) }
-    expect(gatexWindow(r)).toEqual({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
-    expect(upstreamDays(r)).toEqual({ start_date: '2026-11-20', end_date: '2026-11-20' })
+afterEach(() => setServerZone(null))
+
+describe.each(ZONES)('in the zone %s', (zone) => {
+  const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(wallToMs(y, mo, d, h, mi, zone))
+  const use = () => setServerZone(zone)
+
+  describe('one window, two backends', () => {
+    it('11-20 00:00 ~ 11-21 00:00: GateX takes it as it is, upstream takes only 11-20 (its end day is included)', () => {
+      use()
+      const r = { start: at(2026, 11, 20), end: at(2026, 11, 21) }
+      expect(gatexWindow(r)).toEqual({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
+      expect(upstreamDays(r)).toEqual({ start_date: '2026-11-20', end_date: '2026-11-20' })
+    })
+
+    it('a window that does not end at midnight reaches the day it ends in', () => {
+      use()
+      const r = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21, 14, 30) }
+      expect(gatexWindow(r)).toEqual({ start_time: '2026-11-20T14:30', end_time: '2026-11-21T14:30' })
+      expect(upstreamDays(r)).toEqual({ start_date: '2026-11-20', end_date: '2026-11-21' })
+    })
+
+    it('a window ending one minute after midnight needs the next day; one ending at 23:59 does not', () => {
+      use()
+      expect(upstreamDays({ start: at(2026, 11, 20), end: at(2026, 11, 21, 0, 1) }).end_date).toBe('2026-11-21')
+      expect(upstreamDays({ start: at(2026, 11, 20), end: at(2026, 11, 20, 23, 59) }).end_date).toBe('2026-11-20')
+    })
+
+    it('upstream hourly buckets are cut to the window: the first hour whole, the end exclusive', () => {
+      use()
+      const points = ['2026-11-20 09:00', '2026-11-20 14:00', '2026-11-20 15:00', '2026-11-21 14:00', '2026-11-21 15:00'].map((date) => ({ date }))
+      const r = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21, 14, 30) }
+      expect(windowTrend(points, r).map((p) => p.date)).toEqual(['2026-11-20 14:00', '2026-11-20 15:00', '2026-11-21 14:00'])
+      // a window from 15:30: the 15:00 hour is its first (kept whole), 14:00 is out
+      expect(windowTrend(points, { start: at(2026, 11, 20, 15, 30), end: at(2026, 11, 21, 14, 30) }).map((p) => p.date)).toEqual(['2026-11-20 15:00', '2026-11-21 14:00'])
+      // daily buckets are whole days and stay
+      expect(windowTrend([{ date: '2026-11-20' }, { date: '2026-11-21' }], r)).toHaveLength(2)
+    })
+
+    it('the first hour of a window that starts at a half hour is its own hour, in a zone of half-hour offset too', () => {
+      use()
+      const keys = bucketKeys({ start: at(2026, 11, 20, 22, 30), end: at(2026, 11, 21, 1, 0) }, 'hour')
+      expect(keys).toEqual(['2026-11-20 22:00', '2026-11-20 23:00', '2026-11-21 00:00'])
+      const points = keys.map((date) => ({ date }))
+      expect(windowTrend(points, { start: at(2026, 11, 20, 22, 30), end: at(2026, 11, 21, 1, 0) })).toHaveLength(3)
+    })
+
+    it('the grid of a window: every hour (or day) of it, the end exclusive', () => {
+      use()
+      expect(bucketKeys({ start: at(2026, 11, 20), end: at(2026, 11, 22) }, 'day')).toEqual(['2026-11-20', '2026-11-21'])
+      expect(bucketKeys({ start: at(2026, 11, 20, 9), end: at(2026, 11, 20, 12) }, 'hour')).toEqual(['2026-11-20 09:00', '2026-11-20 10:00', '2026-11-20 11:00'])
+    })
   })
 
-  it('a window that does not end at midnight reaches the day it ends in', () => {
-    const r = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21, 14, 30) }
-    expect(gatexWindow(r)).toEqual({ start_time: '2026-11-20T14:30', end_time: '2026-11-21T14:30' })
-    expect(upstreamDays(r)).toEqual({ start_date: '2026-11-20', end_date: '2026-11-21' })
-  })
+  describe('the window and its limits', () => {
+    it('hours only for at most seven days; at most 93 days; the end after the start', () => {
+      use()
+      // (a week of milliseconds, as the server counts it: not across a clock change)
+      expect(hourlyAllowed({ start: at(2026, 10, 12), end: at(2026, 10, 19) })).toBe(true)
+      expect(hourlyAllowed({ start: at(2026, 10, 12), end: at(2026, 10, 19, 0, 1) })).toBe(false)
+      expect(rangeIssue({ start: at(2026, 7, 1), end: at(2026, 11, 2) })).toBe('long')
+      expect(rangeIssue({ start: at(2026, 8, 1), end: at(2026, 10, 31) })).toBe('')
+      expect(rangeIssue({ start: at(2026, 11, 2), end: at(2026, 11, 2) })).toBe('order')
+      expect(rangeIssue({ start: at(2026, 11, 1), end: at(2026, 11, 2) })).toBe('')
+    })
 
-  it('a window ending one minute after midnight needs the next day; one ending at 23:59 does not', () => {
-    expect(upstreamDays({ start: at(2026, 11, 20), end: at(2026, 11, 21, 0, 1) }).end_date).toBe('2026-11-21')
-    expect(upstreamDays({ start: at(2026, 11, 20), end: at(2026, 11, 20, 23, 59) }).end_date).toBe('2026-11-20')
-  })
+    it('presets are the zone\'s days: yesterday ends at today\'s midnight there, last 7 days starts six days back, last 24 hours rolls', () => {
+      use()
+      const now = at(2026, 11, 23, 11, 2)
+      expect(presetRange('yesterday', now)).toMatchObject({ start: at(2026, 11, 22), end: at(2026, 11, 23), rolling: false })
+      expect(presetRange('today', now)).toMatchObject({ start: at(2026, 11, 23), end: now })
+      expect(presetRange('last7d', now).start).toEqual(at(2026, 11, 17))
+      expect(presetRange('thisMonth', now).start).toEqual(at(2026, 11, 1))
+      expect(presetRange('lastMonth', now)).toMatchObject({ start: at(2026, 10, 1), end: at(2026, 11, 1) })
+      expect(presetRange('last24h', now)).toMatchObject({ start: at(2026, 11, 22, 11, 2), end: at(2026, 11, 23, 11, 2), rolling: true })
+    })
 
-  it('upstream hourly buckets are cut to the window: the first hour whole, the end exclusive', () => {
-    const points = ['2026-11-20 09:00', '2026-11-20 14:00', '2026-11-20 15:00', '2026-11-21 14:00', '2026-11-21 15:00'].map((date) => ({ date }))
-    const r = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21, 14, 30) }
-    expect(windowTrend(points, r).map((p) => p.date)).toEqual(['2026-11-20 14:00', '2026-11-20 15:00', '2026-11-21 14:00'])
-    // daily buckets are whole days and stay
-    expect(windowTrend([{ date: '2026-11-20' }, { date: '2026-11-21' }], r)).toHaveLength(2)
-  })
+    it('the address keeps a fixed window and nothing for the rolling one; an unusable one is the rolling window', () => {
+      use()
+      const fixed = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21), rolling: false }
+      expect(rangeQuery(fixed)).toEqual({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })
+      expect(rangeQuery(rollingRange())).toEqual({})
+      expect(rangeFromQuery({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })).toMatchObject({ start: fixed.start, end: fixed.end, rolling: false })
+      expect(rangeFromQuery({ start: 'nonsense', end: '2026-11-21T00:00' }).rolling).toBe(true)
+      expect(rangeFromQuery({ start: '2026-11-21T00:00', end: '2026-11-20T00:00' }).rolling).toBe(true)
+      expect(rangeFromQuery({ start: '2026-02-30T00:00', end: '2026-03-02T00:00' }).rolling).toBe(true)
+    })
 
-  it('the grid of a window: every hour (or day) of it, the end exclusive', () => {
-    expect(bucketKeys({ start: at(2026, 11, 20, 22, 30), end: at(2026, 11, 21, 1, 0) }, 'hour')).toEqual(['2026-11-20 22:00', '2026-11-20 23:00', '2026-11-21 00:00'])
-    expect(bucketKeys({ start: at(2026, 11, 20), end: at(2026, 11, 22) }, 'day')).toEqual(['2026-11-20', '2026-11-21'])
-  })
-})
+    it('a window picked by hand that is exactly the last 24 hours up to now is the rolling one', () => {
+      use()
+      const now = at(2026, 11, 23, 11, 2)
+      expect(pickedRange(at(2026, 11, 22, 11, 2), now, now).rolling).toBe(true)
+      expect(pickedRange(at(2026, 11, 22, 11, 0), now, now).rolling).toBe(false)
+    })
 
-describe('the window and its limits', () => {
-  it('hours only for at most seven days; at most 93 days; the end after the start', () => {
-    expect(hourlyAllowed({ start: at(2026, 11, 1), end: at(2026, 11, 8) })).toBe(true)
-    expect(hourlyAllowed({ start: at(2026, 11, 1), end: at(2026, 11, 8, 0, 1) })).toBe(false)
-    expect(rangeIssue({ start: at(2026, 7, 1), end: at(2026, 11, 2) })).toBe('long')
-    expect(rangeIssue({ start: at(2026, 8, 1), end: at(2026, 11, 2) })).toBe('')
-    expect(rangeIssue({ start: at(2026, 11, 2), end: at(2026, 11, 2) })).toBe('order')
-    expect(rangeIssue({ start: at(2026, 11, 1), end: at(2026, 11, 2) })).toBe('')
-  })
-
-  it('presets: yesterday ends at today midnight, last 7 days starts six days back, last 24 hours rolls', () => {
-    const now = at(2026, 11, 23, 11, 2)
-    expect(presetRange('yesterday', now)).toMatchObject({ start: at(2026, 11, 22), end: at(2026, 11, 23), rolling: false })
-    expect(presetRange('last7d', now).start).toEqual(at(2026, 11, 17))
-    expect(presetRange('lastMonth', now)).toMatchObject({ start: at(2026, 10, 1), end: at(2026, 11, 1) })
-    expect(presetRange('last24h', now)).toMatchObject({ start: at(2026, 11, 22, 11, 2), end: at(2026, 11, 23, 11, 2), rolling: true })
-  })
-
-  it('the address keeps a fixed window and nothing for the rolling one; an unusable one is the rolling window', () => {
-    const fixed = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21), rolling: false }
-    expect(rangeQuery(fixed)).toEqual({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })
-    expect(rangeQuery(rollingRange())).toEqual({})
-    expect(rangeFromQuery({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })).toMatchObject({ start: fixed.start, end: fixed.end, rolling: false })
-    expect(rangeFromQuery({ start: 'nonsense', end: '2026-11-21T00:00' }).rolling).toBe(true)
-    expect(rangeFromQuery({ start: '2026-11-21T00:00', end: '2026-11-20T00:00' }).rolling).toBe(true)
-  })
-
-  it('a window picked by hand that is exactly the last 24 hours up to now is the rolling one', () => {
-    const now = at(2026, 11, 23, 11, 2)
-    expect(pickedRange(at(2026, 11, 22, 11, 2), now, now).rolling).toBe(true)
-    expect(pickedRange(at(2026, 11, 22, 11, 0), now, now).rolling).toBe(false)
+    it('an instant is read on the zone\'s wall clock, not the machine\'s', () => {
+      use()
+      expect(localInput(at(2026, 11, 20, 14, 30))).toBe('2026-11-20T14:30')
+    })
   })
 })
 
 describe('the figures', () => {
   const p = (date: string, over: Record<string, number>) => ({ date, requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0, actual_cost: 0, ...over })
+  const m = (model: string, over: Record<string, number>) => ({ model, requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0, actual_cost: 0, ...over })
 
-  it('totals: input includes the cache, ISL and OSL are per request, the hit rate is cache read over input', () => {
-    const t = sumTrend([p('a', { requests: 2, input_tokens: 600, cache_creation_tokens: 100, cache_read_tokens: 300, output_tokens: 200 }), p('b', { requests: 2, input_tokens: 400, cache_read_tokens: 100, output_tokens: 600 })])
+  it('totals of the model split: input includes the cache, ISL and OSL are per request, the hit rate is cache read over input', () => {
+    const t = sumModels([m('a', { requests: 2, input_tokens: 600, cache_creation_tokens: 100, cache_read_tokens: 300, output_tokens: 200 }), m('b', { requests: 2, input_tokens: 400, cache_read_tokens: 100, output_tokens: 600 })])
     expect(t).toMatchObject({ requests: 4, totalInput: 1500, output: 800, total: 2300, cacheRead: 400, isl: 375, osl: 200 })
     expect(t.cacheHitRate).toBeCloseTo((400 / 1500) * 100)
   })
 
+  it('a chosen model is its row alone', () => {
+    const rows = [m('a', { requests: 2, input_tokens: 10, output_tokens: 5 }), m('b', { requests: 3, input_tokens: 20, output_tokens: 7 })]
+    expect(sumModels(rows, 'b')).toMatchObject({ requests: 3, total: 27 })
+    expect(sumModels(rows, 'nobody').requests).toBe(0)
+  })
+
   it('no requests: no ISL, no OSL, hit rate 0 and never NaN', () => {
-    const t = sumTrend([])
+    const t = sumModels([])
     expect(t.isl).toBeUndefined()
     expect(t.cacheHitRate).toBe(0)
   })
@@ -97,13 +143,13 @@ describe('the figures', () => {
     expect(rows[2]).toMatchObject({ totalTokens: 0, avgTtft: null })
   })
 
-  it('percentile rows: a metric without sample has no row; the rate row keeps its descending percentiles', () => {
+  it('percentile rows: P50, P90, P95 only; a metric without sample has no row; the rate row keeps its descending percentiles', () => {
     const none = { sample_count: 0, avg_ms: null, p50_ms: null, p90_ms: null, p95_ms: null, p99_ms: null }
     const some = { sample_count: 5, avg_ms: 300, p50_ms: 300, p90_ms: 460, p95_ms: 1480, p99_ms: 496 }
     const rows = latencyRows({ ttft: some, tpot: none, duration: some }, { ttft: 'TTFT', tpot: 'TPOT', duration: '请求耗时' })
     expect(rows.map((r) => r.label)).toEqual(['TTFT', '请求耗时'])
-    expect(rows[0].cells).toEqual(['300ms', '460ms', '1.5s', '496ms'])
+    expect(rows[0].cells).toEqual(['300ms', '460ms', '1.5s'])
     expect(rateRow({ sample_count: 0, avg: null, p50: null, p90: null, p95: null, p99: null }, 'Token/s')).toBeNull()
-    expect(rateRow({ sample_count: 3, avg: 18.33, p50: 20, p90: 12, p95: 11, p99: 10.2 }, 'Token/s')?.cells).toEqual(['20.0', '12.0', '11.0', '10.2'])
+    expect(rateRow({ sample_count: 3, avg: 18.33, p50: 20, p90: 12, p95: 11, p99: 10.2 }, 'Token/s')?.cells).toEqual(['20.0', '12.0', '11.0'])
   })
 })

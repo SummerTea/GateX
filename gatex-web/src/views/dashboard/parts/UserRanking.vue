@@ -16,8 +16,10 @@
               <th class="pb-2 text-left font-medium">{{ t('dash.users.rank') }}</th>
               <th class="pb-2 text-left font-medium">{{ t('dash.users.user') }}</th>
               <th class="pb-2 text-right font-medium">{{ t('dash.users.requests') }}</th>
-              <th class="pb-2 text-right font-medium">Token</th>
-              <th class="pb-2 text-right font-medium">{{ t('team.usage.cost') }}</th>
+              <th class="pb-2 text-right font-medium">{{ t('dash.users.input') }}</th>
+              <th class="pb-2 text-right font-medium">{{ t('dash.users.output') }}</th>
+              <th class="pb-2 text-right font-medium">{{ t('dash.users.total') }}</th>
+              <th v-if="sort === 'cost'" class="pb-2 text-right font-medium" data-test="dash-users-cost-head">{{ t('team.usage.cost') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -31,8 +33,10 @@
                 </span>
               </td>
               <td class="py-1.5 text-right tabular-nums">{{ formatNumber(u.requests) }}</td>
-              <td class="py-1.5 text-right tabular-nums">{{ formatCompact(u.tokens) }}</td>
-              <td class="py-1.5 text-right tabular-nums">{{ formatMoney(u.actual_cost, 4) }}</td>
+              <td class="py-1.5 text-right tabular-nums" data-test="dash-user-input">{{ formatCompact(u.input_tokens + u.cache_creation_tokens + u.cache_read_tokens) }}</td>
+              <td class="py-1.5 text-right tabular-nums" data-test="dash-user-output">{{ formatCompact(u.output_tokens) }}</td>
+              <td class="py-1.5 text-right font-medium tabular-nums" data-test="dash-user-total">{{ formatCompact(u.tokens) }}</td>
+              <td v-if="sort === 'cost'" class="py-1.5 text-right tabular-nums" data-test="dash-user-cost">{{ formatMoney(u.actual_cost, 4) }}</td>
             </tr>
           </tbody>
         </table>

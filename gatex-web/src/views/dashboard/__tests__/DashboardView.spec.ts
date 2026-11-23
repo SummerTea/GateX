@@ -4,6 +4,9 @@ import { GxDateRangePicker } from '@/components/base'
 import { cleanup } from '@/components/base/__tests__/real'
 import { getUsageStats } from '@/api/usageRecords'
 import { setMockFault } from '@/api/mock'
+import { setMockServerTimezone } from '@/api/mock/zone'
+import { setServerZone } from '@/utils/serverZone'
+import { browserZone, dayText } from '@/utils/zoned'
 import DashboardView from '../DashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -26,7 +29,7 @@ const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').t
 const rowsOf = (card: string) => $$(`[data-test=${card}] [data-test=dist-row]`).map((r) => r.querySelector('td')!.textContent!.trim())
 
 const ready = async () => {
-  await waitFor(() => !$('[data-test=my-refresh]')!.hasAttribute('aria-busy'))
+  await waitFor(() => !!$('[data-test=my-refresh]') && !$('[data-test=my-refresh]')!.hasAttribute('aria-busy'))
   await flushPromises()
 }
 
@@ -70,6 +73,20 @@ describe('工作台: what is asked, and of whom', () => {
     expect(perKey.length).toBeGreaterThan(0)
     expect(new Set(perKey.map((c) => c.params.api_key_id)).size).toBe(perKey.length)
     expect(perKey.length).toBeLessThanOrEqual(20)
+  })
+})
+
+describe('工作台: the days are the server\'s', () => {
+  it('the last seven days are counted in the server\'s zone, which every read names', async () => {
+    const zone = browserZone() === 'Pacific/Kiritimati' ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati'
+    await mount('alice@gatex.dev', 0, () => setMockServerTimezone(zone))
+    const today = dayText(Date.now(), zone)
+    expect(snapshot()[0].params).toMatchObject({ end_date: today, timezone: zone })
+    expect(snapshot()[0].params.start_date).toBe(dayText(Date.now() - 6 * 86400000, zone))
+    for (const c of [...stats(), ...snapshot(), ...get('/usage/dashboard/models')]) expect(c.params.timezone, c.url).toBe(zone)
+    // seven days in the chart, aligned to the server's days
+    expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7)
+    setServerZone(null)
   })
 })
 

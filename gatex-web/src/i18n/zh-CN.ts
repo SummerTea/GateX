@@ -121,6 +121,8 @@ export default {
   dash: {
     window: '时间范围',
     preset: '快捷选择',
+    apply: '应用',
+    zoneHint: '服务器所在时区：时间范围、日期和图表的时间点都按这个时区计算',
     start: '开始时间',
     end: '结束时间',
     rangeOrder: '结束时间须晚于开始时间',
@@ -134,10 +136,10 @@ export default {
       keysActive: '启用 {n}',
       accounts: '模型供应商',
       accountsHealth: '正常 {ok} · 异常 {bad}',
-      accountsHelp: '异常：报错、限流或过载的上游账号。',
-      activeUsers: '今日活跃用户',
-      usersTotal: '共 {n} 个用户',
-      activeUsersHelp: '今日有请求的用户数，不是登录用户数。',
+      accountsHelp: '异常：状态为错误的上游账号。限流 {limited}、过载 {overloaded}，不计入正常与异常。',
+      activeUsers: '今日活跃成员',
+      usersTotal: '共 {n} 个成员',
+      activeUsersHelp: '今日有请求的成员数（团队成员账号，不是登录数）。',
       duration: '平均响应耗时',
       durationHelp: '请求从发起到完成的平均耗时，不是 TTFT。RPM、TPM 为近 5 分钟的每分钟请求数和 Token 数，不随所选时间范围变化。'
     },
@@ -159,7 +161,7 @@ export default {
       duration: '请求耗时'
     },
     models: { title: '模型分布', totalTokens: '总 Token' },
-    trend: { ttft: '总 Token 与 TTFT 趋势', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
+    trend: { ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
     my: {
       group: '套餐',
       groups: '套餐分布',
@@ -202,7 +204,7 @@ export default {
       keysFailed: 'API Key 列表加载失败',
       keyStatus: { inactive: '已停用', revoked: '已撤销' }
     },
-    users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
+    users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
   },
   ops: {
     window: '时间窗口',

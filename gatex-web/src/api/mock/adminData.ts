@@ -8,6 +8,7 @@
  */
 import { mockMembershipsOf, mockPersons } from './teamData'
 import { mockUserErrorViewAllowed } from './usageRecordsData'
+import { mockServerZone } from './zone'
 import type {
   ComplianceStatus,
   ContainResult,
@@ -149,7 +150,7 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
     'GET /settings/public': () => {
       const { ops_monitoring_enabled: _o, ...pub } = flags
       void _o
-      return { ...pub, allow_user_view_error_requests: mockUserErrorViewAllowed() }
+      return { ...pub, allow_user_view_error_requests: mockUserErrorViewAllowed(), server_timezone: mockServerZone() }
     },
     'GET /admin/settings': (c) => {
       admin(c)

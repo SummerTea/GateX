@@ -3,6 +3,7 @@
  * backend/internal/handler/admin/dashboard_handler.go, mirrors frontend/src/api/admin/dashboard.ts).
  * Dates are `YYYY-MM-DD` read in the `timezone` http.ts adds to every GET; the end day is inclusive.
  */
+import { withZone } from '@/utils/serverZone'
 import { http } from './http'
 
 /** usagestats.DashboardStats: the fields the cards use. */
@@ -87,7 +88,7 @@ export async function getPlatformStats(signal?: AbortSignal): Promise<PlatformSt
 }
 
 export async function getPlatformTrend(p: DashboardRange & DashboardScope & { granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<PlatformTrendPoint[]> {
-  return (await http.get<{ trend: PlatformTrendPoint[] | null }>('/admin/dashboard/trend', { params: p, signal })).data.trend ?? []
+  return (await http.get<{ trend: PlatformTrendPoint[] | null }>('/admin/dashboard/trend', { params: withZone(p), signal })).data.trend ?? []
 }
 
 /** The keys of one upstream user (GET /admin/users/:id/api-keys): only what a filter needs. The key itself is never read here. */
@@ -109,6 +110,3 @@ export async function listUserKeys(userId: number, signal?: AbortSignal): Promis
   return out
 }
 
-export async function getPlatformModels(p: DashboardRange & Omit<DashboardScope, 'model'>, signal?: AbortSignal): Promise<PlatformModelStat[]> {
-  return (await http.get<{ models: PlatformModelStat[] | null }>('/admin/dashboard/models', { params: p, signal })).data.models ?? []
-}

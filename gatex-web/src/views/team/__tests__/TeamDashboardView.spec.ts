@@ -94,6 +94,23 @@ describe('TeamDashboardView: trend, model split and top members', () => {
     expect(modelCalls()).toHaveLength(1)
   })
 
+  it('a figure the server leaves out of a bucket (null) is a zero on the chart, as it always was: the line is not broken', async () => {
+    const totals = { requests: 3, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0 }
+    const bucket = (start: string, requests: number | null) => ({ ...totals, start, requests })
+    await mount('alice@gatex.dev', 0, '/team/dashboard?range_from=2026-11-18&range_to=2026-11-20', async () => {
+      setMockFault({
+        method: 'GET',
+        path: '/gatex/team/teams/:id/usage/trend',
+        body: { code: 0, message: 'success', data: { granularity: 'day', timezone: 'UTC', start: '2026-11-18', end: '2026-11-20', buckets: [bucket('2026-11-18T00:00:00Z', 2), bucket('2026-11-19T00:00:00Z', null), bucket('2026-11-20T00:00:00Z', 5)], totals } }
+      })
+    })
+    await waitFor(() => $$('[data-test=trend-panel] [data-test=chart-point]').length === 3)
+    const titles = $$('[data-test=trend-panel] [data-test=chart-point]').map((p) => p.getAttribute('title')!)
+    expect(titles[1]).toMatch(/ · 0$/)
+    // one continuous line through the three points
+    expect($('[data-test=trend-panel] [data-test=chart-line-path]')!.getAttribute('d')!.match(/M/g)).toHaveLength(1)
+  })
+
   const hour = () => $('[data-test=trend-granularity] [data-value=hour]') as HTMLButtonElement
   const hourReason = () => $('[data-test=trend-granularity] [data-test=segmented-reason]')?.textContent ?? null
 

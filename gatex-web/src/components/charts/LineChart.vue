@@ -31,7 +31,7 @@
             :class="colour(s, i).stroke"
             stroke-width="2"
             stroke-linejoin="round"
-            stroke-linecap="round"
+            :stroke-linecap="s.dashed ? undefined : 'round'"
             :stroke-dasharray="s.dashed ? '6 4' : undefined"
             vector-effect="non-scaling-stroke"
             :data-test="`chart-path-${s.key}`"

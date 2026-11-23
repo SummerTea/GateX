@@ -11,6 +11,8 @@ export interface PublicSettingsLite {
   available_channels_enabled: boolean
   /** Members may see their failed requests (GET /usage/errors answers 403 while off). */
   allow_user_view_error_requests?: boolean
+  /** The IANA zone of the server (dto.PublicSettings.ServerTimezone): the zone upstream cuts its days and keys its buckets in. */
+  server_timezone?: string
 }
 
 export async function getPublicSettings(signal?: AbortSignal): Promise<PublicSettingsLite> {

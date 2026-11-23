@@ -9,19 +9,32 @@ export interface PanelView<T> {
   data: T | null
 }
 
+/** Answers kept for what was asked (`key`) until the page clears the cache (a refresh): a switch back asks nothing. */
+export interface Memo<T> {
+  cache: Map<string, T>
+  key: string
+}
+
 /**
  * One read of one block. A newer read of the same block cancels the older one. A failed read clears the data:
  * it belonged to the window the block was asked for, and must not stand for the new one.
  */
-export async function runPanel<T>(state: Loaded<T>, fetch: (signal: AbortSignal) => Promise<T>, fallback: string): Promise<void> {
+export async function runPanel<T>(state: Loaded<T>, fetch: (signal: AbortSignal) => Promise<T>, fallback: string, memo?: Memo<T>): Promise<void> {
   state.controller?.abort()
   const mine = (state.controller = new AbortController())
-  state.loading = true
   state.error = ''
   state.data = null
+  // Asked before (this window, this scope, this granularity) and not refreshed since: nothing is sent.
+  if (memo?.cache.has(memo.key)) {
+    state.data = memo.cache.get(memo.key) as T
+    state.loading = false
+    return
+  }
+  state.loading = true
   try {
     const data = await fetch(mine.signal)
     if (mine.signal.aborted) return
+    memo?.cache.set(memo.key, data)
     ;(state as Loaded<unknown>).data = data
   } catch (e) {
     if (mine.signal.aborted || axios.isCancel(e)) return

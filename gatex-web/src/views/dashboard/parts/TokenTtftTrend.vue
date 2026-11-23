@@ -1,6 +1,13 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-ttft-trend">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ t('dash.trend.ttft') }}</h3>
+    <h3 class="mb-3 flex items-center text-body font-medium text-fg">
+      {{ t('dash.trend.ttft') }}
+      <GxTooltip trigger="click" :content="t('dash.trend.ttftHelp')">
+        <template #trigger>
+          <button type="button" :title="t('dash.trend.ttftHelp')" :aria-label="t('dash.trend.ttft')" class="inline-flex rounded text-icon hover:text-brand-500" data-test="ttft-help-trigger"><GxIcon name="info" /></button>
+        </template>
+      </GxTooltip>
+    </h3>
     <GxSkeleton v-if="state.loading && !state.data" height="220px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-ttft-trend-error" @retry="emit('retry')" />
     <template v-else>
@@ -13,7 +20,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxSkeleton } from '@/components/base'
+import { GxSkeleton, GxTooltip } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact } from '@/components/house'

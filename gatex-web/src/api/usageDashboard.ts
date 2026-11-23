@@ -12,6 +12,8 @@ export interface MyDashboardFilter {
   group_id?: number
   api_key_id?: number
   model?: string
+  /** The zone the days are read in: the server's (utils/serverZone.ts). */
+  timezone?: string
 }
 
 /** userGroupStat: the split by plan (group). */

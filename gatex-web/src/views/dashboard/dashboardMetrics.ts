@@ -5,7 +5,7 @@
  *  - total tokens = total input + output; cache hit rate = cache read / total input;
  *  - ISL = total input / requests; OSL = output / requests (the front end divides: no endpoint returns them).
  */
-import type { PlatformTrendPoint } from '@/api/adminDashboard'
+import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard'
 import type { ResolvedNativeUser } from '@/api/admin'
 import type { LatencyBucket, LatencyStats, RankedUser, ThroughputStats } from '@/api/dashboardAdmin'
 import { bucketLabel } from './dashboardRange'
@@ -51,15 +51,19 @@ export function totalsOf(c: { requests: number; input: number; cacheCreation: nu
   }
 }
 
-/** The sum of the buckets of a trend: the figures of the window (every bucket counted once). */
-export function sumTrend(points: PlatformTrendPoint[]): TokenTotals {
+/**
+ * The figures of the window: the sum of the rows of the model split (GateX's /models, which reads the window to the
+ * minute, so these are exactly the window's). A chosen model is that row alone.
+ */
+export function sumModels(rows: PlatformModelStat[], model = ''): TokenTotals {
   const sum = { requests: 0, input: 0, cacheCreation: 0, cacheRead: 0, output: 0 }
-  for (const p of points) {
-    sum.requests += n(p.requests)
-    sum.input += n(p.input_tokens)
-    sum.cacheCreation += n(p.cache_creation_tokens)
-    sum.cacheRead += n(p.cache_read_tokens)
-    sum.output += n(p.output_tokens)
+  for (const m of rows) {
+    if (model && m.model !== model) continue
+    sum.requests += n(m.requests)
+    sum.input += n(m.input_tokens)
+    sum.cacheCreation += n(m.cache_creation_tokens)
+    sum.cacheRead += n(m.cache_read_tokens)
+    sum.output += n(m.output_tokens)
   }
   return totalsOf(sum)
 }
@@ -137,18 +141,18 @@ export function rateText(v: number | null | undefined): string {
 export interface PercentileRow {
   key: string
   label: string
-  /** P50, P90, P95, P99. */
-  cells: [string, string, string, string]
+  /** P50, P90, P95. */
+  cells: [string, string, string]
 }
 
 /** TTFT, TPOT and request time, one row each; a metric without a sample has no row. */
 export function latencyRows(s: { ttft: LatencyStats; tpot: LatencyStats; duration: LatencyStats }, labels: { ttft: string; tpot: string; duration: string }): PercentileRow[] {
   const row = (key: 'ttft' | 'tpot' | 'duration', g: LatencyStats): PercentileRow[] =>
-    g.sample_count > 0 ? [{ key, label: labels[key], cells: [msText(g.p50_ms), msText(g.p90_ms), msText(g.p95_ms), msText(g.p99_ms)] }] : []
+    g.sample_count > 0 ? [{ key, label: labels[key], cells: [msText(g.p50_ms), msText(g.p90_ms), msText(g.p95_ms)] }] : []
   return [...row('ttft', s.ttft), ...row('tpot', s.tpot), ...row('duration', s.duration)]
 }
 
 /** The output rate row: P90 is the rate 90% of the requests reach (the percentiles run descending). */
 export function rateRow(g: ThroughputStats, label: string): PercentileRow | null {
-  return g.sample_count > 0 ? { key: 'rate', label, cells: [rateText(g.p50), rateText(g.p90), rateText(g.p95), rateText(g.p99)] } : null
+  return g.sample_count > 0 ? { key: 'rate', label, cells: [rateText(g.p50), rateText(g.p90), rateText(g.p95)] } : null
 }

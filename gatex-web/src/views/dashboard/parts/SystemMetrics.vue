@@ -45,11 +45,12 @@ type Variant = 'brand' | 'success' | 'warning' | 'danger'
 const cards = computed<Array<{ key: string; title: string; value: string; hint: string; help?: string; icon: GxIconName; variant: Variant }>>(() => {
   const s = props.state.data
   if (!s) return []
-  // Upstream counts an account as unhealthy when it is in error, rate limited or overloaded.
-  const troubled = s.error_accounts + s.ratelimit_accounts + s.overload_accounts
+  // 异常 is the accounts in error, as AIStack counts it; rate-limited and overloaded ones are neither normal nor in error,
+  // and are said in the help rather than added to a figure they would double.
+  const troubled = s.error_accounts
   return [
     { key: 'keys', title: t('dash.system.keys'), value: formatNumber(s.total_api_keys), hint: t('dash.system.keysActive', { n: formatNumber(s.active_api_keys) }), icon: 'key', variant: 'brand' },
-    { key: 'accounts', title: t('dash.system.accounts'), value: formatNumber(s.total_accounts), hint: t('dash.system.accountsHealth', { ok: formatNumber(s.normal_accounts), bad: formatNumber(troubled) }), help: t('dash.system.accountsHelp'), icon: troubled > 0 ? 'warning' : 'link', variant: troubled > 0 ? 'danger' : 'brand' },
+    { key: 'accounts', title: t('dash.system.accounts'), value: formatNumber(s.total_accounts), hint: t('dash.system.accountsHealth', { ok: formatNumber(s.normal_accounts), bad: formatNumber(troubled) }), help: t('dash.system.accountsHelp', { limited: formatNumber(s.ratelimit_accounts), overloaded: formatNumber(s.overload_accounts) }), icon: troubled > 0 ? 'warning' : 'link', variant: troubled > 0 ? 'danger' : 'brand' },
     { key: 'activeUsers', title: t('dash.system.activeUsers'), value: formatNumber(s.active_users), hint: t('dash.system.usersTotal', { n: formatNumber(s.total_users) }), help: t('dash.system.activeUsersHelp'), icon: 'users', variant: 'success' },
     { key: 'duration', title: t('dash.system.duration'), value: msText(s.average_duration_ms), hint: `RPM ${formatCompact(s.rpm)} · TPM ${formatCompact(s.tpm)}`, help: t('dash.system.durationHelp'), icon: 'clock', variant: 'danger' }
   ]

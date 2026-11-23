@@ -7,6 +7,7 @@
  */
 import type { PaginatedResponse } from '../types'
 import type { UsageErrorDetail, UsageErrorRow, UsageRecord, UsageStats } from '../usageRecords'
+import { browserZone, dayText, isZone, wallOf } from '@/utils/zoned'
 import { GROUPS, keysOf } from './userData'
 
 export interface UsageCtx {
@@ -133,23 +134,19 @@ function errors(memberId: number): UsageErrorDetail[] {
   })
 }
 
-const pad2 = (n: number): string => String(n).padStart(2, '0')
-/** The local `YYYY-MM-DD` of an instant: the zone the page sends as `timezone` is the browser's, which is this process's. */
-const localDay = (iso: string): string => {
-  const d = new Date(iso)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-}
+/** The zone a request's days are cut in: its `timezone` (the browser's unless the page names the server's). */
+const zoneOf = (p: Record<string, string>): string => (isZone(p.timezone) ? p.timezone : browserZone())
 
-/** `YYYY-MM-DD` day bounds in the caller's zone: the end day is inclusive (the server adds one day). */
-function inRange(iso: string, from?: string, to?: string): boolean {
-  const day = localDay(iso)
+/** `YYYY-MM-DD` day bounds in the request's zone: the end day is inclusive (the server adds one day). */
+function inRange(iso: string, from: string | undefined, to: string | undefined, zone: string): boolean {
+  const day = dayText(Date.parse(iso), zone)
   return (!from || day >= from) && (!to || day <= to)
 }
 
 function filterRecords(memberId: number, p: Record<string, string>): UsageRecord[] {
   return records(memberId).filter(
     (r) =>
-      inRange(r.created_at, p.start_date, p.end_date) &&
+      inRange(r.created_at, p.start_date, p.end_date, zoneOf(p)) &&
       (!p.api_key_id || r.api_key_id === Number(p.api_key_id)) &&
       (!p.group_id || r.group_id === Number(p.group_id)) &&
       (!p.model || r.model === p.model) &&
@@ -159,7 +156,10 @@ function filterRecords(memberId: number, p: Record<string, string>): UsageRecord
 }
 
 /** The bucket key upstream's trend uses: `YYYY-MM-DD HH:00` by hour, `YYYY-MM-DD` by day. */
-const bucketKey = (iso: string, hourly: boolean): string => (hourly ? `${localDay(iso)} ${pad2(new Date(iso).getHours())}:00` : localDay(iso))
+const bucketKey = (iso: string, hourly: boolean, zone: string): string => {
+  const ms = Date.parse(iso)
+  return hourly ? `${dayText(ms, zone)} ${String(wallOf(ms, zone).h).padStart(2, '0')}:00` : dayText(ms, zone)
+}
 
 function sums(list: UsageRecord[]) {
   const sum = (f: (r: UsageRecord) => number) => list.reduce((s, r) => s + f(r), 0)
@@ -231,7 +231,10 @@ export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
       const out: Record<string, unknown> = { generated_at: new Date().toISOString(), start_date: p.start_date, end_date: p.end_date, granularity: hourly ? 'hour' : 'day' }
       if (on('include_trend', true)) {
         const buckets = new Map<string, UsageRecord[]>()
-        for (const r of rows) buckets.set(bucketKey(r.created_at, hourly), [...(buckets.get(bucketKey(r.created_at, hourly)) ?? []), r])
+        for (const r of rows) {
+          const key = bucketKey(r.created_at, hourly, zoneOf(p))
+          buckets.set(key, [...(buckets.get(key) ?? []), r])
+        }
         out.trend = [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, list]) => ({ date, ...sums(list) }))
       }
       if (on('include_model_stats', true)) out.models = modelStats(rows)
@@ -252,7 +255,7 @@ export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
       const rows = errors(memberId)
         .filter(
           (e) =>
-            inRange(e.created_at, p.start_date, p.end_date) &&
+            inRange(e.created_at, p.start_date, p.end_date, zoneOf(p)) &&
             (!p.api_key_id || keysOf(memberId).some((k) => k.id === Number(p.api_key_id) && k.name === e.key_name)) &&
             (!p.model || e.model === p.model) &&
             (!p.status_code || e.status_code === Number(p.status_code)) &&

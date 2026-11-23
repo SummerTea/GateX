@@ -1,10 +1,14 @@
 /**
- * Where the dashboard's model split and token trend are read from, in one place. Today both are upstream's
- * (whole days: `upstreamDays`). GateX is adding minute-precise reads with the same filters; switching a source is
- * a change of its body here (it can take the window as it is, `gatexWindow`), and no page changes.
+ * Where the dashboard's model split and token trend are read from, in one place.
+ *  - The model split is GateX's `/gatex/admin/dashboard/models`: the window to the minute, grouped by the raw model
+ *    column, with the same filters (user, API key, model) as the latency reads. The figures of the window (requests,
+ *    tokens) are the sum of its rows, so they are exactly the window's.
+ *  - The token trend is still upstream's (whole days; hourly buckets are cut to the window by `windowTrend`).
+ * A source changes in its body here and no page changes.
  */
-import { getPlatformModels, getPlatformTrend, type DashboardScope, type PlatformModelStat, type PlatformTrendPoint } from '@/api/adminDashboard'
-import { upstreamDays, type DashRange, type Granularity } from './dashboardRange'
+import { getPlatformTrend, type DashboardScope, type PlatformModelStat, type PlatformTrendPoint } from '@/api/adminDashboard'
+import { getModelStats, type DashboardFilter } from '@/api/dashboardAdmin'
+import { gatexWindow, upstreamDays, type DashRange, type Granularity } from './dashboardRange'
 
 type Window = Pick<DashRange, 'start' | 'end'>
 
@@ -12,5 +16,5 @@ type Window = Pick<DashRange, 'start' | 'end'>
 export const readTrend = (range: Window, scope: DashboardScope, granularity: Granularity, signal?: AbortSignal): Promise<PlatformTrendPoint[]> =>
   getPlatformTrend({ ...upstreamDays(range), ...scope, granularity }, signal)
 
-/** The model split of the window. It does not read `model`: that filter is applied by the page. */
-export const readModels = (range: Window, scope: Omit<DashboardScope, 'model'>, signal?: AbortSignal): Promise<PlatformModelStat[]> => getPlatformModels({ ...upstreamDays(range), ...scope }, signal)
+/** The model split of the window (and, summed, its totals). */
+export const readModels = (range: Window, scope: DashboardFilter, signal?: AbortSignal): Promise<PlatformModelStat[]> => getModelStats({ ...gatexWindow(range), ...scope }, signal)

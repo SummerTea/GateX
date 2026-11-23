@@ -4,10 +4,17 @@
       <component :is="icon" class="h-5 w-5" aria-hidden="true" />
     </div>
     <div class="min-w-0 flex-1">
-      <p class="truncate text-caption text-fg-muted" :title="help">
-        {{ title }}
-        <GxIcon v-if="help" name="info" class="ml-0.5 inline align-[-1px]" data-test="stat-help" />
-      </p>
+      <div class="flex min-w-0 items-center text-caption text-fg-muted">
+        <span class="truncate">{{ title }}</span>
+        <!-- How the figure is defined: a button, so it opens by click, touch or Enter (and shows as a title on hover). -->
+        <GxTooltip v-if="help" trigger="click" :content="help" data-test="stat-help">
+          <template #trigger>
+            <button type="button" :title="help" :aria-label="title" class="inline-flex rounded text-icon hover:text-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="stat-help-trigger">
+              <GxIcon name="info" />
+            </button>
+          </template>
+        </GxTooltip>
+      </div>
       <div class="mt-0.5 flex items-baseline gap-2">
         <p class="truncate text-[20px] font-semibold leading-7 text-fg" :title="String(formattedValue)">
           {{ formattedValue }}
@@ -29,6 +36,7 @@
 import { computed } from 'vue'
 import type { Component } from 'vue'
 import { GxIcon } from '@/components/icons'
+import GxTooltip from './GxTooltip.vue'
 
 type ChangeType = 'up' | 'down' | 'neutral'
 type IconVariant = 'brand' | 'success' | 'warning' | 'danger'

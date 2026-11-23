@@ -1,17 +1,24 @@
 /**
- * Mock of the platform dashboard reads: upstream's (GET /admin/dashboard/trend, /models) and GateX's
- * (GET /gatex/admin/dashboard/latency-summary, latency-trend, users-ranking).
+ * Mock of the platform dashboard reads: upstream's (GET /admin/dashboard/trend) and GateX's
+ * (GET /gatex/admin/dashboard/latency-summary, latency-trend, models, users-ranking), and upstream's
+ * GET /admin/users/:id/api-keys.
  *
- * Both are computed from ONE set of request rows (a few requests at :20 past 09, 10 and 15 o'clock of every
- * day), so the two sides agree the way the real ones do over usage_logs. The contracts are the servers':
- *  - upstream (handler/admin/dashboard_handler.go parseTimeRange): only `start_date`/`end_date`, WHOLE days, the end
- *    day included; a bucket is returned only when it has rows; `model` narrows the trend only, the model split
- *    ignores it; hour buckets are `YYYY-MM-DD HH:00`, day buckets `YYYY-MM-DD`.
- *  - GateX (gatex/httpapi/handlers_dashboard.go, usage/dashboard.go): `start_time`/`end_time` both required, the
- *    half-open range [start, end), at most 93 days, hourly buckets at most 7 days; the model filter is the raw
- *    column; only buckets with rows; sort_by cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller
- *    is the platform administrator.
+ * All are computed from ONE set of request rows (a few requests at :20 past 09, 10 and 15 o'clock of every day), laid
+ * out on the wall clock of the SERVER's zone (mock/zone.ts: the zone it reports as `server_timezone`), so the two
+ * sides agree the way the real ones do over usage_logs and a browser in another zone sees the same buckets. The
+ * contracts are the servers':
+ *  - upstream (handler/admin/dashboard_handler.go parseTimeRange): only `start_date`/`end_date` as `YYYY-MM-DD` (anything
+ *    else is the last seven days), WHOLE days in the request's `timezone`, the end day included; a bucket is returned only
+ *    when it has rows; hour buckets are `YYYY-MM-DD HH:00`, day buckets `YYYY-MM-DD`, both on the server's clock.
+ *  - GateX (gatex/httpapi/handlers_dashboard.go, usage/dashboard.go): `timezone` must name a zone, `start_time`/`end_time`
+ *    both required (RFC 3339 with seconds, or `YYYY-MM-DD[T ]HH:mm`, or `YYYY-MM-DD`, read in `timezone`), the half-open
+ *    range [start, end), at most 93 days, hourly buckets at most 7 days; the model filter is the raw column; only buckets
+ *    with rows; models and the ranking take user_id/api_key_id/model filters (the ranking ignores user_id); sort_by
+ *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
+import { dayText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { mockServerZone } from './zone'
+
 type Req = { url?: string; headers: unknown; params?: unknown }
 type Handler = (config: Req, body: unknown) => unknown
 
@@ -22,19 +29,15 @@ export interface DashboardCtx {
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string | number | undefined>
 const pad = (n: number): string => String(n).padStart(2, '0')
-const dayKey = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const hourKey = (d: Date): string => `${dayKey(d)} ${pad(d.getHours())}:00`
+const hourKey = (ms: number, zone: string): string => `${dayText(ms, zone)} ${pad(wallOf(ms, zone).h)}:00`
 
-/** An instant as the server reads it: RFC 3339, or a wall-clock `YYYY-MM-DD[T ]HH:mm` / `YYYY-MM-DD` in the caller's zone (the test zone). */
-function wall(raw: string): Date | null {
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) {
+/** An instant as the server reads it: RFC 3339 (seconds required, as Go's), or a wall-clock text in `zone`. */
+function wall(raw: string, zone: string): number | null {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) {
     const t = Date.parse(raw)
-    return Number.isNaN(t) ? null : new Date(t)
+    return Number.isNaN(t) ? null : t
   }
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(raw)
-  if (!m) return null
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0))
-  return Number.isNaN(d.getTime()) ? null : d
+  return parseWall(raw, zone)
 }
 
 /** Who made the requests: three people of the seed and one upstream user that is no GateX member row. */
@@ -54,7 +57,7 @@ export const MOCK_KEYS: Record<number, { user: number; name: string }> = {
 }
 
 interface Row {
-  at: Date
+  at: number
   user: number
   key: number
   model: string
@@ -79,13 +82,15 @@ const TEMPLATES: Array<Omit<Row, 'at'>> = [
   { user: 9001, key: 91, model: 'claude-haiku-4-5', input: 90, output: 5, cacheCreation: 0, cacheRead: 0, cost: 0.01, actual: 0.01, ttft: 150, duration: 400, stream: true }
 ]
 
-/** Every request row in [from, to). The hours differ a little so a trend is not a straight line. */
-function rows(from: Date, to: Date): Row[] {
+/** Every request row in [from, to) (instants): the slots of each wall day of the server's zone. The hours differ a little so a trend is not a straight line. */
+function rows(from: number, to: number, zone: string): Row[] {
   const out: Row[] = []
-  const last = new Date(to.getFullYear(), to.getMonth(), to.getDate())
-  for (let d = new Date(from.getFullYear(), from.getMonth(), from.getDate()); d <= last && out.length < 20000; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+  const w = wallOf(from, zone)
+  for (let i = -1; i < 400 && out.length < 20000; i++) {
+    const day = wallOf(wallToMs(w.y, w.mo, w.d + i, 12, 0, zone), zone)
+    if (wallToMs(day.y, day.mo, day.d, 0, 0, zone) > to) break
     SLOTS.forEach((h, s) => {
-      const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, 20)
+      const at = wallToMs(day.y, day.mo, day.d, h, 20, zone)
       if (at < from || at >= to) return
       const k = 1 + s * 0.1
       for (const t of TEMPLATES) out.push({ ...t, at, input: Math.round(t.input * k), output: Math.round(t.output * k), ttft: t.ttft ? Math.round(t.ttft * k) : 0, duration: Math.round(t.duration * k) })
@@ -107,7 +112,7 @@ const filterOf = (c: Req): Filter => ({
   key: q(c).api_key_id ? Number(q(c).api_key_id) : undefined,
   model: q(c).model ? String(q(c).model) : undefined
 })
-const matches = (r: Row, f: Filter, withModel = true): boolean => (!f.user || r.user === f.user) && (!f.key || r.key === f.key) && (!withModel || !f.model || r.model === f.model)
+const matches = (r: Row, f: Filter): boolean => (!f.user || r.user === f.user) && (!f.key || r.key === f.key) && (!f.model || r.model === f.model)
 
 /** percentile_cont over the sorted values (linear interpolation); null without samples. */
 function percentile(sorted: number[], p: number): number | null {
@@ -123,37 +128,40 @@ function statsOf(values: number[], descending: boolean, unit: 'ms' | 'rate') {
   const k = unit === 'ms' ? '_ms' : ''
   return { sample_count: sorted.length, [`avg${k}`]: avg, [`p50${k}`]: percentile(sorted, 0.5), [`p90${k}`]: percentile(sorted, 0.9), [`p95${k}`]: percentile(sorted, 0.95), [`p99${k}`]: percentile(sorted, 0.99) }
 }
+const sum = (list: Row[], f: (r: Row) => number): number => list.reduce((s, r) => s + f(r), 0)
 
 export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
   const admin = (c: Req) => {
     if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
   }
 
-  /** Upstream's whole days: `start_date`, and `end_date` INCLUDED. Absent or unreadable = the last seven days. */
-  const upstreamWindow = (c: Req): { from: Date; to: Date } => {
-    const s = wall(String(q(c).start_date ?? ''))
-    const e = wall(String(q(c).end_date ?? ''))
-    const now = new Date()
-    const from = s ?? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)
-    const to = e ? new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1) : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-    return { from, to }
+  /** Upstream's whole days of the request's zone: `start_date`, and `end_date` INCLUDED. Absent or not `YYYY-MM-DD`: the last seven days. */
+  const upstreamWindow = (c: Req): { from: number; to: number; zone: string } => {
+    const zone = isZone(q(c).timezone) ? String(q(c).timezone) : mockServerZone()
+    const now = wallOf(Date.now(), zone)
+    const day = (v: unknown): number | null => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? parseWall(String(v), zone) : null)
+    const s = day(q(c).start_date)
+    const e = day(q(c).end_date)
+    const from = s ?? wallToMs(now.y, now.mo, now.d - 7, 0, 0, zone)
+    const to = e !== null ? wallToMs(wallOf(e, zone).y, wallOf(e, zone).mo, wallOf(e, zone).d + 1, 0, 0, zone) : wallToMs(now.y, now.mo, now.d + 1, 0, 0, zone)
+    return { from, to, zone }
   }
 
-  /** GateX's window: both required, [start, end), at most 93 days. */
-  const gatexWindow = (c: Req): { start: Date; end: Date } => {
+  /** GateX's window: `timezone` a zone, both times required, [start, end), at most 93 days. */
+  const gatexWindow = (c: Req): { start: number; end: number; zone: string } => {
     admin(c)
+    const tz = q(c).timezone
+    if (!isZone(tz)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid timezone')
     const rs = String(q(c).start_time ?? '').trim()
     const re = String(q(c).end_time ?? '').trim()
     if (!rs || !re) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'start_time and end_time are required')
-    const start = wall(rs)
-    if (!start) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid start_time')
-    const end = wall(re)
-    if (!end) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid end_time')
-    return { start, end }
-  }
-  const checkRange = (start: Date, end: Date): void => {
-    if (end.getTime() <= start.getTime()) ctx.fail(400, 'GATEX_INVALID_RANGE', 'end must be after start')
-    if (end.getTime() - start.getTime() > 93 * 86400000) ctx.fail(400, 'GATEX_RANGE_TOO_LARGE', 'the time range exceeds 93 days')
+    const start = wall(rs, tz)
+    if (start === null) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid start_time')
+    const end = wall(re, tz)
+    if (end === null) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid end_time')
+    if (end <= start) ctx.fail(400, 'GATEX_INVALID_RANGE', 'end must be after start')
+    if (end - start > 93 * 86400000) ctx.fail(400, 'GATEX_RANGE_TOO_LARGE', 'the time range exceeds 93 days')
+    return { start, end, zone: tz }
   }
 
   return {
@@ -169,15 +177,15 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       return { items: all.slice((page - 1) * size, page * size), total: all.length, page, page_size: size, pages: Math.max(1, Math.ceil(all.length / size)) }
     },
 
-    /** Upstream: buckets with rows only, by day or hour; `model` narrows it. */
+    /** Upstream: buckets with rows only, by day or hour of the server's clock; `model` narrows it. */
     'GET /admin/dashboard/trend': (c) => {
       admin(c)
-      const { from, to } = upstreamWindow(c)
+      const { from, to, zone } = upstreamWindow(c)
       const hourly = q(c).granularity === 'hour'
       const f = filterOf(c)
       const buckets = new Map<string, Row[]>()
-      for (const r of rows(from, to).filter((x) => matches(x, f))) {
-        const key = hourly ? hourKey(r.at) : dayKey(r.at)
+      for (const r of rows(from, to, zone).filter((x) => matches(x, f))) {
+        const key = hourly ? hourKey(r.at, zone) : dayText(r.at, zone)
         buckets.set(key, [...(buckets.get(key) ?? []), r])
       }
       const trend = [...buckets.entries()]
@@ -185,43 +193,20 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         .map(([date, list]) => ({
           date,
           requests: list.length,
-          input_tokens: list.reduce((s, r) => s + r.input, 0),
-          output_tokens: list.reduce((s, r) => s + r.output, 0),
-          cache_creation_tokens: list.reduce((s, r) => s + r.cacheCreation, 0),
-          cache_read_tokens: list.reduce((s, r) => s + r.cacheRead, 0),
-          total_tokens: list.reduce((s, r) => s + tokensOf(r), 0),
-          cost: round2(list.reduce((s, r) => s + r.cost, 0)),
-          actual_cost: round2(list.reduce((s, r) => s + r.actual, 0))
+          input_tokens: sum(list, (r) => r.input),
+          output_tokens: sum(list, (r) => r.output),
+          cache_creation_tokens: sum(list, (r) => r.cacheCreation),
+          cache_read_tokens: sum(list, (r) => r.cacheRead),
+          total_tokens: sum(list, tokensOf),
+          cost: round2(sum(list, (r) => r.cost)),
+          actual_cost: round2(sum(list, (r) => r.actual))
         }))
       return { trend, start_date: q(c).start_date, end_date: q(c).end_date, granularity: hourly ? 'hour' : 'day' }
     },
-    /** Upstream: the model split of the days; it does not read `model`. */
-    'GET /admin/dashboard/models': (c) => {
-      admin(c)
-      const { from, to } = upstreamWindow(c)
-      const f = filterOf(c)
-      const byModel = new Map<string, Row[]>()
-      for (const r of rows(from, to).filter((x) => matches(x, f, false))) byModel.set(r.model, [...(byModel.get(r.model) ?? []), r])
-      const models = [...byModel.entries()]
-        .map(([model, list]) => ({
-          model,
-          requests: list.length,
-          input_tokens: list.reduce((s, r) => s + r.input, 0),
-          output_tokens: list.reduce((s, r) => s + r.output, 0),
-          cache_creation_tokens: list.reduce((s, r) => s + r.cacheCreation, 0),
-          cache_read_tokens: list.reduce((s, r) => s + r.cacheRead, 0),
-          total_tokens: list.reduce((s, r) => s + tokensOf(r), 0),
-          cost: round2(list.reduce((s, r) => s + r.cost, 0)),
-          actual_cost: round2(list.reduce((s, r) => s + r.actual, 0))
-        }))
-        .sort((a, b) => b.total_tokens - a.total_tokens)
-      return { models, start_date: q(c).start_date, end_date: q(c).end_date }
-    },
 
     'GET /gatex/admin/dashboard/latency-summary': (c) => {
-      const { start, end } = gatexWindow(c)
-      checkRange(start, end)
-      const list = rows(start, end).filter((r) => matches(r, filterOf(c)))
+      const { start, end, zone } = gatexWindow(c)
+      const list = rows(start, end, zone).filter((r) => matches(r, filterOf(c)))
       // AIStack's sample condition for TPOT and the rate: streamed, first token seen, at least 10 output tokens, finished after it.
       const sample = list.filter((r) => r.stream && r.ttft > 0 && r.output >= 10 && r.duration > r.ttft)
       return {
@@ -233,14 +218,13 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     },
 
     'GET /gatex/admin/dashboard/latency-trend': (c) => {
-      const { start, end } = gatexWindow(c)
+      const { start, end, zone } = gatexWindow(c)
       const gran = String(q(c).granularity ?? '') || 'day'
       if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
-      checkRange(start, end)
-      if (gran === 'hour' && end.getTime() - start.getTime() > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+      if (gran === 'hour' && end - start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
       const buckets = new Map<string, Row[]>()
-      for (const r of rows(start, end).filter((x) => matches(x, filterOf(c)))) {
-        const key = gran === 'hour' ? hourKey(r.at) : dayKey(r.at)
+      for (const r of rows(start, end, zone).filter((x) => matches(x, filterOf(c)))) {
+        const key = gran === 'hour' ? hourKey(r.at, zone) : dayText(r.at, zone)
         buckets.set(key, [...(buckets.get(key) ?? []), r])
       }
       const mean = (xs: number[]): number | null => (xs.length ? round2(xs.reduce((s, v) => s + v, 0) / xs.length) : null)
@@ -257,9 +241,30 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       }
     },
 
+    /** The model split of [start, end) by the raw model column, most tokens first (ties by name), as ModelStat. */
+    'GET /gatex/admin/dashboard/models': (c) => {
+      const { start, end, zone } = gatexWindow(c)
+      const byModel = new Map<string, Row[]>()
+      for (const r of rows(start, end, zone).filter((x) => matches(x, filterOf(c)))) byModel.set(r.model, [...(byModel.get(r.model) ?? []), r])
+      const models = [...byModel.entries()]
+        .map(([model, list]) => ({
+          model,
+          requests: list.length,
+          input_tokens: sum(list, (r) => r.input),
+          output_tokens: sum(list, (r) => r.output),
+          cache_creation_tokens: sum(list, (r) => r.cacheCreation),
+          cache_read_tokens: sum(list, (r) => r.cacheRead),
+          total_tokens: sum(list, tokensOf),
+          cost: round2(sum(list, (r) => r.cost)),
+          actual_cost: round2(sum(list, (r) => r.actual)),
+          account_cost: round2(sum(list, (r) => r.cost))
+        }))
+        .sort((a, b) => b.total_tokens - a.total_tokens || a.model.localeCompare(b.model))
+      return { models, start_date: dayText(start, zone), end_date: dayText(end - 1, zone) }
+    },
+
     'GET /gatex/admin/dashboard/users-ranking': (c) => {
-      const { start, end } = gatexWindow(c)
-      checkRange(start, end)
+      const { start, end, zone } = gatexWindow(c)
       const sortBy = String(q(c).sort_by ?? '') || 'cost'
       if (!['cost', 'requests', 'tokens'].includes(sortBy)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'sort_by must be cost, requests or tokens')
       let limit = 12
@@ -267,16 +272,21 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         if (!/^\d+$/.test(String(q(c).limit)) || Number(q(c).limit) < 1 || Number(q(c).limit) > 50) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'limit must be between 1 and 50')
         limit = Number(q(c).limit)
       }
-      const list = rows(start, end)
+      // user_id has no meaning for a per-user ranking and is ignored; model and api_key_id narrow it.
+      const f = { ...filterOf(c), user: undefined }
       const byUser = new Map<number, Row[]>()
-      for (const r of list) byUser.set(r.user, [...(byUser.get(r.user) ?? []), r])
+      for (const r of rows(start, end, zone).filter((x) => matches(x, f))) byUser.set(r.user, [...(byUser.get(r.user) ?? []), r])
       const all = [...byUser.entries()].map(([user_id, rs]) => ({
         user_id,
         email: MOCK_USERS[user_id]?.email ?? '',
         username: MOCK_USERS[user_id]?.username ?? '',
-        actual_cost: round2(rs.reduce((s, r) => s + r.actual, 0)),
+        actual_cost: round2(sum(rs, (r) => r.actual)),
         requests: rs.length,
-        tokens: rs.reduce((s, r) => s + tokensOf(r), 0)
+        tokens: sum(rs, tokensOf),
+        input_tokens: sum(rs, (r) => r.input),
+        output_tokens: sum(rs, (r) => r.output),
+        cache_creation_tokens: sum(rs, (r) => r.cacheCreation),
+        cache_read_tokens: sum(rs, (r) => r.cacheRead)
       }))
       // The measure first, then upstream's own order (cost, tokens), then the id.
       const order: Record<string, (a: (typeof all)[number], b: (typeof all)[number]) => number> = {
@@ -290,8 +300,8 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         total_requests: all.reduce((s, u) => s + u.requests, 0),
         total_tokens: all.reduce((s, u) => s + u.tokens, 0),
         sort_by: sortBy,
-        start_date: dayKey(start),
-        end_date: dayKey(new Date(end.getTime() - 1))
+        start_date: dayText(start, zone),
+        end_date: dayText(end - 1, zone)
       }
     }
   }

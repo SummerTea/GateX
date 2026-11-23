@@ -1,4 +1,3 @@
-
 <template>
   <div class="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-4" data-test="dash-filters">
     <div class="flex flex-col gap-1">
@@ -7,9 +6,14 @@
         <div class="w-[120px] max-w-full">
           <GxSelect id="dash-preset" model-value="" :options="presetOptions" :placeholder="t('dash.preset')" :aria-label="t('dash.preset')" :searchable="false" data-test="dash-preset" @update:model-value="pickPreset" />
         </div>
-        <input v-model="from" type="datetime-local" :aria-label="t('dash.start')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-start" @change="apply" />
-        <span class="text-fg-muted" aria-hidden="true">~</span>
-        <input v-model="to" type="datetime-local" :aria-label="t('dash.end')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-end" @change="apply" />
+        <!-- Typing changes nothing until the window is applied (the button, Enter, or leaving the field). -->
+        <form class="flex flex-wrap items-center gap-2" novalidate data-test="dash-window-form" @submit.prevent="apply">
+          <input v-model="from" type="datetime-local" :aria-label="t('dash.start')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-start" @blur="apply" />
+          <span class="text-fg-muted" aria-hidden="true">~</span>
+          <input v-model="to" type="datetime-local" :aria-label="t('dash.end')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-end" @blur="apply" />
+          <GxButton type="submit" data-test="dash-apply">{{ t('dash.apply') }}</GxButton>
+          <span v-if="zone" class="text-caption text-fg-muted" :title="t('dash.zoneHint')" data-test="dash-zone">{{ zone }}</span>
+        </form>
       </div>
     </div>
     <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="dash-granularity" @update:model-value="(g) => emit('update:granularity', g)" />
@@ -28,17 +32,20 @@ import { useI18n } from 'vue-i18n'
 import { GxButton, GxSelect } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { GxIcon } from '@/components/icons'
+import { zoneNote } from '@/utils/serverZone'
 import { HOURLY_MAX_DAYS, MAX_RANGE_DAYS, hourlyAllowed, localInput, parseLocal, pickedRange, PRESETS, presetRange, rangeIssue, type DashRange, type Granularity, type PresetKey } from '../dashboardRange'
 
 /**
- * The filters every dashboard page shares: the window (a preset, or a start and an end to the minute: applied
- * when both are valid, otherwise the reason is shown and the window stays), the granularity (hours only for a
- * window of at most 7 days) and the refresh. Page-specific filters go in the slot.
+ * The filters every dashboard page shares: the window (a preset, or a start and an end to the minute in the SERVER's
+ * zone, applied when both are valid and the user applies them, otherwise the reason is shown and the window stays),
+ * the granularity (hours only for a window of at most 7 days) and the refresh. Page-specific filters go in the slot.
+ * When the server's zone is not the browser's its offset is named beside the window.
  */
 const props = defineProps<{ range: DashRange; granularity: Granularity; busy: boolean }>()
 const emit = defineEmits<{ (e: 'update:range', r: DashRange): void; (e: 'update:granularity', g: Granularity): void; (e: 'refresh'): void }>()
 const { t } = useI18n()
 
+const zone = zoneNote()
 const from = ref(localInput(props.range.start))
 const to = ref(localInput(props.range.end))
 const issue = ref<'' | 'order' | 'long'>('')
@@ -64,8 +71,9 @@ function pickPreset(key: string | number | boolean | null): void {
 function apply(): void {
   const start = parseLocal(from.value)
   const end = parseLocal(to.value)
+  // A field being typed in (not a whole date and time yet) is not a window: nothing is said until it is applied by hand.
   if (!start || !end) {
-    issue.value = 'order'
+    issue.value = from.value && to.value ? 'order' : ''
     return
   }
   issue.value = rangeIssue({ start, end })

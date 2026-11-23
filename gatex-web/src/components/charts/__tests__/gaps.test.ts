@@ -17,6 +17,17 @@ describe('a gap in a series breaks the line', () => {
     expect(draw([Number.NaN, Number.NaN])).toBe('')
   })
 
+  it('the fill is closed run by run: it never spans a gap, and a run alone has none to speak of', () => {
+    const area = paths(coords([1, 2, Number.NaN, 3, 4].map((value, i) => ({ label: String(i), value })), 100, 50), 50).area
+    // two runs: two closed shapes
+    expect(area.match(/Z/g)).toHaveLength(2)
+    expect(area.match(/M/g)).toHaveLength(2)
+    // each ends down on the baseline at its own last x and comes back to its own first x: 44 = 50 - the padding
+    const shapes = area.split('Z').filter(Boolean)
+    expect(shapes[0]).toMatch(/L28\.0 44 L6\.0 44\s*$/)
+    expect(shapes[1]).toMatch(/L94\.0 44 L[\d.]+ 44\s*$/)
+  })
+
   it('without a gap the line is one path, as before', () => {
     expect(draw([1, 2, 3]).match(/M/g)).toHaveLength(1)
   })

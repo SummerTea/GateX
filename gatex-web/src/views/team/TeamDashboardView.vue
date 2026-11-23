@@ -284,7 +284,7 @@ function bucketLabel(iso: string, hourly: boolean): string {
   const day = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   return hourly ? `${day} ${pad(d.getHours())}:00` : day
 }
-const trendPoints = computed(() => (trend.data?.buckets ?? []).map((b) => ({ label: bucketLabel(b.start, trend.data?.granularity === 'hour'), value: b[metric.value] })))
+const trendPoints = computed(() => (trend.data?.buckets ?? []).map((b) => ({ label: bucketLabel(b.start, trend.data?.granularity === 'hour'), value: b[metric.value] ?? 0 })))
 const money4 = (n: number): string => formatMoney(n, 4)
 const metricFormat = computed(() => (metric.value === 'cost' ? money4 : formatNumber))
 

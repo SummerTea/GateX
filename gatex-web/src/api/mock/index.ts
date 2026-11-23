@@ -11,6 +11,9 @@ import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
 import { dashboardRoutes } from './dashboardData'
+import { setMockServerTimezone } from './zone'
+
+export { setMockServerTimezone }
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
 import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
@@ -466,6 +469,7 @@ export function resetMockState(): void {
   resetAdminData()
   resetPlatformData()
   resetUsageRecords()
+  setMockServerTimezone(null)
   resetTeamUsageData()
   clearMockFaults()
   subscriptions = seedSubscriptions()

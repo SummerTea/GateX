@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { cleanup } from '@/components/base/__tests__/real'
+import { getLatencyTrend } from '@/api/dashboardAdmin'
+import { setMockServerTimezone } from '@/api/mock/zone'
+import { setServerZone } from '@/utils/serverZone'
+import { browserZone, dayText, offsetAt, offsetLabel } from '@/utils/zoned'
+import PlatformDashboardView from '../PlatformDashboardView.vue'
+import DashboardModelView from '../DashboardModelView.vue'
+import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+
+vi.setConfig({ testTimeout: 15000 })
+
+// The server is in a zone that is NOT the browser's (a half-hour one, so an hour boundary is not shared either).
+// (chosen by offset, not by name: the runtime may call the browser's zone Asia/Calcutta)
+const SERVER = ['Asia/Kolkata', 'Asia/Kathmandu'].find((z) => offsetAt(Date.now(), z) !== offsetAt(Date.now(), browserZone()))!
+
+let cap: ReturnType<typeof captureRequests>
+let con: ReturnType<typeof spyConsole>
+const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter((c) => !c.url.includes('/gatex/'))
+const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''
+
+const ready = async () => {
+  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-users-table], [data-test=dash-users-empty]'))
+  await flushPromises()
+}
+async function mount(url: string, zone: string | null = SERVER) {
+  cap = captureRequests()
+  const r = await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, url, async () => setMockServerTimezone(zone))
+  await ready()
+  return r
+}
+
+beforeEach(() => {
+  con = spyConsole()
+})
+afterEach(() => {
+  cap?.stop()
+  con.restore()
+  cleanup()
+  setServerZone(null)
+})
+
+const DAY = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour'
+
+describe('the dashboard works in the server\'s zone, whatever the browser\'s', () => {
+  it('the public settings name the zone; every dashboard read asks in it, and the window is the typed wall time of that zone', async () => {
+    expect(offsetAt(Date.now(), SERVER)).not.toBe(offsetAt(Date.now(), browserZone()))
+    await mount(DAY)
+    for (const c of [...gx('models'), ...gx('latency-summary'), ...gx('latency-trend'), ...gx('users-ranking'), ...up('trend')]) expect(c.params.timezone, c.url).toBe(SERVER)
+    expect(gx('models')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
+    expect(up('trend')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-20' })
+    expect(cap.where('GET', '/settings/public').length).toBeGreaterThan(0)
+  })
+
+  it('buckets line up: the day\'s three request hours are where the server put them, nothing shifted by the browser\'s offset', async () => {
+    await mount(DAY)
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    // 09:20, 10:20 and 15:20 of the server's day are the three hours with requests; their neighbours have none
+    for (const hour of ['09', '10', '15']) expect(chartTitle('dash-ttft-trend', `11-20 ${hour}:00`), hour).not.toMatch(/总 Token 0 ·/)
+    for (const hour of ['00', '08', '11', '14', '16', '23']) expect(chartTitle('dash-ttft-trend', `11-20 ${hour}:00`), hour).toMatch(/总 Token 0 ·/)
+    // the latency of an hour is that hour's: the value the server computed for the 09:00 bucket
+    const lat = await getLatencyTrend({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', granularity: 'hour' })
+    const ms = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!.average_ttft_ms!
+    expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${Math.round(ms)}ms`)
+  })
+
+  it('the totals are the window\'s: 15 requests in the server\'s day, the same as the model split, the cards and the ranking', async () => {
+    await mount(DAY)
+    expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('15')
+    const rank = $$('[data-test=dash-user-row] td:nth-child(3)').map((e) => Number(e.textContent!.replace(/,/g, '')))
+    expect(rank.reduce((s, n) => s + n, 0)).toBe(15)
+  })
+
+  it('a window that starts at a half hour in the server\'s zone keeps its first hour; the chart has a column for it', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T09:30&end=2026-11-20T11:00&granularity=hour')
+    // 09:00 (the hour it starts in) and 10:00; 11:00 is the end
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(2)
+    expect(chartTitle('dash-token-trend', '11-20 09:00')).not.toBe('')
+    // the 09:20 requests are before the window: its figures start with the 10:20 ones; the chart's 09:00 hour is upstream's whole hour
+    expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('5')
+  })
+
+  it('a preset is a day of the server\'s zone: today starts at the server\'s midnight', async () => {
+    await mount(DAY)
+    await pickOption('dash-preset', '今天')
+    await waitFor(() => gx('models').length === 2)
+    await ready()
+    expect(gx('models')[1].params.start_time).toBe(`${dayText(Date.now(), SERVER)}T00:00`)
+  })
+
+  it('the zone is named beside the window when it is not the browser\'s, and not when it is', async () => {
+    await mount(DAY)
+    expect(text('[data-test=dash-zone]')).toBe(offsetLabel(SERVER))
+    cleanup()
+    cap.stop()
+    await mount(DAY, null)
+    expect($('[data-test=dash-zone]')).toBeNull()
+  })
+
+  it('the model page and the user pages ask in it too', async () => {
+    cap = captureRequests()
+    await mountView(DashboardModelView, '/platform/dashboard/models', 'admin@gatex.dev', 0, '/platform/dashboard/models?model=gpt-5&start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour', async () => setMockServerTimezone(SERVER))
+    await waitFor(() => !!$('[data-test=drill-card-requests]'))
+    expect(gx('models')[0].params).toMatchObject({ timezone: SERVER, start_time: '2026-11-20T09:00' })
+    expect(up('trend')[0].params).toMatchObject({ timezone: SERVER, start_date: '2026-11-20' })
+    expect(text('[data-test=drill-card-requests] .font-semibold')).toBe('2')
+    click($('[data-test=dash-refresh]'))
+    await flushPromises()
+  })
+})

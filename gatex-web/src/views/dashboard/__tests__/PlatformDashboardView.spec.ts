@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
-import { getLatencyTrend } from '@/api/dashboardAdmin'
-import { getPlatformTrend } from '@/api/adminDashboard'
+import { getLatencyTrend, getModelStats, getUsersRanking } from '@/api/dashboardAdmin'
 import { setMockFault } from '@/api/mock'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -17,10 +16,12 @@ const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
 const DAY = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''
+const compact = (n: number) => (n >= 1000 ? `${(Math.round(n / 100) / 10).toString().replace(/\.0$/, '')}K` : String(Math.round(n)))
+const WIN = { start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' }
 
 /** Every block has answered: nothing is reading (the refresh button is not busy) and the data blocks show. */
 const ready = async () => {
-  await waitFor(() => !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-users-table], [data-test=dash-users-empty], [data-test=dash-users-error]'))
+  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-users-table], [data-test=dash-users-empty], [data-test=dash-users-error]'))
   await flushPromises()
 }
 
@@ -46,47 +47,68 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(up('stats')).toHaveLength(1)
     expect(up('trend')).toHaveLength(1)
     expect(up('trend')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-20', granularity: 'hour' })
-    expect(up('models')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-20' })
-    const win = { start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' }
-    expect(gx('latency-summary')[0].params).toMatchObject(win)
-    expect(gx('latency-trend')[0].params).toMatchObject({ ...win, granularity: 'hour' })
-    expect(gx('users-ranking')[0].params).toMatchObject({ ...win, sort_by: 'requests', limit: 10 })
+    expect(gx('models')).toHaveLength(1)
+    expect(gx('models')[0].params).toMatchObject(WIN)
+    expect(gx('latency-summary')[0].params).toMatchObject(WIN)
+    expect(gx('latency-trend')[0].params).toMatchObject({ ...WIN, granularity: 'hour' })
+    expect(gx('users-ranking')[0].params).toMatchObject({ ...WIN, sort_by: 'requests', limit: 10 })
+    expect(up('models')).toHaveLength(0)
     expect(cap.calls.some((c) => c.url.includes('start_date') && c.url.includes('/gatex/'))).toBe(false)
   })
 
-  it('a window that does not end at midnight: the cards sum only its hours, though upstream answers whole days', async () => {
-    await mount('/platform/dashboard?start=2026-11-20T14:30&end=2026-11-21T14:30&granularity=hour')
+  it('the figures of the window are the model split summed: the card total is the models\' total Token (to the minute)', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T15:30&end=2026-11-21T15:30&granularity=hour')
+    const rows = await getModelStats({ start_time: '2026-11-20T15:30', end_time: '2026-11-21T15:30' })
+    const total = rows.reduce((s, m) => s + m.total_tokens, 0)
+    const requests = rows.reduce((s, m) => s + m.requests, 0)
+    // from 15:30 the 15:20 requests of the first day are out: 3 slots of the second day, 5 requests each
+    expect(requests).toBe(15)
+    expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('15')
+    expect(text('[data-test=dash-card-requests]')).toContain(`合计${compact(total)}`)
+    // and no trend is summed: upstream answers whole days
     expect(up('trend')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-21' })
-    // upstream's two days hold 30 requests (3 hours a day, 5 each); the window holds the 15:20 of the first day and the 09:20 and 10:20 of the second
+  })
+
+  it('a window that does not end at midnight counts only its own minutes, not the hours around them', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T14:30&end=2026-11-21T14:30&granularity=hour')
+    // the 15:20 of the first day and the 09:20 and 10:20 of the second
     expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('15')
   })
 
   it('no window in the address: the last 24 hours, rolling, kept out of the address; granularity by hour', async () => {
     const { router } = await mount('/platform/dashboard')
     expect(router.currentRoute.value.query).toEqual({ granularity: 'hour' })
-    const [a, b] = [gx('latency-summary')[0].params, gx('latency-summary')[0].params]
+    const a = gx('latency-summary')[0].params
     expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBe(86400000)
-    expect(a).toEqual(b)
+  })
+
+  it('every dashboard read names the dashboard\'s zone (the server\'s), not only the browser\'s', async () => {
+    await mount()
+    const zone = String(gx('models')[0].params.timezone)
+    expect(zone.length).toBeGreaterThan(0)
+    // (the system cards' read has no parameters of its own, and carries the browser's zone like any other GET)
+    for (const c of cap.calls.filter((x) => /\/admin\/dashboard\/(trend|models|latency|users-ranking)/.test(x.url))) expect(c.params.timezone, c.url).toBe(zone)
   })
 
   it('refresh reads every block again (the system cards too), and moves a rolling window', async () => {
     await mount('/platform/dashboard')
     click($('[data-test=dash-refresh]'))
-    await waitFor(() => up('stats').length === 2 && gx('users-ranking').length === 2 && up('models').length === 2 && up('trend').length === 2 && gx('latency-summary').length === 2)
+    await waitFor(() => up('stats').length === 2 && gx('users-ranking').length === 2 && gx('models').length === 2 && up('trend').length === 2 && gx('latency-summary').length === 2)
     await ready()
   })
 
-  it('a fixed window is read again as it is', async () => {
+  it('a fixed window is read again as it is, nothing kept from before', async () => {
     await mount()
     click($('[data-test=dash-refresh]'))
-    await waitFor(() => gx('latency-summary').length === 2 && up('stats').length === 2)
+    await waitFor(() => gx('latency-summary').length === 2 && up('stats').length === 2 && up('trend').length === 2 && gx('latency-trend').length === 2)
     expect(gx('latency-summary')[1].params).toMatchObject(gx('latency-summary')[0].params)
     await ready()
   })
 
-  it('by day with a window of at most 7 days: the tokens of the window are summed from an hourly read, the chart from the daily one', async () => {
+  it('by day reads the chart by day; the figures are the same model split, read once', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=day')
-    expect(up('trend').map((c) => c.params.granularity).sort()).toEqual(['day', 'hour'])
+    expect(up('trend').map((c) => c.params.granularity)).toEqual(['day'])
+    expect(gx('models')).toHaveLength(1)
     expect(gx('latency-trend')[0].params.granularity).toBe('day')
   })
 
@@ -101,30 +123,47 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
 })
 
 describe('PlatformDashboardView: the filters', () => {
-  it('a typed window is applied when it is valid: every block asks again, the address follows', async () => {
+  it('a typed window waits to be applied: typing asks nothing; the button applies it, every block asks again, the address follows', async () => {
     const { router } = await mount()
     const start = $('[data-test=dash-start]') as HTMLInputElement
     setInput(start, '2026-11-19T08:15')
-    start.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(gx('latency-summary')).toHaveLength(1)
+    click($('[data-test=dash-apply]'))
     await waitFor(() => gx('latency-summary').length === 2)
     await ready()
     expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-19T08:15', end_time: '2026-11-21T00:00' })
+    expect(gx('models')[1].params).toMatchObject({ start_time: '2026-11-19T08:15' })
     expect(up('trend')[1].params).toMatchObject({ start_date: '2026-11-19', end_date: '2026-11-20' })
     expect(up('stats')).toHaveLength(1)
     expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-19T08:15', end: '2026-11-21T00:00' })
+  })
+
+  it('Enter in a field, or leaving it, applies the window too', async () => {
+    await mount()
+    const end = $('[data-test=dash-end]') as HTMLInputElement
+    setInput(end, '2026-11-21T06:00')
+    end.dispatchEvent(new Event('blur'))
+    await waitFor(() => gx('latency-summary').length === 2)
+    await ready()
+    expect(gx('latency-summary')[1].params.end_time).toBe('2026-11-21T06:00')
+    setInput(end, '2026-11-21T07:00')
+    ;($('[data-test=dash-window-form]') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }))
+    await waitFor(() => gx('latency-summary').length === 3)
+    await ready()
   })
 
   it('an end before the start, or a window over 93 days, is refused with its reason and asks nothing', async () => {
     await mount()
     const end = $('[data-test=dash-end]') as HTMLInputElement
     setInput(end, '2026-11-19T00:00')
-    end.dispatchEvent(new Event('change', { bubbles: true }))
+    click($('[data-test=dash-apply]'))
     await flushPromises()
     expect(text('[data-test=dash-range-error]')).toBe('结束时间须晚于开始时间')
     const start = $('[data-test=dash-start]') as HTMLInputElement
     setInput(end, '2026-11-21T00:00')
     setInput(start, '2026-01-01T00:00')
-    start.dispatchEvent(new Event('change', { bubbles: true }))
+    click($('[data-test=dash-apply]'))
     await flushPromises()
     expect(text('[data-test=dash-range-error]')).toBe('时间范围不能超过 93 天')
     expect(gx('latency-summary')).toHaveLength(1)
@@ -141,28 +180,48 @@ describe('PlatformDashboardView: the filters', () => {
     await ready()
   })
 
-  it('the granularity switch re-reads the trends only', async () => {
+  it('the granularity switch re-reads the trends only, and back to a granularity already read asks nothing', async () => {
     const { router } = await mount()
     click($('[data-test=dash-granularity] [data-value=day]'))
-    await waitFor(() => up('trend').length === 3 && gx('latency-trend').length === 2)
+    await waitFor(() => up('trend').length === 2 && gx('latency-trend').length === 2)
     await ready()
     expect(gx('latency-summary')).toHaveLength(1)
-    expect(up('models')).toHaveLength(1)
+    expect(gx('models')).toHaveLength(1)
     expect(gx('users-ranking')).toHaveLength(1)
     expect(router.currentRoute.value.query.granularity).toBe('day')
+    click($('[data-test=dash-granularity] [data-value=hour]'))
+    await ready()
+    expect(up('trend')).toHaveLength(2)
+    expect(gx('latency-trend')).toHaveLength(2)
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    expect(router.currentRoute.value.query.granularity).toBe('hour')
   })
 })
 
 describe('PlatformDashboardView: what is shown', () => {
-  it('the system cards: keys, providers by health, users active today, average response with RPM and TPM', async () => {
+  it('the system cards: keys, providers (异常 = in error only), members active today, average response with RPM and TPM', async () => {
     await mount()
     const card = (k: string) => text(`[data-test=dash-card-${k}]`)
     expect(card('keys')).toContain('31')
     expect(card('keys')).toContain('启用 27')
-    expect(card('accounts')).toContain('正常 4 · 异常 2')
+    expect(card('accounts')).toContain('正常 4 · 异常 1')
+    expect(card('activeUsers')).toContain('今日活跃成员')
     expect(card('activeUsers')).toContain('9')
+    expect(card('activeUsers')).toContain('共 42 个成员')
     expect(card('duration')).toContain('RPM 12 · TPM 48K')
     expect($('[data-test=dash-system]')!.textContent).not.toMatch(/NaN|undefined/)
+  })
+
+  it('a card\'s help opens by click or Enter, not only on hover; the account help names rate-limited and overloaded', async () => {
+    await mount()
+    const trigger = $('[data-test=dash-card-accounts] [data-test=stat-help-trigger]') as HTMLButtonElement
+    expect(trigger.tagName).toBe('BUTTON')
+    const tip = () => $$('[role=tooltip]').find((e) => e.textContent!.includes('限流'))
+    expect(tip() === undefined || (tip() as HTMLElement).style.display === 'none').toBe(true)
+    click(trigger)
+    await waitFor(() => !!tip() && (tip() as HTMLElement).style.display !== 'none')
+    expect(tip()!.textContent).toContain('限流 1')
+    expect(tip()!.textContent).toContain('过载 0')
   })
 
   it('the system cards fold away and back', async () => {
@@ -176,27 +235,27 @@ describe('PlatformDashboardView: what is shown', () => {
     expect($('[data-test=dash-card-keys]')).not.toBeNull()
   })
 
-  it('the range cards: requests and tokens, ISL / OSL with the output rate, the cache hit rate, TTFT / TPOT with their percentiles', async () => {
+  it('the range cards: requests and tokens, ISL / OSL with the output rate, the cache hit rate, TTFT / TPOT with P50 P90 P95 (no P99)', async () => {
     await mount()
-    const trend = await getPlatformTrend({ start_date: '2026-11-20', end_date: '2026-11-20', granularity: 'day' })
-    const sum = (k: 'requests' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens') => trend.reduce((s, p) => s + p[k], 0)
+    const rows = await getModelStats(WIN)
+    const sum = (k: 'requests' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens' | 'total_tokens') => rows.reduce((s, p) => s + p[k], 0)
     expect(text('[data-test=dash-card-requests]')).toContain(String(sum('requests')))
     const totalInput = sum('input_tokens') + sum('cache_creation_tokens') + sum('cache_read_tokens')
+    expect(totalInput + sum('output_tokens')).toBe(sum('total_tokens'))
     const rate = ((sum('cache_read_tokens') / totalInput) * 100).toFixed(1)
     expect(text('[data-test=dash-card-cache]')).toContain(`${rate}%`)
-    // ISL / OSL are divided here: total input and output per request
-    const compact = (n: number) => (n >= 1000 ? `${(Math.round(n / 100) / 10).toString().replace(/\.0$/, '')}K` : String(Math.round(n)))
     expect(text('[data-test=dash-card-isl]')).toContain(`${compact(totalInput / sum('requests'))} / ${compact(sum('output_tokens') / sum('requests'))}`)
     expect($('[data-test=dash-rate-avg]')!.textContent).toMatch(/平均 \d+(\.\d)? Token\/s/)
     const grid = text('[data-test=dash-card-latency]')
-    for (const w of ['P50', 'P90', 'P95', 'P99', 'TTFT', 'TPOT', '请求耗时']) expect(grid).toContain(w)
+    for (const w of ['P50', 'P90', 'P95', 'TTFT', 'TPOT', '请求耗时']) expect(grid).toContain(w)
+    expect(grid).not.toContain('P99')
     expect(grid).not.toMatch(/NaN|undefined/)
     expect($$('[data-test=dash-card-isl] [data-test=percentile-grid] [data-test=pct-rate]')).toHaveLength(1)
   })
 
-  it('the TTFT trend: upstream tokens and GateX latency meet on the bucket key; a bucket with no latency is a gap, not a zero', async () => {
+  it('the TTFT trend: upstream tokens and GateX latency meet on the bucket key; a bucket with no latency is a gap, not a zero; the help says tokens include cache', async () => {
     await mount()
-    const lat = await getLatencyTrend({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', granularity: 'hour' })
+    const lat = await getLatencyTrend({ ...WIN, granularity: 'hour' })
     const nine = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!
     expect(nine.average_ttft_ms).not.toBeNull()
     const ms = nine.average_ttft_ms!
@@ -205,6 +264,7 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${shown}`)
     expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
+    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('含缓存读写')
   })
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
@@ -217,7 +277,8 @@ describe('PlatformDashboardView: what is shown', () => {
   it('the model split: the ring and the table, most tokens first; a model name opens that model', async () => {
     const { router } = await mount()
     const names = $$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent)
-    expect(names).toHaveLength(3)
+    const split = await getModelStats(WIN)
+    expect(names).toEqual(split.map((m) => m.model))
     expect(new Set(names)).toEqual(new Set(['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5']))
     expect($$('[data-test=dash-models] [data-test=chart-arc]').length).toBeGreaterThan(0)
     click($$('[data-test=dash-model-link]').find((e) => e.textContent === 'gpt-5'))
@@ -225,26 +286,36 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', start: '2026-11-20T00:00', end: '2026-11-21T00:00', granularity: 'hour' })
   })
 
-  it('the model filter narrows the trend, the cards and the split here; the model split and the ranking are not read again', async () => {
+  it('the model filter narrows the trend, the cards and the split here, and the ranking; the model split is not read again', async () => {
     const { router } = await mount()
     await pickOption('dash-model', 'gpt-5')
-    await waitFor(() => up('trend').length === 2 && gx('latency-summary').length === 2 && gx('latency-trend').length === 2)
+    await waitFor(() => up('trend').length === 2 && gx('latency-summary').length === 2 && gx('latency-trend').length === 2 && gx('users-ranking').length === 2)
     await ready()
     expect(up('trend')[1].params.model).toBe('gpt-5')
     expect(gx('latency-summary')[1].params.model).toBe('gpt-5')
     expect(gx('latency-trend')[1].params.model).toBe('gpt-5')
-    expect(up('models')).toHaveLength(1)
-    expect(gx('users-ranking')).toHaveLength(1)
+    expect(gx('users-ranking')[1].params.model).toBe('gpt-5')
+    expect(gx('models')).toHaveLength(1)
     expect($$('[data-test=dash-model-link]').map((e) => e.textContent)).toEqual(['gpt-5'])
     expect(router.currentRoute.value.query.model).toBe('gpt-5')
-    // the model is the raw column, as upstream's trend: 3 hours x 1 gpt-5 request each of the two gpt-5 rows (Bob's and Admin's) = 6
+    // gpt-5 is the Bob and Admin rows: 2 requests in each of the 3 slots
     expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('6')
+    // only those two people are in the ranking now
+    expect($$('[data-test=dash-user-row]')).toHaveLength(2)
+  })
+
+  it('the models the filter offers are the split\'s own (the raw column the other reads filter by)', async () => {
+    await mount()
+    click(document.getElementById('dash-model'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim()).sort()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5', 'gpt-5'])
   })
 
   it('the model comes from the address', async () => {
     await mount(`${DAY}&model=gpt-5`)
     expect(up('trend')[0].params.model).toBe('gpt-5')
     expect(gx('latency-summary')[0].params.model).toBe('gpt-5')
+    expect(gx('users-ranking')[0].params.model).toBe('gpt-5')
   })
 
   it('the ranking: by requests first; the switch asks the ranking alone; each user is the person behind it', async () => {
@@ -260,10 +331,40 @@ describe('PlatformDashboardView: what is shown', () => {
     await ready()
     expect(gx('users-ranking')[1].params).toMatchObject({ sort_by: 'cost', limit: 10 })
     expect(up('trend')).toHaveLength(1)
-    expect(router.currentRoute.value.query.sort).toBe('cost')
+    expect(router.currentRoute.value.query.sort_by).toBe('cost')
+    expect(router.currentRoute.value.query.sort).toBeUndefined()
     click($('[data-test=dash-users-sort] [data-value=tokens]'))
     await waitFor(() => gx('users-ranking').length === 3)
     expect(gx('users-ranking')[2].params.sort_by).toBe('tokens')
+  })
+
+  it('the ranking\'s columns as AIStack\'s: requests, input, output, total Token; the cost only when the order is by cost', async () => {
+    await mount()
+    const heads = () => $$('[data-test=dash-users-table] thead th').map((h) => h.textContent!.trim())
+    expect(heads()).toEqual(['排名', '用户', '调用次数', '输入 Token', '输出 Token', '合计 Token'])
+    const res = await getUsersRanking({ ...WIN, sort_by: 'requests', limit: 10 })
+    const top = res.ranking[0]
+    const row = $$('[data-test=dash-user-row]')[0]
+    expect(row.querySelector('[data-test=dash-user-input]')!.textContent).toBe(compact(top.input_tokens + top.cache_creation_tokens + top.cache_read_tokens))
+    expect(row.querySelector('[data-test=dash-user-output]')!.textContent).toBe(compact(top.output_tokens))
+    expect(row.querySelector('[data-test=dash-user-total]')!.textContent).toBe(compact(top.tokens))
+    expect($('[data-test=dash-user-cost]')).toBeNull()
+    click($('[data-test=dash-users-sort] [data-value=cost]'))
+    await waitFor(() => !!$('[data-test=dash-users-cost-head]'))
+    await ready()
+    expect(heads().at(-1)).toBe('费用')
+    expect($$('[data-test=dash-user-cost]')[0].textContent).toMatch(/^\$\d/)
+  })
+
+  it('the ranking order is `sort_by` in the address; the old `sort` is still read', async () => {
+    await mount(`${DAY}&sort=tokens`)
+    expect(gx('users-ranking')[0].params.sort_by).toBe('tokens')
+    expect($('[data-test=dash-users] [aria-pressed=true]')!.textContent!.trim()).toBe('按 Token 数')
+    cleanup()
+    cap.stop()
+    const { router } = await mount(`${DAY}&sort_by=cost`)
+    expect(gx('users-ranking')[0].params.sort_by).toBe('cost')
+    expect(router.currentRoute.value.query.sort_by).toBe('cost')
   })
 
   it('the ranking is resolved with ONE request, and a failed resolve keeps the upstream addresses', async () => {
@@ -296,21 +397,42 @@ describe('PlatformDashboardView: what is shown', () => {
     expect($$('[data-test=dashboard-tabs] a').map((a) => [a.textContent!.trim(), a.getAttribute('aria-current')])).toEqual([['全平台', 'page'], ['团队', null]])
     expect($('main, body')!.textContent).not.toMatch(/南向|Provider|场景使用|导出|GPU/)
   })
+
+  it('the skeleton of the range cards has as many blocks as there are cards', async () => {
+    cap = captureRequests()
+    await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, DAY)
+    await waitFor(() => !!$('[data-test=dash-range-cards]'))
+    const cards = () => $$('[data-test=dash-range-cards] > *').length
+    const first = cards()
+    await ready()
+    expect(first).toBe(4)
+    expect(cards()).toBe(4)
+  })
 })
 
 describe('PlatformDashboardView: a block fails on its own', () => {
   const fault = (path: string, times = 1) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times })
 
-  it('the trend fails: both trend blocks and the token cards say so, with a retry; the rest is there', async () => {
+  it('the trend fails: both trend blocks say so, with a retry; the cards and the rest are there', async () => {
     await mount(DAY, () => fault('/admin/dashboard/trend'))
     expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-token-trend-error]')).not.toBeNull()
-    expect($('[data-test=dash-tokens-error]')).not.toBeNull()
+    expect($('[data-test=dash-tokens-error]')).toBeNull()
     expect($('[data-test=dash-card-latency]')).not.toBeNull()
     expect($$('[data-test=dash-user-row]')).toHaveLength(4)
-    expect($$('[data-test=dash-card-keys]')).toHaveLength(1)
     click(btn('重试', $('[data-test=dash-token-trend-error]')!))
-    await waitFor(() => !$('[data-test=dash-token-trend-error]') && !$('[data-test=dash-tokens-error]') && up('trend').length === 2)
+    await waitFor(() => !$('[data-test=dash-token-trend-error]') && up('trend').length === 2)
+  })
+
+  it('the model split fails: the token cards and the split say so; the latency card, the trends and the ranking are there', async () => {
+    await mount(DAY, () => fault('/gatex/admin/dashboard/models'))
+    expect($('[data-test=dash-tokens-error]')).not.toBeNull()
+    expect($('[data-test=dash-models-error]')).not.toBeNull()
+    expect($('[data-test=dash-card-latency]')).not.toBeNull()
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    expect($$('[data-test=dash-user-row]')).toHaveLength(4)
+    click(btn('重试', $('[data-test=dash-tokens-error]')!))
+    await waitFor(() => !$('[data-test=dash-tokens-error]') && !$('[data-test=dash-models-error]') && gx('models').length === 2)
   })
 
   it('the latency summary fails: its card and the output rate say so; the token cards stay', async () => {
@@ -332,13 +454,12 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     await waitFor(() => !$('[data-test=dash-ttft-latency-error]'))
   })
 
-  it('the system cards, the model split and the ranking each fail alone', async () => {
+  it('the system cards and the ranking each fail alone', async () => {
     await mount(DAY, () => {
       fault('/admin/dashboard/stats')
-      fault('/admin/dashboard/models')
       fault('/gatex/admin/dashboard/users-ranking')
     })
-    for (const id of ['dash-system-error', 'dash-models-error', 'dash-users-error']) expect($(`[data-test=${id}]`)).not.toBeNull()
+    for (const id of ['dash-system-error', 'dash-users-error']) expect($(`[data-test=${id}]`)).not.toBeNull()
     expect($('[data-test=dash-card-requests]')).not.toBeNull()
     expect($('[data-test=dash-token-trend] [data-test=chart-multi]')).not.toBeNull()
     click(btn('重试', $('[data-test=dash-users-error]')!))
@@ -349,7 +470,7 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     const empty = (key: string, more: object = {}) => ({ code: 0, message: 'success', data: { [key]: null, ...more } })
     await mount(DAY, () => {
       setMockFault({ method: 'GET', path: '/admin/dashboard/trend', body: empty('trend') })
-      setMockFault({ method: 'GET', path: '/admin/dashboard/models', body: empty('models') })
+      setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/models', body: empty('models') })
       setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/users-ranking', body: empty('ranking') })
       setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/latency-trend', body: empty('buckets', { granularity: 'hour' }) })
       const none = { sample_count: 0, avg_ms: null, p50_ms: null, p90_ms: null, p95_ms: null, p99_ms: null }

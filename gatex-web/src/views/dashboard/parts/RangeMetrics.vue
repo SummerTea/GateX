@@ -1,9 +1,9 @@
 <template>
   <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="dash-range-cards">
     <!-- 区间请求 / Token -->
-    <PanelError v-if="tokens.error" class="sm:col-span-2" :message="tokens.error" data-test="dash-tokens-error" @retry="emit('retry-tokens')" />
+    <PanelError v-if="tokens.error" class="sm:col-span-2 xl:col-span-3" :message="tokens.error" data-test="dash-tokens-error" @retry="emit('retry-tokens')" />
     <template v-else-if="!tokens.data">
-      <div v-for="i in 2" :key="i" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+      <div v-for="i in 3" :key="i" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
     </template>
     <template v-else>
       <GxStatCard :title="t('dash.range.requestsTokens')" :value="formatNumber(tokens.data.requests)" :help="t('dash.range.requestsTokensHelp')" :icon="iconOf('chartBar')" icon-variant="brand" data-test="dash-card-requests">

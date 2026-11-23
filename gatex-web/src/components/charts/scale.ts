@@ -61,20 +61,22 @@ export function coords(points: ChartPoint[], w: number, h: number, pad = 6, top?
  * gaps is drawn as a zero-length stroke (a dot, with round caps). The area is drawn over the points that exist.
  */
 export function paths(cs: Coord[], h: number, pad = 6): { line: string; area: string } {
-  const pts = cs.filter((c) => !c.gap)
-  if (pts.length === 0) return { line: '', area: '' }
+  // The runs of points between gaps.
+  const runs: Coord[][] = []
+  for (const c of cs) {
+    if (c.gap) runs.push([])
+    else if (runs.length === 0) runs.push([c])
+    else runs[runs.length - 1].push(c)
+  }
+  const drawn = runs.filter((r) => r.length > 0)
+  if (drawn.length === 0) return { line: '', area: '' }
   const at = (c: Coord): string => `${c.x.toFixed(1)} ${c.y.toFixed(1)}`
-  const parts: string[] = []
-  cs.forEach((c, i) => {
-    if (c.gap) return
-    const joined = i > 0 && !cs[i - 1].gap
-    const alone = !joined && (i === cs.length - 1 || !!cs[i + 1].gap)
-    parts.push(joined ? `L${at(c)}` : alone ? `M${at(c)} L${at(c)}` : `M${at(c)}`)
-  })
-  const line = parts.join(' ')
   const base = h - pad
-  const area = `${line} L${pts[pts.length - 1].x.toFixed(1)} ${base} L${pts[0].x.toFixed(1)} ${base} Z`
-  return { line, area }
+  // A run alone is a zero-length stroke (a dot, with round caps).
+  const lineOf = (r: Coord[]): string => (r.length === 1 ? `M${at(r[0])} L${at(r[0])}` : r.map((c, i) => `${i === 0 ? 'M' : 'L'}${at(c)}`).join(' '))
+  // Each run is closed down to the baseline on its own: the fill never spans a gap.
+  const areaOf = (r: Coord[]): string => `${lineOf(r)} L${r[r.length - 1].x.toFixed(1)} ${base} L${r[0].x.toFixed(1)} ${base} Z`
+  return { line: drawn.map(lineOf).join(' '), area: drawn.map(areaOf).join(' ') }
 }
 
 export interface Slice {

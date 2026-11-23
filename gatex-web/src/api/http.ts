@@ -99,7 +99,10 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   }
   if (config.headers) config.headers['Accept-Language'] = 'zh-CN'
   if (config.method === 'get') {
-    config.params = { ...(config.params ?? {}), timezone: getUserTimezone() }
+    // The browser's zone, unless the caller names one (the dashboards ask in the server's).
+    const params = { ...(config.params ?? {}) }
+    if (params.timezone == null || params.timezone === '') params.timezone = getUserTimezone()
+    config.params = params
   }
   return config
 })

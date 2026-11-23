@@ -68,6 +68,9 @@ export const useFeaturesStore = defineStore('features', () => {
     return typeof v === 'boolean' ? v : undefined
   })
 
+  /** The server's IANA zone, '' while the public settings are unknown or carry none. */
+  const serverTimezone = computed(() => pub.value?.server_timezone ?? '')
+
   const ensurePublic = readOnce(
     () => getPublicSettings(),
     (s) => (pub.value = s),
@@ -92,5 +95,5 @@ export const useFeaturesStore = defineStore('features', () => {
     await ensureAdmin(true)
   }
 
-  return { flags, loaded, userErrorView, ensure, refreshAdmin }
+  return { flags, loaded, userErrorView, serverTimezone, ensure, refreshAdmin }
 })

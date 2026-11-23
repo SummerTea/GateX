@@ -30,7 +30,7 @@
 - `pnpm build` 失败：`src/views/team/__tests__/LimitsView.spec.ts` 第 50/322/353/461 行用了未定义的 `mockLimitsVersion`（代理可能还在改）。
 - 第二次全量测试时 `AnnouncementBell.spec.ts` 有两个用例失败（时序问题，类似之前修过的偶发失败）。
 
-已让 `fe2` 修这两处后停下并报告。**新会话：读它的报告 → 复跑 `pnpm exec vue-tsc --noEmit`、`pnpm lint:check`、`pnpm test`（至少 3 次）、`pnpm build` → 全绿后提交 `gatex-web/`。** 这一批已经过一轮独立评审；修复轮之后未再评审、未做浏览器走查（这一轮不允许起服务）。
+已让 `fe2` 修这两处后停下并报告。10:28 用户要求"全部停掉"，所有子代理（含 `fe2`）已被停止，`fe2` 修复后的报告没有收到。停止前我复跑 `pnpm build` 已通过（`mockLimitsVersion` 的问题看来已修），但 `AnnouncementBell.spec.ts` 的偶发失败是否修好**未知**，全量测试在停止后没有再跑。**新会话：读它的报告 → 复跑 `pnpm exec vue-tsc --noEmit`、`pnpm lint:check`、`pnpm test`（至少 3 次）、`pnpm build` → 全绿后提交 `gatex-web/`。** 这一批已经过一轮独立评审；修复轮之后未再评审、未做浏览器走查（这一轮不允许起服务）。
 
 ## 5. 剩余工作（按顺序）
 
@@ -42,6 +42,8 @@
 6. MVP 之后：调度移植（Default、权重、TTFT）、现场数据迁移（`v1-plan.md` §4）。
 
 ## 6. 子代理
+
+**2026-11-23 10:28 用户要求全部停掉：下面所有子代理（共 21 个）都已用 TaskStop 停止。** 新会话需要实现者或评审时一律新开，按 6.3 写简报。以下保留它们的履历作参考。
 
 这些子代理都是本会话（会话名 `gatex-e5`）的队友，用 `SendMessage({to: "<名字>"})` 联系，回报也只送回本会话。**新会话很可能看不到、也收不到它们的回报**：新会话里先 `ListAgents` 看看；找不到就按下面的"重建简报"新开代理，不要指望旧代理的上下文。
 

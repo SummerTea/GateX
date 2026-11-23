@@ -1,0 +1,299 @@
+//go:build integration
+
+package usage_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/stretchr/testify/require"
+
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	"github.com/Wei-Shaw/sub2api/internal/repository"
+)
+
+// Fixed instants: dashStart is before every seeded row, h1 is the busy hour,
+// h2 is a day later.
+var (
+	dashStart = time.Date(2025, 3, 10, 0, 0, 0, 0, time.UTC)
+	dashEnd   = time.Date(2025, 3, 13, 0, 0, 0, 0, time.UTC)
+	h1        = time.Date(2025, 3, 10, 6, 10, 0, 0, time.UTC)
+	h2        = time.Date(2025, 3, 11, 12, 10, 0, 0, time.UTC)
+)
+
+type lrow struct {
+	user, key, group int64
+	model, requested string
+	stream           bool
+	in, out          int
+	cost             float64
+	duration, ttft   any // nil = NULL
+	at               time.Time
+}
+
+func (e *env) lput(r lrow) {
+	e.t.Helper()
+	e.seq++
+	var grp any
+	if r.group != 0 {
+		grp = r.group
+	}
+	_, err := e.db.Exec(`
+INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, group_id, input_tokens, output_tokens,
+  cache_creation_tokens, cache_read_tokens, input_cost, output_cost, total_cost, actual_cost, rate_multiplier,
+  billing_type, request_type, stream, duration_ms, first_token_ms, created_at, requested_model)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,0,0,0,$9,$9,1,0,0,$10,$11,$12,$13,NULLIF($14,''))`,
+		r.user, r.key, e.acct, fmt.Sprintf("dash-%d", e.seq),
+		r.model, grp, r.in, r.out, r.cost, r.stream, r.duration, r.ttft, r.at, r.requested)
+	require.NoError(e.t, err)
+}
+
+type dashEnv struct {
+	*env
+	u1, u2, u3 int64
+	g, k1      int64
+}
+
+// newDashEnv seeds (all in [dashStart, dashEnd) unless noted):
+//
+//	u1: A  stream ttft 100 dur 1100 out 20 (sample: tpot 50, rate 20)    model m-a
+//	    B  stream ttft 200 dur 2200 out 50 (sample: tpot 40, rate 25)    model m-a
+//	    C  stream ttft 300 dur 3300 out 30 (sample: tpot 100, rate 10)   model m-b
+//	    D  stream ttft 400 dur 4400 out 5  (out < 10: no tpot/rate)      model m-b
+//	    F  stream ttft 500 dur 500  out 20 (dur = ttft: no tpot/rate)    model m-b
+//	    all at h1, input 10, cost 0.5
+//	u2: E  not streamed, no first token, dur 500, out 100, cost 10, group g, at h2
+//	u3: two rows at h1 without duration and first token, 500 tokens, cost 0.1
+//	u1: G  before dashStart, ttft 9999 dur 9999 (out of range)
+func newDashEnv(t *testing.T) *dashEnv {
+	e := &dashEnv{env: newEnv(t)}
+	ctx := context.Background()
+	e.u1, e.u2, e.u3 = e.native(ctx, "u1@x.co"), e.native(ctx, "u2@x.co"), e.native(ctx, "u3@x.co")
+	e.g = e.group("g-dash")
+	k1, k2, k3 := e.key(e.u1, "k1"), e.key(e.u2, "k2"), e.key(e.u3, "k3")
+	e.k1 = k1
+	row := func(model string, ttft, dur, out int) lrow {
+		return lrow{user: e.u1, key: k1, model: model, stream: true, in: 10, out: out, cost: 0.5, duration: dur, ttft: ttft, at: h1}
+	}
+	e.lput(row("m-a", 100, 1100, 20))
+	e.lput(row("m-a", 200, 2200, 50))
+	e.lput(row("m-b", 300, 3300, 30))
+	e.lput(row("m-b", 400, 4400, 5))
+	e.lput(row("m-b", 500, 500, 20))
+	e.lput(lrow{user: e.u2, key: k2, group: e.g, model: "m-b", out: 100, cost: 10, duration: 500, at: h2})
+	e.lput(lrow{user: e.u3, key: k3, model: "m-c", out: 500, cost: 0.1, at: h1})
+	e.lput(lrow{user: e.u3, key: k3, model: "m-c", out: 500, cost: 0.1, at: h1.Add(time.Minute)})
+	g := row("m-a", 9999, 9999, 99)
+	g.at = dashStart.Add(-time.Hour)
+	e.lput(g)
+	return e
+}
+
+func ptr(v float64) *float64 { return &v }
+
+func requireStats(t *testing.T, name string, n int64, want [5]*float64, got usage.LatencyStats) {
+	t.Helper()
+	require.Equal(t, n, got.SampleCount, name+" count")
+	for i, g := range [5]*float64{got.Avg, got.P50, got.P90, got.P95, got.P99} {
+		if want[i] == nil {
+			require.Nil(t, g, "%s[%d]", name, i)
+			continue
+		}
+		require.NotNil(t, g, "%s[%d]", name, i)
+		require.InDelta(t, *want[i], *g, 1e-9, "%s[%d]", name, i)
+	}
+}
+
+func TestLatencySummaryPercentiles(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	got, err := e.svc.LatencySummary(ctx, dashStart, dashEnd, usage.DashboardFilter{})
+	require.NoError(t, err)
+	// TTFT: 100..500 (every row with a first token), linear interpolation.
+	requireStats(t, "ttft", 5, [5]*float64{ptr(300), ptr(300), ptr(460), ptr(480), ptr(496)}, got.TTFT)
+	// TPOT: 40, 50, 100 (only A, B, C are samples).
+	requireStats(t, "tpot", 3, [5]*float64{ptr(190.0 / 3), ptr(50), ptr(90), ptr(95), ptr(99)}, got.TPOT)
+	// Duration: every row with a duration: 500, 500, 1100, 2200, 3300, 4400.
+	requireStats(t, "duration", 6, [5]*float64{ptr(2000), ptr(1650), ptr(3850), ptr(4125), ptr(4345)}, got.Duration)
+	// Rate 10, 20, 25, percentiles descending: P90 is the rate 90% reach.
+	tps := got.TokensPerSecond
+	require.EqualValues(t, 3, tps.SampleCount)
+	for i, c := range []struct {
+		want float64
+		got  *float64
+	}{{55.0 / 3, tps.Avg}, {20, tps.P50}, {12, tps.P90}, {11, tps.P95}, {10.2, tps.P99}} {
+		require.NotNil(t, c.got, i)
+		require.InDelta(t, c.want, *c.got, 1e-9, "rate[%d]", i)
+	}
+}
+
+func TestLatencySummaryFilters(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	sum := func(f usage.DashboardFilter) *usage.LatencySummary {
+		got, err := e.svc.LatencySummary(ctx, dashStart, dashEnd, f)
+		require.NoError(t, err)
+		return got
+	}
+	byModel := sum(usage.DashboardFilter{Model: "m-a"})
+	requireStats(t, "m-a ttft", 2, [5]*float64{ptr(150), ptr(150), ptr(190), ptr(195), ptr(199)}, byModel.TTFT)
+	require.EqualValues(t, 2, byModel.TPOT.SampleCount)
+
+	// A user with no first token: TTFT/TPOT/rate are empty, null not zero.
+	u2 := sum(usage.DashboardFilter{UserID: e.u2})
+	requireStats(t, "u2 ttft", 0, [5]*float64{}, u2.TTFT)
+	requireStats(t, "u2 tpot", 0, [5]*float64{}, u2.TPOT)
+	requireStats(t, "u2 duration", 1, [5]*float64{ptr(500), ptr(500), ptr(500), ptr(500), ptr(500)}, u2.Duration)
+	require.EqualValues(t, 0, u2.TokensPerSecond.SampleCount)
+	require.Nil(t, u2.TokensPerSecond.P99)
+
+	require.EqualValues(t, 1, sum(usage.DashboardFilter{GroupID: e.g}).Duration.SampleCount)
+	var k1 int64
+	require.NoError(t, e.db.QueryRow(`SELECT id FROM api_keys WHERE user_id=$1`, e.u1).Scan(&k1))
+	require.EqualValues(t, 5, sum(usage.DashboardFilter{APIKeyID: k1}).TTFT.SampleCount)
+	require.EqualValues(t, 0, sum(usage.DashboardFilter{Model: "nope"}).Duration.SampleCount)
+
+	// Range: [start, end) and the row before start is out.
+	narrow, err := e.svc.LatencySummary(ctx, h1, h1.Add(time.Minute), usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.EqualValues(t, 5, narrow.TTFT.SampleCount, "the five first-token rows are at h1; the u3 row at h1+1m is outside")
+
+	_, err = e.svc.LatencySummary(ctx, dashEnd, dashStart, usage.DashboardFilter{})
+	require.ErrorIs(t, err, usage.ErrInvalidRange)
+	_, err = e.svc.LatencySummary(ctx, dashStart, dashStart.Add(usage.MaxRange+time.Second), usage.DashboardFilter{})
+	require.ErrorIs(t, err, usage.ErrRangeTooLarge)
+}
+
+// sessionLocation is the time zone of the database session: the zone of
+// upstream's TO_CHAR bucket keys.
+func (e *env) sessionLocation() *time.Location {
+	var name string
+	require.NoError(e.t, e.db.QueryRow(`SHOW TimeZone`).Scan(&name))
+	loc, err := time.LoadLocation(name)
+	require.NoError(e.t, err)
+	return loc
+}
+
+func TestLatencyTrendBucketsMatchUpstreamTrend(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	drv := entsql.OpenDB(dialect.Postgres, e.db.DB)
+	upstream := repository.NewUsageLogRepository(dbent.NewClient(dbent.Driver(drv)), e.db.DB)
+	loc := e.sessionLocation()
+
+	for _, gran := range []string{usage.GranularityDay, usage.GranularityHour} {
+		layout := map[string]string{usage.GranularityDay: "2006-01-02", usage.GranularityHour: "2006-01-02 15:00"}[gran]
+		for name, f := range map[string]usage.DashboardFilter{
+			"all":   {},
+			"user":  {UserID: e.u1},
+			"model": {Model: "m-b"},
+		} {
+			up, err := upstream.GetUsageTrendWithFilters(ctx, dashStart, dashEnd, gran, f.UserID, f.APIKeyID, 0, f.GroupID, f.Model, nil, nil, nil)
+			require.NoError(t, err)
+			mine, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, gran, f)
+			require.NoError(t, err)
+			upKeys, myKeys := []string{}, []string{}
+			for _, p := range up {
+				upKeys = append(upKeys, p.Date)
+			}
+			for _, b := range mine.Buckets {
+				myKeys = append(myKeys, b.Date)
+			}
+			require.NotEmpty(t, upKeys)
+			require.Equal(t, upKeys, myKeys, "%s/%s: same bucket keys, same order", gran, name)
+			// The key is the bucket of the row's instant in the session zone.
+			if name == "all" {
+				require.Equal(t, []string{h1.In(loc).Format(layout), h2.In(loc).Format(layout)}, myKeys)
+			}
+		}
+	}
+
+	day, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, usage.GranularityDay, usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.Len(t, day.Buckets, 2)
+	b1, b2 := day.Buckets[0], day.Buckets[1]
+	// Day of h1: ttft rows 100..500 (G is out of range), durations 1100+2200+3300+4400+500.
+	require.EqualValues(t, 5, b1.TTFTSampleCount)
+	require.InDelta(t, 300, *b1.AverageTTFTMS, 1e-9)
+	require.InDelta(t, 2300, *b1.AverageDurationMS, 1e-9)
+	// Day of h2: no first token (null, count 0), one duration.
+	require.EqualValues(t, 0, b2.TTFTSampleCount)
+	require.Nil(t, b2.AverageTTFTMS)
+	require.InDelta(t, 500, *b2.AverageDurationMS, 1e-9)
+
+	// Filtered to the model: m-b rows only (C, D, F at h1; E at h2).
+	mb, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, usage.GranularityDay, usage.DashboardFilter{Model: "m-b"})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, mb.Buckets[0].TTFTSampleCount)
+	require.InDelta(t, 400, *mb.Buckets[0].AverageTTFTMS, 1e-9)
+
+	_, err = e.svc.LatencyTrend(ctx, dashStart, dashEnd, "week", usage.DashboardFilter{})
+	require.Error(t, err)
+	empty, err := e.svc.LatencyTrend(ctx, dashEnd, dashEnd.Add(time.Hour), usage.GranularityDay, usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.NotNil(t, empty.Buckets)
+	require.Empty(t, empty.Buckets)
+}
+
+func TestUserRankingOrders(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	ids := func(r *usage.UserRanking) []int64 {
+		out := []int64{}
+		for _, x := range r.Ranking {
+			out = append(out, x.UserID)
+		}
+		return out
+	}
+	rank := func(by string, limit int) *usage.UserRanking {
+		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit)
+		require.NoError(t, err)
+		return r
+	}
+	// cost: u2 10, u1 2.5, u3 0.2. requests: u1 5, u3 2, u2 1. tokens: u3 1000, u1 175, u2 100.
+	require.Equal(t, []int64{e.u2, e.u1, e.u3}, ids(rank(usage.RankByCost, 12)))
+	require.Equal(t, []int64{e.u1, e.u3, e.u2}, ids(rank(usage.RankByRequests, 12)))
+	require.Equal(t, []int64{e.u3, e.u1, e.u2}, ids(rank(usage.RankByTokens, 12)))
+
+	r := rank(usage.RankByTokens, 2)
+	require.Equal(t, []int64{e.u3, e.u1}, ids(r))
+	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175}, r.Ranking[1])
+	// The totals cover every user of the range, not only the listed ones.
+	require.InDelta(t, 12.7, r.TotalActualCost, 1e-9)
+	require.EqualValues(t, 8, r.TotalRequests)
+	require.EqualValues(t, 1275, r.TotalTokens)
+
+	// Same rows and numbers as upstream's cost ranking.
+	drv := entsql.OpenDB(dialect.Postgres, e.db.DB)
+	upstream := repository.NewUsageLogRepository(dbent.NewClient(dbent.Driver(drv)), e.db.DB)
+	up, err := upstream.GetUserSpendingRanking(ctx, dashStart, dashEnd, 12)
+	require.NoError(t, err)
+	mine := rank(usage.RankByCost, 12)
+	require.Len(t, up.Ranking, len(mine.Ranking))
+	for i, u := range up.Ranking {
+		require.Equal(t, u.UserID, mine.Ranking[i].UserID)
+		require.Equal(t, u.Requests, mine.Ranking[i].Requests)
+		require.Equal(t, u.Tokens, mine.Ranking[i].Tokens)
+		require.InDelta(t, u.ActualCost, mine.Ranking[i].ActualCost, 1e-9)
+	}
+	require.EqualValues(t, up.TotalRequests, mine.TotalRequests)
+	require.EqualValues(t, up.TotalTokens, mine.TotalTokens)
+
+	for _, bad := range []struct {
+		by    string
+		limit int
+		err   error
+	}{{"price", 5, usage.ErrInvalidSortBy}, {"", 5, usage.ErrInvalidSortBy}, {"cost", 0, usage.ErrInvalidLimit}, {"cost", usage.MaxRankingLimit + 1, usage.ErrInvalidLimit}} {
+		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit)
+		require.ErrorIs(t, err, bad.err)
+	}
+	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5)
+	require.NoError(t, err)
+	require.NotNil(t, none.Ranking)
+	require.Empty(t, none.Ranking)
+}

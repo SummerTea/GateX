@@ -1,0 +1,67 @@
+package httpapi
+
+import (
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+)
+
+const (
+	// dashboardCacheTTL is how long a dashboard answer is reused, as upstream's
+	// dashboard snapshot cache does.
+	dashboardCacheTTL = 30 * time.Second
+	// dashboardCacheMax bounds the entries; the cache is dropped when it is
+	// full of live ones.
+	dashboardCacheMax = 256
+)
+
+type dashboardEntry struct {
+	value   any
+	expires time.Time
+}
+
+// dashboardCache is a small in-process TTL cache with single-flight loading:
+// concurrent identical requests share one query. Only successes are kept.
+// The zero value is ready to use.
+type dashboardCache struct {
+	mu    sync.Mutex
+	items map[string]dashboardEntry
+	sf    singleflight.Group
+}
+
+// get returns the cached value of key or loads it; hit says it came from the
+// cache.
+func (c *dashboardCache) get(key string, load func() (any, error)) (v any, hit bool, err error) {
+	now := time.Now()
+	c.mu.Lock()
+	if e, ok := c.items[key]; ok && now.Before(e.expires) {
+		c.mu.Unlock()
+		return e.value, true, nil
+	}
+	c.mu.Unlock()
+	v, err, _ = c.sf.Do(key, func() (any, error) {
+		val, err := load()
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.items == nil {
+			c.items = map[string]dashboardEntry{}
+		}
+		if len(c.items) >= dashboardCacheMax {
+			for k, e := range c.items {
+				if !time.Now().Before(e.expires) {
+					delete(c.items, k)
+				}
+			}
+			if len(c.items) >= dashboardCacheMax {
+				clear(c.items)
+			}
+		}
+		c.items[key] = dashboardEntry{value: val, expires: time.Now().Add(dashboardCacheTTL)}
+		return val, nil
+	})
+	return v, false, err
+}

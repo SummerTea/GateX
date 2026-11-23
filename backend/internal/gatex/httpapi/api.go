@@ -80,6 +80,9 @@ type API struct {
 	// Rate limit of the refused-body-read warning (handlers_reqlog.go).
 	bodyRefusalAt      atomic.Int64
 	bodyRefusalSkipped atomic.Int64
+
+	// dash caches the platform dashboard answers (handlers_dashboard.go).
+	dash dashboardCache
 }
 
 // New validates the dependencies.
@@ -178,4 +181,8 @@ func (a *API) Register(r gin.IRouter) {
 	ad.POST("/pending/drain", a.drain)
 	ad.GET("/preflight", a.preflight)
 	ad.GET("/request-log/stats", a.requestLogStats)
+	// Platform dashboard reads: percentile_cont over a range is heavy.
+	ad.GET("/dashboard/latency-summary", a.d.Heavy, a.dashboardLatency)
+	ad.GET("/dashboard/latency-trend", a.d.Heavy, a.dashboardLatencyTrend)
+	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
 }

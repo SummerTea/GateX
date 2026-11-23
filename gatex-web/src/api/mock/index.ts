@@ -166,8 +166,8 @@ type Handler = (config: InternalAxiosRequestConfig, body: any) => unknown
  * The arithmetic login captcha (handlers_auth.go: login-options, captcha, and captcha_id / captcha_answer on login).
  * `login-options` reports the `math` provider (always required) unless another provider is configured
  * (`setMockCaptcha`) or the math one is switched off. The question is one fixed picture; its answer is fixed and
- * a test can set it. Enforcement on login is OFF by default (the many helpers that sign in directly send no
- * question); a login test switches it on.
+ * a test can set it (the dev preview's answer is 7). Enforcement on login is ON by default; the shared vitest setup
+ * switches it off (the many helpers that sign in directly send no question) and a login test switches it on.
  */
 const MOCK_CAPTCHA_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="64"><rect width="180" height="64" fill="#fff"/><text x="90" y="42" font-size="28" text-anchor="middle" fill="#2d72d2" font-family="monospace">3 + 4 = ?</text></svg>')}`
 export const MOCK_CAPTCHA_EXPIRES_IN = 120
@@ -176,7 +176,8 @@ interface MockQuestion {
   expired: boolean
 }
 let mathOn = true
-let mathEnforced = false
+let mathEnforcedDefault = true
+let mathEnforced = true
 let mathAnswer = MOCK_CAPTCHA_DEFAULT_ANSWER
 let mathIssued = new Map<string, MockQuestion>()
 let mathSeq = 0
@@ -193,6 +194,14 @@ export function setMockMathCaptcha(on: boolean): void {
 }
 /** Make a login check the question (missing / wrong / expired / used are 400 GATEX_CAPTCHA_*). */
 export function setMockCaptchaEnforced(on: boolean): void {
+  mathEnforced = on
+}
+/**
+ * What enforcement goes back to on every `resetMockState`. It is on (the dev preview checks the answer, as the real
+ * service does); the shared vitest setup turns it off so the tests' direct sign-in helpers need no question.
+ */
+export function setMockCaptchaEnforcedDefault(on: boolean): void {
+  mathEnforcedDefault = on
   mathEnforced = on
 }
 /** The answer the mock accepts. */
@@ -563,7 +572,7 @@ export function resetMockState(): void {
   backendMode = false
   captcha = null
   mathOn = true
-  mathEnforced = false
+  mathEnforced = mathEnforcedDefault
   mathAnswer = MOCK_CAPTCHA_DEFAULT_ANSWER
   mathIssued = new Map()
   mathSeq = 0

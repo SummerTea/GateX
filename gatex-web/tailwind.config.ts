@@ -57,7 +57,9 @@ export default {
       },
       spacing: {
         sidebar: '240px',
-        logo: '54px',
+        // The icon-only sidebar of a collapsed shell.
+        'sidebar-rail': '64px',
+        // The height of the top bar AND of the logo row of the sidebar: one token, so their bottom borders are one line.
         topbar: '48px',
         'ctl-sm': '24px',
         ctl: '30px',

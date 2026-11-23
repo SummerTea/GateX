@@ -35,12 +35,23 @@ async function setup() {
 describe('TeamSwitcher', () => {
   beforeEach(() => localStorage.clear())
 
-  it('shows the current team, code and role tag', async () => {
+  it('shows the current team and role tag on one line; the whole name and the code are the title', async () => {
     const { wrapper } = await setup()
     const trigger = wrapper.find('button')
     expect(trigger.text()).toContain('Parent')
-    expect(trigger.text()).toContain('parent')
     expect(trigger.text()).toContain('团队管理员')
+    expect(trigger.element.getAttribute('title')).toBe('Parent (parent) · 团队管理员')
+    // compact: one row, the control height; the name is cut short (never wraps or widens the bar)
+    expect(trigger.classes()).toContain('h-ctl')
+    expect(trigger.find('[data-test=team-switcher-name]').classes()).toEqual(expect.arrayContaining(['truncate', 'max-w-[180px]']))
+  })
+
+  it('a narrow bar: the name is cut shorter and the role tag gives way, the title keeps all of it', async () => {
+    const { wrapper } = await setup()
+    const trigger = wrapper.find('button')
+    expect(trigger.find('[data-test=team-switcher-name]').classes()).toContain('max-sm:max-w-[84px]')
+    expect(trigger.find('.max-sm\\:hidden').exists()).toBe(true)
+    expect(trigger.element.getAttribute('title')).toContain('Parent')
   })
 
   it('lists parents before children and indents children; every row reserves the check column', async () => {

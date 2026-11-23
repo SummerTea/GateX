@@ -11,7 +11,8 @@
       </button>
       <h1 class="truncate text-emphasis font-medium text-fg">{{ title }}</h1>
     </div>
-    <div class="flex shrink-0 items-center gap-1">
+    <div class="flex min-w-0 shrink items-center gap-1">
+      <TeamSwitcher />
       <AnnouncementBell />
       <GxDropdown align="right" :items="userItems" @select="onSelect">
         <template #trigger>
@@ -35,6 +36,7 @@ import type { DropdownItem } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { useSessionStore } from '@/stores/session'
 import AnnouncementBell from './AnnouncementBell.vue'
+import TeamSwitcher from './TeamSwitcher.vue'
 
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
 

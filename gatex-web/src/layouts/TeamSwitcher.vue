@@ -1,19 +1,17 @@
 <template>
-  <GxDropdown v-if="current" :min-width="216">
+  <GxDropdown v-if="current" align="right" :min-width="216">
     <template #trigger>
+      <!-- One line: team name (cut short on a narrow bar, the whole name and code in the title) · role, and the arrow. -->
       <button
         type="button"
-        class="flex w-[216px] items-center gap-2 rounded border border-border-strong bg-surface px-2.5 py-1.5 text-left transition-colors hover:bg-canvas-hover"
+        class="flex h-ctl max-w-full items-center gap-1.5 rounded border border-border-strong bg-surface px-2 text-left text-body transition-colors hover:bg-canvas-hover"
         :aria-label="t('switcher.switchTeam')"
+        :title="`${current.team.name} (${current.team.code}) · ${roleLabel}`"
+        data-test="team-switcher"
       >
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-body font-medium text-fg">{{ current.team.name }}</span>
-          <span class="mt-0.5 flex items-center gap-1.5">
-            <span class="truncate text-caption text-fg-muted">{{ current.team.code }}</span>
-            <GxTag :tone="current.role === 'team_admin' ? 'brand' : 'neutral'">{{ roleLabel }}</GxTag>
-          </span>
-        </span>
-        <GxIcon name="sort" size="14px" class="text-icon" />
+        <span class="min-w-0 max-w-[180px] truncate font-medium text-fg max-sm:max-w-[84px]" data-test="team-switcher-name">{{ current.team.name }}</span>
+        <GxTag class="max-sm:hidden" :tone="current.role === 'team_admin' ? 'brand' : 'neutral'">{{ roleLabel }}</GxTag>
+        <GxIcon name="chevronDown" size="14px" class="shrink-0 text-icon" />
       </button>
     </template>
     <GxDropdownItem

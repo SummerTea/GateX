@@ -977,7 +977,9 @@ export default {
     unknownError: '未知错误'
   },
   shell: {
-    openMenu: '打开菜单'
+    openMenu: '打开菜单',
+    collapseSidebar: '收起侧栏',
+    expandSidebar: '展开侧栏'
   },
   switcher: {
     switchTeam: '切换团队'

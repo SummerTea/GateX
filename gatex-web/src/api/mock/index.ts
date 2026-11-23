@@ -16,6 +16,7 @@ import { setMockServerTimezone } from './zone'
 export { setMockServerTimezone }
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
 import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
+import { mockActiveSubscriptionsOf, resetSubscriptionData, subscriptionRoutes } from './subscriptionData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
 import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
 import { resetUserData, userRoutes } from './userData'
@@ -252,7 +253,9 @@ const routes: Record<string, Handler> = {
   },
   // handler.SubscriptionHandler.GetSummary: the active subscriptions of the token's user (member row).
   'GET /subscriptions/summary': (c) => {
-    const subs = subscriptionsOf(accessMember(c).m.member_id)
+    // The seeded ones of the page tests, and the ones an administrator assigned (the admin mock's rows).
+    const m = accessMember(c).m
+    const subs = [...subscriptionsOf(m.member_id), ...mockActiveSubscriptionsOf(nativeId(m))]
     return { active_count: subs.length, total_used_usd: subs.reduce((sum, x) => sum + (x.monthly_used_usd ?? 0), 0), subscriptions: subs }
   },
   'POST /auth/refresh': (_c, body) => {
@@ -294,6 +297,12 @@ const routes: Record<string, Handler> = {
     nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
     fail: (status, reason, message) => {
       throw new MockHttpError(status, reason, message)
+    }
+  }),
+  ...subscriptionRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+    fail: (status, reason, message, extra) => {
+      throw new MockHttpError(status, reason, message, (extra ?? {}) as ErrorExtra)
     }
   }),
   ...dashboardRoutes({
@@ -470,6 +479,7 @@ export function resetMockState(): void {
   resetPlatformData()
   resetUsageRecords()
   setMockServerTimezone(null)
+  resetSubscriptionData()
   resetTeamUsageData()
   clearMockFaults()
   subscriptions = seedSubscriptions()

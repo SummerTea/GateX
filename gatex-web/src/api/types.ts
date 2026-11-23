@@ -558,6 +558,8 @@ export interface GroupOption {
   id: number
   name: string
   platform: string
+  /** `subscription` for a subscription group (not limited by team grants), `standard` otherwise. */
+  subscription_type?: string
 }
 
 /* ---- Platform admin (backend/internal/gatex/httpapi/handlers_admin.go, dto.go) ---- */

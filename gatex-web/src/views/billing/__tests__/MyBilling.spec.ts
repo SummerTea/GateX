@@ -170,7 +170,7 @@ describe('账单 & 充值 · 我的账单', () => {
       ['团队', '/billing/team'],
       ['全平台', '/billing/all']
     ])
-    expect($('[data-test=billing-console-link]')!.getAttribute('href')).toBe('/console/admin/subscriptions')
+    expect($('[data-test=billing-console-link]')!.getAttribute('href')).toBe('/console/admin/redeem')
     cleanup()
     await open('alice@gatex.dev', '/billing')
     expect($$('[data-test=billing-scope] a').map((a) => a.textContent!.trim())).toEqual(['我的', '团队'])

@@ -109,7 +109,8 @@ describe('teams', () => {
     expect((await api.getTeamGroups(3)).map((g) => g.group_id)).toEqual([1, 2])
     await admin()
     await expectFail(api.putTeamGroups(3, [99]), 400, 'GATEX_INVALID_GROUPS')
-    expect((await api.listAllGroups()).map((g) => g.id)).toEqual([1, 2, 3])
+    // the ordinary groups, then the two subscription groups (grants do not apply to those)
+    expect((await api.listAllGroups()).map((g) => g.id)).toEqual([1, 2, 3, 4, 5])
   })
 
   it('the team list carries member_count: direct, non-removed members (team admins do not count upstream admin rows)', async () => {

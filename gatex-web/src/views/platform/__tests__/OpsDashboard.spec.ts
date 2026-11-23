@@ -77,7 +77,7 @@ describe('运维监控: the filters', () => {
     expect(ops('dashboard/snapshot-v2')[0].params).toMatchObject({ platform: 'openai', group_id: 2 })
     click($('[data-test=ops-group] button'))
     await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部分组', 'OpenAI 标准'])
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部分组', 'OpenAI 标准', 'OpenAI 订阅'])
     click($$('[role=option]')[0])
     await waitFor(() => $$('[role=option]').length === 0)
     await pick('[data-test=ops-platform]', 'Anthropic')

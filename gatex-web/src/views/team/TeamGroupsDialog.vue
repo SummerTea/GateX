@@ -82,7 +82,9 @@ async function load() {
     const current = (await getTeamGroups(team.id)).map((g) => g.group_id)
     let candidates: GroupOption[]
     if (props.platform) {
-      candidates = await listAllGroups()
+      // A subscription group is not limited by team grants (an active subscription is what lets a member use it),
+      // so a grant of it would mean nothing: it is assigned in 账单 & 充值 · 订阅, not offered here.
+      candidates = (await listAllGroups()).filter((g) => g.subscription_type !== 'subscription')
     } else {
       // A team admin may only grant what its own team holds; names come from the groups it can bind.
       const own = new Set((await getTeamGroups(props.ownTeamId)).map((g) => g.group_id))

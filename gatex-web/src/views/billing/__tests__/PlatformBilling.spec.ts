@@ -48,7 +48,7 @@ afterEach(() => {
 describe('账单 & 充值 · 全平台', () => {
   it('three lists in tabs, the balance overview first; the tab is in the URL and a tab starts clean', async () => {
     await open('/billing/all')
-    expect(tabs()).toEqual(['余额', '流水', '余留'])
+    expect(tabs()).toEqual(['余额', '流水', '订阅', '余留'])
     expect($('[data-test=balance-overview]')).not.toBeNull()
     expect(page.get(/\/teams\/1\/balances$/)).toHaveLength(1)
     // the platform-wide overview starts from the root WITH the teams below it: every team, the figures of the platform
@@ -65,12 +65,16 @@ describe('账单 & 充值 · 全平台', () => {
     await waitFor(() => !!$('[data-test=platform-transfers]'))
     expect(page.router.currentRoute.value.query.tab).toBe('transfers')
     click($$('[data-test=page-tabs] [role=tab]')[2])
+    await waitFor(() => !!$('[data-test=subscriptions]'))
+    expect(page.router.currentRoute.value.query.tab).toBe('subscriptions')
+    click($$('[data-test=page-tabs] [role=tab]')[3])
     await waitFor(() => !!$('[data-test=leftovers]'))
     expect(page.router.currentRoute.value.query).toEqual({ tab: 'leftovers' })
     click($$('[data-test=page-tabs] [role=tab]')[0])
     await waitFor(() => !!$('[data-test=balance-overview]'))
     expect(page.router.currentRoute.value.query).toEqual({})
-    expect($('[data-test=billing-console-link]')!.getAttribute('href')).toBe('/console/admin/subscriptions')
+    // subscriptions are assigned here now; what stays in the console is redeem codes, orders and plans
+    expect($('[data-test=billing-console-link]')!.getAttribute('href')).toBe('/console/admin/redeem')
   })
 
   it('含下级 can be switched off (the URL says so); the team ledger drawer of the platform administrator names people with the resolver, not a member listing', async () => {

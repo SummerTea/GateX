@@ -1191,10 +1191,6 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       const body = (raw ?? {}) as Record<string, unknown>
       return movement(c, body, 'mint', idOf(c, 'members'))
     },
-    'GET /admin/groups/all': (c) => {
-      if (!ctx.actor(c).platform) fail(403, 'FORBIDDEN', 'Admin access required')
-      return GROUPS.map((g) => ({ id: g.id, name: g.name, platform: g.platform }))
-    },
     /** Test hook: the balance of an upstream row. */
     'GET /__mock/balance': () => Object.fromEntries(balances)
   }

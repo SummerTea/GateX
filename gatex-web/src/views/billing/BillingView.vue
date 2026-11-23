@@ -15,9 +15,9 @@
           </RouterLink>
         </nav>
       </template>
-      <!-- Subscriptions, redeem codes, payment orders, plans and promo codes stay in the console. -->
+      <!-- Redeem codes, payment orders, plans and promo codes stay in the console (subscriptions are assigned here). -->
       <template v-if="session.isPlatformAdmin" #actions>
-        <a href="/console/admin/subscriptions" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="billing-console-link">
+        <a href="/console/admin/redeem" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="billing-console-link">
           {{ t('billing.console') }}
           <GxIcon name="externalLink" size="12px" />
         </a>
@@ -30,6 +30,7 @@
     <div v-else :id="`tabpanel-${tab}`" role="tabpanel" :aria-labelledby="`tab-${tab}`" class="flex flex-col gap-4">
       <BalanceOverview v-if="tab === 'balances'" key="balances" default-subtree />
       <PlatformTransfersPanel v-else-if="tab === 'transfers'" key="transfers" />
+      <SubscriptionsPanel v-else-if="tab === 'subscriptions'" key="subscriptions" />
       <LeftoversPanel v-else key="leftovers" />
     </div>
   </Page>
@@ -46,6 +47,7 @@ import BalanceOverview from './BalanceOverview.vue'
 import LeftoversPanel from './LeftoversPanel.vue'
 import MyBillingPanel from './MyBillingPanel.vue'
 import PlatformTransfersPanel from './PlatformTransfersPanel.vue'
+import SubscriptionsPanel from './SubscriptionsPanel.vue'
 
 /**
  * 账单 & 充值. Whose figures is the route: /billing (我的), /billing/team (团队) and /billing/all (全平台).
@@ -65,9 +67,9 @@ const scopes = computed(() => {
   return out
 })
 
-const TABS = ['balances', 'transfers', 'leftovers'] as const
+const TABS = ['balances', 'transfers', 'subscriptions', 'leftovers'] as const
 type Tab = (typeof TABS)[number]
-/** The platform-wide view has three lists; the tab is in the URL (`?tab=`), 余额 being the default. */
+/** The platform-wide view has four panels (the third assigns subscriptions); the tab is in the URL (`?tab=`), 余额 being the default. */
 const tab = computed<Tab>(() => {
   const q = String(route.query.tab ?? '')
   return (TABS as readonly string[]).includes(q) ? (q as Tab) : 'balances'

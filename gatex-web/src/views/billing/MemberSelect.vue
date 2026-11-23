@@ -59,7 +59,6 @@ const loading = ref(false)
 /** The chosen row stays an option however the search changes (and when it was set from outside, until it is read). */
 const chosen = ref<MemberView | null>(null)
 let controller: AbortController | null = null
-let timer: ReturnType<typeof setTimeout> | null = null
 
 const stateOf = (m: MemberView): 'active' | 'disabled' | 'removed' => (m.status === 'removed' ? 'removed' : m.effective_status === 'active' ? 'active' : 'disabled')
 const nameOf = (m: MemberView): string => (m.person.display_name && m.person.display_name !== m.person.email ? `${m.person.display_name} (${m.person.email})` : m.person.email)
@@ -91,11 +90,8 @@ async function load(q: string): Promise<void> {
   if (!mine.signal.aborted) loading.value = false
 }
 
-function search(q: string): void {
-  if (timer) clearTimeout(timer)
-  // GxSelect already debounces; a second wait here would only delay the answer.
-  void load(q)
-}
+// GxSelect already debounces the typing; a second wait here would only delay the answer.
+const search = (q: string): void => void load(q)
 
 function pick(value: unknown): void {
   const m = [...found.value, ...(chosen.value ? [chosen.value] : [])].find((x) => x.native_user_id === value) ?? null
@@ -104,10 +100,7 @@ function pick(value: unknown): void {
 }
 
 onMounted(() => void load(''))
-onBeforeUnmount(() => {
-  controller?.abort()
-  if (timer) clearTimeout(timer)
-})
+onBeforeUnmount(() => controller?.abort())
 watch(
   () => props.rootId,
   () => void load('')

@@ -32,7 +32,7 @@ import { formatMoney } from '@/components/house'
  * at least one period must be chosen (the button says so while none is).
  */
 const props = defineProps<{ show: boolean; sub: AdminSubscription | null; name: string }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
+const emit = defineEmits<{ (e: 'close', dirty: boolean): void; (e: 'done'): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
@@ -50,14 +50,17 @@ watch(
   (open) => {
     if (!open) return
     error.value = ''
+    dirty = false
     // The periods that have something to clear start ticked.
     for (const w of WINDOWS) picked[w] = used(w) > 0
   },
   { immediate: true }
 )
 
+let dirty = false
 function requestClose(): void {
-  if (!submitting.value) emit('close')
+  if (submitting.value) return
+  emit('close', dirty)
 }
 
 async function submit(): Promise<void> {
@@ -70,6 +73,7 @@ async function submit(): Promise<void> {
     emit('done')
   } catch (e) {
     error.value = errorMessage(e)
+    dirty = true
   } finally {
     submitting.value = false
   }

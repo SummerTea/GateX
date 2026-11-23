@@ -15,7 +15,7 @@
         <li v-for="g in options" :key="g.id">
           <label :class="['flex items-center gap-3 px-3 py-2 text-body', readonly ? 'cursor-default' : 'cursor-pointer']">
             <input v-model="selected" type="checkbox" :value="g.id" :disabled="readonly" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :data-group="g.id" />
-            <span class="min-w-0 flex-1 truncate text-fg">{{ g.name }}</span>
+            <span class="min-w-0 flex-1 truncate text-fg">{{ g.name }}<span v-if="g.subscription_type === 'subscription'" class="ml-2 text-caption text-warning-700" data-test="group-subscription">{{ t('team.groups.subscriptionGrant') }}</span></span>
             <span class="text-caption text-fg-muted">{{ g.platform }}</span>
           </label>
         </li>
@@ -81,20 +81,27 @@ async function load() {
   try {
     const current = (await getTeamGroups(team.id)).map((g) => g.group_id)
     let candidates: GroupOption[]
+    /** Subscription groups by id, as far as the actor can name them (their real names stay on screen). */
+    const subscriptionGroups = new Map<number, GroupOption>()
     if (props.platform) {
       // A subscription group is not limited by team grants (an active subscription is what lets a member use it),
       // so a grant of it would mean nothing: it is assigned in 账单 & 充值 · 订阅, not offered here.
-      candidates = (await listAllGroups()).filter((g) => g.subscription_type !== 'subscription')
+      const all = await listAllGroups()
+      candidates = all.filter((g) => g.subscription_type !== 'subscription')
+      for (const g of all) if (g.subscription_type === 'subscription') subscriptionGroups.set(g.id, g)
     } else {
       // A team admin may only grant what its own team holds; names come from the groups it can bind.
       const own = new Set((await getTeamGroups(props.ownTeamId)).map((g) => g.group_id))
       const named = new Map((await getAvailableGroups()).map((g) => [g.id, g]))
-      candidates = [...own].map((id) => ({ id, name: named.get(id)?.name ?? t('team.groups.unknown', { id }), platform: named.get(id)?.platform ?? '' }))
+      const asOption = (id: number): GroupOption => ({ id, name: named.get(id)?.name ?? t('team.groups.unknown', { id }), platform: named.get(id)?.platform ?? '', subscription_type: named.get(id)?.subscription_type })
+      candidates = [...own].map(asOption).filter((g) => g.subscription_type !== 'subscription')
+      for (const id of own) if (named.get(id)?.subscription_type === 'subscription') subscriptionGroups.set(id, asOption(id))
     }
     if (seq !== loadSeq) return
-    // Groups the team already has stay visible even if the actor cannot grant them.
+    // Groups the team already has stay visible even if the actor cannot grant them; a subscription group it holds
+    // keeps its name and says its grant means nothing (it can be taken away).
     const known = new Set(candidates.map((c) => c.id))
-    options.value = [...candidates, ...current.filter((id) => !known.has(id)).map((id) => ({ id, name: t('team.groups.unknown', { id }), platform: '' }))]
+    options.value = [...candidates, ...current.filter((id) => !known.has(id)).map((id) => subscriptionGroups.get(id) ?? { id, name: t('team.groups.unknown', { id }), platform: '' })]
     original = current
     selected.value = [...current]
   } catch (e) {

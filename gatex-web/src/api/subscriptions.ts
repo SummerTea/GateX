@@ -115,9 +115,12 @@ export async function bulkAssignSubscriptions(body: BulkAssignBody): Promise<Bul
 }
 
 /**
- * Extends (positive) or shortens (negative) by days, -36500..36500 and not 0. Needs an `Idempotency-Key`
- * (400 IDEMPOTENCY_KEY_REQUIRED without). An expired subscription counts from now and cannot be shortened
- * (400 CANNOT_SHORTEN_EXPIRED); a result that is not in the future is 400 ADJUST_WOULD_EXPIRE.
+ * Extends (positive) or shortens (negative) by days, -36500..36500 and not 0. It goes through the idempotency
+ * executor and is always sent with an `Idempotency-Key`: the server's default is observe-only (a key is optional),
+ * enforcing it answers 400 IDEMPOTENCY_KEY_REQUIRED, and a key in use answers 409 IDEMPOTENCY_IN_PROGRESS /
+ * IDEMPOTENCY_RETRY_BACKOFF (try again later) or IDEMPOTENCY_KEY_CONFLICT (the key had other days). An expired
+ * subscription counts from now and cannot be shortened (400 CANNOT_SHORTEN_EXPIRED); a result that is not in the
+ * future is 400 ADJUST_WOULD_EXPIRE.
  */
 export async function extendSubscription(id: number, days: number, idempotencyKey: string): Promise<AdminSubscription> {
   return (await http.post<AdminSubscription>(`${S}/${id}/extend`, { days }, { headers: { 'Idempotency-Key': idempotencyKey } })).data

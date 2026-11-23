@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { cleanup } from '@/components/base/__tests__/real'
+import { cleanup, mountReal } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
-import { mockAddSubscription, mockSubscriptionRows } from '@/api/mock/subscriptionData'
+import { mockGrantTeamGroup } from '@/api/mock/teamData'
+import { extendSubscription } from '@/api/subscriptions'
+import { setUserStatus } from '@/api/admin'
+import { mockAddSubscription, mockExtendBackoff, mockSubscriptionRows } from '@/api/mock/subscriptionData'
+import TeamGroupsDialog from '@/views/team/TeamGroupsDialog.vue'
 import { $, $$, click, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { openBilling, tableRows, text } from './billingHelpers'
 
@@ -14,6 +18,7 @@ let con: ReturnType<typeof spyConsole>
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const listCalls = () => page.get(/\/admin\/subscriptions$/)
 const writes = (suffix: string) => page.cap.calls.filter((c) => c.method === 'POST' && c.url.endsWith(suffix))
+const putGroups = () => page.cap.calls.filter((c) => c.method === 'PUT' && c.url.endsWith('/groups'))
 const rows = () => tableRows('subscriptions-table')
 const cell = (r: Element, key: string): string => (r.querySelector(`[data-test=${key}]`)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 /** The row of one member and group (by the names the page shows). */
@@ -223,13 +228,21 @@ describe('账单 & 充值 · 订阅', () => {
     setInput($('#sub-extend-days') as HTMLInputElement, '10')
     click($('[data-test=extend-save]'))
     await waitFor(() => !!$('[data-test=extend-error]'))
+    // (the first failure above and this one: two attempts with the same days)
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/:id/extend', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=extend-save]'))
+    await waitFor(() => writes('/extend').length === 2 && !($('[data-test=extend-save]') as HTMLElement).hasAttribute('aria-busy'))
+    // other days are another submission: a fresh key
+    setInput($('#sub-extend-days') as HTMLInputElement, '11')
     click($('[data-test=extend-save]'))
     await dialogGone()
-    const [first, second] = writes('/extend').map((c) => c.headers['Idempotency-Key'])
-    expect(writes('/extend')).toHaveLength(2)
-    expect(first).toBeTruthy()
-    expect(first).toBe(second)
-    expect(writes('/extend')[1].body).toEqual({ days: 10 })
+    const keys = writes('/extend').map((c) => c.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(3)
+    expect(keys[0]).toBeTruthy()
+    expect(keys[0]).toBe(keys[1])
+    expect(keys[2]).toBeTruthy()
+    expect(keys[2]).not.toBe(keys[0])
+    expect(writes('/extend').map((c) => c.body)).toEqual([{ days: 10 }, { days: 10 }, { days: 11 }])
     expect(toasts()).toContain('已调整到期时间')
     await waitFor(() => cell(rowOf('Alice平台组', 'Claude 订阅'), 'sub-expires') !== before)
   })
@@ -355,9 +368,9 @@ describe('账单 & 充值 · 订阅', () => {
     await waitFor(() => $$('[role=option]').length > 0)
     click($$('[role=option]').find((o) => o.textContent!.includes('市场部')))
     // 市场部 has one member and he is disabled: nothing to assign
-    await waitFor(() => text('[data-test=team-members]') === '该团队没有有效成员，无法分配')
+    await waitFor(() => text('[data-test=team-members]') === '该团队没有有效成员（不含下级团队），无法分配')
     expect(($('[data-test=team-save]') as HTMLButtonElement).disabled).toBe(true)
-    expect($('[data-test=team-save]')!.getAttribute('title')).toBe('该团队没有有效成员，无法分配')
+    expect($('[data-test=team-save]')!.getAttribute('title')).toBe('该团队没有有效成员（不含下级团队），无法分配')
     click($('[data-test=team-team] button'))
     await waitFor(() => $$('[role=option]').length > 0)
     click($$('[role=option]').find((o) => o.textContent!.includes('平台组')))
@@ -376,16 +389,250 @@ describe('账单 & 充值 · 订阅', () => {
     expect(text('[data-test=team-failures]')).not.toContain('reason=')
   })
 
-  it('subscription groups cannot be granted to a team (the grant means nothing for them): the team groups dialog does not offer them', async () => {
-    const { listAllGroups } = await import('@/api/team')
+  it('subscription groups cannot be granted to a team (the grant means nothing for them): the team groups dialog does not offer them; one the team already holds keeps its name and says so', async () => {
     await open()
-    expect((await listAllGroups()).map((g) => [g.id, g.subscription_type])).toEqual([
-      [1, 'standard'],
-      [2, 'standard'],
-      [3, 'standard'],
-      [4, 'subscription'],
-      [5, 'subscription']
-    ])
+    // the platform administrator: the ordinary groups only
+    const w = mountReal(TeamGroupsDialog, { props: { show: true, team: { id: 2, code: 'rd', name: '研发中心', parent_id: 1, kind: 'business', status: 'active', path: '/1/2/', depth: 1, created_at: '', updated_at: '' }, platform: true, ownTeamId: 1 } })
+    await waitFor(() => $$('[data-test=groups-list] input').length === 3)
+    expect($$('[data-test=groups-list] input').map((i) => i.getAttribute('data-group'))).toEqual(['1', '2', '3'])
+    expect($('[data-test=group-subscription]')).toBeNull()
+    // the team holds a subscription group (a grant made earlier): it stays, by its real name, marked, and can be taken away
+    mockGrantTeamGroup(2, 4)
+    await w.setProps({ show: false })
+    await w.setProps({ show: true })
+    await waitFor(() => $$('[data-test=groups-list] input').length === 4)
+    const held = $('[data-group="4"]')!.closest('label')!
+    expect(held.textContent).toContain('Claude 订阅')
+    expect(held.textContent).not.toContain('分组 #4')
+    expect(held.querySelector('[data-test=group-subscription]')!.textContent).toBe('订阅分组，授权无效')
+    expect(($('[data-group="4"]') as HTMLInputElement).checked).toBe(true)
+    expect(($('[data-group="4"]') as HTMLInputElement).disabled).toBe(false)
+    click($('[data-group="4"]'))
+    await flushPromises()
+    click($('[data-test=groups-save]'))
+    await waitFor(() => putGroups().length === 1)
+    expect(putGroups()[0].body).toEqual({ group_ids: [1, 2] })
+  })
+
+  it('a team administrator\'s groups dialog leaves out the subscription groups too (and names one the team holds)', async () => {
+    page = await openBilling('alice@gatex.dev', '/billing/team', 0, () => {
+      mockGrantTeamGroup(2, 4)
+      // what the administrator can bind: a standard group and a subscription group they have a subscription for
+      setMockFault({ method: 'GET', path: '/groups/available', body: { code: 0, message: 'success', data: [{ id: 1, name: 'Claude 标准', platform: 'anthropic', subscription_type: 'standard' }, { id: 4, name: 'Claude 订阅', platform: 'anthropic', subscription_type: 'subscription' }] } })
+    })
+    const w = mountReal(TeamGroupsDialog, { props: { show: true, team: { id: 3, code: 'platform', name: '平台组', parent_id: 2, kind: 'business', status: 'active', path: '/1/2/3/', depth: 2, created_at: '', updated_at: '' }, platform: false, ownTeamId: 2 } })
+    // the own team (2) holds 1, 2 and 4: the grantable ones are 1 and 2 (4 is a subscription group)
+    await waitFor(() => $$('[data-test=groups-list] input').length === 2)
+    expect($$('[data-test=groups-list] input').map((i) => i.getAttribute('data-group'))).toEqual(['1', '2'])
+    w.unmount()
+  })
+
+  /** `n` fake active member rows of 平台组, as `GET /teams/:id/members` answers them. */
+  const fakeMembers = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_x, k) => {
+      const i = from + k
+      return {
+        id: 500 + i,
+        team_id: 3,
+        gatex_user_id: 500 + i,
+        role: 'team_member',
+        status: 'active',
+        native_user_id: 5000 + i,
+        created_at: '',
+        updated_at: '',
+        person: { id: 500 + i, email: `m${i}@gatex.dev`, display_name: `M${i}`, status: 'active', must_change_password: false },
+        team: { id: 3, code: 'platform', name: '平台组', parent_id: 2, kind: 'business', status: 'active', path: '/1/2/3/', depth: 2, created_at: '', updated_at: '' },
+        effective_status: 'active',
+        balance: 0
+      }
+    })
+  /** A team of 120 members is read in two pages of the member list (100 and 20). */
+  const bigTeam = () => {
+    const page = (items: unknown[]) => ({ code: 0, message: 'success', data: { items, total: 120, page: 1, page_size: 100, pages: 2 } })
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/members', body: page(fakeMembers(0, 100)), times: 1 })
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/members', body: page(fakeMembers(100, 120)), times: 1 })
+  }
+  const bulkAnswer = (created: number) => ({ code: 0, message: 'success', data: { success_count: created, created_count: created, reused_count: 0, failed_count: 0, subscriptions: [], errors: [], statuses: {} } })
+  async function openTeamDialog(team = '平台组', group = 'OpenAI 订阅') {
+    click($('[data-test=assign-team-open]'))
+    await dialog()
+    click($('[data-test=team-group] button'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    click($$('[role=option]').find((o) => o.textContent!.trim() === group))
+    click($('[data-test=team-team] button'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    click($$('[role=option]').find((o) => o.textContent!.includes(team)))
+  }
+  const closeX = () => click($$('[role=dialog]').pop()!.querySelector('button[aria-label]'))
+
+  it('by team: a team of more than 100 goes in batches of 100 (100 then 20), and says so in the result', async () => {
+    await open()
+    bigTeam() // the next read of a team's members (the dialog's, when the team is chosen) answers 120 members in two pages
+    await openTeamDialog()
+    await waitFor(() => text('[data-test=team-members]') === '该团队有 120 位有效成员（不含下级团队），将各分配一份订阅')
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/bulk-assign', body: bulkAnswer(100), times: 1 })
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/bulk-assign', body: bulkAnswer(20), times: 1 })
+    click($('[data-test=team-save]'))
+    await waitFor(() => !!$('[data-test=team-result]'))
+    expect(writes('/bulk-assign').map((c) => (c.body as { user_ids: number[] }).user_ids.length)).toEqual([100, 20])
+    expect(text('[data-test=team-result-counts]')).toBe('新建 120 份，沿用 0 份，失败 0 份')
+    expect($('[data-test=team-stopped]')).toBeNull()
+  })
+
+  it('by team: a run that stops half way shows the result with how far it got and why (the form is gone, so the reason is in the result), and closing it with the X reads the list again', async () => {
+    await open()
+    bigTeam()
+    await openTeamDialog()
+    await waitFor(() => /有 120 位/.test(text('[data-test=team-members]')))
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/bulk-assign', body: bulkAnswer(100), times: 1 })
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/bulk-assign', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=team-save]'))
+    await waitFor(() => !!$('[data-test=team-stopped]'))
+    expect(text('[data-test=team-stopped]')).toContain('中途停止：已处理 100/120 位')
+    expect(text('[data-test=team-stopped-reason]')).toBe('boom')
+    expect(text('[data-test=team-result-counts]')).toBe('新建 100 份，沿用 0 份，失败 0 份')
+    // closed with the X (not 完成): the list is read again all the same
+    const before = listCalls().length
+    closeX()
+    await dialogGone()
+    await waitFor(() => listCalls().length === before + 1)
+  })
+
+  it('by team: a member row that is active but cannot be used (the person is disabled) is not counted and not assigned to', async () => {
+    await open('/billing/all?tab=subscriptions', async () => {
+      await setUserStatus(5, 'disabled') // Newbie, member 6 of 平台组
+    })
+    await openTeamDialog()
+    await waitFor(() => /位有效成员/.test(text('[data-test=team-members]')))
+    // 平台组 has Alice, Bob, Carol and Newbie in the mock; Newbie is disabled as a person
+    expect(text('[data-test=team-members]')).toBe('该团队有 3 位有效成员（不含下级团队），将各分配一份订阅')
+    click($('[data-test=team-save]'))
+    await waitFor(() => !!$('[data-test=team-result]'))
+    const ids = (writes('/bulk-assign')[0].body as { user_ids: number[] }).user_ids
+    expect(ids).toHaveLength(3)
+    expect(ids).not.toContain(1006)
+  })
+
+  it('by team: members that cannot be read are said so with a retry (the button is off meanwhile), and the retry reads them again', async () => {
+    await open()
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/members', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    await openTeamDialog()
+    await waitFor(() => text('[data-test=team-members]').includes('无法读取该团队的成员'))
+    expect(($('[data-test=team-save]') as HTMLButtonElement).disabled).toBe(true)
+    expect($('[data-test=team-save]')!.getAttribute('title')).toBe('无法读取该团队的成员')
+    click($('[data-test=team-members-retry]'))
+    await waitFor(() => /位有效成员/.test(text('[data-test=team-members]')))
+    expect(($('[data-test=team-save]') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('by team: a failure of one member is put in words from the service\'s own print: a known reason, a quoted message with an escaped quote, and a database message as a generic failure with the text as the tooltip', async () => {
+    await open()
+    await openTeamDialog()
+    await waitFor(() => /位有效成员/.test(text('[data-test=team-members]')))
+    const errors = [
+      'user 1004: error: code=409 reason="SUBSCRIPTION_ASSIGN_CONFLICT" message="subscription exists but request conflicts with existing assignment semantics" metadata=map[conflict_reason:notes_mismatch]',
+      'user 1010: error: code=400 reason="SOMETHING_NEW" message="not \\"allowed\\" here" metadata=map[]',
+      'user 1003: ent: constraint failed: pq: insert or update on table "user_subscriptions" violates foreign key constraint'
+    ]
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/bulk-assign', body: { code: 0, message: 'success', data: { success_count: 0, created_count: 0, reused_count: 0, failed_count: 3, subscriptions: [], errors, statuses: {} } }, times: 1 })
+    click($('[data-test=team-save]'))
+    await waitFor(() => !!$('[data-test=team-failures]'))
+    const items = $$('[data-test=team-failures] li').map((li) => li.textContent!.replace(/\s+/g, ' ').trim())
+    expect(items).toEqual(['Bob已有此分组订阅，有效期或备注不同', 'Carolnot "allowed" here', 'Alice分配失败'])
+    expect($$('[data-test=team-failures] li span')[5].getAttribute('title')).toContain('violates foreign key constraint')
+  })
+
+  it('assign: what the server did is told from its own times: new, renewed (an expired one starts a fresh term, usage cleared) and unchanged', async () => {
+    await open()
+    const assignCarol = async () => {
+      click($('[data-test=assign-open]'))
+      await dialog()
+      click($('[data-test=assign-group] button'))
+      await waitFor(() => $$('[role=option]').length > 0)
+      click($$('[role=option]')[0])
+      await pickMember('[data-test=assign-member]', 'carol', 'Carol')
+      click($('[data-test=assign-save]'))
+      await dialogGone()
+    }
+    // Carol's Claude subscription lapsed with 120 dollars used: the assignment renews it from now
+    await assignCarol()
+    await waitFor(() => toasts().includes('该成员的订阅已过期，已从现在起按新的有效期续上'))
+    const row = mockSubscriptionRows().find((r) => r.user_id === 1010 && r.group_id === 4 && !r.deleted_at)!
+    expect(Math.abs(Date.parse(row.starts_at) - Date.now())).toBeLessThan(10000)
+    expect(row.monthly_usage_usd).toBe(0)
+    expect(row.status).toBe('active')
+    await waitFor(() => idle() && cell(rowOf('Carol平台组', 'Claude 订阅'), 'sub-status') === '生效中')
+    expect(cell(rowOf('Carol平台组', 'Claude 订阅'), 'sub-monthly')).toBe('$0.00 / $300.00')
+    // the same again: nothing to do, and it says so (not "renewed")
+    useToast().clear()
+    await assignCarol()
+    await waitFor(() => toasts().includes('该成员已有这份订阅，没有变化'))
+    expect(toasts()).not.toContain('该成员的订阅已过期，已从现在起按新的有效期续上')
+  })
+
+  it('extend: the idempotency executor — a key in backoff is told in words and the retry with the same key goes through; the same key replays (no second extension) and with other days is a conflict', async () => {
+    await open()
+    mockExtendBackoff(1)
+    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-extend]'))
+    await dialog()
+    click($('[data-test=extend-save]'))
+    await waitFor(() => !!$('[data-test=extend-error]'))
+    expect(text('[data-test=extend-error]')).toBe('同一操作刚失败过，请稍等片刻再重试')
+    click($('[data-test=extend-save]'))
+    await dialogGone()
+    const [a, b] = writes('/extend').map((c) => c.headers['Idempotency-Key'])
+    expect(a).toBe(b)
+    // the executor itself: the same key and days replay the first answer without extending again
+    const id = rowOf('Alice平台组', 'Claude 订阅') ? mockSubscriptionRows().find((r) => r.user_id === 1003 && r.group_id === 4)!.id : 0
+    const first = await extendSubscription(id, 5, 'k-replay')
+    const again = await extendSubscription(id, 5, 'k-replay')
+    expect(again.expires_at).toBe(first.expires_at)
+    await expect(extendSubscription(id, 6, 'k-replay')).rejects.toMatchObject({ reason: 'IDEMPOTENCY_KEY_CONFLICT' })
+  })
+
+  it('a dialog closed after a failed submission reads the list again (the server may have applied it); one closed after nothing was sent does not', async () => {
+    await open()
+    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-extend]'))
+    const d = await dialog()
+    const before = listCalls().length
+    click([...d.querySelectorAll('button')].find((b) => b.textContent!.trim() === '取消'))
+    await dialogGone()
+    await flushPromises()
+    expect(listCalls()).toHaveLength(before)
+    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-extend]'))
+    const d2 = await dialog()
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/:id/extend', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=extend-save]'))
+    await waitFor(() => !!$('[data-test=extend-error]'))
+    click([...d2.querySelectorAll('button')].find((b) => b.textContent!.trim() === '取消'))
+    await dialogGone()
+    await waitFor(() => listCalls().length === before + 1)
+  })
+
+  it('while a revoke is being answered every other row action waits (and the row shows it is busy)', async () => {
+    await open()
+    setMockFault({ method: 'POST', path: '/admin/subscriptions/:id/revoke', delayMs: 400, times: 1 })
+    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-revoke]'))
+    const d = await dialog()
+    click([...d.querySelectorAll('button')].find((b) => b.textContent!.trim() === '撤销'))
+    await dialogGone()
+    await waitFor(() => rows().every((r) => (r.querySelector('[data-test=sub-extend], [data-test=sub-restore]') as HTMLButtonElement | null)?.disabled !== false))
+    const mine = rowOf('Alice平台组', 'Claude 订阅')
+    expect(mine.querySelector('[data-test=sub-revoke]')!.hasAttribute('aria-busy')).toBe(true)
+    for (const r of rows()) for (const b of r.querySelectorAll('[data-test^=sub-]')) if (['sub-extend', 'sub-reset', 'sub-revoke', 'sub-restore'].includes(b.getAttribute('data-test')!)) expect((b as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(() => cell(rowOf('Alice平台组', 'Claude 订阅'), 'sub-status') === '已撤销')
+    await waitFor(() => rows().every((r) => [...r.querySelectorAll('[data-test=sub-extend], [data-test=sub-restore]')].every((b) => !(b as HTMLButtonElement).disabled)))
+  })
+
+  it('the assign buttons say why they are off while the teams are being read', async () => {
+    page = await openBilling('admin@gatex.dev', '/billing/all?tab=subscriptions', 0, () => {
+      setMockFault({ method: 'GET', path: '/gatex/team/teams', delayMs: 300, times: 1 })
+    })
+    await waitFor(() => !!$('[data-test=assign-open]'))
+    expect(($('[data-test=assign-open]') as HTMLButtonElement).disabled).toBe(true)
+    expect($('[data-test=assign-open]')!.getAttribute('title')).toBe('正在读取团队')
+    await waitFor(() => !($('[data-test=assign-open]') as HTMLButtonElement).disabled)
+    expect($('[data-test=assign-open]')!.getAttribute('title')).toBeNull()
   })
 
   it('a list that cannot be read has its error and retry; groups that cannot be read switch the assign buttons off with the reason', async () => {

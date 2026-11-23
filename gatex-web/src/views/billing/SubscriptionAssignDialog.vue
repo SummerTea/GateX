@@ -30,12 +30,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
-import { assignSubscription, type AdminGroup } from '@/api/subscriptions'
+import { assignSubscription, listSubscriptions, type AdminGroup } from '@/api/subscriptions'
 import { getTeamGroups } from '@/api/team'
 import type { MemberView } from '@/api/types'
 import { GxButton, GxInput, GxModal, GxSelect, useToast } from '@/components/base'
 import MemberSelect from './MemberSelect.vue'
-import { groupLimitsParts } from './subscriptionHelpers'
+import { assignOutcome, groupLimitsParts } from './subscriptionHelpers'
 
 /**
  * 分配订阅: one member row (a person in a team), one subscription group, a term in days and a note. The server
@@ -45,7 +45,8 @@ import { groupLimitsParts } from './subscriptionHelpers'
  * out loud (it does not stop the assignment).
  */
 const props = defineProps<{ show: boolean; rootId: number | null; groups: AdminGroup[] }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
+/** `close(true)`: a submission failed in this dialog, so the server may have applied it: the page reads the list again. */
+const emit = defineEmits<{ (e: 'close', dirty: boolean): void; (e: 'done'): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
@@ -73,6 +74,8 @@ watch(
   (open) => {
     if (!open) return
     clear()
+    dirty = false
+    grantCache.clear()
     member.value = null
     row.value = null
     group.value = props.groups.length === 1 ? props.groups[0].id : null
@@ -90,10 +93,11 @@ let token = 0
 watch(
   () => row.value?.team_id ?? null,
   async (teamId) => {
+    // Every change counts, a cleared choice too: an answer for the team that was left must not land.
+    const mine = ++token
     granted.value = null
     grantsFailed.value = false
     if (teamId === null) return
-    const mine = ++token
     if (!grantCache.has(teamId)) {
       try {
         grantCache.set(teamId, (await getTeamGroups(teamId)).map((g) => g.group_id))
@@ -107,8 +111,10 @@ watch(
   }
 )
 
+let dirty = false
 function requestClose(): void {
-  if (!submitting.value) emit('close')
+  if (submitting.value) return
+  emit('close', dirty)
 }
 
 async function submit(): Promise<void> {
@@ -121,13 +127,21 @@ async function submit(): Promise<void> {
   if (notes.value.length > 500) errors.notes = t('billing.subs.notesTooLong')
   if (Object.keys(errors).length) return
   submitting.value = true
-  const startedAt = Date.now()
   try {
+    // What the member has now (not revoked), to tell afterwards what the assignment did; a failed read only
+    // loses that distinction ("created" is then said).
+    const prior = await listSubscriptions({ user_id: member.value!, group_id: group.value!, page_size: 5 }).then(
+      (res) => res.items.find((s) => s.group_id === group.value && s.status !== 'revoked') ?? null,
+      () => null
+    )
     const sub = await assignSubscription({ user_id: member.value!, group_id: group.value!, validity_days: n, ...(notes.value.trim() ? { notes: notes.value.trim() } : {}) })
-    toast.success(Date.parse(sub.created_at) >= startedAt - 5000 ? t('billing.subs.assigned') : t('billing.subs.renewed'))
+    const outcome = assignOutcome(prior, sub)
+    toast.success(outcome === 'created' ? t('billing.subs.assigned') : outcome === 'renewed' ? t('billing.subs.renewed') : t('billing.subs.sameAsExisting'))
     emit('done')
   } catch (e) {
     errors.form = errorMessage(e)
+    // An answer that did not come (or a 5xx) may still have been applied: the list is read again on close.
+    dirty = true
   } finally {
     submitting.value = false
   }

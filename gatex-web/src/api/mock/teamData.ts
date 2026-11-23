@@ -334,6 +334,10 @@ export function mockSeedTransfer(row: { from: number | null; to: number | null; 
     sig: `seed|${seq.ledger}`
   })
 }
+/** Test hook: a team holds a group (any group id: the real server also accepts a subscription group, where it means nothing). */
+export function mockGrantTeamGroup(teamId: number, groupId: number): void {
+  grants.push({ team_id: teamId, group_id: groupId, granted_by_member_id: null, created_at: NOW() })
+}
 /** Test hook: the member row is claimed for a purge that did not finish. */
 export function setMockClaimed(memberId: number): void {
   claimed.add(memberId)

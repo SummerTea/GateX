@@ -36,7 +36,7 @@ import { adjustedExpiry, isLapsed, newKey } from './subscriptionHelpers'
  * call carries an Idempotency-Key: one per open dialog, kept for a retry of the same days, fresh for other days.
  */
 const props = defineProps<{ show: boolean; sub: AdminSubscription | null; name: string }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
+const emit = defineEmits<{ (e: 'close', dirty: boolean): void; (e: 'done'): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
@@ -63,12 +63,15 @@ watch(
     days.value = '30'
     key = newKey()
     lastSignature = ''
+    dirty = false
   },
   { immediate: true }
 )
 
+let dirty = false
 function requestClose(): void {
-  if (!submitting.value) emit('close')
+  if (submitting.value) return
+  emit('close', dirty)
 }
 
 async function submit(): Promise<void> {
@@ -88,6 +91,8 @@ async function submit(): Promise<void> {
     emit('done')
   } catch (e) {
     errors.form = errorMessage(e)
+    // A failure with no answer to count on may still have been applied: closing the dialog reads the list again.
+    dirty = true
   } finally {
     submitting.value = false
   }

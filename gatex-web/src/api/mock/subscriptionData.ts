@@ -1,10 +1,15 @@
 /**
  * Mock of the upstream admin subscription API (`/admin/subscriptions/*`, `/admin/groups/all`). Shapes, reasons,
  * status codes and rules mirror backend/internal/handler/admin/subscription_handler.go and
- * service/subscription_service.go (assign is idempotent per user and group, extend needs an Idempotency-Key,
- * revoke is a soft delete that restore can undo) and repository/user_subscription_repo.go (the list).
+ * service/subscription_service.go (assign is idempotent per user and group, an expired one is renewed with a fresh
+ * term, revoke is a soft delete that restore can undo) and repository/user_subscription_repo.go (the list).
  *
- * A subscription hangs on an upstream (native) user id. An id that is no known member row is 404 USER_NOT_FOUND.
+ * A subscription hangs on an upstream (native) user id. An id that is no known member row fails on the foreign key
+ * (a bare 500 for one assignment, a database message in the bulk `errors`).
+ * Extend goes through the idempotency executor: the same key with the same payload replays the first answer and
+ * does not apply again; the same key with another payload is 409 IDEMPOTENCY_KEY_CONFLICT; a key is optional
+ * (the server's default is observe-only; enforcing it answers 400 IDEMPOTENCY_KEY_REQUIRED, not mocked).
+ * `mockExtendBackoff(n)` makes the next n extends answer 409 IDEMPOTENCY_RETRY_BACKOFF with a Retry-After.
  */
 import type { PaginatedResponse } from '../types'
 import type { AdminGroup, AdminSubscription, BulkAssignResult } from '../subscriptions'
@@ -46,6 +51,13 @@ interface Row extends Omit<AdminSubscription, 'status' | 'group'> {
 
 let rows: Row[] = []
 let seq = 1
+/** Extend answers by Idempotency-Key: the payload it was made with and the answer. */
+let replays = new Map<string, { payload: string; answer: unknown }>()
+let backoff = 0
+/** Test hook: the next `n` extends are told to retry later (409 IDEMPOTENCY_RETRY_BACKOFF, Retry-After 2). */
+export const mockExtendBackoff = (n: number): void => {
+  backoff = n
+}
 
 const iso = (ms: number): string => new Date(ms).toISOString()
 const nowMs = (): number => Date.now()
@@ -84,6 +96,8 @@ function seed(): Row[] {
 }
 
 export function resetSubscriptionData(): void {
+  replays = new Map()
+  backoff = 0
   seq = 1
   rows = seed()
 }
@@ -138,6 +152,10 @@ function view(r: Row): AdminSubscription {
 }
 
 const q = (c: Req): Record<string, string> => (c.params ?? {}) as Record<string, string>
+const headerOf = (c: Req, name: string): string => {
+  const h = c.headers as { get?: (n: string) => unknown } & Record<string, unknown>
+  return String((typeof h?.get === 'function' ? h.get(name) : h?.[name]) ?? '')
+}
 
 export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler> {
   const admin = (c: Req): void => {
@@ -181,8 +199,19 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
     if (existing) {
       const lapsed = existing.status === 'expired' || (existing.status !== 'suspended' && Date.parse(existing.expires_at) <= now)
       if (lapsed) {
+        // renewedSubscriptionTerm: a new term starts now, the windows start over and their usage is zero; a note
+        // that differs from the old one is appended.
+        const startOfDay = new Date(now)
+        startOfDay.setHours(0, 0, 0, 0)
+        existing.starts_at = iso(now)
         existing.expires_at = iso(cap(now + n * DAY))
         existing.status = 'active'
+        existing.daily_window_start = iso(startOfDay.getTime())
+        existing.weekly_window_start = iso(now)
+        existing.monthly_window_start = iso(now)
+        existing.daily_usage_usd = 0
+        existing.weekly_usage_usd = 0
+        existing.monthly_usage_usd = 0
         if (notes.trim() && notes.trim() !== existing.notes.trim()) existing.notes = existing.notes ? `${existing.notes}\n${notes.trim()}` : notes.trim()
         existing.updated_at = iso(now)
         return [existing, true]
@@ -263,6 +292,7 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
       admin(c)
       const b = (raw ?? {}) as { user_ids?: number[]; group_id?: number; validity_days?: number; notes?: string }
       if (!Array.isArray(b.user_ids) || b.user_ids.length < 1 || b.user_ids.length > 100 || !b.group_id) ctx.fail(400, 'BAD_REQUEST', 'Invalid request: user_ids must hold 1 to 100 ids')
+      if (typeof b.validity_days === 'number' && b.validity_days > MAX_DAYS) ctx.fail(400, 'BAD_REQUEST', 'Invalid request: validity_days')
       const out: BulkAssignResult = { success_count: 0, created_count: 0, reused_count: 0, failed_count: 0, subscriptions: [], errors: [], statuses: {} }
       for (const id of b.user_ids) {
         try {
@@ -290,8 +320,19 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
       const id = idOf(c)
       const b = (raw ?? {}) as { days?: number }
       if (typeof b.days !== 'number' || b.days === 0 || b.days < -MAX_DAYS || b.days > MAX_DAYS || !Number.isInteger(b.days)) ctx.fail(400, 'BAD_REQUEST', 'Invalid request: days')
-      // The idempotent executor demands a key only where an idempotency coordinator is installed; the walkthrough
-      // server has none and answers without a key. The page always sends one.
+      // The idempotency executor (observe-only by default: a key is optional): a key already answered replays the
+      // answer without applying again, for another payload it is a conflict; a key may be told to wait.
+      const key = headerOf(c, 'Idempotency-Key')
+      const payload = JSON.stringify({ id, days: b.days })
+      if (backoff > 0) {
+        backoff--
+        ctx.fail(409, 'IDEMPOTENCY_RETRY_BACKOFF', 'idempotent request is in retry backoff window', { headers: { 'Retry-After': '2' } })
+      }
+      const seen = key ? replays.get(key) : undefined
+      if (seen) {
+        if (seen.payload !== payload) ctx.fail(409, 'IDEMPOTENCY_KEY_CONFLICT', 'idempotency key reused with different payload')
+        return seen.answer
+      }
       const r = byId(id)
       const now = nowMs()
       const expired = Date.parse(r.expires_at) <= now
@@ -301,7 +342,9 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
       r.expires_at = iso(next)
       if (r.status === 'expired') r.status = 'active'
       r.updated_at = iso(now)
-      return view(r)
+      const answer = view(r)
+      if (key) replays.set(key, { payload, answer })
+      return answer
     },
     'POST /admin/subscriptions/:id/reset-quota': (c, raw) => {
       admin(c)

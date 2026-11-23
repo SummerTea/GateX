@@ -28,5 +28,15 @@ export function adjustedExpiry(expiresAt: string, days: number, now = Date.now()
   return new Date(from + days * DAY)
 }
 
+/**
+ * What an assignment did, told by comparing the answer with the subscription the member had BEFORE the call
+ * (both are the server's own rows, so no clock is involved): none before = created; the same row with a newer
+ * `updated_at` = renewed (an expired one starts a fresh term); the same row as it was = unchanged.
+ */
+export function assignOutcome(before: Pick<AdminSubscription, 'id' | 'updated_at'> | null, after: Pick<AdminSubscription, 'id' | 'updated_at'>): 'created' | 'renewed' | 'unchanged' {
+  if (!before || before.id !== after.id) return 'created'
+  return before.updated_at === after.updated_at ? 'unchanged' : 'renewed'
+}
+
 /** An id for one submission, kept for a retry of the same one. */
 export const newKey = (): string => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`)

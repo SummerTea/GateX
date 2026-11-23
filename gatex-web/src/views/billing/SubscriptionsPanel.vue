@@ -71,10 +71,11 @@
       <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />
     </div>
 
-    <SubscriptionAssignDialog :show="assignOpen" :root-id="rootId" :groups="groups" @close="assignOpen = false" @done="afterWrite(() => (assignOpen = false))" />
-    <SubscriptionTeamAssignDialog :show="teamOpen" :groups="groups" :teams="scope.teams.value" @close="teamOpen = false" @done="afterWrite(() => (teamOpen = false))" />
-    <SubscriptionExtendDialog :show="!!extendRow" :sub="extendRow" :name="nameOf(extendRow)" @close="extendRow = null" @done="afterWrite(() => (extendRow = null))" />
-    <SubscriptionResetDialog :show="!!resetRow" :sub="resetRow" :name="nameOf(resetRow)" @close="resetRow = null" @done="afterWrite(() => (resetRow = null))" />
+    <!-- A dialog closed after a submission that failed may have been applied by the server: the list is read again. -->
+    <SubscriptionAssignDialog :show="assignOpen" :root-id="rootId" :groups="groups" @close="(dirty) => closed(() => (assignOpen = false), dirty)" @done="afterWrite(() => (assignOpen = false))" />
+    <SubscriptionTeamAssignDialog :show="teamOpen" :groups="groups" :teams="scope.teams.value" @close="(dirty) => closed(() => (teamOpen = false), dirty)" @done="afterWrite(() => (teamOpen = false))" />
+    <SubscriptionExtendDialog :show="!!extendRow" :sub="extendRow" :name="nameOf(extendRow)" @close="(dirty) => closed(() => (extendRow = null), dirty)" @done="afterWrite(() => (extendRow = null))" />
+    <SubscriptionResetDialog :show="!!resetRow" :sub="resetRow" :name="nameOf(resetRow)" @close="(dirty) => closed(() => (resetRow = null), dirty)" @done="afterWrite(() => (resetRow = null))" />
     <GxConfirmDialog
       :show="!!revokeRow"
       danger
@@ -176,7 +177,8 @@ const rootId = computed(() => {
   return all.length ? all.reduce((a, b) => (b.depth < a.depth ? b : a)).id : null
 })
 const canAssign = computed(() => rootId.value !== null && !groupsFailed.value)
-const assignBlocked = computed(() => (groupsFailed.value ? t('http.requestFailed') : rootId.value === null ? t('billing.subs.memberNone') : ''))
+/** Why the assign buttons are off: the teams or the groups are not there (yet), and which. */
+const assignBlocked = computed(() => (groupsFailed.value ? t('http.requestFailed') : rootId.value !== null ? '' : scope.loading.value ? t('billing.subs.membersLoading') : t('http.requestFailed')))
 
 const groupFilterOptions = computed(() => [{ value: '', label: t('billing.subs.allGroups') }, ...groups.value.map((g) => ({ value: g.id, label: g.name }))])
 const statusOptions = computed(() => [{ value: '', label: t('billing.subs.allStatus') }, ...SUBSCRIPTION_STATUSES.map((s) => ({ value: s, label: t(`billing.subs.status.${s}`) }))])
@@ -222,6 +224,12 @@ const revokeRow = ref<AdminSubscription | null>(null)
 const restoreRow = ref<AdminSubscription | null>(null)
 /** The subscription being revoked or restored (0 = none); the other rows wait for the list that follows. */
 const busy = ref(0)
+
+/** A dialog was closed without a result: after a failed submission (`dirty`) the list is read again too. */
+function closed(close: () => void, dirty: boolean): void {
+  close()
+  if (dirty) void list.reload()
+}
 
 /** A write is done: the dialog closes and the list shows what is true now. */
 function afterWrite(close: () => void): void {

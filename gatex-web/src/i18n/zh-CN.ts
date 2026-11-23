@@ -925,8 +925,10 @@ export default {
     GROUP_NOT_SUBSCRIPTION_TYPE: '所选分组不是订阅类型的分组',
     CANNOT_SHORTEN_EXPIRED: '已过期的订阅不能缩短',
     ADJUST_WOULD_EXPIRE: '调整后订阅会立即到期：剩余天数必须大于 0',
-    USER_NOT_FOUND: '该成员的账号不存在',
     IDEMPOTENCY_KEY_REQUIRED: '请求缺少操作编号，请刷新页面后重试',
+    IDEMPOTENCY_RETRY_BACKOFF: '同一操作刚失败过，请稍等片刻再重试',
+    IDEMPOTENCY_IN_PROGRESS: '同一操作仍在处理中，请稍候再试',
+    IDEMPOTENCY_KEY_CONFLICT: '同一操作编号已用于不同的参数，请关闭窗口后重新操作',
     GATEX_SYNTHETIC_EMAIL_CONFLICT: '该成员在此团队下的账号地址已被占用',
     GATEX_CANNOT_ADD_PERSON: '该用户无法加入此团队（可能已是成员）',
     GATEX_PLATFORM_ADMIN_HOLDER: '平台管理员账号不能被降级、停用、移除或删除',
@@ -1268,7 +1270,8 @@ export default {
       ownReadonly: '你不能修改自己所在团队的分组授权。',
       close: '关闭',
       none: '没有可授权的分组',
-      unknown: '分组 #{id}'
+      unknown: '分组 #{id}',
+      subscriptionGrant: '订阅分组，授权无效'
     },
     outcome: { groupsTitle: '分组授权未完全生效', deleteTitle: '团队未删除', removeTitle: '成员未移除' },
     toast: {
@@ -1455,9 +1458,6 @@ export default {
       status: { active: '生效中', expired: '已过期', suspended: '已暂停', revoked: '已撤销' },
       col: { member: '成员', group: '订阅分组', status: '状态', daily: '日额度', weekly: '周额度', monthly: '月额度', expires: '到期', actions: '操作' },
       unlimited: '不限',
-      noLimit: '-',
-      expiresAt: '到期 {date}',
-      expiredAt: '{date} 已到期',
       revokedAt: '{date} 撤销',
       memberState: { disabled: '已停用', removed: '已移除' },
       memberUnknown: '账号 #{id}',
@@ -1477,17 +1477,19 @@ export default {
       grantsFailed: '无法确认该团队是否已获授权此分组',
       assignConfirm: '分配',
       assigned: '已分配订阅',
-      renewed: '该成员已有此订阅，已按新的有效期续上',
+      renewed: '该成员的订阅已过期，已从现在起按新的有效期续上',
       sameAsExisting: '该成员已有这份订阅，没有变化',
-      conflict: '该成员已有此分组的订阅，且有效期或备注不同。请改用"延期"调整，或使用相同的有效期和备注。',
       conflictShort: '已有此分组订阅，有效期或备注不同',
+      assignFailed: '分配失败',
       team: '团队',
       pickTeam: '请选择团队',
-      teamMembers: '该团队有 {count} 位有效成员，将各分配一份订阅',
-      teamMembersNone: '该团队没有有效成员，无法分配',
+      teamMembers: '该团队有 {count} 位有效成员（不含下级团队），将各分配一份订阅',
+      teamMembersNone: '该团队没有有效成员（不含下级团队），无法分配',
       teamMembersLoading: '正在统计有效成员',
       teamMembersFailed: '无法读取该团队的成员',
+      teamMembersRetry: '重试',
       teamResult: '新建 {created} 份，沿用 {reused} 份，失败 {failed} 份',
+      teamStopped: '中途停止：已处理 {done}/{total} 位，其余没有处理。可以重新运行，已有的会沿用。',
       teamFailures: '失败的成员',
       teamDone: '完成',
       extendTitle: '延期「{name}」的订阅',
@@ -1508,9 +1510,9 @@ export default {
       revokeMessage: '撤销「{name}」的订阅「{group}」？该成员绑定此分组的密钥会立即无法使用；撤销后可在"已撤销"中恢复。',
       revoked: '已撤销订阅',
       restoreTitle: '恢复订阅',
-      restoreMessage: '恢复「{name}」的订阅「{group}」？按原到期时间生效；若该成员已另有此分组的订阅，会恢复失败。',
+      restoreMessage: '恢复「{name}」的订阅「{group}」？按原到期时间生效（原到期已过的，恢复后显示为已过期）；若该成员已另有此分组的订阅，会恢复失败。',
       restored: '已恢复订阅',
-      stale: '该订阅已不在列表中，已刷新'
+      membersLoading: '正在读取团队'
     }
   }
 }

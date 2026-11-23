@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { GxDateRangePicker } from '@/components/base'
 import { cleanup } from '@/components/base/__tests__/real'
+import { listKeys } from '@/api/keys'
 import { getUsageStats } from '@/api/usageRecords'
 import { setMockFault } from '@/api/mock'
+import { setMockFailingKeyStats } from '@/api/mock/usageRecordsData'
+import { decodeEntities } from '@/components/house'
 import { setMockServerTimezone } from '@/api/mock/zone'
 import { setServerZone } from '@/utils/serverZone'
 import { browserZone, dayText } from '@/utils/zoned'
@@ -230,6 +233,68 @@ describe('工作台: the filters', () => {
     const before = { stats: stats().length, snap: snapshot().length }
     click($('[data-test=my-refresh]'))
     await waitFor(() => snapshot().length === before.snap + 1 && stats().length > before.stats)
+    await ready()
+  })
+})
+
+describe('工作台: the API key distribution', () => {
+  const keyReads = () => stats().filter((c) => c.params.api_key_id !== undefined)
+
+  it('reads every key that was used (not the first twenty): one stats read each, all of them', async () => {
+    await mount('bob@gatex.dev', 0)
+    const all = (await listKeys({ page: 1, page_size: 100 })).items
+    const used = all.filter((k) => k.last_used_at)
+    expect(used.length).toBeGreaterThan(0)
+    expect(keyReads()).toHaveLength(used.length)
+    expect(new Set(keyReads().map((c) => c.params.api_key_id))).toEqual(new Set(used.map((k) => k.id)))
+    // 35 keys are fewer than the 100 it reads: no note
+    expect($('[data-test=dist-note]')).toBeNull()
+  })
+
+  it('more keys than it reads: the card says it counts the latest 100', async () => {
+    const key = (id: number) => ({ id, user_id: 1, key: 'sk-never-shown', name: `k${id}`, group_id: 1, status: 'active', ip_whitelist: null, ip_blacklist: null, last_used_at: '2026-11-20T00:00:00Z', last_used_ip: null, quota: 0, quota_used: 0, expires_at: null, created_at: '', updated_at: '', current_concurrency: 0 })
+    await mount('alice@gatex.dev', 0, () => setMockFault({ method: 'GET', path: '/keys', body: { code: 0, message: 'success', data: { items: [key(1), key(2)], total: 150, page: 1, page_size: 100, pages: 2 } } }))
+    expect(text('[data-test=dist-note]')).toBe('仅统计最近使用的 100 个 API Key')
+    expect(document.body.textContent).not.toContain('sk-never-shown')
+  })
+
+  it('a key whose stats fail is left out; the card has no error while any key read', async () => {
+    await mount('alice@gatex.dev', 0)
+    const keys = (await listKeys({ page: 1, page_size: 100 })).items.filter((k) => k.last_used_at)
+    expect(keys.length).toBeGreaterThan(1)
+    cleanup()
+    cap.stop()
+    await mount('alice@gatex.dev', 0, () => setMockFailingKeyStats([keys[0].id]))
+    expect($('[data-test=my-keys-error]')).toBeNull()
+    expect(rowsOf('my-keys').length).toBeGreaterThan(0)
+    expect(rowsOf('my-keys')).not.toContain(decodeEntities(keys[0].name))
+  })
+
+  it('when every key\'s stats fail the card fails, with a retry', async () => {
+    await mount('alice@gatex.dev', 0, () => setMockFailingKeyStats('all'))
+    expect($('[data-test=my-keys-error]')).not.toBeNull()
+    expect($$('[data-test^=my-card-]')).toHaveLength(5)
+    setMockFailingKeyStats([])
+    click(btn('重试', $('[data-test=my-keys-error]')!))
+    await waitFor(() => !$('[data-test=my-keys-error]') && rowsOf('my-keys').length > 0)
+  })
+
+  it('the keys list failed: the card\'s own retry reads the keys again, then the distribution', async () => {
+    await mount('alice@gatex.dev', 0, () => setMockFault({ method: 'GET', path: '/keys', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=my-keys-error]')).not.toBeNull()
+    expect(get('/keys')).toHaveLength(1)
+    click(btn('重试', $('[data-test=my-keys-error]')!))
+    await waitFor(() => get('/keys').length === 2 && !$('[data-test=my-keys-error]') && rowsOf('my-keys').length > 0)
+  })
+
+  it('while the keys are read again (another plan) the card shows none of the old ones', async () => {
+    await mount()
+    expect(rowsOf('my-keys').length).toBeGreaterThan(0)
+    setMockFault({ method: 'GET', path: '/keys', delayMs: 300, times: 1 })
+    await pickOption('my-group', 'Claude 标准')
+    await waitFor(() => get('/keys').length === 2)
+    expect($('[data-test=my-keys-table]')).toBeNull()
+    expect($('[data-test=my-keys] .animate-pulse')).not.toBeNull()
     await ready()
   })
 })

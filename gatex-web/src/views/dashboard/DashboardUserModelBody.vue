@@ -1,11 +1,11 @@
-
 <template>
   <DrillFrame :title="model || t('dash.drill.model')" :meta="meta" :back-to="userLink" :back-label="t('dash.drill.backUser')" :crumbs="[{ label: t('nav.teamDashboard'), to: home }, { label: userName, to: userLink }, { label: model || t('dash.drill.model') }]">
-    <p v-if="!model || !valid" class="rounded-lg border border-border bg-surface p-6 text-body text-fg-muted" data-test="drill-no-model">{{ t('dash.drill.noModel') }}</p>
+    <p v-if="!valid" class="rounded-lg border border-border bg-surface p-6 text-body text-fg-muted" data-test="drill-no-user">{{ t('dash.drill.noUserId') }}</p>
+    <p v-else-if="!model" class="rounded-lg border border-border bg-surface p-6 text-body text-fg-muted" data-test="drill-no-model">{{ t('dash.drill.noModel') }}</p>
     <template v-else>
       <DashFilterBar :range="d.range.value" :granularity="d.granularity.value" :busy="d.busy.value" @update:range="d.setRange" @update:granularity="(g) => (d.granularity.value = g)" @refresh="d.refresh" />
       <DrillStats :tokens="d.totals.value" :latency="d.summary" @retry-tokens="d.loadModels" @retry-latency="d.loadSummary" />
-      <DrillTrends :state="d.rows.value" :latency-error="d.latTrend.error" @retry="d.loadChart" @retry-latency="d.loadLatTrend" />
+      <DrillTrends :state="d.rows.value" :latency="d.latRows.value" @retry="d.loadChart" @retry-latency="d.loadLatTrend" />
     </template>
   </DrillFrame>
 </template>
@@ -21,19 +21,25 @@ import DrillFrame from './parts/DrillFrame.vue'
 import DrillStats from './parts/DrillStats.vue'
 import DrillTrends from './parts/DrillTrends.vue'
 import { useDrill } from './useDrill'
+import { userIdOf } from './userId'
 
-/** 用户 × 模型: one user's use of one model over the window. Reached from the model split of the user's page. */
+/**
+ * 用户 × 模型: one user's use of one model over the window. Reached from the model split of the user's page, which
+ * hands over its API key (kept here, so the way back to the user's page has it again).
+ */
 const { t } = useI18n()
 const route = useRoute()
-const userId = Number(route.params.userId)
-const valid = Number.isInteger(userId) && userId > 0
+const userId = userIdOf(route.params.userId)
+const valid = userId > 0
 const model = String(Array.isArray(route.query.model) ? route.query.model[0] : (route.query.model ?? '')).trim()
-const d = useDrill({ scope: () => ({ user_id: userId, model }), enabled: () => valid && !!model, extraQuery: (): Record<string, string> => (model ? { model } : {}) })
+const key = String(Array.isArray(route.query.key) ? route.query.key[0] : (route.query.key ?? '')).trim()
+const keyQuery = (): Record<string, string> => (/^[1-9]\d*$/.test(key) ? { key } : {})
+const d = useDrill({ scope: () => ({ user_id: userId, model }), enabled: () => valid && !!model, extraQuery: (): Record<string, string> => ({ ...(model ? { model } : {}), ...keyQuery() }) })
 
-const home = computed(() => ({ path: '/platform/dashboard', query: d.windowQuery() }))
-const userLink = computed(() => ({ path: `/platform/dashboard/users/${userId}`, query: d.windowQuery() }))
+const home = computed(() => ({ path: '/platform/dashboard', query: d.homeQuery() }))
+const userLink = computed(() => ({ path: `/platform/dashboard/users/${userId}`, query: { ...d.windowQuery(), ...keyQuery() } }))
 
-// The user's name for the path: the person behind the upstream user, else the id.
+// The user's name for the path: the person behind the upstream user, else the id (also when the read failed).
 const name = ref('')
 const ctl = new AbortController()
 if (valid) {

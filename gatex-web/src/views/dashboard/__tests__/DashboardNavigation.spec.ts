@@ -32,7 +32,9 @@ describe('the dashboard\'s drill-downs are routes of the app, not paths that som
     await waitFor(() => router.currentRoute.value.name === 'platform-dashboard-model' && title() === 'gpt-5')
     expect(router.currentRoute.value.query.model).toBe('gpt-5')
 
-    click($('[data-test=page-back]'))
+    // the way back is the path's first step
+    expect($('[data-test=page-back]')).toBeNull()
+    click($('[data-test=dash-breadcrumbs] a'))
     await waitFor(() => router.currentRoute.value.name === 'platform-dashboard' && !!$('[data-test=dash-user-link]'))
     expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T00:00', end: '2026-11-21T00:00', granularity: 'hour' })
 

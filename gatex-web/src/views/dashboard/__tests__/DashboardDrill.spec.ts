@@ -80,15 +80,16 @@ describe('model page', () => {
     expect(cap.where('GET', '/native-users/resolve')).toHaveLength(0)
   })
 
-  it('the eight figures of the model: requests, input (with cache), output, total, RPM and TPM over the window\'s minutes, response and TTFT', async () => {
+  it('the eight figures of the model: requests, input (without cache), output, total (with cache), RPM and TPM over the window\'s minutes, response and TTFT', async () => {
     await mountModel()
     // 09:20 of 11-20: two gpt-5 requests (Bob's and Admin's); the window is 60 minutes
     expect(value('requests')).toBe('2')
     expect(value('rpm')).toBe('0.03')
-    // Bob 3000 + Admin (1200 + 100 + 400) input, 800 + 300 output
-    expect(value('input')).toBe('4.7K')
+    // input without the cache: Bob 3000 + Admin 1200; output 800 + 300; the total adds the cache (100 + 400)
+    expect(value('input')).toBe('4.2K')
     expect(value('output')).toBe('1.1K')
     expect(value('total')).toBe('5.8K')
+    expect($('[data-test=drill-card-input] [data-test=stat-help-trigger]')!.getAttribute('title')).toContain('不含缓存')
     expect(value('tpm')).toBe('96.7')
     expect(value('duration')).toBe('3.5s')
     expect(value('ttft')).toBe('600ms')
@@ -99,8 +100,22 @@ describe('model page', () => {
     await mountModel('/platform/dashboard/models?model=gpt-5&start=2026-11-20T09:30&end=2026-11-20T10:30&granularity=hour')
     // 10:20 is in; 09:20 is out (the hourly chart still shows the 09:00 hour it starts in, the figures do not)
     expect(value('requests')).toBe('2')
-    // 10:20 rows are scaled by 1.1 (input and output, not the cache): 3300 + 1320 + 100 + 400
-    expect(value('input')).toBe('5.1K')
+    // 10:20 rows are scaled by 1.1 (input and output, not the cache): 3300 + 1320
+    expect(value('input')).toBe('4.6K')
+  })
+
+  it('RPM and TPM run from the start to the end of the window, or to now while the end is still ahead', async () => {
+    // "now" is 10:00 of the window's day: the window 09:00 ~ 11:00 has had 60 minutes, not 120
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 20, 10, 0))
+    try {
+      await mountModel('/platform/dashboard/models?model=gpt-5&start=2026-11-20T09:00&end=2026-11-20T11:00&granularity=hour')
+      // 09:20 and 10:20 are 4 requests in the window; 2 of them are before "now"... the figures count the window's rows as the server does
+      expect(value('rpm')).toBe(String((Number(value('requests')) / 60).toFixed(2)))
+      expect($('[data-test=drill-card-rpm] [data-test=stat-help-trigger]')!.getAttribute('title')).toContain('算到现在')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('the three trends: tokens by kind, requests, latency; the hours of the window only', async () => {
@@ -112,14 +127,13 @@ describe('model page', () => {
     expect($$('[data-test=drill-trend-requests] [data-test=chart-hover]')).toHaveLength(1)
   })
 
-  it('names the model, the window and the way back with the window (not the model)', async () => {
+  it('names the model and the window; the way back is the path\'s first step (no second "返回仪表盘"), with the window and not the model', async () => {
     await mountModel()
     expect(text('[data-test=drill-title]')).toBe('gpt-5')
     expect(text('[data-test=drill-meta]')).toBe('2026-11-20 09:00 ~ 2026-11-20 10:00')
     expect($$('[data-test=dash-breadcrumbs] > *').map((e) => e.textContent!.trim())).toEqual(['仪表盘', '/', '模型详情'])
-    const back = $('[data-test=page-back]') as HTMLAnchorElement
-    expect(back.textContent).toContain('返回仪表盘')
-    const href = decodeURIComponent(back.getAttribute('href')!)
+    expect($('[data-test=page-back]')).toBeNull()
+    const href = decodeURIComponent($('[data-test=dash-breadcrumbs] a')!.getAttribute('href')!)
     expect(href).toContain('/platform/dashboard?')
     expect(href).toContain('start=2026-11-20T09:00')
     expect(href).not.toContain('model=')
@@ -184,9 +198,55 @@ describe('model page', () => {
     cleanup()
     cap.stop()
     await mountModel(undefined, () => fault('/gatex/admin/dashboard/latency-trend'))
-    expect($('[data-test=drill-trend-latency-read-error]')).not.toBeNull()
+    // the latency card has its own error (and retry); the token and request cards are drawn
+    expect($('[data-test=drill-trend-latency-error]')).not.toBeNull()
     expect($$('[data-test=drill-trend-token] [data-test=chart-legend] li')).toHaveLength(4)
+    expect($$('[data-test=drill-trend-requests] [data-test=chart-legend] li')).toHaveLength(1)
     expect(value('ttft')).toBe('600ms')
+    click(btn('重试', $('[data-test=drill-trend-latency-error]')!))
+    await waitFor(() => !$('[data-test=drill-trend-latency-error]') && $$('[data-test=drill-trend-latency] [data-test=chart-legend] li').length === 2)
+  })
+
+  it('the latency card does not wait for the tokens, and does not fail with them', async () => {
+    // the token trend fails: the latency chart is still drawn
+    await mountModel(undefined, () => setMockFault({ method: 'GET', path: '/admin/dashboard/trend', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=drill-trend-token-error]')).not.toBeNull()
+    expect($('[data-test=drill-trend-requests-error]')).not.toBeNull()
+    expect($('[data-test=drill-trend-latency-error]')).toBeNull()
+    expect($$('[data-test=drill-trend-latency] [data-test=chart-legend] li')).toHaveLength(2)
+  })
+
+  it('a rolling window stays rolling in the drill-down (range=24h), keeps rolling on refresh, and the way back is the dashboard\'s rolling window', async () => {
+    const { router } = await mountModel('/platform/dashboard/models?model=gpt-5&range=24h&granularity=hour')
+    expect(router.currentRoute.value.query.range).toBe('24h')
+    expect(router.currentRoute.value.query.start).toBeUndefined()
+    const href = decodeURIComponent($('[data-test=dash-breadcrumbs] a')!.getAttribute('href')!)
+    expect(href).not.toContain('start=')
+    expect(href).not.toContain('range=')
+    click($('[data-test=dash-refresh]'))
+    await ready()
+    expect(router.currentRoute.value.query.range).toBe('24h')
+    // a fixed window is named by its start and end
+    cleanup()
+    cap.stop()
+    const fixed = await mountModel()
+    expect(fixed.router.currentRoute.value.query.range).toBeUndefined()
+    expect(fixed.router.currentRoute.value.query.start).toBe('2026-11-20T09:00')
+  })
+
+  it('a window and a granularity picked together are ONE round of reads', async () => {
+    await mountModel()
+    const before = { summary: gx('latency-summary').length, trend: up('trend').length }
+    // a window over 7 days cannot be hourly: the granularity falls back to day in the same move
+    const start = $('[data-test=dash-start]') as HTMLInputElement
+    setInput(start, '2026-10-01T00:00')
+    setInput($('[data-test=dash-end]') as HTMLInputElement, '2026-10-31T00:00')
+    click($('[data-test=dash-apply]'))
+    await waitFor(() => gx('latency-summary').length === before.summary + 1)
+    await ready()
+    expect(up('trend').length).toBe(before.trend + 1)
+    expect(up('trend').at(-1)!.params.granularity).toBe('day')
+    expect(gx('latency-trend').at(-1)!.params.granularity).toBe('day')
   })
 })
 
@@ -217,7 +277,8 @@ describe('user page', () => {
 
   it('the model split of the user: its models, no filter; a model opens that model of that user, with the window', async () => {
     const { router } = await mountUser()
-    expect($$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent).sort()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5'])
+    // by the raw column, like every filter: Alice's mapped model shows the name the row records, not the one that was asked for
+    expect($$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent).sort()).toEqual(['claude-haiku-4-5-20251001', 'claude-sonnet-4-5'])
     expect($('[data-test=dash-model-filter]')).toBeNull()
     click($$('[data-test=dash-model-link]').find((e) => e.textContent === 'claude-sonnet-4-5'))
     await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/users/1002/models')
@@ -241,7 +302,8 @@ describe('user page', () => {
     expect(router.currentRoute.value.query.key).toBe('11')
     click(document.getElementById('drill-key'))
     await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部 API Key', 'Alice 主密钥', 'Alice 脚本 · 已停用'])
+    // upstream's four statuses (active is not said); the entity-escaped name is shown decoded
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部 API Key', 'Alice 主密钥', 'Alice 脚本 · 已停用', 'Alice 试用 · 额度用尽', 'Alice 旧版 & 备份 · 已过期'])
     expect(document.body.textContent).not.toMatch(/sk-mock/)
   })
 
@@ -270,7 +332,31 @@ describe('user page', () => {
     await waitFor(() => !!$('[data-test=dash-models-table]') && !$('[data-test=drill-tokens-error]'))
   })
 
-  it('a user that is not an id: nothing is asked', async () => {
+  it('who the user is could not be read: the id and a notice, not the "upstream user" mark (that says GateX does not know the user)', async () => {
+    await mountUser(undefined, () => setMockFault({ method: 'GET', path: '/gatex/admin/native-users/resolve', status: 500, body: { code: 500, message: 'boom' } }))
+    await waitFor(() => !!$('[data-test=drill-who-failed]'))
+    expect(text('[data-test=drill-who-failed]')).toBe('无法读取用户信息')
+    expect(text('[data-test=drill-title]')).toBe('用户 #1002')
+    expect($('[data-test=drill-title]')!.textContent).not.toContain('上游用户')
+    expect(value('requests')).toBe('2')
+  })
+
+  it('only a positive decimal integer is a user: -5, 0, 0x10, 1e3, 007 and abc are not, and nothing is asked for them', async () => {
+    for (const bad of ['abc', '-5', '0', '0x10', '1e3', '007']) {
+      await mountUser(`/platform/dashboard/users/${bad}?${WIN}`)
+      expect($('[data-test=drill-no-user]'), bad).not.toBeNull()
+      expect(text('[data-test=drill-no-user]')).toBe('用户编号不对，请从仪表盘的用户排行进入。')
+      expect(up('trend'), bad).toHaveLength(0)
+      expect(gx('models'), bad).toHaveLength(0)
+      expect(cap.where('GET', '/api-keys'), bad).toHaveLength(0)
+      cleanup()
+      cap.stop()
+    }
+    await mountUser(`/platform/dashboard/users/1002?${WIN}`)
+    expect($('[data-test=drill-no-user]')).toBeNull()
+  })
+
+  it('a user that is not an id (second look): nothing is asked', async () => {
     await mountUser(`/platform/dashboard/users/abc?${WIN}`)
     expect($('[data-test=drill-no-user]')).not.toBeNull()
     expect(up('trend')).toHaveLength(0)
@@ -296,5 +382,33 @@ describe('user x model page', () => {
     expect(href).toContain('start=2026-11-20T09:00')
     expect(href).not.toContain('model=')
     expect(text('[data-test=drill-title]')).toBe('claude-sonnet-4-5')
+  })
+
+  it('a mapped model, by the raw name the user page lists: the figures and the trends are not zero (the filter and the split agree)', async () => {
+    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5-20251001&${WIN}`)
+    // Alice's mapped haiku row of 09:20: one request, 500 + 100 cache read in, 200 out
+    expect(value('requests')).toBe('1')
+    expect(value('total')).toBe('800')
+    expect($$('[data-test=drill-trend-token] [data-test=chart-legend] li')).toHaveLength(4)
+    // and the asked-for name is no model of the raw column at all: nothing there
+    cleanup()
+    cap.stop()
+    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-haiku-4-5&${WIN}`)
+    expect(value('requests')).toBe('0')
+  })
+
+  it('the user\'s API key travels through this page and back to the user\'s page', async () => {
+    const { router } = await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-sonnet-4-5&${WIN}&key=11`)
+    expect(router.currentRoute.value.query.key).toBe('11')
+    const href = decodeURIComponent(($('[data-test=page-back]') as HTMLAnchorElement).getAttribute('href')!)
+    expect(href).toContain('/platform/dashboard/users/1002?')
+    expect(href).toContain('key=11')
+  })
+
+  it('a user that is not an id is said so (not as a missing model), and nothing is asked', async () => {
+    await mountUserModel(`/platform/dashboard/users/abc/models?model=gpt-5&${WIN}`)
+    expect(text('[data-test=drill-no-user]')).toBe('用户编号不对，请从仪表盘的用户排行进入。')
+    expect($('[data-test=drill-no-model]')).toBeNull()
+    expect(up('trend')).toHaveLength(0)
   })
 })

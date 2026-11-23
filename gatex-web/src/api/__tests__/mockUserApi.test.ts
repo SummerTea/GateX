@@ -188,3 +188,21 @@ describe('mock controls', () => {
     expect(e2.code).toBe('ERR_CANCELED')
   })
 })
+
+describe('mock /usage/dashboard/snapshot-v2 matches the Go handler', () => {
+  const snap = (params: Record<string, unknown>) => http.get<{ trend?: unknown; models?: unknown; groups?: unknown }>('/usage/dashboard/snapshot-v2', { params: { start_date: day(Date.now() - 3 * DAY).slice(0, 10), end_date: day(Date.now()).slice(0, 10), ...params } }).then((r) => r.data)
+
+  it('booleans are read as strconv.ParseBool does: 1 t T TRUE true True / 0 f F FALSE false False; anything else is a 400', async () => {
+    for (const v of ['1', 't', 'T', 'TRUE', 'true', 'True', true]) expect((await snap({ include_trend: v })).trend, String(v)).toBeDefined()
+    for (const v of ['0', 'f', 'F', 'FALSE', 'false', 'False', false]) expect((await snap({ include_trend: v })).trend, String(v)).toBeUndefined()
+    await fails(snap({ include_trend: 'yes' }), 400)
+    await fails(snap({ include_model_stats: 'tRUE' }), 400)
+  })
+
+  it('days are the days of the request\'s own zone', async () => {
+    const all = (await snap({ include_trend: true, timezone: 'Pacific/Kiritimati' })).trend as Array<{ date: string }>
+    const east = (await snap({ include_trend: true, timezone: 'Pacific/Pago_Pago' })).trend as Array<{ date: string }>
+    // the same instants fall on different days a day apart (UTC+14 and UTC-11)
+    expect(JSON.stringify(all.map((p) => p.date))).not.toBe(JSON.stringify(east.map((p) => p.date)))
+  })
+})

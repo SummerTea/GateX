@@ -65,7 +65,8 @@ const { t } = useI18n()
 
 const tokenRows = computed(() => {
   const d = props.tokens.data
-  return d ? [{ label: t('dash.range.input'), value: d.totalInput }, { label: t('dash.range.output'), value: d.output }, { label: t('dash.range.total'), value: d.total }] : []
+  // The input without the cache, the cache on its own line (read and write), the output; they add up to the total.
+  return d ? [{ label: t('dash.range.input'), value: d.input }, { label: t('dash.range.cache'), value: d.cacheRead + d.cacheCreation }, { label: t('dash.range.output'), value: d.output }, { label: t('dash.range.total'), value: d.total }] : []
 })
 const sequence = computed(() => {
   const d = props.tokens.data

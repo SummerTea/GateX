@@ -29,7 +29,7 @@ import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, gatexWindow, hourlyAllowed, localInput, rangeFromQuery, rangeQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, rangeQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
@@ -151,7 +151,8 @@ const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketK
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
 const modelNames = computed(() => (models.data ?? []).map((m) => m.model))
 
-const drillQuery = () => ({ start: localInput(range.value.start), end: localInput(range.value.end), granularity: granularity.value })
+/** A drill-down is asked for the window the page is on: the rolling one stays rolling (`range=24h`), a fixed one is named. */
+const drillQuery = () => ({ ...drillRangeQuery(range.value), granularity: granularity.value })
 const openModel = (m: string): void => void router.push({ path: '/platform/dashboard/models', query: { ...drillQuery(), model: m } })
 const openUser = (id: number): void => void router.push({ path: `/platform/dashboard/users/${id}`, query: drillQuery() })
 </script>

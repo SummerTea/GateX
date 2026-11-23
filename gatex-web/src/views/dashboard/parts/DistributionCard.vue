@@ -28,6 +28,7 @@
         </tbody>
       </table>
     </div>
+    <p v-if="note && !state.loading" class="mt-3 text-caption text-fg-muted" data-test="dist-note">{{ note }}</p>
   </section>
 </template>
 
@@ -43,7 +44,7 @@ import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
 /** 分布卡: a ring of the shares of tokens and a table of requests and tokens, for models, plans or API keys. */
-const props = defineProps<{ state: PanelView<DistRow[]>; title: string; nameHeader: string; testId: string }>()
+const props = defineProps<{ state: PanelView<DistRow[]>; title: string; nameHeader: string; testId: string; /** What the card does not count (said only when it matters). */ note?: string }>()
 const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()
 

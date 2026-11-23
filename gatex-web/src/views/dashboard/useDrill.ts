@@ -5,7 +5,7 @@ import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard
 import { getLatencySummary, getLatencyTrend, type LatencySummary, type LatencyTrend } from '@/api/dashboardAdmin'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, gatexWindow, hourlyAllowed, localInput, rangeFromQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import { idlePanel, runPanel, type PanelView } from './panel'
 
@@ -24,9 +24,11 @@ export type DrillTotals = TokenTotals & { rpm: number; tpm: number }
  * fails on its own.
  *
  * The overview is the sum of the model split of the scope (GateX's /models, read to the minute: exactly the window's
- * figures), and its per-minute rates are those sums over the window's minutes. The trends follow the chosen
- * granularity and, for a user, the chosen API key (the key narrows the trends only). A trend asked before and not
- * refreshed since is not asked again.
+ * figures; the same read is a user's model split); its per-minute rates are those sums over the minutes from the start
+ * to the end of the window, or to now while the end is still ahead. The token and request trends follow the chosen
+ * granularity and, for a user, the chosen API key (the key narrows the trends only); the latency trend is its own read,
+ * with its own state. A trend asked before and not refreshed since is not asked again.
+ * A window that is the rolling last 24 hours stays rolling (`range=24h` in the address; refreshing moves it).
  */
 export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; enabled?: () => boolean; extraQuery?: () => Record<string, string> }) {
   const { t } = useI18n()
@@ -38,8 +40,14 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
   const granularity = ref<Granularity>(String(Array.isArray(q) ? q[0] : q) !== 'day' && hourlyAllowed(range.value) ? 'hour' : 'day')
   const keyId = (): number => o.keyId?.() ?? 0
 
-  /** The window as every page of the dashboard keeps it in its address (a drill-down always names it). */
-  const windowQuery = (): { start: string; end: string; granularity: Granularity } => ({ start: localInput(range.value.start), end: localInput(range.value.end), granularity: granularity.value })
+  /** The window as every drill-down keeps it in its address. */
+  const windowQuery = (): Record<string, string> => ({ ...drillRangeQuery(range.value), granularity: granularity.value }) as Record<string, string>
+  /** The window as the dashboard home reads it: nothing but the granularity while it rolls (home's own rolling window), else the fixed one. */
+  const homeQuery = (): Record<string, string> => {
+    const { range: _r, ...rest } = windowQuery()
+    void _r
+    return rest
+  }
   watch(
     [range, granularity, () => JSON.stringify(o.extraQuery?.() ?? {})],
     () => void router.replace({ query: { ...(o.extraQuery?.() ?? {}), ...windowQuery() } }),
@@ -77,11 +85,14 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     void loadLatTrend()
   }
   loadAll()
-  watch(range, loadAll)
-  watch([granularity, keyId], () => {
+  // One watcher for the three: a window picked together with a granularity (a long window cannot be hourly) is ONE round of reads.
+  watch([range, granularity, keyId], ([r, g, k], [pr, pg, pk]) => {
     if (!on()) return
-    void loadChart()
-    void loadLatTrend()
+    if (r !== pr) return loadAll()
+    if (g !== pg || k !== pk) {
+      void loadChart()
+      void loadLatTrend()
+    }
   })
   onBeforeUnmount(() => panels().forEach((p) => p.controller?.abort()))
 
@@ -99,14 +110,24 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
 
   const totals = computed<PanelView<DrillTotals>>(() => {
     const d = models.data ? sumModels(models.data) : null
-    const minutes = (range.value.end.getTime() - range.value.start.getTime()) / 60_000
-    return { loading: models.loading, error: models.error, data: d ? { ...d, rpm: d.requests / minutes, tpm: d.total / minutes } : null }
+    // From the start to the end of the window; to now while its end is still ahead.
+    const minutes = (Math.min(range.value.end.getTime(), Date.now()) - range.value.start.getTime()) / 60_000
+    const per = (n: number): number => (minutes > 0 ? n / minutes : 0)
+    return { loading: models.loading, error: models.error, data: d ? { ...d, rpm: per(d.requests), tpm: per(d.total) } : null }
   })
+  const keys = (): string[] => bucketKeys(range.value, granularity.value)
+  /** The token and request trends: upstream's tokens on the window's grid. */
   const rows = computed<PanelView<TrendRow[]>>(() => ({
     loading: chart.loading,
     error: chart.error,
-    data: chart.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(chart.data, range.value), latTrend.data?.buckets ?? []) : null
+    data: chart.data ? trendRows(keys(), windowTrend(chart.data, range.value), []) : null
+  }))
+  /** The latency trend: GateX's, on the same grid, with its own loading and error (it does not wait for, or fail with, the tokens). */
+  const latRows = computed<PanelView<TrendRow[]>>(() => ({
+    loading: latTrend.loading,
+    error: latTrend.error,
+    data: latTrend.data ? trendRows(keys(), [], latTrend.data.buckets) : null
   }))
 
-  return { range, granularity, busy, summary, latTrend, models, totals, rows, setRange, refresh, windowQuery, loadChart, loadSummary, loadLatTrend, loadModels }
+  return { range, granularity, busy, summary, latTrend, models, totals, rows, latRows, setRange, refresh, windowQuery, homeQuery, loadChart, loadSummary, loadLatTrend, loadModels }
 }

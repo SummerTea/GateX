@@ -48,12 +48,15 @@ export const MOCK_USERS: Record<number, { email: string; username: string }> = {
   9001: { email: 'legacy@upstream.invalid', username: '' }
 }
 /** Their API keys (name by id). */
-export const MOCK_KEYS: Record<number, { user: number; name: string }> = {
-  11: { user: 1002, name: 'Alice 主密钥' },
-  12: { user: 1002, name: 'Alice 脚本' },
-  21: { user: 1004, name: 'Bob 密钥' },
-  1: { user: 1001, name: 'Admin 密钥' },
-  91: { user: 9001, name: '旧密钥' }
+export const MOCK_KEYS: Record<number, { user: number; name: string; status: string }> = {
+  // The statuses are upstream's (service/api_key.go: active, disabled, quota_exhausted, expired).
+  11: { user: 1002, name: 'Alice 主密钥', status: 'active' },
+  12: { user: 1002, name: 'Alice 脚本', status: 'disabled' },
+  13: { user: 1002, name: 'Alice 试用', status: 'quota_exhausted' },
+  14: { user: 1002, name: 'Alice 旧版 &amp; 备份', status: 'expired' },
+  21: { user: 1004, name: 'Bob 密钥', status: 'active' },
+  1: { user: 1001, name: 'Admin 密钥', status: 'active' },
+  91: { user: 9001, name: '旧密钥', status: 'active' }
 }
 
 interface Row {
@@ -77,7 +80,9 @@ const SLOTS = [9, 10, 15]
 const TEMPLATES: Array<Omit<Row, 'at'>> = [
   { user: 1002, key: 11, model: 'claude-sonnet-4-5', input: 4000, output: 1000, cacheCreation: 0, cacheRead: 6000, cost: 1.2, actual: 1, ttft: 300, duration: 2300, stream: true },
   { user: 1004, key: 21, model: 'gpt-5', input: 3000, output: 800, cacheCreation: 0, cacheRead: 0, cost: 0.8, actual: 0.6, ttft: 500, duration: 3100, stream: true },
-  { user: 1002, key: 12, model: 'claude-haiku-4-5', input: 500, output: 200, cacheCreation: 0, cacheRead: 100, cost: 0.1, actual: 0.08, ttft: 0, duration: 900, stream: false },
+  // A mapped model: the client asked for `claude-haiku-4-5` and the row records `claude-haiku-4-5-20251001`. GateX groups and
+  // filters by the raw column everywhere, so this row is that name on every dashboard read (upstream's own split would say the requested one).
+  { user: 1002, key: 12, model: 'claude-haiku-4-5-20251001', input: 500, output: 200, cacheCreation: 0, cacheRead: 100, cost: 0.1, actual: 0.08, ttft: 0, duration: 900, stream: false },
   { user: 1001, key: 1, model: 'gpt-5', input: 1200, output: 300, cacheCreation: 100, cacheRead: 400, cost: 0.4, actual: 0.3, ttft: 700, duration: 4000, stream: true },
   { user: 9001, key: 91, model: 'claude-haiku-4-5', input: 90, output: 5, cacheCreation: 0, cacheRead: 0, cost: 0.01, actual: 0.01, ttft: 150, duration: 400, stream: true }
 ]
@@ -173,7 +178,7 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const size = Math.max(1, Number(q(c).page_size) || 20)
       const all = Object.entries(MOCK_KEYS)
         .filter(([, k]) => k.user === userId)
-        .map(([id, k]) => ({ id: Number(id), user_id: userId, key: `sk-mock-secret-${id}`, name: k.name, status: Number(id) === 12 ? 'inactive' : 'active' }))
+        .map(([id, k]) => ({ id: Number(id), user_id: userId, key: `sk-mock-secret-${id}`, name: k.name, status: k.status }))
       return { items: all.slice((page - 1) * size, page * size), total: all.length, page, page_size: size, pages: Math.max(1, Math.ceil(all.length / size)) }
     },
 
@@ -299,6 +304,10 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         total_actual_cost: round2(all.reduce((s, u) => s + u.actual_cost, 0)),
         total_requests: all.reduce((s, u) => s + u.requests, 0),
         total_tokens: all.reduce((s, u) => s + u.tokens, 0),
+        total_input_tokens: all.reduce((s, u) => s + u.input_tokens, 0),
+        total_output_tokens: all.reduce((s, u) => s + u.output_tokens, 0),
+        total_cache_creation_tokens: all.reduce((s, u) => s + u.cache_creation_tokens, 0),
+        total_cache_read_tokens: all.reduce((s, u) => s + u.cache_read_tokens, 0),
         sort_by: sortBy,
         start_date: dayText(start, zone),
         end_date: dayText(end - 1, zone)

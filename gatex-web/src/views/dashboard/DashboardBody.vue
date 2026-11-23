@@ -37,7 +37,7 @@
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <DistributionCard :state="modelRows" :title="t('dash.models.title')" :name-header="t('team.dashboard.model')" test-id="my-models" @retry="loadSnapshot" />
       <DistributionCard :state="groupRows" :title="t('dash.my.groups')" :name-header="t('dash.my.group')" test-id="my-groups" @retry="loadSnapshot" />
-      <DistributionCard :state="keyRows" :title="t('dash.my.keys')" name-header="API Key" test-id="my-keys" @retry="loadKeyDist" />
+      <DistributionCard :state="keyRows" :title="t('dash.my.keys')" name-header="API Key" test-id="my-keys" :note="keysTotal > KEY_WINDOW ? t('dash.drill.keysCapped', { n: KEY_WINDOW }) : ''" @retry="retryKeyDist" />
     </div>
   </Page>
 </template>
@@ -47,7 +47,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAvailableGroups } from '@/api/groups'
 import { listKeys } from '@/api/keys'
-import type { ApiKey, Group } from '@/api/types'
+import type { Group } from '@/api/types'
 import { getMyModels, getMySnapshot, type MySnapshot } from '@/api/usageDashboard'
 import { getUsageStats, type UsageStats } from '@/api/usageRecords'
 import { GxButton, GxDateRangePicker, GxSelect, GxSkeleton, GxStatCard } from '@/components/base'
@@ -98,7 +98,7 @@ const stats = reactive(loaded<UsageStats>())
 const snapshot = reactive(loaded<MySnapshot>())
 const modelNames = reactive(loaded<string[]>())
 const groups = reactive(loaded<Group[]>())
-const keys = reactive(loaded<ApiKey[]>())
+const keys = reactive(loaded<Array<{ id: number; name: string; last_used_at: string | null }>>())
 const keyDist = reactive(loaded<DistRow[]>())
 const panels = () => [stats, snapshot, modelNames, groups, keys, keyDist]
 const busy = computed(() => panels().some((p) => p.loading))
@@ -111,21 +111,42 @@ const loadGroups = () => runPanel(groups, (s) => getAvailableGroups(s), failed()
 
 /** The keys the filter offers (of the chosen plan); the distribution reads the ones that were used lately. */
 const KEY_WINDOW = 100
-const DIST_KEYS = 20
+/** What is kept of a key: no secret, nothing the page does not show. */
+interface KeyRow {
+  id: number
+  name: string
+  last_used_at: string | null
+}
+/** How many keys the account has (when more than KEY_WINDOW, the card says it counts the latest). */
+const keysTotal = ref(0)
 const loadKeys = () =>
   runPanel(
     keys,
-    async (s) => (await listKeys({ page: 1, page_size: KEY_WINDOW, group_id: filters.group || undefined, sort_by: 'last_used_at', sort_order: 'desc' }, s)).items,
+    async (s) => {
+      const page = await listKeys({ page: 1, page_size: KEY_WINDOW, group_id: filters.group || undefined, sort_by: 'last_used_at', sort_order: 'desc' }, s)
+      keysTotal.value = page.total
+      // mapped at once: the response rows carry the keys themselves, which nothing here keeps
+      return page.items.map((k): KeyRow => ({ id: k.id, name: k.name, last_used_at: k.last_used_at }))
+    },
     failed()
   )
-/** One stats read per key (up to DIST_KEYS, five at a time): the share of each key in the window, as AIStack does. */
+/**
+ * One stats read per key that was used (all of the window's keys, five at a time): the share of each key in the window,
+ * as AIStack does. A key whose read fails is left out; the card fails only when every read did.
+ */
 async function readKeyDist(s: AbortSignal): Promise<DistRow[]> {
-  const list = (keys.data ?? []).filter((k) => (!filters.key || k.id === filters.key) && k.last_used_at).slice(0, DIST_KEYS)
+  const list = (keys.data ?? []).filter((k) => (!filters.key || k.id === filters.key) && k.last_used_at)
   const out: DistRow[] = []
+  let lost = 0
   for (let i = 0; i < list.length; i += 5) {
-    const batch = await Promise.all(list.slice(i, i + 5).map((k) => getUsageStats({ ...dates(), ...narrow(), api_key_id: k.id, model: filters.model || undefined }, s)))
-    batch.forEach((st, j) => out.push({ key: list[i + j].id, name: decodeEntities(list[i + j].name), requests: st.total_requests, tokens: st.total_tokens }))
+    const batch = await Promise.allSettled(list.slice(i, i + 5).map((k) => getUsageStats({ ...dates(), ...narrow(), api_key_id: k.id, model: filters.model || undefined }, s)))
+    if (s.aborted) throw new Error('aborted')
+    batch.forEach((r, j) => {
+      if (r.status === 'rejected') lost++
+      else out.push({ key: list[i + j].id, name: decodeEntities(list[i + j].name), requests: r.value.total_requests, tokens: r.value.total_tokens })
+    })
   }
+  if (list.length > 0 && lost === list.length) throw new Error(failed())
   return out.filter((r) => r.tokens > 0 || r.requests > 0).sort((a, b) => b.tokens - a.tokens)
 }
 const loadKeyDist = async (): Promise<void> => {
@@ -137,6 +158,11 @@ const loadKeyDist = async (): Promise<void> => {
   }
   if (!keys.data) return idlePanel(keyDist)
   await runPanel(keyDist, readKeyDist, failed())
+}
+/** The distribution's retry: without keys it reads them first. */
+const retryKeyDist = (): void => {
+  if (keys.error || !keys.data) void loadKeys().then(loadKeyDist)
+  else void loadKeyDist()
 }
 const lookupError = computed(() => (groups.error ? failed() : keys.error ? failed() : modelNames.error ? failed() : ''))
 const loadLookups = (): void => {
@@ -227,5 +253,6 @@ const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: snapshot.loa
 const snapshotRows = <T,>(f: (s: MySnapshot) => T[]): PanelView<T[]> => ({ loading: snapshot.loading, error: snapshot.error, data: snapshot.data ? f(snapshot.data) : null })
 const modelRows = computed<PanelView<DistRow[]>>(() => snapshotRows((s) => s.models.map((m) => ({ key: m.model, name: m.model, requests: m.requests, tokens: m.total_tokens }))))
 const groupRows = computed<PanelView<DistRow[]>>(() => snapshotRows((s) => s.groups.map((g) => ({ key: g.group_id, name: g.group_name, requests: g.requests, tokens: g.total_tokens }))))
-const keyRows = computed<PanelView<DistRow[]>>(() => ({ loading: keyDist.loading || keys.loading, error: keyDist.error, data: keyDist.data }))
+// While the keys are read again (another plan) the card shows no figures of the old ones.
+const keyRows = computed<PanelView<DistRow[]>>(() => ({ loading: keyDist.loading || keys.loading, error: keyDist.error, data: keys.loading ? null : keyDist.data }))
 </script>

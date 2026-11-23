@@ -69,6 +69,34 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(up('trend')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-21' })
   })
 
+  it('the requests / Token card: input without the cache, the cache on its own line, output, and they add up to the total', async () => {
+    await mount()
+    const rows = await getModelStats(WIN)
+    const s = (k: 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens' | 'total_tokens') => rows.reduce((a, m) => a + m[k], 0)
+    const card = text('[data-test=dash-card-requests]')
+    expect(card).toContain(`输入${compact(s('input_tokens'))}`)
+    expect(card).toContain(`缓存${compact(s('cache_read_tokens') + s('cache_creation_tokens'))}`)
+    expect(card).toContain(`输出${compact(s('output_tokens'))}`)
+    expect(card).toContain(`合计${compact(s('total_tokens'))}`)
+    expect(s('input_tokens') + s('cache_read_tokens') + s('cache_creation_tokens') + s('output_tokens')).toBe(s('total_tokens'))
+    expect(card).not.toContain('含缓存')
+  })
+
+  it('a drill-down is asked for the window the page is on: a rolling one stays rolling (range=24h), a fixed one is named', async () => {
+    const { router } = await mount('/platform/dashboard')
+    click($$('[data-test=dash-model-link]')[0])
+    await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/models')
+    expect(router.currentRoute.value.query.range).toBe('24h')
+    expect(router.currentRoute.value.query.start).toBeUndefined()
+    cleanup()
+    cap.stop()
+    const fixed = await mount()
+    click($$('[data-test=dash-user-link]')[0])
+    await waitFor(() => fixed.router.currentRoute.value.path.startsWith('/platform/dashboard/users/'))
+    expect(fixed.router.currentRoute.value.query.range).toBeUndefined()
+    expect(fixed.router.currentRoute.value.query.start).toBe('2026-11-20T00:00')
+  })
+
   it('a window that does not end at midnight counts only its own minutes, not the hours around them', async () => {
     await mount('/platform/dashboard?start=2026-11-20T14:30&end=2026-11-21T14:30&granularity=hour')
     // the 15:20 of the first day and the 09:20 and 10:20 of the second
@@ -279,7 +307,8 @@ describe('PlatformDashboardView: what is shown', () => {
     const names = $$('[data-test=dash-models-table] [data-test=dash-model-link]').map((e) => e.textContent)
     const split = await getModelStats(WIN)
     expect(names).toEqual(split.map((m) => m.model))
-    expect(new Set(names)).toEqual(new Set(['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5']))
+    // by the raw column: the mapped model shows as the name its rows record (claude-haiku-4-5-20251001), beside the unmapped one
+    expect(new Set(names)).toEqual(new Set(['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001']))
     expect($$('[data-test=dash-models] [data-test=chart-arc]').length).toBeGreaterThan(0)
     click($$('[data-test=dash-model-link]').find((e) => e.textContent === 'gpt-5'))
     await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/models')
@@ -308,7 +337,7 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount()
     click(document.getElementById('dash-model'))
     await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim()).sort()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5', 'gpt-5'])
+    expect($$('[role=option]').map((o) => o.textContent!.trim()).sort()).toEqual(['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-4-5', 'gpt-5'])
   })
 
   it('the model comes from the address', async () => {

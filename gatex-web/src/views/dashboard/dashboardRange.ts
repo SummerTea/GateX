@@ -118,9 +118,15 @@ export function rangeQuery(r: DashRange): { start?: string; end?: string } {
   return r.rolling ? {} : { start: localInput(r.start), end: localInput(r.end) }
 }
 
-/** A window from an address; an absent or unusable one is the rolling last 24 hours. */
+/** A drill-down names its window always: `range=24h` while it is the rolling one (so it keeps rolling), else the fixed start and end. */
+export function drillRangeQuery(r: DashRange): { range?: '24h'; start?: string; end?: string } {
+  return r.rolling ? { range: '24h' } : { start: localInput(r.start), end: localInput(r.end) }
+}
+
+/** A window from an address (`range=24h` is the rolling one); an absent or unusable one is the rolling last 24 hours too. */
 export function rangeFromQuery(q: LocationQuery, now = new Date()): DashRange {
   const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? ''))
+  if (first(q.range) === '24h') return rollingRange(now)
   const start = parseLocal(first(q.start))
   const end = parseLocal(first(q.end))
   if (!start || !end || rangeIssue({ start, end })) return rollingRange(now)

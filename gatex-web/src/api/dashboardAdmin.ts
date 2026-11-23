@@ -89,6 +89,11 @@ export interface UsersRanking {
   total_actual_cost: number
   total_requests: number
   total_tokens: number
+  /** The totals of the whole filtered range (not of the listed rows). */
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cache_creation_tokens: number
+  total_cache_read_tokens: number
   sort_by: RankBy
   start_date: string
   end_date: string

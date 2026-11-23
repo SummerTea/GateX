@@ -37,8 +37,15 @@ export function setMockUserErrorView(on: boolean): void {
 /** The switch as GET /settings/public reports it. */
 export const mockUserErrorViewAllowed = (): boolean => errorViewAllowed
 
+/** Test hook: the stats of these API keys answer 500 (a read per key can fail on its own). */
+let failingKeyStats = new Set<number>()
+export function setMockFailingKeyStats(ids: number[] | 'all'): void {
+  failingKeyStats = ids === 'all' ? new Set([-1]) : new Set(ids)
+}
+
 export function resetUsageRecords(): void {
   errorViewAllowed = true
+  failingKeyStats = new Set()
 }
 
 const num = (v: string | undefined): number => (v !== undefined && /^\d+$/.test(v) ? Number(v) : NaN)
@@ -198,6 +205,8 @@ export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
       return { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, page_size: size, pages: Math.max(1, Math.ceil(rows.length / size)) }
     },
     'GET /usage/stats': (c): UsageStats => {
+      const keyId = Number(q(c).api_key_id)
+      if (q(c).api_key_id && (failingKeyStats.has(-1) || failingKeyStats.has(keyId))) ctx.fail(500, 'INTERNAL_ERROR', 'mock: this key\'s stats failed')
       const rows = filterRecords(ctx.memberId(c), q(c))
       const sum = (f: (r: UsageRecord) => number) => rows.reduce((s, r) => s + f(r), 0)
       return {
@@ -222,10 +231,12 @@ export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
     // handler.UsageHandler.DashboardSnapshotV2: trend (buckets with rows only), models and groups, each by its include_* flag.
     'GET /usage/dashboard/snapshot-v2': (c) => {
       const p = q(c)
-      // The wire carries text: a boolean param is `true` or `false` (strconv.ParseBool also reads 1 and 0).
-      const flag = (k: string): string => String((p as Record<string, unknown>)[k] ?? '')
-      for (const k of ['include_trend', 'include_model_stats', 'include_group_stats']) if (flag(k) !== '' && !['true', 'false', '1', '0'].includes(flag(k))) bad(`Invalid ${k} value, use true or false`)
-      const on = (k: string, fallback: boolean): boolean => (flag(k) === '' ? fallback : flag(k) === 'true' || flag(k) === '1')
+      // The wire carries text, read by Go's strconv.ParseBool: 1, t, T, TRUE, true, True are true; 0, f, F, FALSE, false, False are false.
+      const flag = (k: string): string => String((p as Record<string, unknown>)[k] ?? '').trim()
+      const TRUE = ['1', 't', 'T', 'TRUE', 'true', 'True']
+      const FALSE = ['0', 'f', 'F', 'FALSE', 'false', 'False']
+      for (const k of ['include_trend', 'include_model_stats', 'include_group_stats']) if (flag(k) !== '' && ![...TRUE, ...FALSE].includes(flag(k))) bad(`Invalid ${k} value, use true or false`)
+      const on = (k: string, fallback: boolean): boolean => (flag(k) === '' ? fallback : TRUE.includes(flag(k)))
       const rows = filterRecords(ctx.memberId(c), p)
       const hourly = p.granularity === 'hour'
       const out: Record<string, unknown> = { generated_at: new Date().toISOString(), start_date: p.start_date, end_date: p.end_date, granularity: hourly ? 'hour' : 'day' }

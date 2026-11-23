@@ -20,5 +20,5 @@ import { Page, PageHeader } from '@/components/house'
 import DashBreadcrumbs from './DashBreadcrumbs.vue'
 
 /** The frame of a drill-down page: the way back and the path, the name of what the page is about, and the window. */
-defineProps<{ title: string; meta?: string; backTo: RouteLocationRaw; backLabel: string; crumbs: Array<{ label: string; to?: RouteLocationRaw }> }>()
+defineProps<{ title: string; meta?: string; /** Only where the path does not already lead back one step (the first crumb is the dashboard). */ backTo?: RouteLocationRaw; backLabel?: string; crumbs: Array<{ label: string; to?: RouteLocationRaw }> }>()
 </script>

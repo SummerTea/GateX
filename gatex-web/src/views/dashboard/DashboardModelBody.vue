@@ -1,11 +1,10 @@
-
 <template>
-  <DrillFrame :title="model || t('dash.drill.model')" :meta="rangeText(d.range.value)" :back-to="home" :back-label="t('dash.drill.backHome')" :crumbs="[{ label: t('nav.teamDashboard'), to: home }, { label: t('dash.drill.model') }]">
+  <DrillFrame :title="model || t('dash.drill.model')" :meta="rangeText(d.range.value)" :crumbs="[{ label: t('nav.teamDashboard'), to: home }, { label: t('dash.drill.model') }]">
     <p v-if="!model" class="rounded-lg border border-border bg-surface p-6 text-body text-fg-muted" data-test="drill-no-model">{{ t('dash.drill.noModel') }}</p>
     <template v-else>
       <DashFilterBar :range="d.range.value" :granularity="d.granularity.value" :busy="d.busy.value" @update:range="d.setRange" @update:granularity="(g) => (d.granularity.value = g)" @refresh="d.refresh" />
       <DrillStats :tokens="d.totals.value" :latency="d.summary" @retry-tokens="d.loadModels" @retry-latency="d.loadSummary" />
-      <DrillTrends :state="d.rows.value" :latency-error="d.latTrend.error" @retry="d.loadChart" @retry-latency="d.loadLatTrend" />
+      <DrillTrends :state="d.rows.value" :latency="d.latRows.value" @retry="d.loadChart" @retry-latency="d.loadLatTrend" />
     </template>
   </DrillFrame>
 </template>
@@ -23,11 +22,12 @@ import { useDrill } from './useDrill'
 
 /**
  * 模型详情 (platform administrator): one model over the window. Reached from the model split of the dashboard
- * (`?model=`), with the window it was on; the figures and trends are that model's.
+ * (`?model=`, the raw model name), with the window it was on; the figures and trends are that model's. The path's first
+ * step is the way back to the dashboard.
  */
 const { t } = useI18n()
 const route = useRoute()
 const model = String(Array.isArray(route.query.model) ? route.query.model[0] : (route.query.model ?? '')).trim()
 const d = useDrill({ scope: () => ({ model }), enabled: () => !!model, extraQuery: (): Record<string, string> => (model ? { model } : {}) })
-const home = computed(() => ({ path: '/platform/dashboard', query: d.windowQuery() }))
+const home = computed(() => ({ path: '/platform/dashboard', query: d.homeQuery() }))
 </script>

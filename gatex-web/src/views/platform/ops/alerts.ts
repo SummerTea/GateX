@@ -7,17 +7,6 @@ export const severityKey = (s: string | undefined): 'P0' | 'P1' | 'P2' | 'P3' | 
 export const severityText = (s: string | undefined): string => severityKey(s) || String(s || '-')
 export const severityTone = (s: string | undefined): 'danger' | 'warning' | 'brand' | 'neutral' => ({ P0: 'danger', P1: 'warning', P2: 'brand', P3: 'neutral' } as const)[severityKey(s) as 'P0'] ?? 'neutral'
 
-/** `platform=anthropic group_id=2` of what a rule was scoped to, or `-`. */
-export function dimensionsText(e: OpsAlertEvent): string {
-  const d = e.dimensions ?? {}
-  const parts: string[] = []
-  for (const key of ['platform', 'group_id', 'region']) {
-    const v = d[key]
-    if (v !== undefined && v !== null && v !== '') parts.push(`${key}=${String(v)}`)
-  }
-  return parts.length ? parts.join(' ') : '-'
-}
-
 /** `3 秒`... of an alert's life: how long it has been firing, or how long it fired before it was resolved. */
 export function lifeSeconds(e: OpsAlertEvent, now = Date.now()): number | null {
   const fired = Date.parse(e.fired_at || e.created_at || '')
@@ -26,9 +15,10 @@ export function lifeSeconds(e: OpsAlertEvent, now = Date.now()): number | null {
   return Math.max(0, ((Number.isNaN(resolved) ? now : resolved) - fired) / 1000)
 }
 
-/** The same rule and the same scope: what the history of an alert lists. */
+/**
+ * The same rule: what the history of an alert lists. (The server's events carry no scope, no `dimensions`, so
+ * the rule is all there is to tell sources apart.)
+ */
 export function sameSource(a: OpsAlertEvent, b: OpsAlertEvent): boolean {
-  const da = a.dimensions ?? {}
-  const db = b.dimensions ?? {}
-  return a.rule_id === b.rule_id && String(da.platform ?? '') === String(db.platform ?? '') && (da.group_id ?? null) === (db.group_id ?? null)
+  return a.rule_id === b.rule_id
 }

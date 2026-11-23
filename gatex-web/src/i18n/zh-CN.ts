@@ -277,7 +277,7 @@ export default {
       pickPlatform: '只看 {name}',
       pickGroup: '只看分组 {name}'
     },
-    latency: '延迟分布',
+    latency: '延迟分布 (ms)',
     errorDist: '错误分布',
     errorCategory: { upstream: '上游', client: '客户端', system: '系统', other: '其他' },
     allErrors: '全部错误请求',
@@ -336,7 +336,8 @@ export default {
       sync: '同步',
       stream: '流式',
       unknownType: '未知',
-      keyPrefix: '密钥前缀'
+      keyPrefix: '密钥前缀',
+      latency: { auth: '鉴权耗时', routing: '路由耗时', upstream: '上游耗时', response: '响应耗时', ttft: '首 Token' }
     },
     requests: {
       title: '请求明细',
@@ -356,7 +357,6 @@ export default {
     alertHistory: '历史',
     alertRule: '规则',
     alertValue: '指标值 / 阈值',
-    alertScope: '范围',
     alertFired: '触发时间',
     alertResolved: '恢复时间',
     alertLife: '持续',

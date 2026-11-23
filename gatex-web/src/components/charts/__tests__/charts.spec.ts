@@ -161,6 +161,14 @@ describe('BarChart', () => {
     expect([...labels.children].map((l) => l.textContent)).toEqual(['a', 'b', 'c'])
   })
 
+  it('wrap-labels: every label is written whole and may wrap (at its hyphen), never cut and never thinned', () => {
+    const items = Array.from({ length: 30 }, (_, i) => ({ label: `${i}00-${i + 1}00`, value: i + 1 }))
+    mountReal(BarChart, { props: { items, wrapLabels: true } })
+    const labels = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-label]')]
+    expect(labels.map((l) => l.textContent)).toEqual(items.map((i) => i.label)) // not every nth: all of them
+    expect(labels.every((l) => l.classList.contains('break-words') && !l.classList.contains('truncate'))).toBe(true)
+  })
+
   it('many bars: the gap shrinks and only every nth label is written, each still under its bar', () => {
     mountReal(BarChart, { props: { items: Array.from({ length: 5 }, (_, i) => ({ label: `d${i}`, value: i + 1 })) } })
     const wide = html().querySelector<HTMLElement>('[data-test=chart-bar-track]')!.style.gap

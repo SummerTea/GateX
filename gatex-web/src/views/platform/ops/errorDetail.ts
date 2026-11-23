@@ -33,11 +33,29 @@ export function payloadSections(d: OpsErrorDetail | null): Array<{ key: PayloadK
   return all.filter((s, i) => s.value && all.findIndex((o) => o.value === s.value) === i)
 }
 
-/** JSON is shown indented; anything else as it came. */
+/** A string that is itself a JSON object or array (the upstream events keep each call's body this way) is opened. */
+function open(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string' && depth < 4) {
+    const s = value.trim()
+    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+      try {
+        return open(JSON.parse(s), depth + 1)
+      } catch {
+        return value
+      }
+    }
+    return value
+  }
+  if (Array.isArray(value)) return value.map((v) => open(v, depth + 1))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, open(v, depth + 1)]))
+  return value
+}
+
+/** JSON is shown indented (a JSON text inside it too); anything else as it came. */
 export function pretty(raw: string | undefined): string {
   if (!raw) return '-'
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
+    return JSON.stringify(open(JSON.parse(raw)), null, 2)
   } catch {
     return raw
   }

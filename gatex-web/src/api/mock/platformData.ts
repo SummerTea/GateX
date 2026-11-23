@@ -262,7 +262,14 @@ const withDetail = <T extends OpsRequestError>(row: T): T & OpsErrorDetail => ({
   upstream_status_code: row.status_code,
   upstream_error_message: row.message,
   upstream_error_detail: JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
-  upstream_errors: '[]',
+  // As the real server writes it: a JSON text of the upstream events, each with its own body as a JSON text.
+  upstream_errors: JSON.stringify([{ kind: 'failover', detail: JSON.stringify({ error: { code: 'overloaded', message: 'Overloaded' } }), message: 'Overloaded', platform: row.platform, account_id: 1, upstream_status_code: row.status_code }]),
+  // Where the time went: the auth step was not measured (null), the others were.
+  auth_latency_ms: null,
+  routing_latency_ms: 5,
+  upstream_latency_ms: 1200,
+  response_latency_ms: 1230,
+  time_to_first_token_ms: 380,
   is_business_limited: false,
   api_key_prefix: 'sk-abc123'
 })
@@ -275,12 +282,14 @@ const requestRows = (): OpsRequestRow[] =>
     return {
       kind: failed ? 'error' : 'success',
       created_at: ago(1 + i * 2),
-      request_id: failed ? `req-err-${60 - i / 3}` : `req-ok-${100 - i}`,
+      // A success row carries the client's request id with a "client:" prefix (as the real server answers); a failure the gateway's own.
+      request_id: failed ? `req-err-${60 - i / 3}` : `client:req-ok-${100 - i}`,
       platform: openai ? 'openai' : 'anthropic',
       model: openai ? 'gpt-5' : 'claude-sonnet-4-5',
       duration_ms: 800 + ((i * 937) % 7000),
       first_token_ms: failed ? null : 200 + ((i * 311) % 1500),
-      status_code: failed ? ERROR_ROWS[i / 3].status_code : 200,
+      // A success row has no status code (only a failure does).
+      ...(failed ? { status_code: ERROR_ROWS[i / 3].status_code } : {}),
       error_id: failed ? 60 - i / 3 : null,
       phase: failed ? 'upstream' : '',
       message: failed ? 'upstream answered an error' : '',
@@ -296,8 +305,8 @@ const requestRows = (): OpsRequestRow[] =>
 const seedAlerts = (): OpsAlertEvent[] =>
   Array.from({ length: 45 }, (_x, i): OpsAlertEvent => {
     const id = 45 - i
-    if (i === 0) return { id, rule_id: 1, severity: 'P0', status: 'firing', title: '错误率过高', description: 'error rate above 5% for 5 minutes', metric_value: 7.5, threshold_value: 5, dimensions: { platform: 'anthropic' }, fired_at: ago(12), resolved_at: null, email_sent: false, created_at: ago(12) }
-    if (i === 1) return { id, rule_id: 2, severity: 'P1', status: 'resolved', title: 'P99 延迟升高', description: '', metric_value: 12000, threshold_value: 10000, dimensions: null, fired_at: ago(400), resolved_at: ago(380), email_sent: true, created_at: ago(400) }
+    if (i === 0) return { id, rule_id: 1, severity: 'P0', status: 'firing', title: '错误率过高', description: 'error rate above 5% for 5 minutes', metric_value: 7.5, threshold_value: 5, fired_at: ago(12), resolved_at: null, email_sent: false, created_at: ago(12) }
+    if (i === 1) return { id, rule_id: 2, severity: 'P1', status: 'resolved', title: 'P99 延迟升高', description: '', metric_value: 12000, threshold_value: 10000, fired_at: ago(400), resolved_at: ago(380), email_sent: true, created_at: ago(400) }
     const status = ['firing', 'resolved', 'manual_resolved'][i % 3]
     return {
       id,
@@ -308,7 +317,6 @@ const seedAlerts = (): OpsAlertEvent[] =>
       description: '',
       metric_value: 10 + i,
       threshold_value: 10,
-      dimensions: i % 2 ? { platform: 'openai', group_id: 2 } : { platform: 'anthropic' },
       fired_at: ago(500 + i * 30),
       resolved_at: status === 'firing' ? null : ago(480 + i * 30),
       email_sent: i % 2 === 0,
@@ -324,7 +332,7 @@ const alertEvents = (): OpsAlertEvent[] => alerts
 export function mockFireAlert(over: Partial<OpsAlertEvent> = {}): OpsAlertEvent {
   const id = Math.max(0, ...alerts.map((e) => e.id)) + 1
   const now = new Date().toISOString()
-  const e: OpsAlertEvent = { id, rule_id: 1, severity: 'P0', status: 'firing', title: `新告警 ${id}`, description: '', metric_value: 9, threshold_value: 5, dimensions: { platform: 'anthropic' }, fired_at: now, resolved_at: null, email_sent: false, created_at: now, ...over }
+  const e: OpsAlertEvent = { id, rule_id: 1, severity: 'P0', status: 'firing', title: `新告警 ${id}`, description: '', metric_value: 9, threshold_value: 5, fired_at: now, resolved_at: null, email_sent: false, created_at: now, ...over }
   alerts = [e, ...alerts]
   return e
 }
@@ -543,7 +551,7 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       const k = scaleOf(c)
       const rate = (current: number, peak: number, avg: number) => (realtimeOn ? { current: +(current * k).toFixed(2), peak: +(peak * k).toFixed(2), avg: +(avg * k).toFixed(2) } : { current: 0, peak: 0, avg: 0 })
       // The realtime monitor off: `enabled: false` and an all-zero summary (not null), as the server answers.
-      return { enabled: realtimeOn, summary: { window: String(q(c).window ?? '1min'), start_time: ago(1), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, qps: rate(1.5, 4.25, 1.2), tps: rate(5200, 9800, 4100) }, timestamp: ago(0) }
+      return { enabled: realtimeOn, summary: { window: String(q(c).window ?? '1min'), start_time: ago(1), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, ...(String(q(c).window) === '30min' ? { qps: rate(7.9, 7.8, 6.2), tps: rate(589.9, 559.2, 459.4) } : { qps: rate(1.5, 4.25, 1.2), tps: rate(5200, 9800, 4100) }) }, timestamp: ago(0) }
     },
     'GET /admin/ops/dashboard/snapshot-v2': (c) => {
       ops(c)
@@ -623,7 +631,7 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
     },
     'GET /admin/ops/dashboard/latency-histogram': (c) => {
       ops(c)
-      return { start_time: ago(60), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, total_requests: Math.round(1200 * scaleOf(c)), buckets: [{ range: '0-1s', count: 420 }, { range: '1-2s', count: 510 }, { range: '2-5s', count: 200 }, { range: '5-10s', count: 60 }, { range: '10s+', count: 10 }] }
+      return { start_time: ago(60), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, total_requests: Math.round(1200 * scaleOf(c)), buckets: [{ range: '0-100ms', count: 0 }, { range: '100-200ms', count: 46 }, { range: '200-500ms', count: 466 }, { range: '500-1000ms', count: 937 }, { range: '1000-2000ms', count: 1551 }, { range: '2000ms+', count: 1214 }] }
     },
     'GET /admin/ops/dashboard/error-distribution': (c) => {
       ops(c)
@@ -642,8 +650,6 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       if (p.severity) rows = rows.filter((e) => e.severity === p.severity)
       if (p.status) rows = rows.filter((e) => e.status === p.status)
       if (p.email_sent !== undefined && p.email_sent !== '') rows = rows.filter((e) => String(e.email_sent) === String(p.email_sent))
-      if (p.platform) rows = rows.filter((e) => e.dimensions?.platform === p.platform)
-      if (p.group_id) rows = rows.filter((e) => e.dimensions?.group_id === Number(p.group_id))
       // The cursor: rows after the one named (newest first, ties broken by id).
       if (p.before_fired_at && p.before_id) {
         const at = Date.parse(String(p.before_fired_at))

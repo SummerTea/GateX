@@ -15,7 +15,7 @@
     </div>
     <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-fg-muted" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-labels">
       <!-- Every bar keeps its slot so a label stays under its bar; a thinned row lets the label run over the empty slots after it. -->
-      <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
+      <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'break-words text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
     </div>
   </div>
 </template>
@@ -26,8 +26,15 @@ import { useI18n } from 'vue-i18n'
 import { axisMax, type ChartPoint } from './scale'
 
 const props = withDefaults(
-  defineProps<{ items: ChartPoint[]; height?: number; ariaLabel?: string; formatValue?: (n: number) => string }>(),
-  { height: 140, ariaLabel: undefined, formatValue: undefined }
+  defineProps<{
+    items: ChartPoint[]
+    height?: number
+    ariaLabel?: string
+    formatValue?: (n: number) => string
+    /** Few bars with short, fixed labels (buckets): every label is written whole, on two lines where it must (at the hyphen), never cut. */
+    wrapLabels?: boolean
+  }>(),
+  { height: 140, ariaLabel: undefined, formatValue: undefined, wrapLabels: false }
 )
 
 const { t } = useI18n()
@@ -66,5 +73,5 @@ onBeforeUnmount(() => observer?.disconnect())
 /** Width one bar has, gap included. */
 const slot = computed(() => (width.value > 0 ? width.value : FALLBACK_WIDTH) / Math.max(props.items.length, 1))
 const gap = computed(() => (slot.value >= 36 ? 12 : slot.value >= 14 ? 4 : slot.value >= 6 ? 2 : 1))
-const labelEvery = computed(() => Math.max(1, Math.ceil(LABEL_WIDTH / slot.value)))
+const labelEvery = computed(() => (props.wrapLabels ? 1 : Math.max(1, Math.ceil(LABEL_WIDTH / slot.value))))
 </script>

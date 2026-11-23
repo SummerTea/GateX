@@ -88,7 +88,7 @@
           <p v-if="staleOf(latency, stale)" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ staleOf(latency, stale) }}</p>
           <GxSkeleton v-if="latency.loading && !latency.data" height="140px" />
           <PanelError v-else-if="latency.error && !latency.data" :message="latency.error" data-test="ops-latency-error" @retry="loadLatency" />
-          <BarChart v-else :items="latencyBars" :aria-label="t('ops.latency')" :format-value="formatNumber" />
+          <BarChart v-else :items="latencyBars" wrap-labels :aria-label="t('ops.latency')" :format-value="formatNumber" />
         </section>
 
         <OpsErrorDistCard :dist="dist.data" :loading="dist.loading" :error="dist.error" :stale="staleOf(dist, stale)" @open="(codes) => openErrors('request', codes)" @retry="loadDist" />
@@ -139,6 +139,7 @@ import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'
 import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'
+import { latencyLabel } from './ops/latency'
 import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
 import OpsAlertEvents from './ops/OpsAlertEvents.vue'
@@ -394,7 +395,7 @@ function setRealtimeWindow(w: OpsRealtimeWindow): void {
 
 onBeforeUnmount(() => sources().forEach((s) => s.controller?.abort()))
 
-const latencyBars = computed(() => (latency.data?.buckets ?? []).map((b) => ({ label: String(b.range), value: num(b.count) })))
+const latencyBars = computed(() => (latency.data?.buckets ?? []).map((b) => ({ label: latencyLabel(String(b.range)), value: num(b.count) })))
 
 /* ---- the lists behind the figures ---- */
 const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null }>({ open: false, kind: 'request', codes: null })

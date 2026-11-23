@@ -70,13 +70,13 @@ import { getOpsAlertEvent, listOpsAlertEventsQuery, type OpsAlertEvent } from '@
 import { GxButton, GxDrawer, GxSelect, GxSkeleton, GxTag } from '@/components/base'
 import { formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
-import { dimensionsText, lifeSeconds, sameSource, severityText, severityTone } from './alerts'
+import { lifeSeconds, sameSource, severityText, severityTone } from './alerts'
 
 /**
  * 告警事件 (read only): the alerts of a window, newest first, filtered by severity, state and whether the e-mail
  * went out, paged by cursor (a page of 20 and 加载更多). A row opens the event with the history of the same
- * rule and scope. Silencing and resolving by hand stay in the console. Refreshed with the page (`refreshToken`):
- * the newest page is read again and the older rows already loaded stay.
+ * rule (events carry no scope). Silencing and resolving by hand stay in the console. Refreshed with the page
+ * (`refreshToken`): the list starts over at the newest page.
  */
 const props = defineProps<{ refreshToken: number }>()
 const emit = defineEmits<{ (e: 'refused'): void }>()
@@ -211,8 +211,9 @@ async function loadHistory(): Promise<void> {
   if (!ev) return
   historyLoading.value = true
   try {
-    const d = ev.dimensions ?? {}
-    const items = await listOpsAlertEventsQuery({ limit: 20, time_range: historyRange.value, platform: d.platform ? String(d.platform) : undefined, group_id: typeof d.group_id === 'number' ? d.group_id : undefined })
+    // The server's events carry no scope (no `dimensions`) and the list reads no platform or group: the window's
+    // newest events, of which those of the same rule are the history.
+    const items = await listOpsAlertEventsQuery({ limit: 20, time_range: historyRange.value })
     if (selected.value?.id === ev.id) history.value = items.filter((h) => sameSource(h, ev))
   } catch {
     history.value = []
@@ -246,7 +247,6 @@ const detailItems = computed<KeyValueItem[]>(() => {
     { key: 'status', label: t('ops.alertState') },
     { key: 'rule', label: t('ops.alertRule'), value: `#${e.rule_id}` },
     { key: 'value', label: t('ops.alertValue'), value: valueText(e) },
-    { key: 'scope', label: t('ops.alertScope'), value: dimensionsText(e) },
     { key: 'fired', label: t('ops.alertFired'), value: formatDateTime(e.fired_at) },
     { key: 'resolved', label: t('ops.alertResolved'), value: e.resolved_at ? formatDateTime(e.resolved_at) : '-' },
     { key: 'life', label: t('ops.alertLife'), value: lifeText(e) },

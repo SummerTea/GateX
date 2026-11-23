@@ -7,23 +7,28 @@
       </div>
       <p v-if="people.failed.value" class="rounded border border-border bg-canvas px-3 py-2 text-body text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
 
-      <GxDataTable :columns="columns" :data="items" :loading="loading && items.length === 0" :row-key="(r: OpsRequestRow) => `${r.request_id}-${r.created_at}`">
-        <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
-        <template #cell-kind="{ row }"><GxTag :tone="row.kind === 'error' ? 'danger' : 'success'">{{ t(`ops.requests.kind.${row.kind}`) }}</GxTag></template>
+      <GxDataTable :columns="columns" :data="items" :sticky-actions-column="false" :sticky-first-column="false" :loading="loading && items.length === 0" :row-key="(r: OpsRequestRow) => `${r.request_id}-${r.created_at}`">
+        <!-- The request id sits under the time, so that every column fits the drawer without a sideways scroll. -->
+        <template #cell-created_at="{ row }">
+          <p class="tabular-nums">{{ formatDateTime(row.created_at) }}</p>
+          <span class="flex items-center gap-1"><code class="max-w-[150px] truncate font-mono text-caption text-fg-muted" :title="displayRequestId(row.request_id)" data-test="ops-request-id">{{ displayRequestId(row.request_id) }}</code><CopyButton :value="displayRequestId(row.request_id)" /></span>
+        </template>
+        <template #cell-kind="{ row }">
+          <GxTag :tone="row.kind === 'error' ? 'danger' : 'success'">{{ t(`ops.requests.kind.${row.kind}`) }}</GxTag>
+          <p v-if="row.status_code" class="mt-1"><GxTag :tone="row.status_code >= 500 ? 'danger' : row.status_code >= 400 ? 'warning' : 'neutral'">{{ row.status_code }}</GxTag></p>
+        </template>
         <template #cell-model="{ row }">
           <p class="truncate text-fg">{{ row.model || '-' }}</p>
           <p class="truncate text-caption text-fg-muted">{{ row.platform ? platformLabel(row.platform) : '' }}</p>
         </template>
         <template #cell-user="{ row }"><PersonCell :id="row.user_id" :email="undefined" :people="people.people.value" /></template>
         <template #cell-account="{ row }"><span class="tabular-nums text-fg-muted">{{ row.account_id ? `#${row.account_id}` : '-' }}</span></template>
-        <template #cell-duration_ms="{ row }"><span class="tabular-nums" data-test="ops-request-duration">{{ ms(row.duration_ms) }}</span></template>
-        <template #cell-first_token_ms="{ row }"><span class="tabular-nums" data-test="ops-request-ttft">{{ ms(row.first_token_ms) }}</span></template>
-        <template #cell-status_code="{ row }"><GxTag v-if="row.status_code" :tone="row.status_code >= 500 ? 'danger' : row.status_code >= 400 ? 'warning' : 'neutral'">{{ row.status_code }}</GxTag><span v-else>-</span></template>
-        <template #cell-request_id="{ row }">
-          <span class="flex items-center gap-1"><code class="max-w-[160px] truncate font-mono text-caption" :title="row.request_id">{{ row.request_id }}</code><CopyButton :value="row.request_id" /></span>
+        <template #cell-duration_ms="{ row }">
+          <p class="tabular-nums" data-test="ops-request-duration">{{ ms(row.duration_ms) }}</p>
+          <p class="text-caption tabular-nums text-fg-muted"><span class="mr-1">{{ t('ops.card.ttft') }}</span><span data-test="ops-request-ttft">{{ ms(row.first_token_ms) }}</span></p>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex items-center justify-end gap-2">
+          <div class="flex flex-col items-end gap-1">
             <GxButton v-if="row.error_id" size="sm" variant="link" data-test="ops-request-error" @click="emit('openError', row.error_id!)">{{ t('ops.requests.viewError') }}</GxButton>
             <RouterLink v-if="row.request_id" :to="usageLinkOf(row.request_id, row.created_at)" class="text-body text-brand-500 hover:text-brand-600" data-test="ops-request-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
           </div>
@@ -50,7 +55,7 @@ import { queryOf, type OpsFilters } from './opsFilters'
 import PersonCell from './PersonCell.vue'
 import { useOpsPeople } from './people'
 import { REQUEST_PRESETS, type RequestPreset } from './requestPresets'
-import { usageLinkOf } from './usageLink'
+import { displayRequestId, usageLinkOf } from './usageLink'
 
 /**
  * 请求明细: the requests of the window (successes and failures, one row each), for the platform and group of
@@ -78,10 +83,7 @@ const columns = computed<Column[]>(() => [
   { key: 'user', label: t('usage.col.user') },
   { key: 'account', label: t('usage.col.account') },
   { key: 'duration_ms', label: t('ops.requests.duration') },
-  { key: 'first_token_ms', label: t('ops.card.ttft') },
-  { key: 'status_code', label: t('usage.col.status') },
-  { key: 'request_id', label: t('ops.detail.requestId') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'min-w-[150px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), class: 'text-right' }
 ])
 const ms = (v: number | null | undefined): string => (typeof v === 'number' ? `${v} ms` : '-')
 

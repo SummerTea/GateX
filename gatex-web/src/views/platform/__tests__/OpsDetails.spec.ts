@@ -368,6 +368,22 @@ describe('运维监控: 错误详情', () => {
     expect(cap.calls.filter((c) => c.method !== 'GET' && c.url.includes('/ops/'))).toHaveLength(0)
   })
 
+  it('where the time went: only the latencies the server measured, each in ms; the upstream events are indented, their own bodies too', async () => {
+    await openDetail()
+    const labels = $$('[data-test=ops-detail-meta] dt').map((d) => d.textContent)
+    expect(labels).toEqual(expect.arrayContaining(['路由耗时', '上游耗时', '响应耗时', '首 Token']))
+    expect(labels).not.toContain('鉴权耗时') // null: not measured, not a zero
+    const meta = text('[data-test=ops-detail-meta]')
+    expect(meta).toContain('上游耗时1200 ms')
+    expect(meta).toContain('首 Token380 ms')
+    // the events section: indented JSON with the nested body opened (an object, not an escaped string)
+    const events = $$('[data-test=ops-detail-payload]').map((p) => p.textContent!).find((s) => s.includes('"kind": "failover"'))!
+    expect(events).toBeDefined()
+    expect(events).toContain('"detail": {')
+    expect(events).toContain('"code": "overloaded"')
+    expect(events).not.toContain('\\"')
+  })
+
   it('from a request id to the call list: 调用明细 · 全平台, opened on that request and its day', async () => {
     await openDetail()
     const link = $('[data-test=ops-detail-usage]') as HTMLAnchorElement
@@ -493,6 +509,35 @@ describe('运维监控: 请求明细', () => {
     expect(link.getAttribute('href')).toMatch(/^\/usage\/all\?request=req-err-60&range_from=/)
   })
 
+  it('the request id of a success is shown without its "client:" prefix (the call list link keeps it); a failure\'s id is as it is', async () => {
+    await mount()
+    click($('[data-test=ops-open-requests]'))
+    await waitFor(() => requestRows().length === 14)
+    const ids = $$('[data-test=ops-requests-drawer] [data-test=ops-request-id]').map((c) => c.textContent)
+    expect(ids).toHaveLength(14)
+    expect(ids.some((i) => i!.startsWith('client:'))).toBe(false)
+    expect(ids).toContain('req-ok-99') // the second row: client:req-ok-99
+    expect(ids).toContain('req-err-60')
+    const success = requestRows()[1]
+    expect(success.querySelector('[data-test=ops-request-usage]')!.getAttribute('href')).toMatch(/^\/usage\/all\?request=client:req-ok-99&range_from=/)
+    // the copy button copies what is shown
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    click(success.querySelector('[data-test=copy-button]'))
+    await waitFor(() => writeText.mock.calls.length === 1)
+    expect(writeText).toHaveBeenCalledWith('req-ok-99')
+  })
+
+  it('every column of the list is in the drawer without a sideways scroll: time with the request id, type with the status, duration with the first token', async () => {
+    await mount()
+    click($('[data-test=ops-open-requests]'))
+    await waitFor(() => requestRows().length === 14)
+    expect($$('[data-test=ops-requests-drawer] thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '类型', '模型', '用户', '上游账号', '耗时', '操作'])
+    const failed = requestRows().find((r) => r.querySelector('[data-test=ops-request-error]'))!
+    expect(failed.textContent).toContain('502')
+    expect(requestRows()[1].querySelector('[data-test=ops-request-ttft]')).not.toBeNull()
+  })
+
   it('the users are people (one lookup); the account is #id; the platform and group of the page filter the list', async () => {
     await mount('/platform/ops?platform=openai')
     click($('[data-test=ops-open-requests]'))
@@ -574,7 +619,7 @@ describe('运维监控: 告警事件', () => {
     expect(text('[data-test=ops-alerts-empty]')).toBe('没有符合条件的结果')
   })
 
-  it('an event opens with its figures and the history of the same rule in the same scope; nothing here silences or resolves', async () => {
+  it('an event opens with its figures and the history of the same rule (events carry no scope); nothing here silences or resolves', async () => {
     await mount()
     click(alerts()[0].querySelector('button'))
     // the event itself is read (a skeleton until then), then its history
@@ -583,11 +628,14 @@ describe('运维监控: 告警事件', () => {
     const detail = text('[data-test=ops-alert-detail]')
     expect(detail).toContain('error rate above 5% for 5 minutes')
     expect(detail).toContain('7.5 / 5')
-    expect(detail).toContain('platform=anthropic')
+    // the real events have no `dimensions`: there is no "范围" line, and it is no longer asked
+    expect($$('[data-test=ops-alert-detail] dt').map((d) => d.textContent)).not.toContain('范围')
     await waitFor(() => !$('[data-test=ops-alert-history] .animate-pulse'))
-    // the history asks for the scope of the event and keeps the rows of the same rule; its window starts at 7 days
+    // the history asks for the window only (no platform, no group: the list reads none) and keeps the rows of the same rule
     const history = ops('alert-events').at(-1)!.params
-    expect(history).toMatchObject({ platform: 'anthropic', limit: 20, time_range: '7d' })
+    expect(history).toMatchObject({ limit: 20, time_range: '7d' })
+    expect(history.platform).toBeUndefined()
+    expect(history.group_id).toBeUndefined()
     const rows = $$('[data-test=ops-alert-history-row]')
     expect(rows.length).toBeGreaterThan(0)
     // no actions: the only controls are the history window
@@ -672,6 +720,10 @@ describe('运维监控: 系统指标', () => {
     expect(text('[data-test=ops-db-conns]')).toBe('连接 24 / 256 · 活跃 8 · 空闲 16 · 等待 0')
     expect(text('[data-test=ops-redis]')).toBe('1%') // 24 of 4096
     expect(text('[data-test=ops-redis-conns]')).toBe('连接 24 / 4096 · 活跃 4 · 空闲 20')
+    // each part is kept whole, so a narrow card breaks between parts and never inside "空闲 19"
+    expect($$('[data-test=ops-db-conns] span').map((s) => s.textContent)).toEqual(['连接 24 / 256', '活跃 8', '空闲 16', '等待 0'])
+    expect($$('[data-test=ops-db-conns] span').every((s) => s.classList.contains('whitespace-nowrap'))).toBe(true)
+    expect($$('[data-test=ops-redis-conns] span').every((s) => s.classList.contains('whitespace-nowrap'))).toBe(true)
     expect(text('[data-test=ops-goroutines]')).toBe('正常')
     expect(text('[data-test=ops-goroutine-count]')).toBe('640')
     // one of the two jobs failed after it last succeeded

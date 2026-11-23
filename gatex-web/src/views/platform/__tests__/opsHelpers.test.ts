@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { OpsAlertEvent, OpsErrorDetail } from '@/api/ops'
-import { dimensionsText, lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
+import { lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
 import { categoryOf, categorise } from '../ops/errorCategories'
 import { displayModel, hasModelMapping, meaningful, payloadSections, pretty, rootCause, upstreamPreview } from '../ops/errorDetail'
 import { bucketLabel, defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery } from '../ops/opsFilters'
-import { usageLinkOf } from '../ops/usageLink'
+import { latencyLabel } from '../ops/latency'
+import { displayRequestId, usageLinkOf } from '../ops/usageLink'
+
+describe('short labels and ids', () => {
+  it('latency buckets lose the unit and write thousands as k; another shape is kept', () => {
+    expect(['0-100ms', '100-200ms', '200-500ms', '500-1000ms', '1000-2000ms', '2000ms+'].map(latencyLabel)).toEqual(['0-100', '100-200', '200-500', '500-1k', '1k-2k', '2k+'])
+    expect(latencyLabel('1-2s')).toBe('1-2s')
+    expect(latencyLabel('')).toBe('')
+  })
+
+  it('only the "client:" prefix of a request id is dropped', () => {
+    expect(displayRequestId('client:abc-1')).toBe('abc-1')
+    expect(displayRequestId('abc-1')).toBe('abc-1')
+    expect(displayRequestId('x-client:1')).toBe('x-client:1')
+  })
+})
 
 describe('error categories (upstream\'s split of the status codes)', () => {
   it('502/503/504 are upstream, 4xx client, 500 system, the rest other', () => {
@@ -60,6 +75,9 @@ describe('error detail payloads', () => {
   it('JSON is shown indented, anything else as it came, nothing as a dash', () => {
     expect(pretty('{"a":1}')).toBe('{\n  "a": 1\n}')
     expect(pretty('plain text')).toBe('plain text')
+    // a JSON text inside a JSON text is opened too (the upstream events keep each body so); a broken one stays a string
+    expect(pretty('[{"detail":"{\\"error\\":{\\"code\\":\\"x\\"}}","message":"m"}]')).toBe('[\n  {\n    "detail": {\n      "error": {\n        "code": "x"\n      }\n    },\n    "message": "m"\n  }\n]')
+    expect(pretty('{"detail":"{not json}"}')).toBe('{\n  "detail": "{not json}"\n}')
     expect(pretty(undefined)).toBe('-')
   })
 
@@ -87,18 +105,14 @@ describe('alerts', () => {
     expect(severityText(undefined)).toBe('-')
   })
 
-  it('the scope of an event and how long it lived', () => {
-    expect(dimensionsText(ev({ dimensions: { platform: 'openai', group_id: 2, region: '' } }))).toBe('platform=openai group_id=2')
-    expect(dimensionsText(ev({ dimensions: null }))).toBe('-')
+  it('how long an event lived', () => {
     expect(lifeSeconds(ev({ resolved_at: '2026-11-23T10:05:00Z' }))).toBe(300)
     expect(lifeSeconds(ev(), Date.parse('2026-11-23T10:00:30Z'))).toBe(30)
     expect(lifeSeconds(ev({ fired_at: 'nope' }))).toBeNull()
   })
 
-  it('the history lists the same rule in the same scope', () => {
-    expect(sameSource(ev({ dimensions: { platform: 'a' } }), ev({ id: 2, dimensions: { platform: 'a' } }))).toBe(true)
-    expect(sameSource(ev({ dimensions: { platform: 'a' } }), ev({ id: 2, dimensions: { platform: 'b' } }))).toBe(false)
-    expect(sameSource(ev({ dimensions: { group_id: 1 } }), ev({ id: 2, dimensions: {} }))).toBe(false)
+  it('the history lists the same rule (events carry no scope)', () => {
+    expect(sameSource(ev(), ev({ id: 2 }))).toBe(true)
     expect(sameSource(ev(), ev({ id: 2, rule_id: 2 }))).toBe(false)
   })
 })

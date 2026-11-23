@@ -176,8 +176,6 @@ export interface OpsAlertEvent {
   description?: string
   metric_value?: number
   threshold_value?: number
-  /** Where it fired: `platform`, `group_id`, `region` when the rule is scoped. */
-  dimensions?: Record<string, unknown> | null
   fired_at: string
   resolved_at?: string | null
   email_sent?: boolean
@@ -191,8 +189,6 @@ export interface OpsAlertEventsQuery {
   severity?: string
   email_sent?: boolean
   time_range?: string
-  platform?: string
-  group_id?: number
   before_fired_at?: string
   before_id?: number
 }
@@ -237,6 +233,12 @@ export interface OpsErrorDetail extends OpsRequestError {
   upstream_errors?: string
   is_business_limited?: boolean
   api_key_prefix?: string | null
+  /** Where the time went (ms): each is there only when the gateway measured it. */
+  auth_latency_ms?: number | null
+  routing_latency_ms?: number | null
+  upstream_latency_ms?: number | null
+  response_latency_ms?: number | null
+  time_to_first_token_ms?: number | null
 }
 
 /** Which failed requests a list holds: those that count against the SLA, those left out of it, or both. */

@@ -12,16 +12,13 @@
 
     <OpsCard :title="t('ops.sys.db')" data-test="ops-sys-db">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', dbDown ? 'text-danger-500' : dbShare === null && sm?.db_ok !== true ? 'text-fg-muted' : tone(dbLevel)]" :data-level="dbDown ? 'critical' : dbLevel" data-test="ops-db">{{ dbLabel }}</p>
-      <p class="mt-1 text-caption text-fg-muted" data-test="ops-db-conns">
-        {{ t('ops.sys.conns') }} {{ dbOpen ?? '-' }} / {{ orDash(sm?.db_max_open_conns) }} · {{ t('ops.sys.active') }} {{ orDash(sm?.db_conn_active) }} · {{ t('ops.sys.idle') }} {{ orDash(sm?.db_conn_idle) }}<template v-if="typeof sm?.db_conn_waiting === 'number'"> · {{ t('ops.sys.waiting') }} {{ sm.db_conn_waiting }}</template>
-      </p>
+      <!-- Each part is kept whole (a label never parts from its figure); the line breaks between parts. -->
+      <p class="mt-1 text-caption text-fg-muted" data-test="ops-db-conns"><template v-for="(part, i) in dbParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
     </OpsCard>
 
     <OpsCard title="Redis" data-test="ops-sys-redis">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', redisDown ? 'text-danger-500' : redisShare === null && sm?.redis_ok !== true ? 'text-fg-muted' : tone(redisLevel)]" :data-level="redisDown ? 'critical' : redisLevel" data-test="ops-redis">{{ redisLabel }}</p>
-      <p class="mt-1 text-caption text-fg-muted" data-test="ops-redis-conns">
-        {{ t('ops.sys.conns') }} {{ orDash(sm?.redis_conn_total) }} / {{ orDash(sm?.redis_pool_size) }}<template v-if="redisActive !== null"> · {{ t('ops.sys.active') }} {{ redisActive }}</template><template v-if="typeof sm?.redis_conn_idle === 'number'"> · {{ t('ops.sys.idle') }} {{ sm.redis_conn_idle }}</template>
-      </p>
+      <p class="mt-1 text-caption text-fg-muted" data-test="ops-redis-conns"><template v-for="(part, i) in redisParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
     </OpsCard>
 
     <OpsCard :title="t('ops.sys.goroutines')" data-test="ops-sys-goroutines">
@@ -99,6 +96,18 @@ const dbLabel = computed(() => (dbDown.value ? 'FAIL' : dbShare.value !== null ?
 
 const redisTotal = computed(() => finite(sm.value?.redis_conn_total))
 const redisShare = computed(() => share(redisTotal.value, finite(sm.value?.redis_pool_size)))
+/** The connection line of a card as parts that are kept whole: `连接 24 / 256`, `活跃 8`, `空闲 16`, `等待 0`. */
+const dbParts = computed(() => [
+  `${t('ops.sys.conns')} ${dbOpen.value ?? '-'} / ${orDash(sm.value?.db_max_open_conns)}`,
+  `${t('ops.sys.active')} ${orDash(sm.value?.db_conn_active)}`,
+  `${t('ops.sys.idle')} ${orDash(sm.value?.db_conn_idle)}`,
+  ...(typeof sm.value?.db_conn_waiting === 'number' ? [`${t('ops.sys.waiting')} ${sm.value.db_conn_waiting}`] : [])
+])
+const redisParts = computed(() => [
+  `${t('ops.sys.conns')} ${orDash(sm.value?.redis_conn_total)} / ${orDash(sm.value?.redis_pool_size)}`,
+  ...(redisActive.value !== null ? [`${t('ops.sys.active')} ${redisActive.value}`] : []),
+  ...(typeof sm.value?.redis_conn_idle === 'number' ? [`${t('ops.sys.idle')} ${sm.value.redis_conn_idle}`] : [])
+])
 const redisActive = computed(() => (redisTotal.value === null || finite(sm.value?.redis_conn_idle) === null ? null : Math.max(redisTotal.value - sm.value!.redis_conn_idle!, 0)))
 const redisDown = computed(() => sm.value?.redis_ok === false)
 const redisLevel = computed(() => usageLevel(redisShare.value, 70, 90))

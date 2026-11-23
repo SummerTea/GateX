@@ -17,8 +17,8 @@
       <div>
         <dt class="text-caption text-fg-muted">{{ t('ops.peak') }}</dt>
         <dd class="space-y-0.5 tabular-nums text-fg">
-          <p><span data-test="ops-rate-qpsPeak">{{ show(qps?.peak) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></p>
-          <p><span data-test="ops-rate-tpsPeak">{{ show(tps?.peak) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></p>
+          <p><span data-test="ops-rate-qpsPeak">{{ show(peakOf(qps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></p>
+          <p><span data-test="ops-rate-tpsPeak">{{ show(peakOf(tps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></p>
         </dd>
       </div>
       <div>
@@ -64,5 +64,10 @@ const tps = computed<OpsRate | undefined>(() => props.realtime?.summary?.tps)
 const rate = (v: number): string => (v >= 100 ? formatNumber(v) : String(Number(v.toFixed(2))))
 /** Nothing read yet: a dash. Read (even with no summary, as when the monitor is off): the figure, 0 for what is missing. */
 const show = (v: unknown): string => (props.realtime ? rate(num(v)) : '-')
+/**
+ * The server's peak and current come from different statistics, so a peak below the current figure does happen
+ * (observed: current 7.9, peak 7.8). The peak is never shown lower than what is happening now.
+ */
+const peakOf = (r: OpsRate | undefined): number | undefined => (props.realtime ? Math.max(num(r?.current), num(r?.peak)) : undefined)
 const windowOptions = computed(() => props.windows.map((w) => ({ value: w, label: w })))
 </script>

@@ -126,7 +126,19 @@ const meta = computed<KeyValueItem[]>(() => {
     { key: 'phase', label: t('ops.errors.phase'), value: `${d.phase || '-'}${d.type ? ` · ${d.type}` : ''}` },
     { key: 'owner', label: t('ops.errors.owner'), value: d.error_owner || '-' },
     { key: 'type', label: t('ops.detail.requestType'), value: requestType },
-    ...(d.api_key_prefix ? [{ key: 'prefix', label: t('ops.detail.keyPrefix'), value: d.api_key_prefix }] : [])
+    ...(d.api_key_prefix ? [{ key: 'prefix', label: t('ops.detail.keyPrefix'), value: d.api_key_prefix }] : []),
+    // Where the time went: only what the gateway measured (a number; a missing one is not a zero).
+    ...(
+      [
+        ['auth', d.auth_latency_ms],
+        ['routing', d.routing_latency_ms],
+        ['upstream', d.upstream_latency_ms],
+        ['response', d.response_latency_ms],
+        ['ttft', d.time_to_first_token_ms]
+      ] as Array<[string, number | null | undefined]>
+    )
+      .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+      .map(([k, v]) => ({ key: `latency_${k}`, label: t(`ops.detail.latency.${k}`), value: `${v} ms` }))
   ]
 })
 

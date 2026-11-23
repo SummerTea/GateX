@@ -181,6 +181,28 @@ describe('运维监控: the filters', () => {
     await waitFor(() => windows().length === 3)
   })
 
+  it('the latency histogram: six buckets, short labels (the unit is in the title), none cut', async () => {
+    await mount()
+    await waitFor(() => $$('[data-test=ops-latency] [data-test=chart-bar-label]').length === 6)
+    expect($$('[data-test=ops-latency] [data-test=chart-bar-label]').map((l) => l.textContent)).toEqual(['0-100', '100-200', '200-500', '500-1k', '1k-2k', '2k+'])
+    expect($('[data-test=ops-latency] h3')!.textContent).toBe('延迟分布 (ms)')
+    // no label is longer than 7 characters, and a label wraps (at its hyphen) rather than being cut where a bucket is narrow
+    const labels = $$('[data-test=ops-latency] [data-test=chart-bar-label]')
+    expect(Math.max(...labels.map((l) => l.textContent!.length))).toBeLessThanOrEqual(7)
+    expect(labels.every((l) => l.classList.contains('break-words') && !l.classList.contains('truncate'))).toBe(true)
+  })
+
+  it('a peak the server reports below the current figure is shown as the current figure (QPS and TPS)', async () => {
+    await mount('/platform/ops?tr=6h')
+    click($('[data-test=ops-realtime-window] [data-value="30min"]'))
+    // the server answers current 7.9 / peak 7.8 and 589.9 / 559.2 for this window
+    await waitFor(() => $('[data-test=ops-rate-qps]')!.textContent === '7.9')
+    expect($('[data-test=ops-rate-qpsPeak]')!.textContent).toBe('7.9')
+    expect($('[data-test=ops-rate-tps]')!.textContent).toBe('590')
+    expect($('[data-test=ops-rate-tpsPeak]')!.textContent).toBe('590') // not 559
+    expect($('[data-test=ops-rate-qpsAvg]')!.textContent).toBe('6.2')
+  })
+
   it('the refresh button asks everything again at once', async () => {
     await mount()
     const before = ops('dashboard/snapshot-v2').length

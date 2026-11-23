@@ -2,10 +2,13 @@
   <Page>
     <PageHeader v-if="!disabled">
       <template #scope>
-        <Segmented v-model="timeRange" :options="rangeOptions" :label="t('ops.window')" data-test="ops-range" />
+        <OpsFilterBar :filters="filters" :groups="groups" @update:filters="setFilters" />
       </template>
       <template #actions>
         <span v-if="updatedAt" class="text-caption text-fg-muted tabular-nums max-sm:hidden" data-test="ops-updated">{{ t('ops.updatedAt', { time: updatedAt }) }}</span>
+        <GxButton size="sm" :loading="refreshing" :aria-label="t('ops.refresh')" :title="t('ops.refresh')" data-test="ops-refresh" @click="refreshAll">
+          <GxIcon name="refresh" />
+        </GxButton>
         <a href="/console/admin/ops" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="ops-console-link">
           {{ t('ops.advanced') }}
           <GxIcon name="externalLink" size="12px" />
@@ -27,106 +30,80 @@
     </section>
 
     <template v-else>
-      <!-- 1. 实时吞吐 -->
-      <section class="rounded-lg border border-border bg-surface p-4" data-test="ops-throughput">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-body font-medium text-fg">{{ t('ops.throughput') }}</h3>
-          <span v-if="staleOf(snapshot) || staleOf(realtime)" class="text-caption text-warning-700" data-test="ops-stale-throughput">{{ staleOf(snapshot) || staleOf(realtime) }}</span>
-        </div>
-        <PanelError v-if="snapshot.error && !snapshot.data" :message="snapshot.error" data-test="ops-snapshot-error" @retry="loadSnapshot" />
-        <template v-else>
-          <dl class="mb-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4" data-test="ops-rates">
-            <div v-for="r in rates" :key="r.key">
-              <dt class="text-caption text-fg-muted">{{ r.label }}</dt>
-              <dd class="text-emphasis font-medium text-fg tabular-nums" :data-test="`ops-rate-${r.key}`">{{ r.value }}</dd>
-            </div>
-          </dl>
-          <GxSkeleton v-if="!snapshot.data" height="160px" />
-          <LineChart v-else :points="throughputPoints" area :aria-label="t('ops.throughput')" :format-value="rate" />
-        </template>
-      </section>
-
+      <!-- The overview (health, diagnosis, the tiles) is the snapshot's: when its refresh fails what is shown is old, and says so. -->
+      <p v-if="staleOf(snapshot, stale)" class="text-caption text-warning-700" data-test="ops-stale-overview">{{ staleOf(snapshot, stale) }}</p>
       <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <!-- 2. 错误趋势 -->
-        <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-error-trend">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-body font-medium text-fg">{{ t('ops.errorTrend') }}</h3>
-            <span v-if="snapshot.data" class="text-body text-fg-muted tabular-nums" data-test="ops-error-summary">{{ errorSummary }}</span>
-          </div>
-          <p v-if="staleOf(snapshot)" class="mb-2 text-caption text-warning-700" data-test="ops-stale-error-trend">{{ staleOf(snapshot) }}</p>
-          <GxSkeleton v-if="!snapshot.data && !snapshot.error" height="160px" />
-          <PanelError v-else-if="!snapshot.data" :message="snapshot.error" @retry="loadSnapshot" />
-          <LineChart v-else :points="errorPoints" :aria-label="t('ops.errorTrend')" :format-value="formatNumber" />
-        </section>
+        <OpsHealthPanel :overview="overview" />
+        <OpsRealtimePanel
+          :realtime="realtime.data"
+          :window="realtimeWindow"
+          :windows="realtimeWindows"
+          :stale="staleOf(realtime, stale)"
+          :error="realtime.error"
+          @update:window="setRealtimeWindow"
+          @retry="loadRealtime"
+        />
+      </div>
 
-        <!-- 3. 延迟分布 -->
+      <OpsMetricCards :overview="overview" :thresholds="thresholds.data">
+        <template #requests><GxButton size="sm" variant="link" data-test="ops-open-requests" @click="openRequests('all')">{{ t('ops.details') }}</GxButton></template>
+        <template #sla><GxButton size="sm" variant="link" data-test="ops-open-sla" @click="openRequests('error')">{{ t('ops.details') }}</GxButton></template>
+        <template #duration><GxButton size="sm" variant="link" data-test="ops-open-duration" @click="openRequests('duration')">{{ t('ops.details') }}</GxButton></template>
+        <template #ttft><GxButton size="sm" variant="link" data-test="ops-open-ttft" @click="openRequests('ttft')">{{ t('ops.details') }}</GxButton></template>
+        <template #errors><GxButton size="sm" variant="link" data-test="ops-open-errors" @click="openErrors('request')">{{ t('ops.details') }}</GxButton></template>
+        <template #upstream><GxButton size="sm" variant="link" data-test="ops-open-upstream" @click="openErrors('upstream')">{{ t('ops.details') }}</GxButton></template>
+      </OpsMetricCards>
+
+      <OpsTrendCharts
+        :snapshot="snapshot.data"
+        :snapshot-error="snapshot.error"
+        :switch-trend="switchTrend.data"
+        :switch-loading="switchTrend.loading"
+        :switch-error="switchTrend.error"
+        :long-window="longWindow"
+        :stale-throughput="staleOf(snapshot, stale)"
+        :stale-errors="staleOf(snapshot, stale)"
+        :stale-switch="staleOf(switchTrend, stale)"
+        @select-platform="(p) => setFilters({ ...filters, platform: p, groupId: null })"
+        @select-group="(id) => setFilters({ ...filters, groupId: id })"
+        @retry-snapshot="loadSnapshot"
+        @retry-switch="loadSwitch"
+      />
+
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <!-- The panels that read on their own wait until the switch is known: a page that turns out to be off asks nothing. -->
+        <OpsConcurrencyCard
+          v-if="ready"
+          :platform="filters.platform"
+          :group-id="filters.groupId"
+          :refresh-token="refreshToken"
+          @select-platform="(p) => setFilters({ ...filters, platform: p, groupId: null })"
+          @select-group="(id) => setFilters({ ...filters, groupId: id })"
+          @refused="refused = true"
+        />
+
+        <!-- 延迟分布 -->
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-latency">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-body font-medium text-fg">{{ t('ops.latency') }}</h3>
-            <span v-if="percentiles" class="text-body text-fg-muted tabular-nums" data-test="ops-percentiles">{{ percentiles }}</span>
-          </div>
-          <p v-if="staleOf(latency)" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ staleOf(latency) }}</p>
+          <h3 class="mb-3 text-body font-medium text-fg">{{ t('ops.latency') }}</h3>
+          <p v-if="staleOf(latency, stale)" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ staleOf(latency, stale) }}</p>
           <GxSkeleton v-if="latency.loading && !latency.data" height="140px" />
           <PanelError v-else-if="latency.error && !latency.data" :message="latency.error" data-test="ops-latency-error" @retry="loadLatency" />
           <BarChart v-else :items="latencyBars" :aria-label="t('ops.latency')" :format-value="formatNumber" />
         </section>
+
+        <OpsErrorDistCard :dist="dist.data" :loading="dist.loading" :error="dist.error" :stale="staleOf(dist, stale)" @open="(codes) => openErrors('request', codes)" @retry="loadDist" />
       </div>
 
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <!-- 4. 错误分布 -->
-        <section class="min-w-0 overflow-hidden rounded-lg border border-border bg-surface" data-test="ops-error-dist">
-          <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <h3 class="text-body font-medium text-fg">{{ t('ops.errorDist') }}</h3>
-            <GxButton size="sm" data-test="ops-all-errors" @click="openErrors(null)">{{ t('ops.allErrors') }}</GxButton>
-          </div>
-          <p v-if="staleOf(dist)" class="border-b border-border px-4 py-2 text-caption text-warning-700" data-test="ops-stale-dist">{{ staleOf(dist) }}</p>
-          <PanelError v-if="dist.error && !dist.data" class="m-4" :message="dist.error" data-test="ops-dist-error" @retry="loadDist" />
-          <GxDataTable v-else :columns="distColumns" :data="dist.data?.items ?? []" :loading="dist.loading && !dist.data" row-key="status_code">
-            <template #cell-status_code="{ row }"><GxTag :tone="row.status_code >= 500 ? 'danger' : 'warning'">{{ row.status_code }}</GxTag></template>
-            <template #cell-total="{ row }"><span class="tabular-nums">{{ formatNumber(row.total) }}</span></template>
-            <template #cell-share="{ row }"><span class="tabular-nums text-fg-muted">{{ share(row.total) }}</span></template>
-            <template #cell-actions="{ row }">
-              <GxButton size="sm" variant="link" data-test="ops-dist-open" @click="openErrors(row.status_code)">{{ t('ops.viewRequests') }}</GxButton>
-            </template>
-            <template #empty><TableEmpty :title="t('ops.noErrors')" /></template>
-          </GxDataTable>
-        </section>
+      <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" />
 
-        <!-- 5. 告警事件 -->
-        <section class="min-w-0 overflow-hidden rounded-lg border border-border bg-surface" data-test="ops-alerts">
-          <h3 class="border-b border-border px-4 py-3 text-body font-medium text-fg">{{ t('ops.alerts') }}</h3>
-          <p v-if="staleOf(alerts)" class="border-b border-border px-4 py-2 text-caption text-warning-700" data-test="ops-stale-alerts">{{ staleOf(alerts) }}</p>
-          <PanelError v-if="alerts.error && !alerts.data" class="m-4" :message="alerts.error" data-test="ops-alerts-error" @retry="loadAlerts" />
-          <GxSkeleton v-else-if="!alerts.data" class="m-4" height="80px" />
-          <p v-else-if="alerts.data.length === 0" class="px-4 py-8 text-center text-body text-fg-muted" data-test="ops-alerts-empty">{{ t('ops.noAlerts') }}</p>
-          <ul v-else class="divide-y divide-border">
-            <li v-for="a in alerts.data" :key="a.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-body" data-test="ops-alert">
-              <GxTag :tone="a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warning' : 'neutral'">{{ severityText(a.severity) }}</GxTag>
-              <span class="min-w-0 flex-1 truncate text-fg" :title="a.description">{{ a.title || a.description || `#${a.rule_id}` }}</span>
-              <span :class="a.status === 'firing' ? 'text-danger-500' : 'text-fg-muted'">{{ statusText(a.status) }}</span>
-              <span class="tabular-nums text-fg-muted">{{ formatDateTime(a.fired_at) }}</span>
-            </li>
-          </ul>
-        </section>
-      </div>
+      <OpsSystemCards :overview="overview" />
     </template>
 
-    <GxDrawer :show="drawer.open" :title="drawer.code === null ? t('ops.allErrors') : t('ops.errorsOf', { code: drawer.code })" size="lg" @close="drawer.open = false">
-      <div data-test="ops-errors-drawer">
-        <GxDataTable :columns="errorColumns" :data="drawer.items" :loading="drawer.loading" row-key="id">
-          <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
-          <template #cell-status_code="{ row }"><GxTag :tone="row.status_code >= 500 ? 'danger' : 'warning'">{{ row.status_code }}</GxTag></template>
-          <template #cell-model="{ row }">{{ row.model || '-' }}</template>
-          <template #cell-who="{ row }">
-            <p class="truncate text-fg">{{ row.user_email || '-' }}</p>
-            <p class="truncate text-caption text-fg-muted">{{ row.account_name || row.group_name || '' }}</p>
-          </template>
-          <template #cell-message="{ row }"><span class="block max-w-[320px] truncate text-fg-muted" :title="row.message">{{ row.message }}</span></template>
-          <template #empty><TableEmpty :error="drawer.error" :title="t('ops.noErrors')" @retry="loadErrors" /></template>
-        </GxDataTable>
-        <GxPagination v-if="drawer.total > 0" :total="drawer.total" :page="drawer.page" :page-size="drawer.pageSize" @update:page="(p) => ((drawer.page = p), loadErrors())" @update:page-size="(s) => ((drawer.pageSize = s), (drawer.page = 1), loadErrors())" />
-      </div>
-    </GxDrawer>
+    <template v-if="!disabled">
+      <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
+      <OpsRequestList :show="requests.open" :open="requests.preset" :filters="filters" @close="requests.open = false" @open-error="(id) => openDetail('request', id)" @refused="refused = true" />
+      <OpsErrorDetailDrawer :show="detail.open" :kind="detail.kind" :id="detail.id" @close="detail.open = false" @refused="refused = true" />
+    </template>
   </Page>
 </template>
 
@@ -134,76 +111,138 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { errorKey, errorMessage } from '@/api/errors'
 import {
   getOpsErrorDistribution,
   getOpsLatency,
+  getOpsMetricThresholds,
   getOpsRealtime,
   getOpsSnapshot,
-  listOpsAlertEvents,
-  listOpsRequestErrors,
+  getOpsThroughputTrend,
   OPS_TIME_RANGES,
-  type OpsAlertEvent,
   type OpsErrorDistribution,
+  type OpsErrorKind,
   type OpsLatencyHistogram,
+  type OpsMetricThresholds,
   type OpsRealtime,
-  type OpsRequestError,
+  type OpsRealtimeWindow,
   type OpsSnapshot,
-  type OpsTimeRange
+  type OpsThroughputTrend
 } from '@/api/ops'
-import { GxButton, GxDataTable, GxDrawer, GxEmptyState, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { BarChart, LineChart } from '@/components/charts'
-import { formatDateTime, formatNumber, Page, PageHeader, Segmented, TableEmpty } from '@/components/house'
+import { listAllGroups } from '@/api/team'
+import type { GroupOption } from '@/api/types'
+import { GxButton, GxEmptyState, GxSkeleton } from '@/components/base'
+import { BarChart } from '@/components/charts'
+import { formatNumber, Page, PageHeader } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'
 import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'
-import { durationLabel } from '@/views/usage/usageLabels'
+import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
+import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
+import OpsAlertEvents from './ops/OpsAlertEvents.vue'
+import OpsConcurrencyCard from './ops/OpsConcurrencyCard.vue'
+import OpsErrorDetailDrawer from './ops/OpsErrorDetailDrawer.vue'
+import OpsErrorDistCard from './ops/OpsErrorDistCard.vue'
+import OpsErrorList from './ops/OpsErrorList.vue'
+import OpsFilterBar from './ops/OpsFilterBar.vue'
+import OpsHealthPanel from './ops/OpsHealthPanel.vue'
+import OpsMetricCards from './ops/OpsMetricCards.vue'
+import OpsRealtimePanel from './ops/OpsRealtimePanel.vue'
+import OpsRequestList from './ops/OpsRequestList.vue'
+import OpsSystemCards from './ops/OpsSystemCards.vue'
+import OpsTrendCharts from './ops/OpsTrendCharts.vue'
+import type { RequestPreset } from './ops/requestPresets'
 
 /**
- * 运维监控 (platform administrator, read only): five panels over upstream's ops endpoints: throughput,
- * error trend, latency distribution, error distribution (with the failed requests behind a status code) and
- * alert events. Alert rules, silences, e-mail, runtime settings and system logs stay in the console.
+ * 运维监控 (platform administrator, read only) over upstream's ops endpoints. Alert rules, silences, e-mail,
+ * runtime settings and system logs stay in the console.
  *
- * Refresh: the realtime rate every POLL_MS, the other panels every second tick; nothing is asked while the
- * tab is hidden (usePolling). A refresh that fails keeps what is on screen and marks that panel with the
- * time its data is from; a panel only shows an error box when it has nothing to show. The time in the header
- * is the last moment all panels were fresh. When the server stops answering, the pace slows (usePolling).
- * Numbers a server leaves out read as 0 or `-`, never `NaN`.
+ * Filters (platform, group, window) reach every windowed read and the URL. Refresh: the realtime rate every
+ * POLL_MS, the other panels every second tick; nothing is asked while the tab is hidden (usePolling). A
+ * refresh that fails keeps what is on screen and marks that panel with the time its data is from; a panel only
+ * shows an error box when it has nothing to show. The time in the header is the last moment the windowed
+ * panels were all fresh. When the server stops answering, the pace slows (usePolling). Numbers a server leaves
+ * out read as 0 or `-`, never `NaN`.
+ *
+ * Deep links: `?open_error_details=1&error_type=request|upstream` opens the error list at that kind.
  */
-const { t, te } = useI18n()
+const { t } = useI18n()
 const features = useFeaturesStore()
+const route = useRoute()
+const router = useRouter()
 
 const POLL_MS = 15000
 
-const timeRange = ref<OpsTimeRange>('1h')
-const rangeOptions = computed(() => OPS_TIME_RANGES.map((r) => ({ value: r, label: t(`ops.range.${r}`) })))
+/* ---- the filters, and the URL they live in ---- */
+const KEYS = { range: 'tr', platform: 'platform', group: 'group_id', start: 'start', end: 'end' } as const
+const one = (v: unknown): string => (Array.isArray(v) ? String(v[0] ?? '') : typeof v === 'string' ? v : '')
 
-interface Loaded<T> {
-  loading: boolean
-  /** Of the last read; with `data` still set, the panel shows that data as stale. */
-  error: string
-  data: T | null
-  /** HH:MM of the read that produced `data`. */
-  at: string
-  controller: AbortController | null
+function readFilters(): OpsFilters {
+  const f = defaultFilters()
+  const q = route.query
+  const range = one(q[KEYS.range])
+  if (range === 'custom') {
+    const start = Date.parse(one(q[KEYS.start]))
+    const end = Date.parse(one(q[KEYS.end]))
+    // A window the server would refuse (longer than 30 days) is the default window, like any other nonsense.
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start && end - start <= 30 * 86400000) Object.assign(f, { range: 'custom', start: new Date(start).toISOString(), end: new Date(end).toISOString() })
+  } else if ((OPS_TIME_RANGES as readonly string[]).includes(range)) {
+    f.range = range as OpsRangeKey
+  }
+  f.platform = one(q[KEYS.platform])
+  const group = Number.parseInt(one(q[KEYS.group]), 10)
+  f.groupId = Number.isFinite(group) && group > 0 ? group : null
+  return f
 }
-const loaded = <T,>(): Loaded<T> => ({ loading: true, error: '', data: null, at: '', controller: null })
+
+const filters = ref<OpsFilters>(readFilters())
+
+function writeUrl(): void {
+  const next: Record<string, unknown> = { ...route.query }
+  for (const k of Object.values(KEYS)) delete next[k]
+  const f = filters.value
+  if (f.range !== '1h') next[KEYS.range] = f.range
+  if (isCustom(f)) Object.assign(next, { [KEYS.start]: f.start, [KEYS.end]: f.end })
+  if (f.platform) next[KEYS.platform] = f.platform
+  if (f.groupId) next[KEYS.group] = String(f.groupId)
+  void router.replace({ query: next as Record<string, string> })
+}
+
+function setFilters(next: OpsFilters): void {
+  const cur = filters.value
+  // The realtime window must lie inside the window of the page: another window starts over at one minute.
+  if (next.range !== cur.range || next.start !== cur.start || next.end !== cur.end) realtimeWindow.value = '1min'
+  filters.value = next
+}
+
+const realtimeWindow = ref<OpsRealtimeWindow>('1min')
+const realtimeWindows = computed(() => realtimeWindowsFor(filters.value))
+/** From a day up the x axis carries the date (a day of buckets spans midnight). */
+const longWindow = computed(() => rangeMinutes(filters.value) >= 24 * 60)
+
 const realtime = reactive(loaded<OpsRealtime>())
 const snapshot = reactive(loaded<OpsSnapshot>())
+const switchTrend = reactive(loaded<OpsThroughputTrend>())
 const latency = reactive(loaded<OpsLatencyHistogram>())
 const dist = reactive(loaded<OpsErrorDistribution>())
-const alerts = reactive(loaded<OpsAlertEvent[]>())
+const thresholds = reactive(loaded<OpsMetricThresholds>())
+const groups = ref<GroupOption[]>([])
+const overview = computed(() => snapshot.data?.overview ?? null)
 
 /** The endpoints answered 404 OPS_DISABLED (the switch is off, whatever the settings read said). */
 const refused = ref(false)
 const disabled = computed(() => refused.value || features.flags.ops_monitoring_enabled === false)
-/** The last moment every panel held fresh data (none failing): while one is stale this does not move. */
+/** The last moment every windowed panel held fresh data (none failing): while one is stale this does not move. */
 const updatedAt = ref('')
+const refreshing = ref(false)
+/** Bumped to make the panels that read on their own (concurrency, alerts) read again, on the page's cadence. */
+const refreshToken = ref(0)
 const clock = (seconds: boolean): string => new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
-const sources = (): Array<Loaded<unknown>> => [realtime, snapshot, latency, dist, alerts]
-/** `更新失败，显示的是 15:04 的数据` for a panel whose last read failed while it still holds data; else ''. */
-const staleOf = (s: Loaded<unknown>): string => (s.error && s.data !== null ? t('ops.stale', { time: s.at }) : '')
+const sources = (): Array<Loaded<unknown>> => [realtime, snapshot, switchTrend, latency, dist]
+const stale = (time: string): string => t('ops.stale', { time })
+const staleOf = (s: Loaded<unknown>, text: (time: string) => string): string => staleOfLoaded(s, text)
 
 /** One read of one panel. True unless it failed (a read that was superseded is not a failure). */
 async function run<T>(state: Loaded<T>, fetch: (signal: AbortSignal) => Promise<T>): Promise<boolean> {
@@ -228,12 +267,41 @@ async function run<T>(state: Loaded<T>, fetch: (signal: AbortSignal) => Promise<
   if (!mine.signal.aborted) state.loading = false
   return ok
 }
-const loadRealtime = () => run(realtime, (s) => getOpsRealtime(s))
-const loadSnapshot = () => run(snapshot, (s) => getOpsSnapshot(timeRange.value, s))
-const loadLatency = () => run(latency, (s) => getOpsLatency(timeRange.value, s))
-const loadDist = () => run(dist, (s) => getOpsErrorDistribution(timeRange.value, s))
-const loadAlerts = () => run(alerts, (s) => listOpsAlertEvents(20, s))
-const loadPanels = () => Promise.all([loadSnapshot(), loadLatency(), loadDist(), loadAlerts()])
+const scope = () => ({ platform: filters.value.platform || undefined, group_id: filters.value.groupId })
+const loadRealtime = () => run(realtime, (s) => getOpsRealtime(realtimeWindow.value, scope(), s))
+const loadSnapshot = () => run(snapshot, (s) => getOpsSnapshot(queryOf(filters.value), s))
+const loadSwitch = () => run(switchTrend, (s) => getOpsThroughputTrend(switchQuery(filters.value), s))
+const loadLatency = () => run(latency, (s) => getOpsLatency(queryOf(filters.value), s))
+const loadDist = () => run(dist, (s) => getOpsErrorDistribution(queryOf(filters.value), s))
+/** The thresholds only colour the cards: a read that fails leaves them as "none known". */
+const loadThresholds = async (): Promise<void> => {
+  try {
+    thresholds.data = await getOpsMetricThresholds()
+  } catch {
+    thresholds.data = null
+  }
+}
+/** The panels of the page's own window. */
+const loadPanels = () => Promise.all([loadSnapshot(), loadSwitch(), loadLatency(), loadDist()])
+
+async function loadGroups(): Promise<void> {
+  try {
+    groups.value = await listAllGroups()
+  } catch {
+    groups.value = []
+  }
+}
+
+/** The button: everything again, now. */
+async function refreshAll(): Promise<void> {
+  refreshing.value = true
+  refreshToken.value++
+  try {
+    await Promise.all([loadRealtime(), loadPanels(), loadThresholds()])
+  } finally {
+    refreshing.value = false
+  }
+}
 
 /**
  * While the page says "switched off": is it still? The admin settings are read again; when they no longer
@@ -248,13 +316,15 @@ async function recover(): Promise<void> {
     await features.refreshAdmin()
     if (features.flags.ops_monitoring_enabled === false) return
     if (refused.value) {
-      const live = await getOpsRealtime()
+      const live = await getOpsRealtime(realtimeWindow.value, scope())
       Object.assign(realtime, { data: live, error: '', at: clock(false), loading: false })
       refused.value = false
     } else {
       void loadRealtime()
     }
+    // The panels that read on their own start with the page coming back: they are not asked twice.
     void loadPanels()
+    void loadThresholds()
   } catch {
     // still refused (or unreachable): the next check asks again
   } finally {
@@ -273,130 +343,84 @@ async function tick(resumed: boolean): Promise<boolean> {
     return true
   }
   // Back from a hidden tab everything on screen may be old: all panels at once.
-  const results = await Promise.all([loadRealtime(), ...(resumed || ticks % 2 === 0 ? [loadPanels().then((r) => r.some(Boolean))] : [])])
+  const all = resumed || ticks % 2 === 0
+  if (all) refreshToken.value++
+  const results = await Promise.all([loadRealtime(), ...(all ? [loadPanels().then((r) => r.some(Boolean))] : [])])
   return results.some(Boolean)
 }
 usePolling(tick, POLL_MS)
 
+/** The switch is known (the settings were read): the panels that read on their own may start. */
+const ready = ref(false)
+
 onMounted(async () => {
+  void loadGroups()
   await features.ensure({ admin: true })
+  ready.value = true
   if (disabled.value) return
+  // A link into the lists is followed only now that the switch is known (a page that is off opens nothing and asks nothing).
+  applyDeepLink()
   void loadRealtime()
   void loadPanels()
-})
-// Another window: the panels that depend on it are emptied and asked again; so are the failed requests when
-// their drawer is open (it would otherwise keep showing the old window under the new one).
-watch(timeRange, () => {
-  snapshot.data = null
-  latency.data = null
-  dist.data = null
-  void loadSnapshot()
-  void loadLatency()
-  void loadDist()
-  if (drawer.open) {
-    drawer.page = 1
-    void loadErrors()
-  }
-})
-onBeforeUnmount(() => [realtime, snapshot, latency, dist, alerts].forEach((s) => s.controller?.abort()))
-
-/* ---- 1. throughput ---- */
-const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-const rate = (v: number): string => (Number.isFinite(v) ? (v >= 100 ? formatNumber(v) : String(Number(v.toFixed(2)))) : '-')
-const rates = computed(() => {
-  // The realtime monitor when it is on; else the rates of the window.
-  const live = realtime.data?.enabled ? realtime.data.summary : null
-  const qps = live?.qps ?? snapshot.data?.overview?.qps
-  const tps = live?.tps ?? snapshot.data?.overview?.tps
-  const known = !!(live || snapshot.data)
-  const show = (v: unknown): string => (known ? rate(n(v)) : '-')
-  return [
-    { key: 'qps', label: t('ops.qps'), value: show(qps?.current) },
-    { key: 'qpsPeak', label: t('ops.qpsPeak'), value: show(qps?.peak) },
-    { key: 'tps', label: t('ops.tps'), value: show(tps?.current) },
-    { key: 'tpsPeak', label: t('ops.tpsPeak'), value: show(tps?.peak) }
-  ]
-})
-const pad = (x: number) => String(x).padStart(2, '0')
-function bucketLabel(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return String(iso ?? '')
-  return timeRange.value === '24h' ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-const throughputPoints = computed(() => (snapshot.data?.throughput_trend?.points ?? []).map((p) => ({ label: bucketLabel(p.bucket_start), value: n(p.qps) })))
-
-/* ---- 2. error trend ---- */
-const errorPoints = computed(() => (snapshot.data?.error_trend?.points ?? []).map((p) => ({ label: bucketLabel(p.bucket_start), value: n(p.error_count_total) })))
-const percent = (v: unknown): string => `${Number((n(v) * 100).toFixed(2))}%`
-const errorSummary = computed(() => {
-  const o = snapshot.data?.overview
-  if (!o) return ''
-  return t('ops.errorSummary', { requests: formatNumber(n(o.request_count_total)), errors: formatNumber(n(o.error_count_total)), rate: percent(o.error_rate) })
+  void loadThresholds()
 })
 
-/* ---- 3. latency ---- */
-const latencyBars = computed(() => (latency.data?.buckets ?? []).map((b) => ({ label: String(b.range), value: n(b.count) })))
-const percentiles = computed(() => {
-  const d = snapshot.data?.overview?.duration
-  if (!d || (d.p50_ms == null && d.p95_ms == null && d.p99_ms == null)) return ''
-  return `P50 ${durationLabel(d.p50_ms)} · P95 ${durationLabel(d.p95_ms)} · P99 ${durationLabel(d.p99_ms)}`
-})
+// Another window, platform or group: the panels that depend on it are emptied and asked again, and the URL says it
+// (the lists that are open follow it themselves).
+watch(
+  filters,
+  () => {
+    if (!realtimeWindows.value.includes(realtimeWindow.value)) realtimeWindow.value = '1min'
+    writeUrl()
+    // Another scope is not a refresh of the old one: its data is dropped (never marked "from 11:42"), and an
+    // error of the old scope does not stand in for the skeleton of the new.
+    for (const s of [realtime, snapshot, switchTrend, latency, dist] as Array<Loaded<unknown>>) {
+      s.data = null
+      s.error = ''
+    }
+    void loadRealtime()
+    void loadSnapshot()
+    void loadSwitch()
+    void loadLatency()
+    void loadDist()
+  },
+  { deep: true }
+)
 
-/* ---- 4. error distribution and the requests behind it ---- */
-const distColumns = computed<Column[]>(() => [
-  { key: 'status_code', label: t('usage.col.status') },
-  { key: 'total', label: t('ops.count'), class: 'text-right' },
-  { key: 'share', label: t('ops.share'), class: 'text-right' },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[96px] min-w-[96px] text-right' }
-])
-const share = (count: number): string => {
-  const total = n(dist.data?.total)
-  return total > 0 ? `${Number(((n(count) / total) * 100).toFixed(1))}%` : '-'
+function setRealtimeWindow(w: OpsRealtimeWindow): void {
+  realtimeWindow.value = w
+  void loadRealtime()
 }
 
-const drawer = reactive<{ open: boolean; code: number | null; items: OpsRequestError[]; total: number; page: number; pageSize: number; loading: boolean; error: string }>({
-  open: false,
-  code: null,
-  items: [],
-  total: 0,
-  page: 1,
-  pageSize: 20,
-  loading: false,
-  error: ''
-})
-let errorsController: AbortController | null = null
-async function loadErrors(): Promise<void> {
-  errorsController?.abort()
-  const mine = (errorsController = new AbortController())
-  drawer.loading = true
-  drawer.error = ''
-  try {
-    const res = await listOpsRequestErrors({ time_range: timeRange.value, status_codes: drawer.code === null ? undefined : String(drawer.code), page: drawer.page, page_size: drawer.pageSize }, mine.signal)
-    if (mine.signal.aborted) return
-    drawer.items = res.items
-    drawer.total = n(res.total)
-  } catch (e) {
-    if (mine.signal.aborted || axios.isCancel(e)) return
-    drawer.items = []
-    drawer.total = 0
-    drawer.error = errorMessage(e)
-  }
-  if (!mine.signal.aborted) drawer.loading = false
-}
-function openErrors(code: number | null): void {
-  Object.assign(drawer, { open: true, code, items: [], total: 0, page: 1 })
-  void loadErrors()
-}
-onBeforeUnmount(() => errorsController?.abort())
-const errorColumns = computed<Column[]>(() => [
-  { key: 'created_at', label: t('usage.col.time') },
-  { key: 'status_code', label: t('usage.col.status') },
-  { key: 'model', label: t('usage.col.model') },
-  { key: 'who', label: t('usage.col.user') },
-  { key: 'message', label: t('usage.col.message') }
-])
+onBeforeUnmount(() => sources().forEach((s) => s.controller?.abort()))
 
-/* ---- 5. alerts ---- */
-const severityText = (s: string): string => (te(`ops.severity.${s}`) ? t(`ops.severity.${s}`) : s)
-const statusText = (s: string): string => (te(`ops.alertStatus.${s}`) ? t(`ops.alertStatus.${s}`) : s)
+const latencyBars = computed(() => (latency.data?.buckets ?? []).map((b) => ({ label: String(b.range), value: num(b.count) })))
+
+/* ---- the lists behind the figures ---- */
+const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null }>({ open: false, kind: 'request', codes: null })
+const requests = reactive<{ open: boolean; preset: RequestPreset }>({ open: false, preset: 'all' })
+const detail = reactive<{ open: boolean; kind: OpsErrorKind; id: number | null }>({ open: false, kind: 'request', id: null })
+
+function openErrors(kind: OpsErrorKind, codes: number[] | null = null): void {
+  Object.assign(errors, { open: true, kind, codes })
+}
+function openRequests(preset: RequestPreset): void {
+  Object.assign(requests, { open: true, preset })
+}
+function openDetail(kind: OpsErrorKind, id: number): void {
+  Object.assign(detail, { open: true, kind, id })
+}
+
+/** `?open_error_details=1&error_type=upstream`: opens the error list at that kind, once, and takes the link out of the URL. */
+function applyDeepLink(): void {
+  if (!ready.value || disabled.value) return
+  const open = one(route.query.open_error_details)
+  if (open !== '1' && open !== 'true') return
+  openErrors(one(route.query.error_type) === 'upstream' ? 'upstream' : 'request')
+  const next = { ...route.query }
+  delete next.open_error_details
+  delete next.error_type
+  void router.replace({ query: next as Record<string, string> })
+}
+watch(() => route.query.open_error_details, applyDeepLink)
 </script>

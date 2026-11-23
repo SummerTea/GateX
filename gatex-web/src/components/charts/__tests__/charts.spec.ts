@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { cleanup, mountReal } from '@/components/base/__tests__/real'
 import { BarChart, DonutChart, LineChart } from '..'
 import { axisMax, coords, paths, shares } from '../scale'
@@ -76,6 +77,60 @@ describe('LineChart', () => {
   })
 })
 
+describe('LineChart with several series', () => {
+  const x = ['10:00', '10:01', '10:02']
+  const mk = (key: string, label: string, values: number[], extra: Record<string, unknown> = {}) => ({ key, label, points: values.map((value, i) => ({ label: x[i], value })), ...extra })
+
+  it('a line, a legend entry and one tooltip per x position, naming every series', () => {
+    mountReal(LineChart, { props: { series: [mk('qps', 'QPS', [1, 4, 2]), mk('err', '错误', [0, 1, 0], { dashed: true })], formatValue: (n: number) => n.toFixed(1) } })
+    expect(html().querySelector('[data-test=chart-multi]')).not.toBeNull()
+    expect(html().querySelector('[data-test=chart-line]')).toBeNull()
+    expect(html().querySelector('[data-test=chart-path-qps]')!.getAttribute('d')).toMatch(/^M/)
+    expect(html().querySelector('[data-test=chart-path-err]')!.getAttribute('stroke-dasharray')).toBe('6 4')
+    expect([...html().querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['QPS', '错误'])
+    const hover = [...html().querySelectorAll('[data-test=chart-hover]')].map((h) => h.getAttribute('title'))
+    expect(hover).toEqual(['10:00 · QPS 1.0 · 错误 0.0', '10:01 · QPS 4.0 · 错误 1.0', '10:02 · QPS 2.0 · 错误 0.0'])
+    expect(html().querySelector('figcaption')!.textContent).toBe('10:0010:02')
+  })
+
+  it('series on the left share one maximum; a right-axis series has its own, named at the right edge', () => {
+    mountReal(LineChart, {
+      props: { series: [mk('a', 'A', [10, 20, 10]), mk('b', 'B', [200, 400, 200], { axis: 'right', formatValue: (n: number) => `${n / 1000}k` })], formatValue: (n: number) => `${n}次` }
+    })
+    expect(html().querySelector('[data-test=chart-axis-left]')!.textContent).toBe('20次')
+    expect(html().querySelector('[data-test=chart-axis-right]')!.textContent).toBe('0.4k')
+    // both peak at the same height although the numbers are 20 and 400
+    const top = (key: string) => /^M[\d.]+ ([\d.]+) L[\d.]+ ([\d.]+)/.exec(html().querySelector(`[data-test=chart-path-${key}]`)!.getAttribute('d')!)!.slice(1).map(Number)
+    expect(top('a')).toEqual(top('b'))
+  })
+
+  it('a hover column is centred on its point; touching it (or pointing at it) writes the values under the legend', async () => {
+    mountReal(LineChart, { props: { series: [mk('a', 'A', [1, 2, 3])] } })
+    const cols = [...html().querySelectorAll<HTMLElement>('[data-test=chart-hover]')]
+    // three points over 600 units with 6 of padding: x = 1 %, 50 %, 99 %; each column reaches halfway to its neighbour
+    const box = (c: HTMLElement) => [parseFloat(c.style.left), parseFloat(c.style.width)]
+    expect(box(cols[0])).toEqual([0, 25.5])
+    expect(box(cols[1])).toEqual([25.5, 49])
+    expect(box(cols[2])).toEqual([74.5, 25.5])
+    expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('')
+    cols[1].click()
+    await nextTick()
+    expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('10:01 · A 2')
+  })
+
+  it('a chart with no right-axis series has no right label; no points at all is the empty text; a gap reads "-"', () => {
+    mountReal(LineChart, { props: { series: [mk('a', 'A', [1, 2, 3])] } })
+    expect(html().querySelector('[data-test=chart-axis-right]')).toBeNull()
+    cleanup()
+    mountReal(LineChart, { props: { series: [mk('a', 'A', [])] } })
+    expect(html().querySelector('[data-test=chart-empty]')).not.toBeNull()
+    cleanup()
+    mountReal(LineChart, { props: { series: [mk('a', 'A', [NaN, 2, 3])] } })
+    expect(html().querySelector('[data-test=chart-hover]')!.getAttribute('title')).toBe('10:00 · A -')
+    expect(html().innerHTML).not.toContain('NaN')
+  })
+})
+
 describe('BarChart', () => {
   it('empty data renders the empty text', () => {
     mountReal(BarChart, { props: { items: [] } })
@@ -139,6 +194,31 @@ describe('BarChart', () => {
     const titles = [...html().querySelectorAll('[data-test=chart-point]')].map((d) => d.getAttribute('title'))
     expect(titles).toEqual(['a · -', 'b · 2.0次'])
     expect(html().innerHTML).not.toContain('NaN')
+  })
+})
+
+describe('DonutChart colour', () => {
+  it('a slice with a colour keeps it whichever slices are present; one without takes its position', () => {
+    mountReal(DonutChart, { props: { slices: [{ label: 'a', value: 1, colour: 3 }, { label: 'b', value: 1 }, { label: 'c', value: 1, colour: 8 }] } })
+    const arcs = [...html().querySelectorAll('[data-test=chart-arc]')]
+    expect(arcs[0].getAttribute('class')).toContain('stroke-danger-500')
+    expect(arcs[1].getAttribute('class')).toContain('stroke-success-500')
+    expect(arcs[2].getAttribute('class')).toContain('stroke-fg-muted')
+  })
+})
+
+describe('DonutChart selectable', () => {
+  it('each legend row is a button that names its slice; a plain donut has none', () => {
+    const onSelect = vi.fn()
+    mountReal(DonutChart, { props: { slices: [{ label: 'a', value: 1 }, { label: 'b', value: 3 }], selectable: true, onSelect } })
+    const rows = [...html().querySelectorAll<HTMLButtonElement>('[data-test=chart-legend-item]')]
+    expect(rows).toHaveLength(2)
+    rows[1].click()
+    expect(onSelect).toHaveBeenCalledWith(1)
+    cleanup()
+    mountReal(DonutChart, { props: { slices: [{ label: 'a', value: 1 }] } })
+    expect(html().querySelector('[data-test=chart-legend-item]')).toBeNull()
+    expect(html().querySelector('[data-test=chart-legend] button')).toBeNull()
   })
 })
 

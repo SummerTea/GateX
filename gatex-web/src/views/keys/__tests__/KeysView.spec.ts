@@ -273,6 +273,8 @@ describe('KeysView create / edit / actions', () => {
     await mountKeys('bob@gatex.dev')
     click($('[data-test=create-key]'))
     await waitFor(() => !!$('#key-expires'))
+    // The drawer sets `min` on the real input in a timer after it opens (the input exists a moment before that).
+    await waitFor(() => $<HTMLInputElement>('#key-expires')!.min === dayStr(1))
     expect($<HTMLInputElement>('#key-expires')!.min).toBe(dayStr(1))
     setInput($<HTMLInputElement>('#key-expires')!, dayStr(1))
     await waitFor(() => $('.drawer-panel')!.textContent!.includes('1 天到期'))

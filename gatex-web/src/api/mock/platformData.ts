@@ -7,7 +7,7 @@
 import type { Announcement, AnnouncementBody, AnnouncementReadRow, UserAnnouncement } from '../announcements'
 import type { AuditLog } from '../audit'
 import type { ModelPlaza } from '../modelPlaza'
-import type { OpsRequestError } from '../ops'
+import type { OpsAlertEvent, OpsErrorDetail, OpsRequestError, OpsRequestRow } from '../ops'
 import type { PaginatedResponse } from '../types'
 import { mockFlags } from './adminData'
 import { people } from './seed'
@@ -187,31 +187,263 @@ export function setMockAuditLogs(rows: AuditLog[]): void {
 
 /* ---------------------------------------------------------------- ops */
 
-const requestErrors = (): OpsRequestError[] =>
-  [502, 502, 429, 502, 500, 429].map((status_code, i) => ({
+/**
+ * The failed requests of the mock. `excluded`: a business-limited one (the SLA leaves it out), so the `errors`
+ * view of the list and the `sla` column of the distribution count 5 of the 6. The user is the upstream user
+ * (alice 1002, bob 1004, and 9001 that no GateX member row stands behind); `user_email` is the synthetic address.
+ */
+const ERROR_ROWS: Array<{ status_code: number; excluded: boolean; user_id: number; user_email: string }> = [
+  { status_code: 502, excluded: false, user_id: 1002, user_email: 'rd-alice@gatex.dev' },
+  { status_code: 502, excluded: false, user_id: 1004, user_email: 'platform-bob@gatex.dev' },
+  { status_code: 429, excluded: true, user_id: 1002, user_email: 'rd-alice@gatex.dev' },
+  { status_code: 502, excluded: false, user_id: 9001, user_email: 'legacy@upstream.invalid' },
+  { status_code: 500, excluded: false, user_id: 1004, user_email: 'platform-bob@gatex.dev' },
+  { status_code: 429, excluded: false, user_id: 1002, user_email: 'rd-alice@gatex.dev' }
+]
+
+const requestErrors = (): Array<OpsRequestError & { excluded: boolean }> =>
+  ERROR_ROWS.map((row, i) => ({
     id: 60 - i,
     created_at: ago(3 + i * 4),
     phase: 'upstream',
-    type: status_code === 429 ? 'rate_limit_error' : 'api_error',
+    type: row.status_code === 429 ? 'rate_limit_error' : 'api_error',
     error_owner: 'provider',
-    status_code,
+    status_code: row.status_code,
     platform: 'anthropic',
     model: 'claude-sonnet-4-5',
     request_id: `req-err-${60 - i}`,
-    message: status_code === 429 ? 'rate limited by upstream' : 'upstream answered an error',
-    user_email: i % 2 ? 'rd-bob@gatex.dev' : 'rd-alice@gatex.dev',
+    message: row.status_code === 429 ? 'rate limited by upstream' : 'upstream answered an error',
+    user_id: row.user_id,
+    user_email: row.user_email,
     account_name: 'anthropic-main',
-    group_name: 'Claude 标准'
+    group_name: 'Claude 标准',
+    excluded: row.excluded
   }))
 
+/** The failed upstream calls: those behind req-err-60 and req-err-59 (the first two requests above), and two that no request shows. */
+const upstreamErrors = (): Array<OpsRequestError & { excluded: boolean }> =>
+  [
+    { id: 80, request_id: 'req-err-60', status_code: 502, account_name: 'anthropic-main', platform: 'anthropic', excluded: false },
+    { id: 79, request_id: 'req-err-59', status_code: 502, account_name: 'anthropic-main', platform: 'anthropic', excluded: false },
+    { id: 78, request_id: 'req-up-78', status_code: 429, account_name: 'anthropic-backup', platform: 'anthropic', excluded: true },
+    { id: 77, request_id: 'req-up-77', status_code: 529, account_name: 'openai-main', platform: 'openai', excluded: false },
+    // An upstream call that failed and was recovered by a retry: the client got a success (status < 400).
+    { id: 76, request_id: 'req-up-76', status_code: 200, account_name: 'anthropic-main', platform: 'anthropic', excluded: false }
+  ].map((r, i) => ({
+    id: r.id,
+    created_at: ago(2 + i * 6),
+    phase: 'upstream',
+    type: r.status_code === 429 ? 'rate_limit_error' : 'upstream_error',
+    error_owner: 'provider',
+    status_code: r.status_code,
+    platform: r.platform,
+    model: r.platform === 'openai' ? 'gpt-5' : 'claude-sonnet-4-5',
+    request_id: r.request_id,
+    message: r.status_code === 429 ? 'rate limited by upstream' : r.status_code < 400 ? 'recovered by a retry' : 'upstream answered an error',
+    user_id: null,
+    user_email: '',
+    account_id: r.account_name === 'openai-main' ? 2 : r.account_name === 'anthropic-backup' ? 3 : 1,
+    account_name: r.account_name,
+    group_id: r.platform === 'openai' ? 2 : 1,
+    group_name: r.platform === 'openai' ? 'OpenAI 标准' : 'Claude 标准',
+    excluded: r.excluded
+  }))
+
+/** What the detail endpoints add to a row: the client's body, the upstream payloads, the model mapping. */
+const withDetail = <T extends OpsRequestError>(row: T): T & OpsErrorDetail => ({
+  ...row,
+  error_body: JSON.stringify({ error: { type: 'upstream_error', message: 'upstream request failed' } }),
+  error_source: 'upstream_http',
+  upstream_endpoint: '/v1/messages',
+  inbound_endpoint: '/v1/messages',
+  requested_model: 'claude-sonnet-4-5',
+  upstream_model: 'claude-sonnet-4-5-20250929',
+  request_type: 2,
+  upstream_status_code: row.status_code,
+  upstream_error_message: row.message,
+  upstream_error_detail: JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
+  upstream_errors: '[]',
+  is_business_limited: false,
+  api_key_prefix: 'sk-abc123'
+})
+
+/** Requests of the window, newest first: a failure every third row (the failures link to the request errors above). */
+const requestRows = (): OpsRequestRow[] =>
+  Array.from({ length: 14 }, (_x, i): OpsRequestRow => {
+    const failed = i % 3 === 0 && i / 3 < ERROR_ROWS.length
+    const openai = i % 4 === 3
+    return {
+      kind: failed ? 'error' : 'success',
+      created_at: ago(1 + i * 2),
+      request_id: failed ? `req-err-${60 - i / 3}` : `req-ok-${100 - i}`,
+      platform: openai ? 'openai' : 'anthropic',
+      model: openai ? 'gpt-5' : 'claude-sonnet-4-5',
+      duration_ms: 800 + ((i * 937) % 7000),
+      first_token_ms: failed ? null : 200 + ((i * 311) % 1500),
+      status_code: failed ? ERROR_ROWS[i / 3].status_code : 200,
+      error_id: failed ? 60 - i / 3 : null,
+      phase: failed ? 'upstream' : '',
+      message: failed ? 'upstream answered an error' : '',
+      // 9001 is an upstream user no GateX member row stands behind (the resolver does not know it).
+      user_id: i === 7 ? 9001 : i % 2 ? 1004 : 1002,
+      account_id: openai ? 2 : 1,
+      group_id: openai ? 2 : 1,
+      stream: true
+    }
+  })
+
+/** 45 events, newest first; the first two are the ones the page's alert panel has always shown. */
+const seedAlerts = (): OpsAlertEvent[] =>
+  Array.from({ length: 45 }, (_x, i): OpsAlertEvent => {
+    const id = 45 - i
+    if (i === 0) return { id, rule_id: 1, severity: 'P0', status: 'firing', title: '错误率过高', description: 'error rate above 5% for 5 minutes', metric_value: 7.5, threshold_value: 5, dimensions: { platform: 'anthropic' }, fired_at: ago(12), resolved_at: null, email_sent: false, created_at: ago(12) }
+    if (i === 1) return { id, rule_id: 2, severity: 'P1', status: 'resolved', title: 'P99 延迟升高', description: '', metric_value: 12000, threshold_value: 10000, dimensions: null, fired_at: ago(400), resolved_at: ago(380), email_sent: true, created_at: ago(400) }
+    const status = ['firing', 'resolved', 'manual_resolved'][i % 3]
+    return {
+      id,
+      rule_id: 1 + (i % 4),
+      severity: ['P0', 'P1', 'P2', 'P3'][i % 4],
+      status,
+      title: `告警 ${id}`,
+      description: '',
+      metric_value: 10 + i,
+      threshold_value: 10,
+      dimensions: i % 2 ? { platform: 'openai', group_id: 2 } : { platform: 'anthropic' },
+      fired_at: ago(500 + i * 30),
+      resolved_at: status === 'firing' ? null : ago(480 + i * 30),
+      email_sent: i % 2 === 0,
+      created_at: ago(500 + i * 30)
+    }
+  })
+
+/** The alerts as they are now (they change while a page is open: a rule fires, an alert is resolved). */
+let alerts = seedAlerts()
+const alertEvents = (): OpsAlertEvent[] => alerts
+
+/** Test hook: a new alert fires (it becomes the newest event). */
+export function mockFireAlert(over: Partial<OpsAlertEvent> = {}): OpsAlertEvent {
+  const id = Math.max(0, ...alerts.map((e) => e.id)) + 1
+  const now = new Date().toISOString()
+  const e: OpsAlertEvent = { id, rule_id: 1, severity: 'P0', status: 'firing', title: `新告警 ${id}`, description: '', metric_value: 9, threshold_value: 5, dimensions: { platform: 'anthropic' }, fired_at: now, resolved_at: null, email_sent: false, created_at: now, ...over }
+  alerts = [e, ...alerts]
+  return e
+}
+/** Test hook: an alert is resolved (it stays where it is in the list, with its new status). */
+export function mockResolveAlert(id: number): void {
+  alerts = alerts.map((e) => (e.id === id ? { ...e, status: 'resolved', resolved_at: new Date().toISOString() } : e))
+}
+
+/** The realtime monitor: off, the concurrency endpoints say `enabled: false` and the page says so. */
+let realtimeOn = true
+export function setMockOpsRealtime(on: boolean): void {
+  realtimeOn = on
+}
+
+/** The server's load is a raw ratio (66.666...), not a rounded number: the page rounds what it shows. */
+const LOAD = (used: number, max: number, waiting = 0) => ({ current_in_use: used, max_capacity: max, load_percentage: max > 0 ? (used / max) * 100 : 0, waiting_in_queue: waiting })
+const ACCOUNTS = [
+  { id: 1, name: 'anthropic-main', platform: 'anthropic', group_id: 1, group_name: 'Claude 标准', load: LOAD(18, 20, 2), state: {} },
+  { id: 3, name: 'anthropic-backup', platform: 'anthropic', group_id: 1, group_name: 'Claude 标准', load: LOAD(2, 10), state: { is_rate_limited: true, rate_limit_remaining_sec: 125 } },
+  { id: 2, name: 'openai-main', platform: 'openai', group_id: 2, group_name: 'OpenAI 标准', load: LOAD(4, 30), state: { has_error: true, error_message: 'invalid api key' } }
+]
+const USER_LOAD: Record<string, { user_id: number; user_email: string; username: string; current_in_use: number; max_capacity: number; load_percentage: number; waiting_in_queue: number }> = {
+  '1002': { user_id: 1002, user_email: 'rd-alice@gatex.dev', username: 'Alice', ...LOAD(3, 5, 1) },
+  '1004': { user_id: 1004, user_email: 'platform-bob@gatex.dev', username: 'Bob', ...LOAD(1, 3) },
+  '9001': { user_id: 9001, user_email: 'legacy@upstream.invalid', username: '', ...LOAD(2, 10) }
+}
+
+function scoped(c: Req) {
+  const { platform, group_id } = q(c)
+  return ACCOUNTS.filter((a) => (!platform || a.platform === platform) && (!group_id || a.group_id === Number(group_id)))
+}
+
+function concurrency(c: Req) {
+  // The realtime monitor off: the server answers `enabled: false` and empty maps.
+  const rows = realtimeOn ? scoped(c) : []
+  const sum = (list: typeof rows) => LOAD(list.reduce((s, a) => s + a.load.current_in_use, 0), list.reduce((s, a) => s + a.load.max_capacity, 0), list.reduce((s, a) => s + a.load.waiting_in_queue, 0))
+  const platforms = [...new Set(rows.map((a) => a.platform))]
+  const groups = [...new Set(rows.map((a) => a.group_id))]
+  return {
+    enabled: realtimeOn,
+    platform: Object.fromEntries(platforms.map((p) => [p, { platform: p, ...sum(rows.filter((a) => a.platform === p)) }])),
+    group: Object.fromEntries(groups.map((g) => { const list = rows.filter((a) => a.group_id === g); return [String(g), { group_id: g, group_name: list[0].group_name, platform: list[0].platform, ...sum(list) }] })),
+    account: Object.fromEntries(rows.map((a) => [String(a.id), { account_id: a.id, account_name: a.name, platform: a.platform, group_id: a.group_id, group_name: a.group_name, ...a.load }]))
+  }
+}
+
+function availability(c: Req) {
+  const rows = realtimeOn ? scoped(c) : []
+  const counts = (list: typeof rows) => ({ total_accounts: list.length, available_count: list.filter((a) => !a.state.is_rate_limited && !a.state.has_error).length, rate_limit_count: list.filter((a) => a.state.is_rate_limited).length, error_count: list.filter((a) => a.state.has_error).length })
+  const platforms = [...new Set(rows.map((a) => a.platform))]
+  const groups = [...new Set(rows.map((a) => a.group_id))]
+  return {
+    enabled: realtimeOn,
+    platform: Object.fromEntries(platforms.map((p) => [p, { platform: p, ...counts(rows.filter((a) => a.platform === p)) }])),
+    group: Object.fromEntries(groups.map((g) => { const list = rows.filter((a) => a.group_id === g); return [String(g), { group_id: g, group_name: list[0].group_name, platform: list[0].platform, ...counts(list) }] })),
+    account: Object.fromEntries(
+      rows.map((a) => [
+        String(a.id),
+        { account_id: a.id, account_name: a.name, platform: a.platform, group_id: a.group_id, group_name: a.group_name, status: 'active', is_available: !a.state.is_rate_limited && !a.state.has_error, is_rate_limited: !!a.state.is_rate_limited, rate_limit_remaining_sec: a.state.rate_limit_remaining_sec, is_overloaded: false, has_error: !!a.state.has_error, error_message: a.state.error_message ?? '' }
+      ])
+    )
+  }
+}
+
 export function resetPlatformData(): void {
+  realtimeOn = true
+  alerts = seedAlerts()
   plaza = defaultPlaza()
   announcements = seedAnnouncements()
   nextAnnouncementId = 100
   audit = seedAudit()
+  resetThresholds()
+}
+
+/** Test hook: what GET /admin/ops/settings/metric-thresholds answers (a missing key = no threshold). */
+export function setMockMetricThresholds(next: Record<string, number | null>): void {
+  metricThresholds = next
 }
 
 const POINTS: Record<string, number> = { '5m': 5, '30m': 30, '1h': 60, '6h': 72, '24h': 96 }
+
+/** Buckets of a window: its `time_range`, or an explicit start and end (one bucket per five minutes, at most 120). */
+function pointsOf(c: Req): number {
+  const { start_time, end_time } = q(c)
+  if (start_time && end_time) {
+    const minutes = (Date.parse(String(end_time)) - Date.parse(String(start_time))) / 60000
+    return Math.max(1, Math.min(120, Math.round(minutes / 5)))
+  }
+  return POINTS[String(q(c).time_range)] ?? 60
+}
+
+/** A platform or a group in the filter shows a share of the traffic (so a test can see the filter reach the numbers). */
+const scaleOf = (c: Req): number => (q(c).platform ? 0.5 : 1) * (q(c).group_id ? 0.4 : 1)
+
+let metricThresholds: Record<string, number | null> = {}
+const resetThresholds = () => {
+  metricThresholds = { sla_percent_min: 99.5, ttft_p99_ms_max: 2000, request_error_rate_percent_max: 1, upstream_error_rate_percent_max: 1 }
+}
+resetThresholds()
+
+function throughputTrend(c: Req, count: number, at: (i: number) => string) {
+  const k = scaleOf(c)
+  return {
+    bucket: '1m',
+    points: Array.from({ length: count }, (_x, i) => ({ bucket_start: at(i), request_count: 20 + (i % 7), token_consumed: 90000, switch_count: i % 5 === 0 ? 1 : 0, qps: (0.3 + (i % 7) * 0.1) * k, tps: 1500 * k })),
+    // The breakdown of the server (repository/ops_repo_trends.go): no filter, the platforms; a platform, its groups;
+    // a group, nothing further to split.
+    by_platform: !q(c).platform && !q(c).group_id ? [{ platform: 'anthropic', request_count: 800, token_consumed: 3600000 }, { platform: 'openai', request_count: 400, token_consumed: 1800000 }] : [],
+    top_groups:
+      q(c).platform && !q(c).group_id
+        ? [
+            { group_id: 1, group_name: 'Claude 标准', request_count: 700, token_consumed: 3200000, platform: 'anthropic' },
+            { group_id: 2, group_name: 'OpenAI 标准', request_count: 500, token_consumed: 2200000, platform: 'openai' }
+          ]
+            .filter((g) => g.platform === q(c).platform)
+            .map(({ platform: _p, ...g }) => (void _p, g))
+        : []
+  }
+}
 
 function days(from: string, to: string): string[] {
   const out: string[] = []
@@ -237,6 +469,41 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
     const b = (raw ?? {}) as Partial<AnnouncementBody>
     if (!String(b.title ?? '').trim() || !String(b.content ?? '').trim()) ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: title and content are required')
     return { title: String(b.title), content: String(b.content), status: b.status ?? 'draft', notify_mode: b.notify_mode ?? 'silent', targeting: b.targeting ?? {}, starts_at: unixIso(b.starts_at), ends_at: unixIso(b.ends_at) }
+  }
+
+  /**
+   * The two error lists: search, status codes, view, sort and page, on the server. As the handlers do
+   * (ops_handler.go): `status_codes_other` is read by neither (only the repository knows it), and the upstream
+   * list reads no `phase` and no `error_owner` (it is fixed to the provider's upstream and account-auth failures).
+   */
+  const errorList = (c: Req, all: Array<OpsRequestError & { excluded: boolean }>, readsPhaseAndOwner: boolean): PaginatedResponse<OpsRequestError> => {
+    ops(c)
+    const p = q(c)
+    const codes = String(p.status_codes ?? '').split(',').filter(Boolean).map(Number)
+    const view = String(p.view ?? 'errors')
+    const needle = String(p.q ?? '').toLowerCase()
+    let rows = all.filter(
+      (e) =>
+        (codes.length === 0 || codes.includes(e.status_code)) &&
+        (!readsPhaseAndOwner || !p.phase || e.phase === p.phase) &&
+        (!readsPhaseAndOwner || !p.error_owner || e.error_owner === p.error_owner) &&
+        (!p.platform || e.platform === p.platform) &&
+        (!p.group_id || e.group_id === Number(p.group_id)) &&
+        (!needle || e.message.toLowerCase().includes(needle) || e.request_id.toLowerCase().includes(needle)) &&
+        (view === 'all' || (view === 'excluded' ? e.excluded : !e.excluded))
+    )
+    const dir = p.sort_order === 'asc' ? 1 : -1
+    if (p.sort_by === 'status_code') rows = rows.slice().sort((a, b) => dir * (a.status_code - b.status_code))
+    else if (p.sort_by === 'model') rows = rows.slice().sort((a, b) => dir * a.model.localeCompare(b.model))
+    else if (p.sort_order === 'asc') rows = rows.slice().reverse()
+    return paged(c, rows.map(({ excluded: _e, ...row }) => (void _e, row)))
+  }
+  const errorDetail = (c: Req, all: Array<OpsRequestError & { excluded: boolean }>, segment: string): OpsErrorDetail => {
+    ops(c)
+    const row = all.find((e) => e.id === idOf(c, segment))
+    if (!row) ctx.fail(404, 'NOT_FOUND', 'error not found')
+    const { excluded, ...rest } = row
+    return { ...withDetail(rest), is_business_limited: excluded }
   }
 
   return {
@@ -320,53 +587,154 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
     /* ---- ops ---- */
     'GET /admin/ops/realtime-traffic': (c) => {
       ops(c)
-      return { enabled: true, summary: { window: String(q(c).window ?? '1min'), start_time: ago(1), end_time: ago(0), platform: '', group_id: null, qps: { current: 1.5, peak: 4.25, avg: 1.2 }, tps: { current: 5200, peak: 9800, avg: 4100 } }, timestamp: ago(0) }
+      const k = scaleOf(c)
+      const rate = (current: number, peak: number, avg: number) => (realtimeOn ? { current: +(current * k).toFixed(2), peak: +(peak * k).toFixed(2), avg: +(avg * k).toFixed(2) } : { current: 0, peak: 0, avg: 0 })
+      // The realtime monitor off: `enabled: false` and an all-zero summary (not null), as the server answers.
+      return { enabled: realtimeOn, summary: { window: String(q(c).window ?? '1min'), start_time: ago(1), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, qps: rate(1.5, 4.25, 1.2), tps: rate(5200, 9800, 4100) }, timestamp: ago(0) }
     },
     'GET /admin/ops/dashboard/snapshot-v2': (c) => {
       ops(c)
-      const count = POINTS[String(q(c).time_range)] ?? 60
+      const k = scaleOf(c)
+      const count = pointsOf(c)
       const at = (i: number) => ago(count - i)
+      const n = (v: number) => Math.round(v * k)
       return {
         generated_at: ago(0),
         overview: {
-          request_count_total: 1200,
-          success_count: 1191,
-          error_count_total: 9,
-          business_limited_count: 0,
-          token_consumed: 5400000,
-          sla: 0.9925,
-          error_rate: 0.0075,
-          upstream_error_rate: 0.005,
-          qps: { current: 1.4, peak: 4, avg: 1.1 },
-          tps: { current: 5000, peak: 9000, avg: 4000 },
+          request_count_total: n(1200),
+          success_count: n(1194),
+          error_count_total: n(6),
+          business_limited_count: n(1),
+          request_count_sla: n(1199),
+          error_count_sla: n(5),
+          upstream_error_count_excl_429_529: n(4),
+          upstream_429_count: n(1),
+          upstream_529_count: 0,
+          token_consumed: n(5400000),
+          sla: 0.99583,
+          error_rate: 0.00417,
+          upstream_error_rate: 0.00417,
+          qps: { current: 1.4 * k, peak: 4 * k, avg: 1.1 * k },
+          tps: { current: 5000 * k, peak: 9000 * k, avg: 4000 * k },
           duration: { p50_ms: 1200, p90_ms: 3100, p95_ms: 4200, p99_ms: 9100, avg_ms: 1800, max_ms: 21000 },
-          ttft: { p50_ms: 400, p95_ms: 900, p99_ms: 1500 }
+          ttft: { p50_ms: 400, p90_ms: 700, p95_ms: 900, p99_ms: 1500, avg_ms: 520, max_ms: 3100 },
+          output_tps: { p5: 18.2, p10: 24.1, p50: 61.3, avg: 58.7, sample_count: 840 },
+          health_score: 92,
+          system_metrics: {
+            cpu_usage_percent: 35.2,
+            memory_used_mb: 4915,
+            memory_total_mb: 8192,
+            memory_usage_percent: 60,
+            db_ok: true,
+            redis_ok: true,
+            db_max_open_conns: 256,
+            redis_pool_size: 4096,
+            redis_conn_total: 24,
+            redis_conn_idle: 20,
+            db_conn_active: 8,
+            db_conn_idle: 16,
+            db_conn_waiting: 0,
+            goroutine_count: 640,
+            concurrency_queue_depth: 0,
+            account_switch_count: 3
+          },
+          job_heartbeats: [
+            { job_name: 'ops_metrics_collector', last_run_at: ago(1), last_success_at: ago(1), last_error_at: null, last_error: null, last_duration_ms: 42, last_result: 'ok', updated_at: ago(1) },
+            { job_name: 'ops_alert_evaluator', last_run_at: ago(2), last_success_at: ago(40), last_error_at: ago(2), last_error: 'rule 3: query timed out', last_duration_ms: 5000, last_result: 'error', updated_at: ago(2) }
+          ]
         },
-        throughput_trend: { bucket: '1m', points: Array.from({ length: count }, (_x, i) => ({ bucket_start: at(i), request_count: 20 + (i % 7), token_consumed: 90000, qps: 0.3 + (i % 7) * 0.1, tps: 1500 })) },
-        error_trend: { bucket: '1m', points: Array.from({ length: count }, (_x, i) => ({ bucket_start: at(i), error_count_total: i % 9 === 0 ? 1 : 0, business_limited_count: 0, error_count_sla: 0, upstream_error_count_excl_429_529: 0, upstream_429_count: 0, upstream_529_count: 0 })) }
+        throughput_trend: throughputTrend(c, count, at),
+        error_trend: {
+          bucket: '1m',
+          points: Array.from({ length: count }, (_x, i) => ({
+            bucket_start: at(i),
+            error_count_total: (i % 9 === 0 ? 1 : 0) + (i % 11 === 0 ? 1 : 0) + (i === 3 ? 1 : 0),
+            business_limited_count: i === 3 ? 1 : 0,
+            error_count_sla: i % 9 === 0 ? 1 : 0,
+            upstream_error_count_excl_429_529: i % 11 === 0 ? 1 : 0,
+            upstream_429_count: 0,
+            upstream_529_count: 0
+          }))
+        }
       }
+    },
+    // The switch-rate chart asks for the last five hours with an explicit start and end.
+    'GET /admin/ops/dashboard/throughput-trend': (c) => {
+      ops(c)
+      const count = pointsOf(c)
+      return throughputTrend(c, count, (i) => ago(count - i))
+    },
+    'GET /admin/ops/settings/metric-thresholds': (c) => {
+      ops(c)
+      return { ...metricThresholds }
     },
     'GET /admin/ops/dashboard/latency-histogram': (c) => {
       ops(c)
-      return { start_time: ago(60), end_time: ago(0), platform: '', group_id: null, total_requests: 1200, buckets: [{ range: '0-1s', count: 420 }, { range: '1-2s', count: 510 }, { range: '2-5s', count: 200 }, { range: '5-10s', count: 60 }, { range: '10s+', count: 10 }] }
+      return { start_time: ago(60), end_time: ago(0), platform: String(q(c).platform ?? ''), group_id: q(c).group_id ? Number(q(c).group_id) : null, total_requests: Math.round(1200 * scaleOf(c)), buckets: [{ range: '0-1s', count: 420 }, { range: '1-2s', count: 510 }, { range: '2-5s', count: 200 }, { range: '5-10s', count: 60 }, { range: '10s+', count: 10 }] }
     },
     'GET /admin/ops/dashboard/error-distribution': (c) => {
       ops(c)
       const all = requestErrors()
       const codes = [...new Set(all.map((e) => e.status_code))]
-      return { total: all.length, items: codes.map((status_code) => ({ status_code, total: all.filter((e) => e.status_code === status_code).length, sla: 0, business_limited: 0 })).sort((a, b) => b.total - a.total) }
+      const items = codes.map((status_code) => {
+        const rows = all.filter((e) => e.status_code === status_code)
+        return { status_code, total: rows.length, sla: rows.filter((e) => !e.excluded).length, business_limited: rows.filter((e) => e.excluded).length }
+      })
+      return { total: all.length, items: items.sort((a, b) => b.total - a.total || a.status_code - b.status_code) }
     },
     'GET /admin/ops/alert-events': (c) => {
       ops(c)
-      return [
-        { id: 2, rule_id: 1, severity: 'critical', status: 'firing', title: '错误率过高', description: 'error rate above 5% for 5 minutes', metric_value: 7.5, threshold_value: 5, fired_at: ago(12), resolved_at: null, email_sent: false, created_at: ago(12) },
-        { id: 1, rule_id: 2, severity: 'warning', status: 'resolved', title: 'P99 延迟升高', description: '', metric_value: 12000, threshold_value: 10000, fired_at: ago(400), resolved_at: ago(380), email_sent: true, created_at: ago(400) }
-      ].slice(0, Number(q(c).limit) || 20)
+      const p = q(c)
+      let rows = alertEvents()
+      if (p.severity) rows = rows.filter((e) => e.severity === p.severity)
+      if (p.status) rows = rows.filter((e) => e.status === p.status)
+      if (p.email_sent !== undefined && p.email_sent !== '') rows = rows.filter((e) => String(e.email_sent) === String(p.email_sent))
+      if (p.platform) rows = rows.filter((e) => e.dimensions?.platform === p.platform)
+      if (p.group_id) rows = rows.filter((e) => e.dimensions?.group_id === Number(p.group_id))
+      // The cursor: rows after the one named (newest first, ties broken by id).
+      if (p.before_fired_at && p.before_id) {
+        const at = Date.parse(String(p.before_fired_at))
+        rows = rows.filter((e) => Date.parse(e.fired_at) < at || (Date.parse(e.fired_at) === at && e.id < Number(p.before_id)))
+      }
+      return rows.slice(0, Number(p.limit) || 20)
     },
-    'GET /admin/ops/request-errors': (c): PaginatedResponse<OpsRequestError> => {
+    'GET /admin/ops/alert-events/:id': (c) => {
       ops(c)
-      const codes = String(q(c).status_codes ?? '').split(',').filter(Boolean).map(Number)
-      return paged(c, requestErrors().filter((e) => codes.length === 0 || codes.includes(e.status_code)))
+      const e = alertEvents().find((x) => x.id === idOf(c, 'alert-events'))
+      if (!e) ctx.fail(404, 'NOT_FOUND', 'alert event not found')
+      return e
+    },
+    'GET /admin/ops/request-errors': (c): PaginatedResponse<OpsRequestError> => errorList(c, requestErrors(), true),
+    'GET /admin/ops/upstream-errors': (c): PaginatedResponse<OpsRequestError> => errorList(c, upstreamErrors(), false),
+    'GET /admin/ops/request-errors/:id': (c) => errorDetail(c, requestErrors(), 'request-errors'),
+    'GET /admin/ops/upstream-errors/:id': (c) => errorDetail(c, upstreamErrors(), 'upstream-errors'),
+    'GET /admin/ops/request-errors/:id/upstream-errors': (c) => {
+      ops(c)
+      const parent = requestErrors().find((e) => e.id === idOf(c, 'request-errors'))
+      if (!parent) ctx.fail(404, 'NOT_FOUND', 'error not found')
+      return paged(c, upstreamErrors().filter((u) => u.request_id === parent.request_id).map(({ excluded: _e, ...r }) => (void _e, withDetail(r))))
+    },
+    'GET /admin/ops/requests': (c): PaginatedResponse<OpsRequestRow> => {
+      ops(c)
+      const p = q(c)
+      // A page larger than 100 is cut to 100, not refused (the server clamps it).
+      if (Number(p.page_size) > 100) c.params = { ...(c.params as object), page_size: 100 }
+      let rows = requestRows().filter((r) => (!p.platform || r.platform === p.platform) && (!p.kind || p.kind === 'all' || r.kind === p.kind))
+      if (p.sort === 'duration_desc') rows = rows.slice().sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0))
+      else if (p.sort === 'ttft_desc') rows = rows.slice().sort((a, b) => (b.first_token_ms ?? 0) - (a.first_token_ms ?? 0))
+      return paged(c, rows)
+    },
+    'GET /admin/ops/concurrency': (c) => {
+      ops(c)
+      return concurrency(c)
+    },
+    'GET /admin/ops/account-availability': (c) => {
+      ops(c)
+      return availability(c)
+    },
+    'GET /admin/ops/user-concurrency': (c) => {
+      ops(c)
+      return { enabled: realtimeOn, user: realtimeOn ? USER_LOAD : {} }
     },
 
     /* ---- announcements ---- */

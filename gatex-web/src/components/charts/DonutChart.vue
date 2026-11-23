@@ -18,10 +18,13 @@
       />
     </svg>
     <ul class="min-w-0 flex-1 space-y-1 text-body" data-test="chart-legend">
-      <li v-for="(s, i) in slices" :key="i" class="flex items-center gap-2">
-        <span :class="['h-2.5 w-2.5 shrink-0 rounded-sm', cls(i).bg]" aria-hidden="true"></span>
-        <span class="min-w-0 flex-1 truncate text-fg">{{ s.label }}</span>
-        <span class="shrink-0 tabular-nums text-fg-muted">{{ format(s.value) }} · {{ pct(i) }}</span>
+      <li v-for="(s, i) in slices" :key="i">
+        <!-- Selectable: a row is a button (the slice it names is what the page then shows in detail). -->
+        <component :is="selectable ? 'button' : 'div'" :type="selectable ? 'button' : undefined" :class="['flex w-full items-center gap-2 text-left', selectable && 'rounded px-1 py-0.5 hover:bg-canvas-hover']" :data-test="selectable ? 'chart-legend-item' : undefined" @click="selectable && emit('select', i)">
+          <span :class="['h-2.5 w-2.5 shrink-0 rounded-sm', cls(i).bg]" aria-hidden="true"></span>
+          <span class="min-w-0 flex-1 truncate text-fg">{{ s.label }}</span>
+          <span class="shrink-0 tabular-nums text-fg-muted">{{ format(s.value) }} · {{ pct(i) }}</span>
+        </component>
       </li>
     </ul>
   </div>
@@ -33,16 +36,17 @@ import { useI18n } from 'vue-i18n'
 import { SERIES_CLASSES, shares, type Slice } from './scale'
 
 const props = withDefaults(
-  defineProps<{ slices: Slice[]; size?: number; ariaLabel?: string; formatValue?: (n: number) => string }>(),
-  { size: 120, ariaLabel: undefined, formatValue: undefined }
+  defineProps<{ slices: Slice[]; size?: number; ariaLabel?: string; formatValue?: (n: number) => string; selectable?: boolean }>(),
+  { size: 120, ariaLabel: undefined, formatValue: undefined, selectable: false }
 )
+const emit = defineEmits<{ (e: 'select', index: number): void }>()
 
 const { t } = useI18n()
 const R = 40
 const C = 2 * Math.PI * R
 const share = computed(() => shares(props.slices))
 const hasData = computed(() => share.value.some((s) => s > 0))
-const cls = (i: number) => SERIES_CLASSES[i % SERIES_CLASSES.length]
+const cls = (i: number) => SERIES_CLASSES[(props.slices[i]?.colour ?? i) % SERIES_CLASSES.length]
 const arcs = computed(() => {
   let start = 0
   return share.value.map((s, i) => {

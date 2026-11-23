@@ -14,7 +14,8 @@ let hidden = false
 
 const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
 const PANELS = ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution', 'alert-events']
-const distRows = () => $$('[data-test=ops-error-dist] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse'))
+/** The categories of the error distribution (upstream, client, system, other): one clickable legend row each. */
+const distRows = () => $$('[data-test=ops-error-dist] [data-test=chart-legend-item]')
 const drawerRows = () => $$('[data-test=ops-errors-drawer] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
 const setHidden = (v: boolean) => {
   hidden = v
@@ -53,19 +54,19 @@ describe('OpsView: the five panels and their requests', () => {
 
     expect($('[data-test=ops-rate-qps]')!.textContent).toBe('1.5')
     expect($('[data-test=ops-rate-qpsPeak]')!.textContent).toBe('4.25')
+    expect($('[data-test=ops-rate-qpsAvg]')!.textContent).toBe('1.2')
     expect($('[data-test=ops-rate-tps]')!.textContent).toBe('5,200')
-    expect($('[data-test=ops-error-summary]')!.textContent).toBe('请求 1,200 · 错误 9 · 错误率 0.75%')
-    expect($('[data-test=ops-percentiles]')!.textContent).toContain('P50')
-    expect($('[data-test=ops-percentiles]')!.textContent).toContain('P99')
-    expect(distRows().map((r) => [...r.querySelectorAll('td')].slice(0, 3).map((c) => c.textContent!.trim()))).toEqual([
-      ['502', '3', '50%'],
-      ['429', '2', '33.3%'],
-      ['500', '1', '16.7%']
+    expect($('[data-test=ops-rate-tpsPeak]')!.textContent).toBe('9,800')
+    // the error distribution is on the SLA basis, in four categories: 502 x3 upstream, 429 x1 client (one more 429 is
+    // business-limited and left out), 500 x1 system; 5 in all
+    expect(distRows().map((r) => r.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['上游3 · 60%', '客户端1 · 20%', '系统1 · 20%'])
+    // alert severity is P0..P3 (upstream's own ladder), P0 the most severe
+    expect($$('[data-test=ops-alert]').slice(0, 2).map((a) => [...a.querySelectorAll('button > *')].slice(0, 3).map((c) => c.textContent!.trim()))).toEqual([
+      ['P0', '错误率过高', '告警中'],
+      ['P1', 'P99 延迟升高', '已恢复']
     ])
-    expect($$('[data-test=ops-alert]').map((a) => [...a.children].slice(0, 3).map((c) => c.textContent!.trim()))).toEqual([
-      ['严重', '错误率过高', '告警中'],
-      ['警告', 'P99 延迟升高', '已恢复']
-    ])
+    expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/text-(danger|warning)-700/)?.[1])).toEqual(['danger', 'warning'])
+    expect($$('[data-test=ops-alert]')).toHaveLength(20)
     expect($('[data-test=ops-console-link]')!.getAttribute('href')).toBe('/console/admin/ops')
     expect($('[data-test=ops-console-link]')!.textContent!.trim()).toBe('高级运维')
   })
@@ -81,16 +82,43 @@ describe('OpsView: the five panels and their requests', () => {
 
   it('查看请求 opens the failed requests of that status code; 全部错误请求 sends no status filter', async () => {
     await mount()
-    click(distRows()[0].querySelector('[data-test=ops-dist-open]'))
+    click(distRows()[0])
     await waitFor(() => drawerRows().length === 3)
-    expect(ops('request-errors')[0].params).toMatchObject({ time_range: '1h', status_codes: '502', page: 1, page_size: 20 })
+    // the `errors` view is sent, not left to the server's default: it is the basis of the distribution the row came from
+    expect(ops('request-errors')[0].params).toMatchObject({ time_range: '1h', status_codes: '502', view: 'errors', page: 1, page_size: 20, sort_by: 'created_at', sort_order: 'desc' })
     expect(drawerRows().every((r) => r.textContent!.includes('502'))).toBe(true)
     expect(drawerRows()[0].textContent).toContain('upstream answered an error')
 
+    // 5 rows count against the SLA; the business-limited 429 is not among them, and the count matches the distribution (3 + 1 + 1)
     click($('[data-test=ops-all-errors]'))
-    await waitFor(() => drawerRows().length === 6)
+    await waitFor(() => drawerRows().length === 5)
     expect(ops('request-errors')[1].params.status_codes).toBeUndefined()
-    expect(ops('request-errors')[1].params).toMatchObject({ time_range: '1h', page: 1 })
+    expect(ops('request-errors')[1].params).toMatchObject({ time_range: '1h', view: 'errors', page: 1 })
+  })
+
+  it('the users of the failed requests are people (resolved in one request), not the synthetic upstream addresses; a user GateX does not know keeps the address, marked', async () => {
+    await mount()
+    click($('[data-test=ops-all-errors]'))
+    await waitFor(() => drawerRows().length === 5)
+    await waitFor(() => $$('[data-test=ops-errors-drawer] [data-test=ops-who]').length > 0)
+    expect(cap.where('GET', '/admin/native-users/resolve')).toHaveLength(1)
+    const who = drawerRows().map((r) => r.querySelector('[data-test=ops-who], [data-test=ops-upstream-user]')!.textContent!.replace(/\s+/g, ' ').trim())
+    // name, team code and the real e-mail
+    expect(who.some((w) => w.startsWith('Alice') && w.includes('rd') && w.endsWith('alice@gatex.dev'))).toBe(true)
+    expect(who.some((w) => w.startsWith('Bob') && w.includes('platform') && w.endsWith('bob@gatex.dev'))).toBe(true)
+    // 9001 has no member row: the upstream address, labelled
+    expect(who).toContain('legacy@upstream.invalid上游用户')
+    // and the synthetic `<team code>-<e-mail>` address of a known person is nowhere
+    expect(document.body.textContent).not.toContain('rd-alice@gatex.dev')
+    expect($('[data-test=ops-who-failed]')).toBeNull()
+  })
+
+  it('when the lookup of the people fails the rows keep the upstream address, marked, and the drawer says why', async () => {
+    await mount(() => setMockFault({ method: 'GET', path: '/gatex/admin/native-users/resolve', status: 500, body: { code: 500, message: 'x' } }))
+    click($('[data-test=ops-all-errors]'))
+    await waitFor(() => !!$('[data-test=ops-who-failed]'))
+    expect(drawerRows()[0].textContent).toContain('上游用户')
+    expect($('[data-test=ops-who-failed]')!.textContent).toBe('无法读取用户信息，下列为上游用户地址。')
   })
 })
 
@@ -137,13 +165,16 @@ describe('OpsView: failures and incomplete answers', () => {
       setMockFault({ method: 'GET', path: '/admin/ops/dashboard/error-distribution', body: body({ items: null }) })
       setMockFault({ method: 'GET', path: '/admin/ops/alert-events', body: body(null) })
     })
-    await waitFor(() => !!$('[data-test=ops-alerts-empty]') && !!$('[data-test=ops-error-summary]'))
+    await waitFor(() => !!$('[data-test=ops-alerts-empty]') && $('[data-test=ops-requests]')?.textContent === '0')
     await flushPromises()
     const text = document.body.textContent!
     expect(text).not.toMatch(/NaN|undefined|null/)
     expect($('[data-test=ops-rate-qps]')!.textContent).toBe('0')
-    expect($('[data-test=ops-error-summary]')!.textContent).toBe('请求 0 · 错误 0 · 错误率 0%')
-    expect($('[data-test=ops-percentiles]')).toBeNull()
+    // nothing is served, nothing is scored: the ring says idle, and the figures a server left out are dashes
+    expect($('[data-test=ops-health-status]')!.textContent).toBe('待机')
+    expect($('[data-test=ops-sla]')!.textContent).toBe('-')
+    expect($('[data-test=ops-duration-p99]')!.textContent).toBe('-')
+    expect($('[data-test=ops-error-rate]')!.textContent).toBe('-')
     expect($('[data-test=ops-error-dist]')!.textContent).toContain('该时间窗口内没有错误请求')
     expect($$('[data-test$=-error]')).toHaveLength(0)
   })
@@ -182,7 +213,7 @@ describe('OpsView: a refresh that fails, and a switch that comes back on', () =>
 
   it('the errors drawer follows the window while it is open', async () => {
     await mount()
-    click(distRows()[0].querySelector('[data-test=ops-dist-open]'))
+    click(distRows()[0])
     await waitFor(() => drawerRows().length === 3)
     click($('[data-test=ops-range] [data-value="6h"]'))
     await waitFor(() => ops('request-errors').length === 2)
@@ -225,7 +256,7 @@ describe('OpsView: a refresh that fails, and a switch that comes back on', () =>
     setMockFlags({ ops_monitoring_enabled: true })
     setHidden(true)
     setHidden(false)
-    await waitFor(() => !$('[data-test=ops-disabled]') && distRows().length === 3 && $$('[data-test=ops-alert]').length === 2)
+    await waitFor(() => !$('[data-test=ops-disabled]') && distRows().length === 3 && $$('[data-test=ops-alert]').length > 0)
   })
 
   it('while switched off the switch is looked at again once a minute, not on every tick', async () => {

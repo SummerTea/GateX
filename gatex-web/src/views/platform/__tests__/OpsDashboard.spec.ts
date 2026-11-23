@@ -1,0 +1,380 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { cleanup } from '@/components/base/__tests__/real'
+import { setMockFault } from '@/api/mock'
+import { setMockMetricThresholds, setMockOpsRealtime } from '@/api/mock/platformData'
+import OpsView from '../OpsView.vue'
+import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
+
+vi.setConfig({ testTimeout: 15000 })
+
+let cap: ReturnType<typeof captureRequests>
+let con: ReturnType<typeof spyConsole>
+let page: Awaited<ReturnType<typeof mountView>>
+
+const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
+const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+
+async function mount(url = '/platform/ops', setup?: () => void) {
+  cap = captureRequests()
+  page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, url, async () => setup?.())
+  await waitFor(() => !!$('[data-test=ops-sla]') && $$('[data-test=ops-alert]').length > 0 && !!$('[data-test=chart-multi]') && ops('dashboard/throughput-trend').length > 0)
+  await flushPromises()
+}
+
+/** Pick an option of a GxSelect by its visible text. */
+async function pick(root: string, label: string) {
+  click($(`${root} button`))
+  await waitFor(() => $$('[role=option]').length > 0)
+  click($$('[role=option]').find((o) => o.textContent!.includes(label)))
+}
+
+beforeEach(() => {
+  con = spyConsole()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  cap?.stop()
+  con.restore()
+  cleanup()
+})
+
+describe('运维监控: the filters', () => {
+  it('platform, group and the window reach every windowed read and the URL; the switch-rate chart keeps its own five hours', async () => {
+    await mount()
+    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution']) {
+      expect(ops(p)[0].params).toMatchObject({ time_range: '1h' })
+      expect(ops(p)[0].params.platform).toBeUndefined()
+      expect(ops(p)[0].params.group_id).toBeUndefined()
+    }
+    const first = ops('dashboard/throughput-trend')[0].params
+    expect(first.time_range).toBeUndefined()
+    expect(Date.parse(String(first.end_time)) - Date.parse(String(first.start_time))).toBe(5 * 3600_000)
+
+    await pick('[data-test=ops-platform]', 'OpenAI')
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution', 'dashboard/throughput-trend']) expect(ops(p).at(-1)!.params).toMatchObject({ platform: 'openai' })
+    expect(ops('realtime-traffic').at(-1)!.params).toMatchObject({ platform: 'openai', window: '1min' })
+    expect(page.router.currentRoute.value.query.platform).toBe('openai')
+
+    // a group of this platform; the figures follow the filter (the mock serves half for a platform, 40 % of it for a group)
+    await pick('[data-test=ops-group]', 'OpenAI 标准')
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 3)
+    expect(ops('dashboard/snapshot-v2').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 2 })
+    await waitFor(() => text('[data-test=ops-requests]') === '240')
+    expect(page.router.currentRoute.value.query).toMatchObject({ platform: 'openai', group_id: '2' })
+
+    // another window: asked again with all of it, and the switch chart does not move
+    click($('[data-test=ops-range] [data-value="6h"]'))
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 4)
+    expect(ops('dashboard/snapshot-v2').at(-1)!.params).toMatchObject({ time_range: '6h', platform: 'openai', group_id: 2 })
+    expect(page.router.currentRoute.value.query.tr).toBe('6h')
+    expect(ops('dashboard/throughput-trend').at(-1)!.params.time_range).toBeUndefined()
+  })
+
+  it('the group list holds the groups of the platform; picking a platform that excludes the group drops the group', async () => {
+    await mount('/platform/ops?platform=openai&group_id=2')
+    expect(ops('dashboard/snapshot-v2')[0].params).toMatchObject({ platform: 'openai', group_id: 2 })
+    click($('[data-test=ops-group] button'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部分组', 'OpenAI 标准'])
+    click($$('[role=option]')[0])
+    await waitFor(() => $$('[role=option]').length === 0)
+    await pick('[data-test=ops-platform]', 'Anthropic')
+    await waitFor(() => ops('dashboard/snapshot-v2').at(-1)!.params.platform === 'anthropic')
+    expect(ops('dashboard/snapshot-v2').at(-1)!.params.group_id).toBeUndefined()
+  })
+
+  it('a link with the window, platform and group in it opens on them', async () => {
+    await mount('/platform/ops?tr=24h&platform=anthropic&group_id=1')
+    expect(ops('dashboard/snapshot-v2')[0].params).toMatchObject({ time_range: '24h', platform: 'anthropic', group_id: 1 })
+    expect($('[data-test=ops-range] [aria-pressed=true]')!.getAttribute('data-value')).toBe('24h')
+    // nonsense is the default, never a request with it
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops?tr=forever&group_id=abc')
+    expect(ops('dashboard/snapshot-v2')[0].params).toMatchObject({ time_range: '1h' })
+    expect(ops('dashboard/snapshot-v2')[0].params.group_id).toBeUndefined()
+  })
+
+  it('a custom window: start and end (ISO) instead of a time range; an end before the start is not applied', async () => {
+    await mount()
+    click($('[data-test=ops-range] [data-value="custom"]'))
+    await waitFor(() => !!$('[data-test=ops-custom-start]'))
+    const set = (sel: string, v: string) => {
+      const el = $(sel) as HTMLInputElement
+      el.value = v
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    set('[data-test=ops-custom-start]', '2026-11-20T10:00')
+    set('[data-test=ops-custom-end]', '2026-11-20T09:00')
+    click($('[data-test=ops-custom-apply]'))
+    await waitFor(() => !!$('[data-test=ops-custom-error]'))
+    expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
+
+    set('[data-test=ops-custom-end]', '2026-11-20T12:30')
+    click($('[data-test=ops-custom-apply]'))
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    const p = ops('dashboard/snapshot-v2')[1].params
+    expect(p.time_range).toBeUndefined()
+    expect(Date.parse(String(p.end_time)) - Date.parse(String(p.start_time))).toBe(150 * 60_000)
+    expect(ops('dashboard/latency-histogram')[1].params.start_time).toBe(p.start_time)
+    expect(page.router.currentRoute.value.query).toMatchObject({ tr: 'custom', start: p.start_time, end: p.end_time })
+    // the window is named beside the switch, not inside its button (a narrow screen would overflow)
+    expect($('[data-test=ops-range] [data-value="custom"]')!.textContent!.trim()).toBe('自定义')
+    expect(text('[data-test=ops-custom-range]')).toMatch(/^11-20 \d{2}:\d{2} ~ 11-20 \d{2}:\d{2}$/)
+  })
+
+  it('a custom window longer than 30 days (what the server refuses) is not applied, in the dialog or in a link', async () => {
+    await mount()
+    click($('[data-test=ops-range] [data-value="custom"]'))
+    await waitFor(() => !!$('[data-test=ops-custom-start]'))
+    const set = (sel: string, v: string) => {
+      const el = $(sel) as HTMLInputElement
+      el.value = v
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    set('[data-test=ops-custom-start]', '2026-10-01T00:00')
+    set('[data-test=ops-custom-end]', '2026-11-02T00:00') // 32 days
+    click($('[data-test=ops-custom-apply]'))
+    await waitFor(() => !!$('[data-test=ops-custom-error]'))
+    expect(text('[data-test=ops-custom-error]')).toBe('时间范围不能超过 30 天')
+    expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
+    set('[data-test=ops-custom-end]', '2026-10-31T00:00') // exactly 30 days
+    click($('[data-test=ops-custom-apply]'))
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops?tr=custom&start=2026-09-01T00:00:00Z&end=2026-11-01T00:00:00Z')
+    expect(ops('dashboard/snapshot-v2')[0].params).toMatchObject({ time_range: '1h' })
+  })
+
+  it('a window of a day or more has dates on its x axis; a shorter one only the time', async () => {
+    await mount('/platform/ops?tr=24h')
+    expect($('[data-test=ops-throughput-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^\d{2}-\d{2} \d{2}:\d{2} · /)
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops?tr=6h')
+    expect($('[data-test=ops-throughput-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^\d{2}:\d{2} · /)
+  })
+
+  it('a platform that the list of platforms does not know but a group names is selectable', async () => {
+    await mount('/platform/ops', () =>
+      setMockFault({ method: 'GET', path: '/admin/groups/all', body: { code: 0, message: 'success', data: [{ id: 7, name: '新平台分组', platform: 'newprov' }, { id: 1, name: 'Claude 标准', platform: 'anthropic' }] } })
+    )
+    click($('[data-test=ops-platform] button'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toContain('newprov')
+    expect($$('[role=option]').map((o) => o.textContent!.trim()).filter((s) => s === 'Anthropic')).toHaveLength(1)
+  })
+
+  it('the realtime window can not be longer than the window of the page; changing the window starts over at one minute', async () => {
+    await mount('/platform/ops?tr=5m')
+    const windows = () => $$('[data-test=ops-realtime-window] button').map((b) => b.textContent!.trim())
+    expect(windows()).toEqual(['1min', '5min'])
+    click($('[data-test=ops-realtime-window] [data-value="5min"]'))
+    await waitFor(() => ops('realtime-traffic').at(-1)!.params.window === '5min')
+    click($('[data-test=ops-range] [data-value="6h"]'))
+    await waitFor(() => windows().length === 4)
+    await waitFor(() => ops('realtime-traffic').at(-1)!.params.window === '1min')
+    click($('[data-test=ops-range] [data-value="30m"]'))
+    await waitFor(() => windows().length === 3)
+  })
+
+  it('the refresh button asks everything again at once', async () => {
+    await mount()
+    const before = ops('dashboard/snapshot-v2').length
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => ops('dashboard/snapshot-v2').length === before + 1 && ops('alert-events').length === 2 && ops('realtime-traffic').length === 2)
+    expect(ops('settings/metric-thresholds')).toHaveLength(2)
+  })
+})
+
+describe('运维监控: the overview', () => {
+  it('health ring, diagnosis and the figures of the window', async () => {
+    await mount()
+    expect(text('[data-test=ops-health-score]')).toBe('92')
+    expect(text('[data-test=ops-health-status]')).toBe('健康')
+    // the only rule that fires for the mock: first-token P99 above 500 ms
+    expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
+    expect(text('[data-test=ops-requests]')).toBe('1,200')
+    expect(text('[data-test=ops-tokens]')).toBe('5,400,000')
+    expect(text('[data-test=ops-avg-qps]')).toBe('1.1')
+    expect(text('[data-test=ops-avg-tps]')).toBe('4000.0')
+    expect(text('[data-test=ops-sla]')).toBe('99.583%')
+    expect(text('[data-test=ops-exceptions]')).toBe('5')
+    expect(text('[data-test=ops-duration-p99]')).toBe('9100')
+    expect(text('[data-test=ops-duration-max]')).toBe('21000')
+    expect(text('[data-test=ops-ttft-p99]')).toBe('1500')
+    expect(text('[data-test=ops-error-rate]')).toBe('0.42%')
+    expect(text('[data-test=ops-error-count]')).toBe('5')
+    expect(text('[data-test=ops-business-limited]')).toBe('1')
+    expect(text('[data-test=ops-upstream-rate]')).toBe('0.42%')
+    expect(text('[data-test=ops-upstream-count]')).toBe('4')
+    expect(text('[data-test=ops-limited-count]')).toBe('1')
+    expect(text('[data-test=ops-output-p50]')).toBe('61.3')
+    expect(text('[data-test=ops-output-samples]')).toBe('样本 840')
+  })
+
+  it('the SLA and the rates colour against the thresholds the server holds: amber within 0.1 point above the minimum', async () => {
+    await mount()
+    expect($('[data-test=ops-sla]')!.getAttribute('data-level')).toBe('warning') // 99.583 against a 99.5 minimum
+    expect($('[data-test=ops-error-rate]')!.getAttribute('data-level')).toBe('normal') // 0.42 against 1
+    expect($('[data-test=ops-upstream-rate]')!.getAttribute('data-level')).toBe('normal')
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops', () => setMockMetricThresholds({ sla_percent_min: 99.9, request_error_rate_percent_max: 0.4, upstream_error_rate_percent_max: 0.5, ttft_p99_ms_max: 1200 }))
+    expect($('[data-test=ops-sla]')!.getAttribute('data-level')).toBe('critical')
+    expect($('[data-test=ops-error-rate]')!.getAttribute('data-level')).toBe('critical') // 0.42 >= 0.4
+    expect($('[data-test=ops-upstream-rate]')!.getAttribute('data-level')).toBe('warning') // 0.42 >= 80 % of 0.5
+    expect($('[data-test=ops-ttft-p99]')!.parentElement!.className).toContain('text-danger-500')
+  })
+
+  it('no thresholds known (none set, or the read failed): nothing is coloured', async () => {
+    await mount('/platform/ops', () => setMockMetricThresholds({}))
+    // the tiles of the overview (the system tiles below have their own fixed gauges)
+    expect($$('[data-test=ops-cards] [data-level]').length).toBe(3)
+    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'normal')).toBe(true)
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops', () => setMockFault({ method: 'GET', path: '/admin/ops/settings/metric-thresholds', status: 500, body: { code: 500, message: 'x' } }))
+    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'normal')).toBe(true)
+    expect($('[data-test=ops-sla]')!.textContent).toBe('99.583%')
+  })
+})
+
+describe('运维监控: the trend charts', () => {
+  it('throughput: QPS on the left, TPS in thousands on the right, with the platforms of the window as chips', async () => {
+    await mount()
+    const chart = $('[data-test=ops-throughput-trend]')!
+    expect([...chart.querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['QPS', 'TPS（千）'])
+    expect(chart.querySelector('[data-test=chart-axis-right]')).not.toBeNull()
+    // no platform and no group picked: the server splits by platform
+    expect($$('[data-test=ops-chip]').map((c) => c.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Anthropic800', 'OpenAI400'])
+    // the hover text of an x position names both values
+    expect(chart.querySelector('[data-test=chart-hover]')!.getAttribute('title')).toMatch(/QPS [\d.]+ · TPS（千） 1\.5/)
+  })
+
+  it('the chips follow the server\'s split: platforms, then the groups of the platform picked, then nothing; each one is a filter', async () => {
+    await mount()
+    click($$('[data-test=ops-chip]')[1]) // OpenAI
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    expect(ops('dashboard/snapshot-v2')[1].params).toMatchObject({ platform: 'openai' })
+    expect(ops('dashboard/snapshot-v2')[1].params.group_id).toBeUndefined()
+    expect(page.router.currentRoute.value.query.platform).toBe('openai')
+    // a platform picked: its groups
+    await waitFor(() => $$('[data-test=ops-chip]').map((c) => c.textContent!.replace(/\s+/g, ' ').trim()).join('|') === 'OpenAI 标准500')
+    click($$('[data-test=ops-chip]')[0])
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 3)
+    expect(ops('dashboard/snapshot-v2')[2].params).toMatchObject({ platform: 'openai', group_id: 2 })
+    expect(page.router.currentRoute.value.query).toMatchObject({ platform: 'openai', group_id: '2' })
+    // a group picked: nothing further to split
+    await waitFor(() => $$('[data-test=ops-chip]').length === 0 && !!$('[data-test=ops-throughput-trend] [data-test=chart-multi]'))
+  })
+
+  it('errors: the requests that count, upstream without 429/529, and business-limited, with their totals', async () => {
+    await mount()
+    const chart = $('[data-test=ops-error-trend]')!
+    expect([...chart.querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['错误（SLA 范围） 7', '上游（排除 429/529） 6', '业务限制 1'])
+    expect(chart.querySelector('[data-test=chart-path-limited]')!.getAttribute('stroke-dasharray')).toBe('6 4')
+  })
+
+  it('switch rate: switches per request of the last five hours', async () => {
+    await mount()
+    const chart = $('[data-test=ops-switch-trend]')!
+    expect(chart.textContent).toContain('近 5 小时')
+    expect(chart.querySelector('[data-test=chart-path-switch]')).not.toBeNull()
+    // a bucket with 1 switch in 20 requests is 0.05
+    expect(chart.querySelector('[data-test=chart-axis-left]')!.textContent).toMatch(/^0\.0\d\d$/)
+  })
+
+  it('a failed switch-rate read has its own error and retry; the other charts are there', async () => {
+    await mount('/platform/ops', () => setMockFault({ method: 'GET', path: '/admin/ops/dashboard/throughput-trend', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await waitFor(() => !!$('[data-test=ops-switch-error]'))
+    expect($('[data-test=ops-throughput-trend] [data-test=chart-multi]')).not.toBeNull()
+    click($('[data-test=ops-switch-error] button'))
+    await waitFor(() => !$('[data-test=ops-switch-error]') && !!$('[data-test=ops-switch-trend] [data-test=chart-multi]'))
+  })
+
+  it('a snapshot that cannot be read shows its error with a retry in both charts; they come back together', async () => {
+    cap = captureRequests()
+    page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await waitFor(() => !!$('[data-test=ops-snapshot-error]') && !!$('[data-test=ops-error-trend-error]'))
+    click($('[data-test=ops-snapshot-error] button'))
+    await waitFor(() => !$('[data-test=ops-snapshot-error]') && !!$('[data-test=ops-throughput-trend] [data-test=chart-multi]') && !!$('[data-test=ops-error-trend] [data-test=chart-multi]'))
+  })
+
+  it('a window without requests or errors says so: no flat zero line with a "1" on its axis', async () => {
+    const body = (data: unknown) => ({ code: 0, message: 'success', data })
+    const zero = (n: number) => Array.from({ length: n }, (_x, i) => ({ bucket_start: new Date(Date.now() - (n - i) * 60000).toISOString(), request_count: 0, token_consumed: 0, switch_count: 0, qps: 0, tps: 0, error_count_total: 0, business_limited_count: 0, error_count_sla: 0, upstream_error_count_excl_429_529: 0, upstream_429_count: 0, upstream_529_count: 0 }))
+    cap = captureRequests()
+    page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => {
+      setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', body: body({ generated_at: '', overview: { request_count_total: 0, success_count: 0, error_count_total: 0 }, throughput_trend: { points: zero(10) }, error_trend: { points: zero(10) } }) })
+      setMockFault({ method: 'GET', path: '/admin/ops/dashboard/throughput-trend', body: body({ points: zero(10) }) })
+    })
+    await waitFor(() => !!$('[data-test=ops-throughput-empty]') && !!$('[data-test=ops-error-trend-empty]') && !!$('[data-test=ops-switch-empty]'))
+    expect(text('[data-test=ops-throughput-empty]')).toBe('该时间窗口内暂无请求')
+    expect(text('[data-test=ops-error-trend-empty]')).toBe('该时间窗口内暂无错误')
+    expect($('[data-test=ops-trends] [data-test=chart-multi]')).toBeNull()
+  })
+})
+
+describe('运维监控: what is old, off or failed is told as that', () => {
+  const rates = () => ['qps', 'qpsPeak', 'tps'].map((k) => text(`[data-test=ops-rate-${k}]`))
+
+  it('the realtime monitor off in the settings: zeros and the note (the server answers enabled=false and an all-zero summary)', async () => {
+    cap = captureRequests()
+    page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockOpsRealtime(false))
+    await waitFor(() => !!$('[data-test=ops-realtime-off]'))
+    expect(text('[data-test=ops-realtime-off]')).toBe('实时监控已关闭')
+    expect(rates()).toEqual(['0', '0', '0'])
+    expect($('[data-test=ops-realtime-error]')).toBeNull()
+  })
+
+  it('a realtime read that fails is an error with a retry, never "the monitor is off"; it does not borrow the window\'s rates', async () => {
+    cap = captureRequests()
+    page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockFault({ method: 'GET', path: '/admin/ops/realtime-traffic', status: 500, body: { code: 500, message: '实时读取失败' }, times: 1 }))
+    await waitFor(() => !!$('[data-test=ops-realtime-error]'))
+    expect(text('[data-test=ops-realtime-error]')).toContain('实时读取失败')
+    expect($('[data-test=ops-realtime-off]')).toBeNull()
+    expect($('[data-test=ops-sla]')).not.toBeNull() // the window's own figures are there
+    click($('[data-test=ops-realtime-error] button'))
+    await waitFor(() => !$('[data-test=ops-realtime-error]') && text('[data-test=ops-rate-qps]') === '1.5')
+  })
+
+  it('a realtime refresh that fails marks the realtime panel only; a snapshot refresh that fails marks the overview, the tiles and the charts', async () => {
+    await mount()
+    setMockFault({ method: 'GET', path: '/admin/ops/realtime-traffic', status: 500, body: { code: 500, message: 'x' }, times: 1 })
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => !!$('[data-test=ops-stale-throughput]'))
+    expect($('[data-test=ops-stale-overview]')).toBeNull()
+    expect(text('[data-test=ops-rate-qps]')).toBe('1.5') // the old figure stays, marked
+    // The first refresh is over when its button is enabled again (it is disabled and aria-busy while it runs);
+    // a click before that would be ignored, and the fault below would wait for a refresh that never comes.
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2 && !$('[data-test=ops-refresh]')!.hasAttribute('aria-busy'))
+    setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', status: 500, body: { code: 500, message: 'x' }, times: 1 })
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => !!$('[data-test=ops-stale-overview]'))
+    expect(text('[data-test=ops-stale-overview]')).toMatch(/^更新失败，显示的是 \d{2}:\d{2} 的数据$/)
+    expect($('[data-test=ops-stale-throughput-trend]')).not.toBeNull()
+    expect($('[data-test=ops-stale-error-trend]')).not.toBeNull()
+    expect(text('[data-test=ops-sla]')).toBe('99.583%') // the old figures stay
+  })
+
+  it('another platform or group drops the old data: no "from 11:42" mark on the new scope, and no error box of the old one in place of the skeleton', async () => {
+    cap = captureRequests()
+    page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await waitFor(() => !!$('[data-test=ops-snapshot-error]'))
+    // the next read is slow: what is on screen meanwhile is the skeleton, not the old error
+    setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', delayMs: 400, times: 1 })
+    await pick('[data-test=ops-platform]', 'OpenAI')
+    await waitFor(() => !$('[data-test=ops-snapshot-error]'))
+    expect($('[data-test=ops-throughput-trend] .animate-pulse')).not.toBeNull()
+    await waitFor(() => !!$('[data-test=ops-sla]'))
+    // and a realtime read of the new scope that fails is an error, not the old scope's rates "from 11:42"
+    setMockFault({ method: 'GET', path: '/admin/ops/realtime-traffic', status: 500, body: { code: 500, message: 'x' } })
+    await pick('[data-test=ops-platform]', 'Anthropic')
+    await waitFor(() => !!$('[data-test=ops-realtime-error]'))
+    expect($('[data-test=ops-stale-throughput]')).toBeNull()
+  })
+})

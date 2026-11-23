@@ -10,6 +10,20 @@ export interface Coord {
   value: number
 }
 
+/** One line of a multi-series chart. */
+export interface ChartSeries {
+  key: string
+  label: string
+  points: ChartPoint[]
+  /** `right`: scaled to its own maximum, which the right edge of the chart names. */
+  axis?: 'left' | 'right'
+  dashed?: boolean
+  /** Index into SERIES_CLASSES (default: the series' own position). */
+  colour?: number
+  /** Formats this series' values in the tooltip (and the right axis). */
+  formatValue?: (n: number) => string
+}
+
 const finite = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0)
 
 /**
@@ -25,8 +39,8 @@ export function axisMax(values: number[]): number {
  * Screen coordinates of an evenly spaced series inside a `w` x `h` box with `pad` on every side.
  * One point sits in the middle so it can still be drawn.
  */
-export function coords(points: ChartPoint[], w: number, h: number, pad = 6): Coord[] {
-  const max = axisMax(points.map((p) => p.value))
+export function coords(points: ChartPoint[], w: number, h: number, pad = 6, top?: number): Coord[] {
+  const max = top ?? axisMax(points.map((p) => p.value))
   const inner = { w: w - pad * 2, h: h - pad * 2 }
   return points.map((p, i) => ({
     x: points.length === 1 ? w / 2 : pad + (inner.w * i) / (points.length - 1),
@@ -48,6 +62,8 @@ export function paths(cs: Coord[], h: number, pad = 6): { line: string; area: st
 export interface Slice {
   label: string
   value: number
+  /** Index into SERIES_CLASSES (default: the slice's own position): a category keeps its colour whichever others are present. */
+  colour?: number
 }
 
 /** Share (0..1) of each slice; non-positive values count as 0, an empty total gives all 0. */
@@ -58,12 +74,14 @@ export function shares(slices: Slice[]): number[] {
 
 /** Categorical colours of the house palette, in order of use (Tailwind classes, light theme). */
 export const SERIES_CLASSES = [
-  { stroke: 'stroke-brand-500', bg: 'bg-brand-500' },
-  { stroke: 'stroke-success-500', bg: 'bg-success-500' },
-  { stroke: 'stroke-warning-500', bg: 'bg-warning-500' },
-  { stroke: 'stroke-danger-500', bg: 'bg-danger-500' },
-  { stroke: 'stroke-brand-300', bg: 'bg-brand-300' },
-  { stroke: 'stroke-success-300', bg: 'bg-success-300' },
-  { stroke: 'stroke-warning-300', bg: 'bg-warning-300' },
-  { stroke: 'stroke-danger-300', bg: 'bg-danger-300' }
+  { stroke: 'stroke-brand-500', bg: 'bg-brand-500', fill: 'fill-brand-500' },
+  { stroke: 'stroke-success-500', bg: 'bg-success-500', fill: 'fill-success-500' },
+  { stroke: 'stroke-warning-500', bg: 'bg-warning-500', fill: 'fill-warning-500' },
+  { stroke: 'stroke-danger-500', bg: 'bg-danger-500', fill: 'fill-danger-500' },
+  { stroke: 'stroke-brand-300', bg: 'bg-brand-300', fill: 'fill-brand-300' },
+  { stroke: 'stroke-success-300', bg: 'bg-success-300', fill: 'fill-success-300' },
+  { stroke: 'stroke-warning-300', bg: 'bg-warning-300', fill: 'fill-warning-300' },
+  { stroke: 'stroke-danger-300', bg: 'bg-danger-300', fill: 'fill-danger-300' },
+  /** Index 8: grey, for "the rest" (never reached by cycling in order of use for fewer than nine series). */
+  { stroke: 'stroke-fg-muted', bg: 'bg-fg-muted', fill: 'fill-fg-muted' }
 ] as const

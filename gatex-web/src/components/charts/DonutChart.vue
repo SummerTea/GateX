@@ -17,7 +17,7 @@
         data-test="chart-arc"
       />
     </svg>
-    <ul class="min-w-0 flex-1 space-y-1 text-body" data-test="chart-legend">
+    <ul v-if="legend" class="min-w-0 flex-1 space-y-1 text-body" data-test="chart-legend">
       <li v-for="(s, i) in slices" :key="i">
         <!-- Selectable: a row is a button (the slice it names is what the page then shows in detail). -->
         <component :is="selectable ? 'button' : 'div'" :type="selectable ? 'button' : undefined" :class="['flex w-full items-center gap-2 text-left', selectable && 'rounded px-1 py-0.5 hover:bg-canvas-hover']" :data-test="selectable ? 'chart-legend-item' : undefined" @click="selectable && emit('select', i)">
@@ -36,8 +36,8 @@ import { useI18n } from 'vue-i18n'
 import { SERIES_CLASSES, shares, type Slice } from './scale'
 
 const props = withDefaults(
-  defineProps<{ slices: Slice[]; size?: number; ariaLabel?: string; formatValue?: (n: number) => string; selectable?: boolean }>(),
-  { size: 120, ariaLabel: undefined, formatValue: undefined, selectable: false }
+  defineProps<{ slices: Slice[]; size?: number; ariaLabel?: string; formatValue?: (n: number) => string; selectable?: boolean; /** False when a table beside the ring names the slices. */ legend?: boolean }>(),
+  { size: 120, ariaLabel: undefined, formatValue: undefined, selectable: false, legend: true }
 )
 const emit = defineEmits<{ (e: 'select', index: number): void }>()
 

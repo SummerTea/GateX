@@ -445,13 +445,6 @@ function throughputTrend(c: Req, count: number, at: (i: number) => string) {
   }
 }
 
-function days(from: string, to: string): string[] {
-  const out: string[] = []
-  const end = Date.parse(`${to}T00:00:00Z`)
-  for (let t = Date.parse(`${from}T00:00:00Z`); t <= end && out.length < 400; t += 86400000) out.push(new Date(t).toISOString().slice(0, 10))
-  return out
-}
-
 export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
   const admin = (c: Req) => {
     if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
@@ -542,47 +535,7 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
         tpm: 48000
       }
     },
-    'GET /admin/dashboard/trend': (c) => {
-      admin(c)
-      const hourly = q(c).granularity === 'hour'
-      const labels = days(String(q(c).start_date), String(q(c).end_date)).flatMap((d) => (hourly ? [`${d} 09:00`, `${d} 15:00`] : [d]))
-      return {
-        trend: labels.map((date, i) => ({ date, requests: 100 + i * 10, input_tokens: 4000 + i * 100, output_tokens: 1000 + i * 50, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 5000 + i * 150, cost: 1.2 + i * 0.1, actual_cost: 1 + i * 0.1 })),
-        start_date: q(c).start_date,
-        end_date: q(c).end_date,
-        granularity: hourly ? 'hour' : 'day'
-      }
-    },
-    'GET /admin/dashboard/models': (c) => {
-      admin(c)
-      return {
-        models: [
-          { model: 'claude-sonnet-4-5', requests: 900, total_tokens: 5400000, cost: 14, actual_cost: 12.5 },
-          { model: 'gpt-5', requests: 700, total_tokens: 3000000, cost: 7, actual_cost: 6.5 },
-          { model: 'claude-haiku-4-5', requests: 240, total_tokens: 720000, cost: 2.5, actual_cost: 2.0525 }
-        ]
-      }
-    },
-    'GET /admin/dashboard/groups': (c) => {
-      admin(c)
-      return {
-        groups: [
-          { group_id: 1, group_name: 'Claude 标准', requests: 1140, total_tokens: 6120000, cost: 16.5, actual_cost: 14.5525 },
-          { group_id: 2, group_name: 'OpenAI 高峰', requests: 700, total_tokens: 3000000, cost: 7, actual_cost: 6.5 }
-        ]
-      }
-    },
-    'GET /admin/dashboard/users-ranking': (c) => {
-      admin(c)
-      const ranking = [
-        { user_id: 1002, email: 'rd-alice@gatex.dev', username: 'Alice', actual_cost: 9.5, requests: 800, tokens: 4000000 },
-        { user_id: 1004, email: 'rd-bob@gatex.dev', username: 'Bob', actual_cost: 7.25, requests: 640, tokens: 3100000 },
-        { user_id: 1001, email: 'admin@gatex.dev', username: 'Admin', actual_cost: 4.3025, requests: 400, tokens: 2020000 },
-        // An upstream user that is no GateX member row (made in the console): the resolve endpoint does not know it.
-        { user_id: 9001, email: 'legacy@upstream.invalid', username: '', actual_cost: 1.5, requests: 30, tokens: 9000 }
-      ]
-      return { ranking: ranking.slice(0, Number(q(c).limit) || 12), total_actual_cost: 21.0525, total_requests: 1840, total_tokens: 9120000 }
-    },
+    // The trend and model split of the dashboard, and GateX's latency and ranking reads: mock/dashboardData.ts.
 
     /* ---- ops ---- */
     'GET /admin/ops/realtime-traffic': (c) => {

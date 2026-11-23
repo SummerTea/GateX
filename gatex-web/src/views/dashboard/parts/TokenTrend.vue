@@ -1,0 +1,40 @@
+<template>
+  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" :data-test="testId">
+    <h3 class="mb-3 text-body font-medium text-fg">{{ title }}</h3>
+    <GxSkeleton v-if="state.loading && !state.data" height="220px" />
+    <PanelError v-else-if="state.error" :message="state.error" :data-test="`${testId}-error`" @retry="emit('retry')" />
+    <LineChart v-else :series="series" area :height="200" :aria-label="title" :format-value="formatCompact" />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { GxSkeleton } from '@/components/base'
+import { LineChart } from '@/components/charts'
+import type { ChartSeries } from '@/components/charts/scale'
+import { formatCompact } from '@/components/house'
+import type { TrendRow } from '../dashboardMetrics'
+import type { PanelView } from '../panel'
+import PanelError from '../PanelError.vue'
+
+/**
+ * Token 使用趋势: input, output and cache read per bucket (left axis) and the cache hit rate (right axis, dashed,
+ * 0 to 100%). Input is what upstream records, without the cache; the hit rate is cache read / (input + cache).
+ */
+const props = defineProps<{ state: PanelView<TrendRow[]>; title: string; testId: string }>()
+const emit = defineEmits<{ (e: 'retry'): void }>()
+const { t } = useI18n()
+
+const series = computed<ChartSeries[]>(() => {
+  const rows = props.state.data ?? []
+  if (!rows.some((r) => r.totalTokens > 0)) return []
+  const pick = (f: (r: TrendRow) => number) => rows.map((r) => ({ label: r.label, value: f(r) }))
+  return [
+    { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input) },
+    { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
+    { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 },
+    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%` }
+  ]
+})
+</script>

@@ -10,6 +10,7 @@ import type { SubscriptionItem } from '../billing'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { adminRoutes, resetAdminData } from './adminData'
+import { dashboardRoutes } from './dashboardData'
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
 import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
@@ -288,6 +289,12 @@ const routes: Record<string, Handler> = {
   ...platformRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
+    fail: (status, reason, message) => {
+      throw new MockHttpError(status, reason, message)
+    }
+  }),
+  ...dashboardRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     fail: (status, reason, message) => {
       throw new MockHttpError(status, reason, message)
     }

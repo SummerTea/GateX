@@ -4,7 +4,10 @@
       <component :is="icon" class="h-5 w-5" aria-hidden="true" />
     </div>
     <div class="min-w-0 flex-1">
-      <p class="truncate text-caption text-fg-muted">{{ title }}</p>
+      <p class="truncate text-caption text-fg-muted" :title="help">
+        {{ title }}
+        <GxIcon v-if="help" name="info" class="ml-0.5 inline align-[-1px]" data-test="stat-help" />
+      </p>
       <div class="mt-0.5 flex items-baseline gap-2">
         <p class="truncate text-[20px] font-semibold leading-7 text-fg" :title="String(formattedValue)">
           {{ formattedValue }}
@@ -13,6 +16,10 @@
           <GxIcon v-if="changeType !== 'neutral'" name="arrowUp" :class="changeType === 'down' && 'rotate-180'" />
           {{ formattedChange }}
         </span>
+      </div>
+      <!-- Detail under the figure: a plain line, or whatever the card needs (a small table of percentiles). -->
+      <div v-if="hint || $slots.hint" class="mt-1 text-caption text-fg-muted" data-test="stat-hint">
+        <slot name="hint">{{ hint }}</slot>
       </div>
     </div>
   </div>
@@ -29,6 +36,10 @@ type IconVariant = 'brand' | 'success' | 'warning' | 'danger'
 interface Props {
   title: string
   value: number | string
+  /** A line under the figure (or the `hint` slot). */
+  hint?: string
+  /** How the figure is defined: the title's tooltip, marked by a small icon. */
+  help?: string
   icon?: Component
   iconVariant?: IconVariant
   change?: number

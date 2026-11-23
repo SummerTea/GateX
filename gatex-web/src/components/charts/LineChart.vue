@@ -31,6 +31,7 @@
             :class="colour(s, i).stroke"
             stroke-width="2"
             stroke-linejoin="round"
+            stroke-linecap="round"
             :stroke-dasharray="s.dashed ? '6 4' : undefined"
             vector-effect="non-scaling-stroke"
             :data-test="`chart-path-${s.key}`"
@@ -132,7 +133,7 @@ const series = computed(() => props.series ?? [])
 const labels = computed(() => (series.value[0]?.points ?? []).map((p) => p.label))
 const leftMax = computed(() => axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value))))
 const hasRight = computed(() => series.value.some((s) => s.axis === 'right'))
-const rightMax = computed(() => axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))))
+const rightMax = computed(() => series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))))
 const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatValue)
 const drawn = computed(() =>
   series.value.map((s) => {

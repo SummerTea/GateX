@@ -8,6 +8,8 @@ export interface Coord {
   y: number
   label: string
   value: number
+  /** The value is not a number: the line breaks here (a gap, not a zero). */
+  gap?: boolean
 }
 
 /** One line of a multi-series chart. */
@@ -22,6 +24,8 @@ export interface ChartSeries {
   colour?: number
   /** Formats this series' values in the tooltip (and the right axis). */
   formatValue?: (n: number) => string
+  /** The fixed top of this series' axis (a percentage: 100) instead of its own maximum. */
+  max?: number
 }
 
 const finite = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0)
@@ -46,16 +50,30 @@ export function coords(points: ChartPoint[], w: number, h: number, pad = 6, top?
     x: points.length === 1 ? w / 2 : pad + (inner.w * i) / (points.length - 1),
     y: pad + inner.h - (finite(p.value) / max) * inner.h,
     label: p.label,
-    value: p.value
+    value: p.value,
+    ...(Number.isFinite(p.value) ? {} : { gap: true })
   }))
 }
 
-/** `M x y L x y ...` for the line, and the same path closed down to the baseline for the area fill. */
+/**
+ * `M x y L x y ...` for the line, and the same path closed down to the baseline for the area fill.
+ * A gap (a value that is not a number) breaks the line: it restarts after the gap, and a point alone between
+ * gaps is drawn as a zero-length stroke (a dot, with round caps). The area is drawn over the points that exist.
+ */
 export function paths(cs: Coord[], h: number, pad = 6): { line: string; area: string } {
-  if (cs.length === 0) return { line: '', area: '' }
-  const line = cs.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+  const pts = cs.filter((c) => !c.gap)
+  if (pts.length === 0) return { line: '', area: '' }
+  const at = (c: Coord): string => `${c.x.toFixed(1)} ${c.y.toFixed(1)}`
+  const parts: string[] = []
+  cs.forEach((c, i) => {
+    if (c.gap) return
+    const joined = i > 0 && !cs[i - 1].gap
+    const alone = !joined && (i === cs.length - 1 || !!cs[i + 1].gap)
+    parts.push(joined ? `L${at(c)}` : alone ? `M${at(c)} L${at(c)}` : `M${at(c)}`)
+  })
+  const line = parts.join(' ')
   const base = h - pad
-  const area = `${line} L${cs[cs.length - 1].x.toFixed(1)} ${base} L${cs[0].x.toFixed(1)} ${base} Z`
+  const area = `${line} L${pts[pts.length - 1].x.toFixed(1)} ${base} L${pts[0].x.toFixed(1)} ${base} Z`
   return { line, area }
 }
 

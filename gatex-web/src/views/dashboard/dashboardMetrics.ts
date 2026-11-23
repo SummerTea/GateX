@@ -1,0 +1,146 @@
+/**
+ * The figures of the platform dashboard, computed from what the backends return. The definitions are
+ * AIStack's (lib/admin-dashboard-token-metrics.ts):
+ *  - total input = uncached input + cache creation + cache read (upstream records `input_tokens` without the cache);
+ *  - total tokens = total input + output; cache hit rate = cache read / total input;
+ *  - ISL = total input / requests; OSL = output / requests (the front end divides: no endpoint returns them).
+ */
+import type { PlatformTrendPoint } from '@/api/adminDashboard'
+import type { ResolvedNativeUser } from '@/api/admin'
+import type { LatencyBucket, LatencyStats, RankedUser, ThroughputStats } from '@/api/dashboardAdmin'
+import { bucketLabel } from './dashboardRange'
+
+export interface TokenTotals {
+  requests: number
+  /** Uncached input, as upstream records it. */
+  input: number
+  cacheCreation: number
+  cacheRead: number
+  output: number
+  totalInput: number
+  total: number
+  /** Percent, 0 when there is no input. */
+  cacheHitRate: number
+  /** Undefined without requests. */
+  isl?: number
+  osl?: number
+}
+
+/** A ranking row with the person and team behind its upstream user (null: GateX does not know that user). */
+export type RankedRow = RankedUser & { who: ResolvedNativeUser | null }
+
+const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+export function totalsOf(c: { requests: number; input: number; cacheCreation: number; cacheRead: number; output: number }): TokenTotals {
+  const totalInput = c.input + c.cacheCreation + c.cacheRead
+  return {
+    ...c,
+    totalInput,
+    total: totalInput + c.output,
+    cacheHitRate: totalInput > 0 ? (c.cacheRead / totalInput) * 100 : 0,
+    isl: c.requests > 0 ? totalInput / c.requests : undefined,
+    osl: c.requests > 0 ? c.output / c.requests : undefined
+  }
+}
+
+/** The sum of the buckets of a trend: the figures of the window (every bucket counted once). */
+export function sumTrend(points: PlatformTrendPoint[]): TokenTotals {
+  const sum = { requests: 0, input: 0, cacheCreation: 0, cacheRead: 0, output: 0 }
+  for (const p of points) {
+    sum.requests += n(p.requests)
+    sum.input += n(p.input_tokens)
+    sum.cacheCreation += n(p.cache_creation_tokens)
+    sum.cacheRead += n(p.cache_read_tokens)
+    sum.output += n(p.output_tokens)
+  }
+  return totalsOf(sum)
+}
+
+/** One point of a trend chart: the tokens of the bucket and the first-token time that GateX measured in it. */
+export interface TrendRow {
+  key: string
+  label: string
+  requests: number
+  input: number
+  output: number
+  cacheCreation: number
+  cacheRead: number
+  /** Input including the cache, plus output. */
+  totalTokens: number
+  /** Percent. */
+  hitRate: number
+  /** Null when the bucket has no streamed sample (NaN on a chart: a gap, not a zero). */
+  avgTtft: number | null
+  ttftSamples: number
+  avgDuration: number | null
+}
+
+/**
+ * The grid of the window with upstream's tokens and GateX's latency laid on it, by bucket key (both use the same
+ * key, `YYYY-MM-DD` or `YYYY-MM-DD HH:00`). A key the grid does not have is dropped; a bucket neither side has is
+ * an empty one (zero tokens, no latency), so the axis is the whole window.
+ */
+export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: LatencyBucket[]): TrendRow[] {
+  const tokens = new Map(trend.map((p) => [p.date, p]))
+  const lat = new Map(latency.map((b) => [b.date, b]))
+  return keys.map((key) => {
+    const p = tokens.get(key)
+    const l = lat.get(key)
+    const input = n(p?.input_tokens)
+    const cacheCreation = n(p?.cache_creation_tokens)
+    const cacheRead = n(p?.cache_read_tokens)
+    const output = n(p?.output_tokens)
+    const totalInput = input + cacheCreation + cacheRead
+    const samples = n(l?.ttft_sample_count)
+    const ttft = l?.average_ttft_ms
+    const dur = l?.average_duration_ms
+    return {
+      key,
+      label: bucketLabel(key),
+      requests: n(p?.requests),
+      input,
+      output,
+      cacheCreation,
+      cacheRead,
+      totalTokens: totalInput + output,
+      hitRate: totalInput > 0 ? (cacheRead / totalInput) * 100 : 0,
+      avgTtft: samples > 0 && typeof ttft === 'number' && ttft > 0 ? ttft : null,
+      ttftSamples: samples,
+      avgDuration: typeof dur === 'number' && dur > 0 ? dur : null
+    }
+  })
+}
+
+/** `—` for a figure the backend left null (no sample). */
+export const DASH = '—'
+
+/** `850ms`, `1.2s`. */
+export function msText(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return DASH
+  return v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`
+}
+
+/** `18.3`, `120`: a rate in tokens per second. */
+export function rateText(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return DASH
+  return v >= 100 ? String(Math.round(v)) : v.toFixed(1)
+}
+
+export interface PercentileRow {
+  key: string
+  label: string
+  /** P50, P90, P95, P99. */
+  cells: [string, string, string, string]
+}
+
+/** TTFT, TPOT and request time, one row each; a metric without a sample has no row. */
+export function latencyRows(s: { ttft: LatencyStats; tpot: LatencyStats; duration: LatencyStats }, labels: { ttft: string; tpot: string; duration: string }): PercentileRow[] {
+  const row = (key: 'ttft' | 'tpot' | 'duration', g: LatencyStats): PercentileRow[] =>
+    g.sample_count > 0 ? [{ key, label: labels[key], cells: [msText(g.p50_ms), msText(g.p90_ms), msText(g.p95_ms), msText(g.p99_ms)] }] : []
+  return [...row('ttft', s.ttft), ...row('tpot', s.tpot), ...row('duration', s.duration)]
+}
+
+/** The output rate row: P90 is the rate 90% of the requests reach (the percentiles run descending). */
+export function rateRow(g: ThroughputStats, label: string): PercentileRow | null {
+  return g.sample_count > 0 ? { key: 'rate', label, cells: [rateText(g.p50), rateText(g.p90), rateText(g.p95), rateText(g.p99)] } : null
+}

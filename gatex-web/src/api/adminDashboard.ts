@@ -47,33 +47,20 @@ export interface PlatformTrendPoint {
   actual_cost: number
 }
 
+/** usagestats.ModelStat (by the model the caller asked for). */
 export interface PlatformModelStat {
   model: string
   requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
   total_tokens: number
   cost: number
   actual_cost: number
 }
 
-export interface PlatformGroupStat {
-  group_id: number
-  group_name: string
-  requests: number
-  total_tokens: number
-  cost: number
-  actual_cost: number
-}
-
-/** One row of the spending ranking; the user is the UPSTREAM row (its e-mail is `<team code>-<person's e-mail>`). */
-export interface PlatformUserRank {
-  user_id: number
-  email: string
-  username: string
-  actual_cost: number
-  requests: number
-  tokens: number
-}
-
+/** usagestats.APIKeyUsageTrendPoint: one key's requests and tokens in one bucket. */
 export interface PlatformKeyTrendPoint {
   date: string
   api_key_id: number
@@ -82,27 +69,27 @@ export interface PlatformKeyTrendPoint {
   tokens: number
 }
 
+/** Whole days, the end day INCLUDED (upstream's parseTimeRange reads nothing finer than `start_date`/`end_date`). */
 export interface DashboardRange {
   start_date: string
   end_date: string
+}
+
+/** The filters upstream's trend and model reads share. `model` only narrows the trend: the model split ignores it. */
+export interface DashboardScope {
+  user_id?: number
+  api_key_id?: number
+  model?: string
 }
 
 export async function getPlatformStats(signal?: AbortSignal): Promise<PlatformStats> {
   return (await http.get<PlatformStats>('/admin/dashboard/stats', { signal })).data
 }
 
-export async function getPlatformTrend(p: DashboardRange & { granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<PlatformTrendPoint[]> {
+export async function getPlatformTrend(p: DashboardRange & DashboardScope & { granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<PlatformTrendPoint[]> {
   return (await http.get<{ trend: PlatformTrendPoint[] | null }>('/admin/dashboard/trend', { params: p, signal })).data.trend ?? []
 }
 
-export async function getPlatformModels(p: DashboardRange, signal?: AbortSignal): Promise<PlatformModelStat[]> {
+export async function getPlatformModels(p: DashboardRange & Omit<DashboardScope, 'model'>, signal?: AbortSignal): Promise<PlatformModelStat[]> {
   return (await http.get<{ models: PlatformModelStat[] | null }>('/admin/dashboard/models', { params: p, signal })).data.models ?? []
-}
-
-export async function getPlatformGroups(p: DashboardRange, signal?: AbortSignal): Promise<PlatformGroupStat[]> {
-  return (await http.get<{ groups: PlatformGroupStat[] | null }>('/admin/dashboard/groups', { params: p, signal })).data.groups ?? []
-}
-
-export async function getPlatformUserRanking(p: DashboardRange & { limit: number }, signal?: AbortSignal): Promise<PlatformUserRank[]> {
-  return (await http.get<{ ranking: PlatformUserRank[] | null }>('/admin/dashboard/users-ranking', { params: p, signal })).data.ranking ?? []
 }

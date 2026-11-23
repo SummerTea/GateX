@@ -118,19 +118,49 @@ export default {
     consoleGroups: '分组管理',
     col: { model: '模型', input: '输入 $/百万', output: '输出 $/百万', cacheWrite: '缓存写入 $/百万', cacheRead: '缓存读取 $/百万', official: '官方价 输入 / 输出' }
   },
-  platformDashboard: {
-    stale: '统计数据更新于 {at}，可能滞后',
-    groups: '按分组分布',
-    topUsers: '用户 Top 10（按费用）',
-    card: {
-      keys: '密钥 启用 / 全部',
-      accounts: '上游账号 正常 / 异常 / 限流 / 过载',
-      activeUsers: '上游用户 今日活跃 / 全部',
-      requests: '请求数 今日 / 累计',
-      tokens: 'Token 今日 / 累计',
-      cost: '实际费用 今日 / 累计',
-      rate: '近 5 分钟 RPM / TPM'
-    }
+  dash: {
+    window: '时间范围',
+    preset: '快捷选择',
+    start: '开始时间',
+    end: '结束时间',
+    rangeOrder: '结束时间须晚于开始时间',
+    rangeTooLong: '时间范围不能超过 {days} 天',
+    collapse: '收起',
+    expand: '展开',
+    presets: { today: '今天', yesterday: '昨天', last24h: '近 24 小时', last7d: '近 7 天', last14d: '近 14 天', last30d: '近 30 天', thisMonth: '本月', lastMonth: '上月' },
+    system: {
+      title: '系统指标',
+      keys: 'API Key',
+      keysActive: '启用 {n}',
+      accounts: '模型供应商',
+      accountsHealth: '正常 {ok} · 异常 {bad}',
+      accountsHelp: '异常：报错、限流或过载的上游账号。',
+      activeUsers: '今日活跃用户',
+      usersTotal: '共 {n} 个用户',
+      activeUsersHelp: '今日有请求的用户数，不是登录用户数。',
+      duration: '平均响应耗时',
+      durationHelp: '请求从发起到完成的平均耗时，不是 TTFT。RPM、TPM 为近 5 分钟的每分钟请求数和 Token 数，不随所选时间范围变化。'
+    },
+    range: {
+      requestsTokens: '区间请求 / Token',
+      requestsTokensHelp: '主值为区间请求数。输入含缓存读取与缓存写入；合计 = 输入 + 输出。',
+      isl: '区间 ISL / OSL',
+      islHelp: 'ISL = 输入（含缓存）÷ 请求数；OSL = 输出 ÷ 请求数。输出速率 = 单个请求的输出 Token ÷（总耗时 − TTFT），只统计输出不少于 10 个 Token 的流式请求；P90 表示 90% 的请求不低于该速率。',
+      cacheHit: '区间缓存命中率',
+      cacheHitHelp: '缓存读取 ÷ 输入（含缓存）× 100%，按所选时间范围汇总。',
+      cacheDetail: '缓存读 {read} · 输入 {input}',
+      latency: '区间 TTFT / TPOT',
+      latencyHelp: 'TTFT 为首个 Token 返回耗时；TPOT 为（总耗时 − TTFT）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求；请求耗时统计全部请求。主值为 TTFT 与 TPOT 的平均值。',
+      noStream: '无流式样本',
+      average: '平均',
+      input: '输入（含缓存）',
+      output: '输出',
+      total: '合计',
+      duration: '请求耗时'
+    },
+    models: { title: '模型分布', totalTokens: '总 Token' },
+    trend: { ttft: '总 Token 与 TTFT 趋势', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', input: '输入', output: '输出', cacheRead: '缓存读取', hitRate: '缓存命中率' },
+    users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
   },
   ops: {
     window: '时间窗口',

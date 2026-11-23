@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -79,8 +80,14 @@ func dashboardKey(kind string, start, end time.Time, loc *time.Location, f usage
 }
 
 // dashboardServe answers from the cache or loads, and sets the cache header.
-func (a *API) dashboardServe(c *gin.Context, key string, load func() (any, error)) {
-	v, hit, err := a.dash.get(key, load)
+// The load runs on a context that outlives this request's cancellation: it is
+// shared by every concurrent caller of the key (single flight), so the first
+// caller going away must not fail the others. The query's own time bound
+// (usage.DashboardQueryTimeout) still applies.
+func (a *API) dashboardServe(c *gin.Context, key string, load func(ctx context.Context) (any, error)) {
+	v, hit, err := a.dash.get(key, func() (any, error) {
+		return load(context.WithoutCancel(c.Request.Context()))
+	})
 	if err != nil {
 		fail(c, err, nil)
 		return
@@ -102,8 +109,8 @@ func (a *API) dashboardLatency(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.dashboardServe(c, dashboardKey("summary", start, end, loc, f), func() (any, error) {
-		return a.d.Usage.LatencySummary(c.Request.Context(), start, end, f)
+	a.dashboardServe(c, dashboardKey("summary", start, end, loc, f), func(ctx context.Context) (any, error) {
+		return a.d.Usage.LatencySummary(ctx, start, end, f)
 	})
 }
 
@@ -125,8 +132,8 @@ func (a *API) dashboardLatencyTrend(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.dashboardServe(c, dashboardKey("trend", start, end, loc, f, gran), func() (any, error) {
-		return a.d.Usage.LatencyTrend(c.Request.Context(), start, end, gran, f)
+	a.dashboardServe(c, dashboardKey("trend", start, end, loc, f, gran), func(ctx context.Context) (any, error) {
+		return a.d.Usage.LatencyTrend(ctx, start, end, gran, f)
 	})
 }
 
@@ -156,8 +163,8 @@ func (a *API) dashboardUserRanking(c *gin.Context) {
 	if limit > usage.MaxRankingLimit {
 		limit = usage.MaxRankingLimit + 1 // the service refuses it
 	}
-	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, usage.DashboardFilter{}, sortBy, limit), func() (any, error) {
-		res, err := a.d.Usage.UserRanking(c.Request.Context(), start, end, sortBy, int(limit))
+	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, usage.DashboardFilter{}, sortBy, limit), func(ctx context.Context) (any, error) {
+		res, err := a.d.Usage.UserRanking(ctx, start, end, sortBy, int(limit))
 		if err != nil {
 			return nil, err
 		}

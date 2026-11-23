@@ -71,6 +71,14 @@ func (a *API) patchKey(c *gin.Context) {
 
 // ownTransfers is the caller's own ledger; open to team members.
 func (a *API) ownTransfers(c *gin.Context) {
+	// The range is start/end. Older clients sent from/to, which would be
+	// ignored and answer with every row: refuse them instead.
+	for _, old := range []string{"from", "to"} {
+		if _, given := c.GetQuery(old); given {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "unknown parameter "+old+": use start and end")
+			return
+		}
+	}
 	pg, ok := parsePage(c)
 	if !ok {
 		return

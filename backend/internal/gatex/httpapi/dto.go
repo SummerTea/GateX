@@ -213,10 +213,35 @@ func strs(in []string) []string {
 type ownTransferDTO struct {
 	transferDTO
 	Direction string `json:"direction"`
+	// A party outside the caller's view that handled the money as an
+	// administrator (judged on current data) is named; its id stays null and
+	// *_external stays true. Display name only, never an email.
+	ActorName *string `json:"actor_name"`
+	ActorRole *string `json:"actor_role"`
+	FromName  *string `json:"from_name"`
+	FromRole  *string `json:"from_role"`
+	ToName    *string `json:"to_name"`
+	ToRole    *string `json:"to_role"`
 }
 
 func toOwnTransfer(t teamsvc.OwnTransfer) ownTransferDTO {
-	return ownTransferDTO{transferDTO: toTransferView(t.TransferView), Direction: t.Direction}
+	d := ownTransferDTO{transferDTO: toTransferView(t.TransferView), Direction: t.Direction}
+	d.ActorName, d.ActorRole = partyFields(t.ActorNamed)
+	d.FromName, d.FromRole = partyFields(t.FromNamed)
+	d.ToName, d.ToRole = partyFields(t.ToNamed)
+	return d
+}
+
+func partyFields(p *teamsvc.NamedParty) (name, role *string) {
+	if p == nil {
+		return nil, nil
+	}
+	// A person without a display name has no name to show (null), but the
+	// role is still given.
+	if p.DisplayName != "" {
+		name = &p.DisplayName
+	}
+	return name, &p.Role
 }
 
 type createPersonResp struct {

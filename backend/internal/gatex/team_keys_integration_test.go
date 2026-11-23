@@ -430,8 +430,8 @@ func TestOwnTransfersOverHTTP(t *testing.T) {
 	// A member reads its own ledger: newest first, direction relative to itself.
 	bob := list(k.bs, "")
 	require.Equal(t, 2, bob.Total)
-	require.Equal(t, []string{"actor_external", "actor_member_id", "amount", "created_at", "direction", "from", "from_external",
-		"id", "kind", "notes", "to", "to_external"}, jsonKeys(bob.Items[0]))
+	require.Equal(t, []string{"actor_external", "actor_member_id", "actor_name", "actor_role", "amount", "created_at", "direction", "from", "from_external",
+		"from_name", "from_role", "id", "kind", "notes", "to", "to_external", "to_name", "to_role"}, jsonKeys(bob.Items[0]))
 	require.Equal(t, []any{"out", "reclaim", 4.0, "too much"}, []any{bob.Items[0]["direction"], bob.Items[0]["kind"], bob.Items[0]["amount"], bob.Items[0]["notes"]})
 	require.Equal(t, []any{"in", "transfer", 10.0, "welcome", float64(k.alice.NativeUserID), float64(k.bob.NativeUserID), false},
 		[]any{bob.Items[1]["direction"], bob.Items[1]["kind"], bob.Items[1]["amount"], bob.Items[1]["notes"],
@@ -442,6 +442,7 @@ func TestOwnTransfersOverHTTP(t *testing.T) {
 	require.Equal(t, 3, alice.Total)
 	require.Equal(t, []any{"in", "out", "in"}, []any{alice.Items[0]["direction"], alice.Items[1]["direction"], alice.Items[2]["direction"]})
 	require.Equal(t, []any{"mint", "seed", true, nil}, []any{alice.Items[2]["kind"], alice.Items[2]["notes"], alice.Items[2]["actor_external"], alice.Items[2]["actor_member_id"]})
+	require.Equal(t, "platform_admin", alice.Items[2]["actor_role"], "the platform admin is named by role (see TestOwnTransfersNameAdminCounterparts)")
 	// Only here: the team listings still drop the note of a row with a masked party.
 	for _, path := range []string{fmt.Sprintf("/team/teams/%d/transfers", k.alpha), fmt.Sprintf("/team/members/%d/transfers", k.alice.MemberID)} {
 		r := k.call("GET", path, k.as, nil)
@@ -464,6 +465,11 @@ func TestOwnTransfersOverHTTP(t *testing.T) {
 	for _, bad := range []string{"start=yesterday", "end=nope", "page=0"} {
 		r := k.call("GET", "/team/me/transfers?"+bad, k.bs, nil)
 		require.Equal(t, 400, r.Status, bad)
+	}
+	// The old range names are refused, not ignored (which would list every row).
+	for _, old := range []string{"from=2001-01-01", "to=2001-12-31", "from=2001-01-01&to=2001-12-31", "from=", "to="} {
+		r := k.call("GET", "/team/me/transfers?"+old, k.bs, nil)
+		require.Equal(t, []any{400, httpapi.ReasonInvalidRequest}, []any{r.Status, r.Reason}, "%s: %s", old, r.raw)
 	}
 	require.Equal(t, 401, k.call("GET", "/team/me/transfers", nil, nil).Status)
 	require.Equal(t, 401, k.do("GET", base+"/team/me/transfers", k.bs.gxs, nil).Status, "a GateX session token is not a team credential")

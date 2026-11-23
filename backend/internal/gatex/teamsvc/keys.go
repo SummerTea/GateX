@@ -298,6 +298,22 @@ type OwnTransfer struct {
 	// Direction is "in" when the caller's row received the amount, "out" when it
 	// paid it.
 	Direction string
+	// Named is set for a masked party that is shown by name and role anyway
+	// (see nameAdminCounterparts); nil otherwise.
+	ActorNamed, FromNamed, ToNamed *NamedParty
+}
+
+// Roles a named counterpart is shown with.
+const (
+	PartyTeamAdmin     = "team_admin"
+	PartyPlatformAdmin = "platform_admin"
+)
+
+// NamedParty is a counterpart outside the caller's view that handled the
+// caller's money as an administrator.
+type NamedParty struct {
+	DisplayName string
+	Role        string
 }
 
 // Transfer directions relative to the caller.
@@ -346,5 +362,104 @@ func (s *Service) ListOwnTransfers(ctx context.Context, a Actor, f store.Transfe
 		// The store selected the row because `own` is its sender or receiver.
 		out[i].Notes = r.Notes
 	}
+	if err := s.nameAdminCounterparts(ctx, a, rows, out); err != nil {
+		return nil, 0, err
+	}
 	return out, n, nil
+}
+
+// nameAdminCounterparts gives the display name and role of a masked party of a
+// row of the caller's own ledger when that party is an administrator who could
+// have handled the caller's money:
+//
+//   - platform_admin: the party's upstream row is a genuine platform-admin row
+//     (same test as authsvc.IsPlatformAdminRow, on current data);
+//   - team_admin: the party is an active team_admin of the caller's team or of
+//     one of its ancestors.
+//
+// Only the display name is given; the party stays without an id and
+// *External stays true. Everyone else outside the caller's view stays masked.
+//
+// The ledger records no role or team at the time of the operation, so this is
+// judged on the CURRENT state: a past handler who has since been demoted,
+// disabled or removed (or moved out of the caller's ancestry) is masked again.
+// Only administrators can move balance, so this errs on the side of showing
+// less. Not for platform callers (nothing is masked for them).
+func (s *Service) nameAdminCounterparts(ctx context.Context, a Actor, rows []domain.BalanceTransfer, out []OwnTransfer) error {
+	if a.platform {
+		return nil
+	}
+	need := map[int64]bool{}
+	for i, r := range rows {
+		if out[i].FromExternal && r.FromNativeUserID != nil {
+			need[*r.FromNativeUserID] = true
+		}
+		if out[i].ToExternal && r.ToNativeUserID != nil {
+			need[*r.ToNativeUserID] = true
+		}
+		if out[i].ActorExternal && r.ActorNativeUserID != nil {
+			need[*r.ActorNativeUserID] = true
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(need))
+	for id := range need {
+		ids = append(ids, id)
+	}
+	cps, err := s.st.ResolveCounterparts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	named := make(map[int64]*NamedParty, len(cps))
+	for _, c := range cps {
+		if role := a.adminRoleSeenBy(c); role != "" {
+			named[c.NativeUserID] = &NamedParty{DisplayName: c.PersonDisplayName, Role: role}
+		}
+	}
+	pick := func(id *int64, external bool) *NamedParty {
+		if id == nil || !external {
+			return nil
+		}
+		return named[*id]
+	}
+	for i, r := range rows {
+		out[i].FromNamed = pick(r.FromNativeUserID, out[i].FromExternal)
+		out[i].ToNamed = pick(r.ToNativeUserID, out[i].ToExternal)
+		out[i].ActorNamed = pick(r.ActorNativeUserID, out[i].ActorExternal)
+	}
+	return nil
+}
+
+// adminRoleSeenBy classifies a counterpart for a non-platform viewer: the
+// role it is named with, or "" when it stays masked.
+func (a Actor) adminRoleSeenBy(c store.Counterpart) string {
+	// Same liveness as store's effectiveCond: member, person, upstream row,
+	// team and every ancestor team active and not deleted.
+	live := c.MemberLive && c.MemberStatus == domain.StatusActive &&
+		c.PersonLive && c.PersonStatus == domain.StatusActive &&
+		c.NativeLive && c.TeamLive && c.TeamStatus == domain.StatusActive && c.ChainActive
+	if !live {
+		return ""
+	}
+	if c.NativeRole == service.RoleAdmin {
+		// A genuine platform-admin row sits in the root team and carries the
+		// person's own email. Any other upstream admin row is a tampered one
+		// (ErrTamperedAdminRow): never named.
+		if c.TeamKind == domain.KindRoot && domain.NormalizeEmail(c.NativeEmail) == domain.NormalizeEmail(c.PersonEmail) {
+			return PartyPlatformAdmin
+		}
+		return ""
+	}
+	// The root team's team_admin role is reserved for platform admins
+	// (NewMemberActor refuses it), and the root is everyone's ancestor, so a
+	// root-team row that is not a platform-admin row is never named.
+	if c.TeamKind == domain.KindRoot {
+		return ""
+	}
+	if c.MemberRole == domain.RoleTeamAdmin && domain.InScope(c.TeamPath, a.scope) {
+		return PartyTeamAdmin
+	}
+	return ""
 }

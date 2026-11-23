@@ -231,6 +231,10 @@ type memberLimitsDTO struct {
 	Concurrency    int              `json:"concurrency"`
 	RPMLimit       int              `json:"rpm_limit"`
 	PlatformQuotas []map[string]any `json:"platform_quotas"`
+	// LimitsVersion is opaque. It changes when concurrency, rpm_limit or any
+	// platform quota LIMIT changes, not when usage does. Send it back with a
+	// PATCH to have the change refused (409) if the limits changed meanwhile.
+	LimitsVersion string `json:"limits_version"`
 }
 
 func toMemberLimits(l teamsvc.MemberLimits) memberLimitsDTO {
@@ -240,7 +244,8 @@ func toMemberLimits(l teamsvc.MemberLimits) memberLimitsDTO {
 		// Upstream's own rendering: an expired window reads as zero usage.
 		qs = append(qs, quotaview.LazyZeroQuotaForResponse(q, now, false))
 	}
-	return memberLimitsDTO{memberViewDTO: toMemberView(l.MemberView), Concurrency: l.Concurrency, RPMLimit: l.RPMLimit, PlatformQuotas: qs}
+	return memberLimitsDTO{memberViewDTO: toMemberView(l.MemberView), Concurrency: l.Concurrency, RPMLimit: l.RPMLimit, PlatformQuotas: qs,
+		LimitsVersion: l.Version}
 }
 
 type transferDTO struct {

@@ -966,6 +966,89 @@ func TestLeftoversAndLedgerKindOverHTTP(t *testing.T) {
 	}
 }
 
+func TestLimitsVersionOverHTTP(t *testing.T) {
+	k := newKeysEnv(t)
+	one := func(s *session, member int64) *reply {
+		return k.call("GET", fmt.Sprintf("/team/members/%d/limits", member), s, nil)
+	}
+	patch := func(s *session, member int64, body any) *reply {
+		return k.call("PATCH", fmt.Sprintf("/team/members/%d/limits", member), s, body)
+	}
+	version := func(r *reply) string {
+		t.Helper()
+		require.Equal(t, 200, r.Status, r.raw)
+		v, _ := r.field(t, "limits_version").(string)
+		require.Regexp(t, `^[0-9a-f]{16}$`, v, r.raw)
+		return v
+	}
+
+	// The single read is one item of the list, version included.
+	got := one(k.as, k.bob.MemberID)
+	v0 := version(got)
+	list := k.call("GET", fmt.Sprintf("/team/teams/%d/limits", k.alpha), k.as, nil)
+	require.Equal(t, 200, list.Status, list.raw)
+	var page struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	list.into(t, &page)
+	found := false
+	for _, it := range page.Items {
+		var m struct {
+			ID int64 `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(it, &m))
+		if m.ID == k.bob.MemberID {
+			require.JSONEq(t, string(it), string(got.Data))
+			found = true
+		}
+	}
+	require.True(t, found)
+	require.Equal(t, v0, version(one(k.adm, k.bob.MemberID)))
+	// Isolation of the single read.
+	require.Equal(t, 200, one(k.as, k.dave.MemberID).Status, "the subtree is in scope")
+	require.Equal(t, 200, one(k.as, k.alice.MemberID).Status, "one's own limits can be read")
+	require.Equal(t, 404, one(k.cs, k.bob.MemberID).Status)
+	require.Equal(t, 404, one(k.as, k.erin.MemberID).Status)
+	require.Equal(t, 404, one(k.as, 999999).Status)
+	require.Equal(t, 403, one(k.bs, k.bob.MemberID).Status)
+	require.Equal(t, 401, one(nil, k.bob.MemberID).Status)
+	require.Equal(t, 400, k.call("GET", "/team/members/abc/limits", k.as, nil).Status)
+
+	// A change with the current version: 200 and the next version.
+	ok := patch(k.as, k.bob.MemberID, gin.H{"concurrency": 8, "platform_quotas": []gin.H{{"platform": "anthropic", "daily_limit_usd": 5}}, "limits_version": v0})
+	v1 := version(ok)
+	require.NotEqual(t, v0, v1)
+	require.Equal(t, v1, version(one(k.as, k.bob.MemberID)))
+	// A reset changes usage, not the version.
+	reset := k.call("POST", fmt.Sprintf("/team/members/%d/limits/reset-quota", k.bob.MemberID), k.as, gin.H{"platform": "anthropic", "window": "daily"})
+	require.Equal(t, v1, version(reset))
+
+	// The stale version: 409 with the current item, nothing written.
+	stale := patch(k.adm, k.bob.MemberID, gin.H{"concurrency": 1, "platform_quotas": []gin.H{}, "limits_version": v0})
+	require.Equal(t, []any{409, "GATEX_LIMITS_CHANGED"}, []any{stale.Status, stale.Reason}, stale.raw)
+	require.JSONEq(t, string(one(k.adm, k.bob.MemberID).Data), string(stale.Data), "data is the current item")
+	var cur struct {
+		Concurrency    int              `json:"concurrency"`
+		LimitsVersion  string           `json:"limits_version"`
+		PlatformQuotas []map[string]any `json:"platform_quotas"`
+	}
+	require.NoError(t, json.Unmarshal(stale.Data, &cur))
+	require.Equal(t, []any{8, v1, 1}, []any{cur.Concurrency, cur.LimitsVersion, len(cur.PlatformQuotas)})
+	require.Equal(t, 1, k.count(`SELECT COUNT(*) FROM users WHERE id = $1 AND concurrency = 8`, k.bob.NativeUserID))
+	require.Equal(t, 1, k.count(`SELECT COUNT(*) FROM user_platform_quotas WHERE user_id = $1 AND deleted_at IS NULL AND daily_limit_usd = 5`, k.bob.NativeUserID))
+	// Retrying with the version from the refusal works.
+	require.Equal(t, 200, patch(k.adm, k.bob.MemberID, gin.H{"concurrency": 2, "limits_version": cur.LimitsVersion}).Status)
+	// Without a version the change is applied as before; an empty one is "absent".
+	require.Equal(t, 200, patch(k.as, k.bob.MemberID, gin.H{"concurrency": 6}).Status)
+	require.Equal(t, 200, patch(k.as, k.bob.MemberID, gin.H{"concurrency": 7, "limits_version": ""}).Status)
+	require.Equal(t, 400, patch(k.as, k.bob.MemberID, gin.H{"concurrency": 7, "limits_version": strings.Repeat("a", 65)}).Status)
+	require.Equal(t, 400, patch(k.as, k.bob.MemberID, gin.H{"concurrency": 7, "limits_version": 5}).Status)
+	// The other refusals are not turned into a conflict.
+	self := patch(k.as, k.alice.MemberID, gin.H{"concurrency": 9, "limits_version": v0})
+	require.Equal(t, []any{403, "GATEX_SELF_TARGET"}, []any{self.Status, self.Reason})
+	require.Equal(t, 404, patch(k.cs, k.bob.MemberID, gin.H{"concurrency": 9, "limits_version": v0}).Status)
+}
+
 func TestResolveNativeUsersOverHTTP(t *testing.T) {
 	k := newKeysEnv(t)
 	resolve := func(s *session, query string) *reply {

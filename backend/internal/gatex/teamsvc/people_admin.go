@@ -2,10 +2,15 @@ package teamsvc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -280,6 +285,74 @@ type MemberLimits struct {
 	// Quotas are the row's per-platform cost quotas as stored (upstream's lazy
 	// window reset is applied by the renderer). Platforms without a row have no limit.
 	Quotas []service.UserPlatformQuotaRecord
+	// Version identifies the LIMITS shown here (see limitsVersion): it changes
+	// when the concurrency, the RPM limit or any platform's quota limits change,
+	// and not when usage accumulates or a window is reset.
+	Version string
+}
+
+// limitsVersion derives the version of a set of limits from the values
+// themselves, so nothing has to be stored: a short hash of the concurrency, the
+// RPM limit and, by platform, the three quota limits (a missing limit differs
+// from 0). Equal limits always give the same version; usage is not part of it.
+func limitsVersion(concurrency, rpm int, quotas []service.UserPlatformQuotaRecord) string {
+	lim := func(v *float64) string {
+		if v == nil {
+			return "-"
+		}
+		return strconv.FormatFloat(*v, 'g', -1, 64)
+	}
+	rows := make([]string, 0, len(quotas))
+	for _, q := range quotas {
+		if !q.HasAnyLimit() { // as good as no row at all
+			continue
+		}
+		rows = append(rows, q.Platform+"="+lim(q.DailyLimitUSD)+"/"+lim(q.WeeklyLimitUSD)+"/"+lim(q.MonthlyLimitUSD))
+	}
+	sort.Strings(rows)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("v1|%d|%d|%s", concurrency, rpm, strings.Join(rows, ";"))))
+	return hex.EncodeToString(sum[:8])
+}
+
+func quotaRecordsOf(quotas []store.NativeQuota) map[int64][]service.UserPlatformQuotaRecord {
+	by := map[int64][]service.UserPlatformQuotaRecord{}
+	for _, q := range quotas {
+		by[q.NativeUserID] = append(by[q.NativeUserID], service.UserPlatformQuotaRecord{
+			UserID: q.NativeUserID, Platform: q.Platform,
+			DailyLimitUSD: q.DailyLimit, WeeklyLimitUSD: q.WeeklyLimit, MonthlyLimitUSD: q.MonthlyLimit,
+			DailyUsageUSD: q.DailyUsage, WeeklyUsageUSD: q.WeeklyUsage, MonthlyUsageUSD: q.MonthlyUsage,
+			DailyWindowStart: q.DailyWindowStart, WeeklyWindowStart: q.WeeklyWindowStart, MonthlyWindowStart: q.MonthlyWindow})
+	}
+	return by
+}
+
+// ErrLimitsChanged: the limits_version sent with a change is not the member's
+// current one; somebody changed the limits in between.
+var ErrLimitsChanged = errors.New("teamsvc: the member's limits have changed")
+
+// LimitsChangedError is ErrLimitsChanged with the member's current limits, for
+// the caller to show and decide again.
+type LimitsChangedError struct{ Current *MemberLimits }
+
+func (e *LimitsChangedError) Error() string { return ErrLimitsChanged.Error() }
+func (e *LimitsChangedError) Unwrap() error { return ErrLimitsChanged }
+
+// GetMemberLimits is one item of ListMemberLimits: same scope, the same
+// exclusion of upstream admin rows for non-platform actors, and, like the
+// list, not for removed members (domain.ErrNotFound in every such case).
+func (s *Service) GetMemberLimits(ctx context.Context, a Actor, memberID int64) (*MemberLimits, error) {
+	v, err := s.GetMember(ctx, a, memberID)
+	if err != nil {
+		return nil, err
+	}
+	if v.Member.Status == domain.StatusRemoved {
+		return nil, domain.ErrNotFound
+	}
+	out, err := s.withLimits(ctx, []MemberView{*v})
+	if err != nil {
+		return nil, err
+	}
+	return &out[0], nil
 }
 
 // ListMemberLimits lists the non-removed members of a team (or its subtree) with
@@ -307,14 +380,7 @@ func (s *Service) withLimits(ctx context.Context, views []MemberView) ([]MemberL
 	if err != nil {
 		return nil, err
 	}
-	by := map[int64][]service.UserPlatformQuotaRecord{}
-	for _, q := range quotas {
-		by[q.NativeUserID] = append(by[q.NativeUserID], service.UserPlatformQuotaRecord{
-			UserID: q.NativeUserID, Platform: q.Platform,
-			DailyLimitUSD: q.DailyLimit, WeeklyLimitUSD: q.WeeklyLimit, MonthlyLimitUSD: q.MonthlyLimit,
-			DailyUsageUSD: q.DailyUsage, WeeklyUsageUSD: q.WeeklyUsage, MonthlyUsageUSD: q.MonthlyUsage,
-			DailyWindowStart: q.DailyWindowStart, WeeklyWindowStart: q.WeeklyWindowStart, MonthlyWindowStart: q.MonthlyWindow})
-	}
+	by := quotaRecordsOf(quotas)
 	out := make([]MemberLimits, len(views))
 	for i, v := range views {
 		l := limits[v.Member.NativeUserID]
@@ -322,8 +388,25 @@ func (s *Service) withLimits(ctx context.Context, views []MemberView) ([]MemberL
 		if out[i].Quotas == nil {
 			out[i].Quotas = []service.UserPlatformQuotaRecord{}
 		}
+		out[i].Version = limitsVersion(l.Concurrency, l.RPMLimit, out[i].Quotas)
 	}
 	return out, nil
+}
+
+// currentLimitsVersion reads the limits of one upstream row on the held row
+// lock's own connection and returns their version.
+func (s *Service) currentLimitsVersion(ctx context.Context, lk *rowLock, nativeID int64) (string, error) {
+	ids := []int64{nativeID}
+	limits, err := s.st.NativeLimitsOn(ctx, lk.ex(), ids)
+	if err != nil {
+		return "", err
+	}
+	quotas, err := s.st.NativeQuotasOn(ctx, lk.ex(), ids)
+	if err != nil {
+		return "", err
+	}
+	l := limits[nativeID]
+	return limitsVersion(l.Concurrency, l.RPMLimit, quotaRecordsOf(quotas)[nativeID]), nil
 }
 
 // MaxLimitValue bounds concurrency and RPM (a sanity bound; upstream itself
@@ -348,6 +431,10 @@ type LimitsInput struct {
 	// limit at all, ends up without a quota and its accumulated usage is dropped.
 	// An empty list removes every quota.
 	Quotas *[]PlatformQuotaInput
+	// Version, when not empty, must be the member's current limits version
+	// (MemberLimits.Version) or nothing is written (LimitsChangedError). Empty:
+	// the change is applied whatever the current limits are.
+	Version string
 }
 
 // quotaRecords applies the validation rules of upstream's admin handler
@@ -445,23 +532,60 @@ func (s *Service) SetMemberLimits(ctx context.Context, a Actor, memberID int64, 
 	if a.platform {
 		actorAdmin = a.nativeID
 	}
+	// Every limits change of a row made through GateX runs under that row's lock
+	// (the projection lock: a dedicated connection, bounded by the same
+	// semaphore, never taken inside a transaction). Under it the version is
+	// compared and the writes are made, so of two changes carrying the same
+	// version exactly one finds it current.
+	changed, err := s.writeLimitsLocked(ctx, a, md, in, records, actorAdmin)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := s.limitsAfterWrite(ctx, a, memberID)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		return nil, &LimitsChangedError{Current: cur}
+	}
+	return cur, nil
+}
+
+// writeLimitsLocked compares in.Version (when given) and writes under the row
+// lock. stale reports a version that is not current: nothing was written.
+func (s *Service) writeLimitsLocked(ctx context.Context, a Actor, md *domain.MemberDetail, in LimitsInput,
+	records []service.UserPlatformQuotaRecord, actorAdmin int64) (stale bool, err error) {
+	lk, err := s.lockRow(ctx, md.NativeUserID)
+	if err != nil {
+		return false, err
+	}
+	defer lk.release()
+	if in.Version != "" {
+		cur, err := s.currentLimitsVersion(ctx, lk, md.NativeUserID)
+		if err != nil {
+			return false, err
+		}
+		if cur != in.Version {
+			return true, nil
+		}
+	}
 	if in.Concurrency != nil || in.RPMLimit != nil {
 		if err := s.writeRowLimits(ctx, md.NativeUserID, in.Concurrency, in.RPMLimit, actorAdmin); err != nil {
 			if errors.Is(err, service.ErrUserNotFound) {
-				return nil, domain.ErrNotFound
+				return false, domain.ErrNotFound
 			}
-			return nil, err
+			return false, err
 		}
 	}
 	if in.Quotas != nil {
 		if err := s.writeRowQuotas(ctx, md.NativeUserID, records); err != nil {
-			return nil, fmt.Errorf("platform quotas: %w", err)
+			return false, fmt.Errorf("platform quotas: %w", err)
 		}
 		slog.Info("gatex.quota_updated", "actor_member_id", actorMemberID(a), "actor_native_user_id", a.ownNativeID(),
 			"target_member_id", md.ID, "target_native_user_id", md.NativeUserID,
 			"submitted_count", len(*in.Quotas), "platform_count", len(records))
 	}
-	return s.limitsAfterWrite(ctx, a, memberID)
+	return false, nil
 }
 
 // limitsAfterWrite reads the member back once a limit is stored: the answer no

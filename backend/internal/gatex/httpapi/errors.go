@@ -96,6 +96,7 @@ var errTable = []errEntry{
 	{err: teamsvc.ErrTeamHasBalance, status: http.StatusConflict, reason: "GATEX_TEAM_HAS_BALANCE", msg: "a member of the team still holds balance; reclaim it first", kind: kindWithData},
 	{err: teamsvc.ErrPersonHasMemberships, status: http.StatusConflict, reason: "GATEX_PERSON_HAS_MEMBERSHIPS", msg: "the person still has memberships; remove them first"},
 	{err: teamsvc.ErrQuotasUnavailable, status: http.StatusServiceUnavailable, reason: "GATEX_PLATFORM_QUOTAS_UNAVAILABLE", msg: "the platform quota service is not available"},
+	{err: teamsvc.ErrLimitsChanged, status: http.StatusConflict, reason: "GATEX_LIMITS_CHANGED", msg: "the member's limits were changed in the meantime; review the current values and try again", kind: kindWithData},
 	{err: teamsvc.ErrQuotaNotFound, status: http.StatusNotFound, reason: "GATEX_PLATFORM_QUOTA_NOT_FOUND", msg: "the member has no quota for this platform"},
 	{err: teamsvc.ErrCannotAddPerson, status: http.StatusConflict, reason: "GATEX_CANNOT_ADD_PERSON", msg: "this person cannot be added to the team"},
 	{err: teamsvc.ErrPlatformAdminHolder, status: http.StatusConflict, reason: "GATEX_PLATFORM_ADMIN_HOLDER", msg: "a platform administrator cannot be demoted, disabled or removed through GateX"},

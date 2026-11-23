@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -177,6 +178,8 @@ type patchLimitsReq struct {
 	Concurrency    *int                `json:"concurrency" binding:"omitempty,gte=1"`
 	RPMLimit       *int                `json:"rpm_limit" binding:"omitempty,gte=0"`
 	PlatformQuotas *[]platformQuotaReq `json:"platform_quotas"`
+	// LimitsVersion is optional: the limits_version the change is based on.
+	LimitsVersion string `json:"limits_version" binding:"max=64"`
 }
 
 type resetQuotaReq struct {
@@ -211,7 +214,7 @@ func (a *API) patchMemberLimits(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	in := teamsvc.LimitsInput{Concurrency: req.Concurrency, RPMLimit: req.RPMLimit}
+	in := teamsvc.LimitsInput{Concurrency: req.Concurrency, RPMLimit: req.RPMLimit, Version: req.LimitsVersion}
 	if req.PlatformQuotas != nil {
 		qs := make([]teamsvc.PlatformQuotaInput, len(*req.PlatformQuotas))
 		for i, q := range *req.PlatformQuotas {
@@ -221,6 +224,26 @@ func (a *API) patchMemberLimits(c *gin.Context) {
 		in.Quotas = &qs
 	}
 	l, err := a.d.Team.SetMemberLimits(c.Request.Context(), scopeOf(c).Actor, id, in)
+	if err != nil {
+		// A stale limits_version: the refusal carries the current item.
+		var changed *teamsvc.LimitsChangedError
+		if errors.As(err, &changed) && changed.Current != nil {
+			fail(c, err, toMemberLimits(*changed.Current))
+			return
+		}
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toMemberLimits(*l))
+}
+
+// memberLimits: GET /team/members/:id/limits, one item of the limits list.
+func (a *API) memberLimits(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	l, err := a.d.Team.GetMemberLimits(c.Request.Context(), scopeOf(c).Actor, id)
 	if err != nil {
 		fail(c, err, nil)
 		return

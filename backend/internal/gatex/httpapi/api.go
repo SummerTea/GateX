@@ -143,6 +143,7 @@ func (a *API) Register(r gin.IRouter) {
 	mgr.GET("/teams/:id/keys", a.teamKeys)
 	mgr.PATCH("/keys/:id", a.patchKey)
 	mgr.GET("/teams/:id/limits", a.teamLimits)
+	mgr.GET("/members/:id/limits", a.memberLimits)
 	mgr.PATCH("/members/:id/limits", a.patchMemberLimits)
 	mgr.POST("/members/:id/limits/reset-quota", a.resetMemberQuota)
 	mgr.GET("/members/:id", a.getMember)

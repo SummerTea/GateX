@@ -297,6 +297,12 @@ type NativeLimits struct {
 // NativeLimitsByIDs returns the limits of the given upstream users rows in one
 // query. Ids without a live row are absent from the map.
 func (s *Store) NativeLimitsByIDs(ctx context.Context, nativeUserIDs []int64) (map[int64]NativeLimits, error) {
+	return s.NativeLimitsOn(ctx, s.ex(ctx), nativeUserIDs)
+}
+
+// NativeLimitsOn is NativeLimitsByIDs on a given connection (a held row lock's
+// own, so that the read needs no second pooled connection).
+func (s *Store) NativeLimitsOn(ctx context.Context, ex Executor, nativeUserIDs []int64) (map[int64]NativeLimits, error) {
 	out := make(map[int64]NativeLimits, len(nativeUserIDs))
 	if len(nativeUserIDs) == 0 {
 		return out, nil
@@ -305,7 +311,7 @@ func (s *Store) NativeLimitsByIDs(ctx context.Context, nativeUserIDs []int64) (m
 		id int64
 		l  NativeLimits
 	}
-	rows, err := queryAll(ctx, s.ex(ctx), func(r scanner) (row, error) {
+	rows, err := queryAll(ctx, ex, func(r scanner) (row, error) {
 		var x row
 		return x, r.Scan(&x.id, &x.l.Concurrency, &x.l.RPMLimit)
 	}, `SELECT id, COALESCE(concurrency, 0), COALESCE(rpm_limit, 0) FROM users WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL`,
@@ -333,10 +339,15 @@ type NativeQuota struct {
 // NativeQuotasByIDs returns the live platform quotas of the given upstream
 // users rows in one query, ordered by user and platform.
 func (s *Store) NativeQuotasByIDs(ctx context.Context, nativeUserIDs []int64) ([]NativeQuota, error) {
+	return s.NativeQuotasOn(ctx, s.ex(ctx), nativeUserIDs)
+}
+
+// NativeQuotasOn is NativeQuotasByIDs on a given connection.
+func (s *Store) NativeQuotasOn(ctx context.Context, ex Executor, nativeUserIDs []int64) ([]NativeQuota, error) {
 	if len(nativeUserIDs) == 0 {
 		return nil, nil
 	}
-	return queryAll(ctx, s.ex(ctx), func(r scanner) (NativeQuota, error) {
+	return queryAll(ctx, ex, func(r scanner) (NativeQuota, error) {
 		var q NativeQuota
 		var d, w, m sql.NullFloat64
 		err := r.Scan(&q.NativeUserID, &q.Platform, &d, &w, &m, &q.DailyUsage, &q.WeeklyUsage, &q.MonthlyUsage,

@@ -112,7 +112,7 @@ var methodOf = map[string]string{
 	"ReclaimFrom": "Transfer", "Mint": "Mint", "ContainTampered": "ContainTamperedAdminRow",
 	"ListTeamKeys": "ListTeamKeys", "ListTeamKeysSubtree": "ListTeamKeys", "ListMemberLimits": "ListMemberLimits",
 	"SetKeyStatus": "SetKeyStatus", "SetMemberLimits": "SetMemberLimits", "SetMemberQuotas": "SetMemberLimits",
-	"ResetMemberQuotaWindow": "ResetMemberQuotaWindow",
+	"ResetMemberQuotaWindow": "ResetMemberQuotaWindow", "GetMemberLimits": "GetMemberLimits",
 }
 
 // keyOf gives the member an API key and returns its id.
@@ -260,6 +260,10 @@ func memberOps() []memberOp {
 		{name: "SetMemberLimits", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
 			n := 7
 			_, err := e.svc.SetMemberLimits(bg, a, m.ID, teamsvc.LimitsInput{Concurrency: &n})
+			return err
+		}},
+		{name: "GetMemberLimits", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			_, err := e.svc.GetMemberLimits(bg, a, m.ID)
 			return err
 		}},
 		{name: "SetMemberQuotas", run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {

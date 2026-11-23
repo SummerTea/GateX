@@ -1,147 +1,230 @@
 <template>
   <Page>
-    <section class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 shadow-card" data-test="dash-context">
-      <div class="min-w-0">
-        <h2 class="truncate text-emphasis font-medium text-fg">{{ t('dashboard.welcome', { name: session.displayName }) }}</h2>
-        <p v-if="session.member" class="mt-1 text-body text-fg-muted">
-          {{ t('dashboard.currentTeam', { name: session.member.team.name, code: session.member.team.code }) }}
-        </p>
+    <div class="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-4" data-test="my-filters">
+      <div class="flex flex-col gap-1">
+        <span class="text-caption text-fg-muted">{{ t('team.usage.range') }}</span>
+        <GxDateRangePicker :start-date="range.from" :end-date="range.to" @change="onRange" />
       </div>
-      <GxTag v-if="session.member" tone="brand">{{ t(`role.${session.member.role}`) }}</GxTag>
-    </section>
+      <div class="w-[160px] max-w-full">
+        <GxSelect id="my-group" :model-value="filters.group" :options="groupOptions" :aria-label="t('dash.my.group')" data-test="my-group" @update:model-value="(v) => pick('group', Number(v) || 0)" />
+      </div>
+      <div class="w-[200px] max-w-full">
+        <GxSelect id="my-key" :model-value="filters.key" :options="keyOptions" :aria-label="t('dash.my.key')" data-test="my-key" @update:model-value="(v) => pick('key', Number(v) || 0)" />
+      </div>
+      <div class="w-[200px] max-w-full">
+        <GxSelect id="my-model" :model-value="filters.model" :options="modelOptions" :aria-label="t('team.dashboard.model')" data-test="my-model" @update:model-value="(v) => pick('model', typeof v === 'string' ? v : '')" />
+      </div>
+      <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="my-granularity" @update:model-value="(g) => (granularity = g)" />
+      <GxButton :loading="busy" class="ml-auto" data-test="my-refresh" @click="refresh">
+        <template #icon><GxIcon name="refresh" /></template>
+        {{ t('ops.refresh') }}
+      </GxButton>
+    </div>
+    <PanelError v-if="lookupError" :message="lookupError" data-test="my-lookup-error" @retry="loadLookups" />
 
-    <section v-if="stats.error.value" class="rounded-lg border border-border bg-surface" data-test="stats-error">
-      <GxEmptyState :icon="warnIcon" :title="t('house.list.loadFailed')" :description="stats.error.value" :action-text="t('house.list.retry')" :action-icon="false" @action="stats.reload" />
-    </section>
-    <section v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="stats-row">
-      <template v-if="stats.loading.value || !stats.data.value">
-        <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card" data-test="stat-skeleton">
-          <GxSkeleton variant="rect" width="40px" height="40px" />
-          <div class="flex-1 space-y-2"><GxSkeleton height="12px" width="50%" /><GxSkeleton height="20px" width="70%" /></div>
-        </div>
+    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5" data-test="my-cards">
+      <PanelError v-if="stats.error" class="sm:col-span-2 xl:col-span-5" :message="stats.error" data-test="my-stats-error" @retry="loadStats" />
+      <template v-else-if="!stats.data">
+        <div v-for="i in 5" :key="i" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
       </template>
       <template v-else>
-        <GxStatCard :title="t('dashboard.stat.todayRequests')" :value="formatCompact(stats.data.value.today_requests)" :icon="icon('chartBar')" />
-        <GxStatCard :title="t('dashboard.stat.todayTokens')" :value="formatCompact(stats.data.value.today_tokens)" :icon="icon('grid')" icon-variant="success" />
-        <GxStatCard :title="t('dashboard.stat.todayCost')" :value="formatMoney(stats.data.value.today_actual_cost)" :icon="icon('clock')" icon-variant="warning" />
-        <GxStatCard
-          :title="t('dashboard.stat.apiKeys')"
-          :value="`${stats.data.value.active_api_keys} / ${stats.data.value.total_api_keys}`"
-          :icon="icon('key')"
-        />
+        <GxStatCard v-for="c in cards" :key="c.key" :title="c.title" :value="c.value" :hint="c.hint" :icon="iconOf(c.icon)" :icon-variant="c.variant" :data-test="`my-card-${c.key}`" />
       </template>
     </section>
 
-    <p class="-mt-2 text-caption text-fg-muted" data-test="tz-note">{{ t('dashboard.dayNote', { tz }) }}</p>
+    <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="my-trend" cache-write @retry="loadSnapshot" />
 
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <section class="rounded-lg border border-border bg-surface p-4" data-test="trend-panel">
-        <h3 class="mb-3 text-body font-medium text-fg">{{ t('dashboard.trend.title') }}</h3>
-        <div v-if="trend.loading.value" class="flex h-[140px] items-end gap-3" data-test="trend-skeleton">
-          <GxSkeleton v-for="i in 7" :key="i" :height="`${30 + i * 12}px`" />
-        </div>
-        <GxEmptyState v-else-if="trend.error.value" :icon="warnIcon" :title="t('house.list.loadFailed')" :description="trend.error.value" :action-text="t('house.list.retry')" :action-icon="false" data-test="trend-error" @action="trend.reload" />
-        <p v-else-if="!hasTrend" class="py-10 text-center text-body text-fg-muted" data-test="trend-empty">{{ t('dashboard.trend.empty') }}</p>
-        <div v-else class="flex h-[140px] items-end gap-3" role="img" :aria-label="trendLabel" data-test="trend-bars">
-          <div v-for="p in days" :key="p.date" class="flex h-full min-w-0 flex-1 flex-col justify-end gap-1" aria-hidden="true">
-            <div v-if="p.requests > 0" class="w-full rounded-t bg-brand-500" :style="{ height: `${(p.requests / maxRequests) * 100}%` }" :title="`${p.date} · ${p.requests}`" data-test="trend-bar"></div>
-            <span class="truncate text-center text-caption text-fg-muted">{{ p.date.slice(5) }}</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="rounded-lg border border-border bg-surface p-4" data-test="recent-panel">
-        <div class="mb-3 flex items-center justify-between">
-          <h3 class="text-body font-medium text-fg">{{ t('dashboard.recent.title') }}</h3>
-          <RouterLink to="/keys" class="text-body text-brand-500 hover:text-brand-600">{{ t('dashboard.recent.viewAll') }}</RouterLink>
-        </div>
-        <GxDataTable :columns="recentColumns" :data="recent.data.value?.items ?? []" :loading="recent.loading.value" row-key="id">
-          <template #cell-name="{ row }">{{ decodeEntities(row.name) }}</template>
-          <template #cell-key="{ row }"><MaskedSecret :value="row.key" /></template>
-          <template #cell-last_used_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.last_used_at) }}</span></template>
-          <template #empty>
-            <TableEmpty
-              :error="recent.error.value"
-              :title="t('dashboard.recent.empty')"
-              :description="noGroups ? noGroupHint : t('dashboard.recent.emptyDesc')"
-              :action-text="canCreate ? t('keys.create') : undefined"
-              @retry="recent.reload"
-              @action="router.push('/keys')"
-            />
-          </template>
-        </GxDataTable>
-      </section>
+      <DistributionCard :state="modelRows" :title="t('dash.models.title')" :name-header="t('team.dashboard.model')" test-id="my-models" @retry="loadSnapshot" />
+      <DistributionCard :state="groupRows" :title="t('dash.my.groups')" :name-header="t('dash.my.group')" test-id="my-groups" @retry="loadSnapshot" />
+      <DistributionCard :state="keyRows" :title="t('dash.my.keys')" name-header="API Key" test-id="my-keys" @retry="loadKeyDist" />
     </div>
   </Page>
 </template>
 
 <script setup lang="ts">
-import { computed, h } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { listKeys } from '@/api/keys'
 import { getAvailableGroups } from '@/api/groups'
-import { getDashboardStats, getDashboardTrend } from '@/api/usage'
-import { GxDataTable, GxEmptyState, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
-import { decodeEntities, formatCompact, formatDate, formatDateTime, formatMoney, MaskedSecret, Page, TableEmpty } from '@/components/house'
+import { listKeys } from '@/api/keys'
+import type { ApiKey, Group } from '@/api/types'
+import { getMyModels, getMySnapshot, type MySnapshot } from '@/api/usageDashboard'
+import { getUsageStats, type UsageStats } from '@/api/usageRecords'
+import { GxButton, GxDateRangePicker, GxSelect, GxSkeleton, GxStatCard } from '@/components/base'
+import { decodeEntities, formatCompact, formatDate, formatMoney, Page, Segmented } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
-import { useAsyncResource } from '@/composables/useAsyncResource'
-import { useSessionStore } from '@/stores/session'
+import { loaded } from '@/views/platform/ops/loaded'
+import { msText, trendRows, totalsOf, type DistRow, type TrendRow } from './dashboardMetrics'
+import { bucketKeys, HOURLY_MAX_DAYS, type Granularity } from './dashboardRange'
+import { idlePanel, runPanel, type PanelView } from './panel'
+import PanelError from './PanelError.vue'
+import DistributionCard from './parts/DistributionCard.vue'
+import { iconOf } from './parts/icon'
+import TokenTrend from './parts/TokenTrend.vue'
 
+/**
+ * 工作台 (everybody), after AIStack's workspace dashboard: the member's own use, from the member endpoints only
+ * (/usage/stats, /usage/dashboard/snapshot-v2 and /models, /keys, /groups/available). The filters (days, plan,
+ * API key, model, granularity) narrow every block; each block reads and fails on its own. The member endpoints
+ * take whole days, so this page has no minute window.
+ */
 const { t } = useI18n()
-const router = useRouter()
-const session = useSessionStore()
 
-const stats = useAsyncResource((signal) => getDashboardStats(signal))
-
-const groups = useAsyncResource((signal) => getAvailableGroups(signal))
-const noGroups = computed(() => !groups.loading.value && !groups.error.value && (groups.data.value?.length ?? 0) === 0)
-const canCreate = computed(() => !groups.loading.value && (groups.data.value?.length ?? 0) > 0)
-const isTeamAdmin = computed(() => session.member?.role === 'team_admin' || session.isPlatformAdmin)
-const noGroupHint = computed(() => (isTeamAdmin.value ? t('keys.noGroupDescAdmin') : t('keys.noGroupDesc')))
-
-const tz = (() => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
-  } catch {
-    return 'UTC'
-  }
-})()
-
-/** The last 7 local dates, oldest first. */
-function lastSevenDays(now = new Date()): string[] {
-  return Array.from({ length: 7 }, (_, i) => formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i))))
+/* ---- filters ---- */
+const DAY = 86400000
+const lastDays = (n: number) => {
+  const end = new Date()
+  return { from: formatDate(new Date(end.getFullYear(), end.getMonth(), end.getDate() - (n - 1))), to: formatDate(end) }
 }
-const range = lastSevenDays()
-
-const trend = useAsyncResource((signal) => getDashboardTrend({ start_date: range[0], end_date: range[6], granularity: 'day' }, signal))
-/** The backend only returns days that have rows, so fill the gaps with 0. */
-const days = computed(() => {
-  const byDate = new Map((trend.data.value?.trend ?? []).map((p) => [p.date, p.requests]))
-  return range.map((date) => ({ date, requests: byDate.get(date) ?? 0 }))
-})
-const maxRequests = computed(() => Math.max(1, ...days.value.map((d) => d.requests)))
-const hasTrend = computed(() => days.value.some((d) => d.requests > 0))
-const trendLabel = computed(() => `${t('dashboard.trend.title')}：${days.value.map((d) => `${d.date.slice(5)} ${d.requests}`).join('，')}`)
-
-/** Rows requested for "最近使用". Postgres sorts NULL last_used_at first for DESC, so a larger window is
- *  fetched and filtered/sorted here; a team with more than this many never-used keys can still hide used ones. */
-const RECENT_WINDOW = 100
-const recent = useAsyncResource((signal) =>
-  listKeys({ page: 1, page_size: RECENT_WINDOW, sort_by: 'last_used_at', sort_order: 'desc' }, signal).then((r) => ({
-    items: r.items
-      .filter((k) => k.last_used_at)
-      .sort((a, b) => String(b.last_used_at).localeCompare(String(a.last_used_at)))
-      .slice(0, 5)
-  }))
-)
-const recentColumns = computed<Column[]>(() => [
-  { key: 'name', label: t('keys.col.name') },
-  { key: 'key', label: t('keys.col.key') },
-  { key: 'last_used_at', label: t('keys.col.lastUsedAt') }
+const range = ref(lastDays(7))
+const filters = reactive({ group: 0, key: 0, model: '' })
+const granularity = ref<Granularity>('day')
+const dayOf = (s: string): Date => {
+  const [y, m, d] = s.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+const spanDays = (): number => Math.round((dayOf(range.value.to).getTime() - dayOf(range.value.from).getTime()) / DAY) + 1
+const hourlyAllowed = computed(() => spanDays() <= HOURLY_MAX_DAYS)
+const granularityOptions = computed<Array<{ value: Granularity; label: string; disabled?: boolean; reason?: string }>>(() => [
+  { value: 'hour', label: t('team.dashboard.byHour'), disabled: !hourlyAllowed.value, reason: t('team.dashboard.hourlyLimit', { max: HOURLY_MAX_DAYS }) },
+  { value: 'day', label: t('team.dashboard.byDay') }
 ])
+const dates = () => ({ start_date: range.value.from, end_date: range.value.to })
+const narrow = () => ({ group_id: filters.group || undefined, api_key_id: filters.key || undefined })
 
-/** GxStatCard takes a component; adapt a GxIcon name. */
-const icon = (name: GxIconName) => (_p: unknown, { attrs }: { attrs: Record<string, unknown> }) => h(GxIcon, { name, ...attrs })
-const warnIcon = () => h(GxIcon, { name: 'exclamationTriangle', size: '24px' })
+/* ---- blocks ---- */
+const stats = reactive(loaded<UsageStats>())
+const snapshot = reactive(loaded<MySnapshot>())
+const modelNames = reactive(loaded<string[]>())
+const groups = reactive(loaded<Group[]>())
+const keys = reactive(loaded<ApiKey[]>())
+const keyDist = reactive(loaded<DistRow[]>())
+const panels = () => [stats, snapshot, modelNames, groups, keys, keyDist]
+const busy = computed(() => panels().some((p) => p.loading))
+const failed = (): string => t('house.list.loadFailed')
+
+const loadStats = () => runPanel(stats, (s) => getUsageStats({ ...dates(), ...narrow(), model: filters.model || undefined }, s), failed())
+const loadSnapshot = () => runPanel(snapshot, (s) => getMySnapshot({ ...dates(), ...narrow(), model: filters.model || undefined, granularity: granularity.value }, s), failed())
+const loadModelNames = () => runPanel(modelNames, async (s) => (await getMyModels({ ...dates(), ...narrow() }, s)).map((m) => m.model), failed())
+const loadGroups = () => runPanel(groups, (s) => getAvailableGroups(s), failed())
+
+/** The keys the filter offers (of the chosen plan); the distribution reads the ones that were used lately. */
+const KEY_WINDOW = 100
+const DIST_KEYS = 20
+const loadKeys = () =>
+  runPanel(
+    keys,
+    async (s) => (await listKeys({ page: 1, page_size: KEY_WINDOW, group_id: filters.group || undefined, sort_by: 'last_used_at', sort_order: 'desc' }, s)).items,
+    failed()
+  )
+/** One stats read per key (up to DIST_KEYS, five at a time): the share of each key in the window, as AIStack does. */
+async function readKeyDist(s: AbortSignal): Promise<DistRow[]> {
+  const list = (keys.data ?? []).filter((k) => (!filters.key || k.id === filters.key) && k.last_used_at).slice(0, DIST_KEYS)
+  const out: DistRow[] = []
+  for (let i = 0; i < list.length; i += 5) {
+    const batch = await Promise.all(list.slice(i, i + 5).map((k) => getUsageStats({ ...dates(), ...narrow(), api_key_id: k.id, model: filters.model || undefined }, s)))
+    batch.forEach((st, j) => out.push({ key: list[i + j].id, name: decodeEntities(list[i + j].name), requests: st.total_requests, tokens: st.total_tokens }))
+  }
+  return out.filter((r) => r.tokens > 0 || r.requests > 0).sort((a, b) => b.tokens - a.tokens)
+}
+const loadKeyDist = async (): Promise<void> => {
+  if (keys.error) {
+    // The distribution cannot be read without the keys: it fails with them (and is read again with them).
+    keyDist.controller?.abort()
+    Object.assign(keyDist, { loading: false, error: keys.error, data: null })
+    return
+  }
+  if (!keys.data) return idlePanel(keyDist)
+  await runPanel(keyDist, readKeyDist, failed())
+}
+const lookupError = computed(() => (groups.error ? failed() : keys.error ? failed() : modelNames.error ? failed() : ''))
+const loadLookups = (): void => {
+  if (groups.error) void loadGroups()
+  if (keys.error) void loadKeys().then(loadKeyDist)
+  if (modelNames.error) void loadModelNames()
+}
+
+function loadAll(): void {
+  void loadStats()
+  void loadSnapshot()
+  void loadModelNames()
+  void loadGroups()
+  void loadKeys().then(loadKeyDist)
+}
+loadAll()
+
+type Changed = 'range' | 'group' | 'key' | 'model' | 'granularity'
+function reload(changed: Changed[]): void {
+  const has = (...c: Changed[]) => c.some((x) => changed.includes(x))
+  if (has('range', 'group', 'key', 'model')) void loadStats()
+  if (has('range', 'group', 'key', 'model', 'granularity')) void loadSnapshot()
+  if (has('range', 'group', 'key')) void loadModelNames()
+  // the keys offered follow the plan; the distribution follows everything but the granularity
+  if (has('group')) void loadKeys().then(loadKeyDist)
+  else if (has('range', 'key', 'model')) void loadKeyDist()
+}
+watch([range, () => filters.group, () => filters.key, () => filters.model, granularity], ([r, g, k, m, gr], [pr, pg, pk, pm, pgr]) => {
+  const changed: Changed[] = []
+  if (r !== pr) changed.push('range')
+  if (g !== pg) changed.push('group')
+  if (k !== pk) changed.push('key')
+  if (m !== pm) changed.push('model')
+  if (gr !== pgr) changed.push('granularity')
+  reload(changed)
+})
+onBeforeUnmount(() => panels().forEach((p) => p.controller?.abort()))
+
+/** A choice narrows the ones after it: a plan resets the key and the model, a key resets the model (as AIStack). */
+function pick(field: 'group' | 'key' | 'model', value: number | string): void {
+  if (field === 'group') Object.assign(filters, { group: value as number, key: 0, model: '' })
+  else if (field === 'key') Object.assign(filters, { key: value as number, model: '' })
+  else filters.model = value as string
+}
+function onRange(r: { startDate: string; endDate: string }): void {
+  if (r.startDate === range.value.from && r.endDate === range.value.to) return
+  const next = { from: r.startDate, to: r.endDate }
+  filters.model = ''
+  range.value = next
+  if (!hourlyAllowed.value) granularity.value = 'day'
+}
+function refresh(): void {
+  loadAll()
+}
+
+const groupOptions = computed(() => [{ value: 0, label: t('dash.my.allGroups') }, ...(groups.data ?? []).map((g) => ({ value: g.id, label: g.name }))])
+const keyOptions = computed(() => {
+  const list = keys.data ?? []
+  const extra = filters.key && !list.some((k) => k.id === filters.key) ? [{ value: filters.key, label: `#${filters.key}` }] : []
+  return [{ value: 0, label: t('dash.drill.allKeys') }, ...list.map((k) => ({ value: k.id, label: decodeEntities(k.name) })), ...extra]
+})
+const modelOptions = computed(() => {
+  const names = [...new Set([...(modelNames.data ?? []), ...(filters.model ? [filters.model] : [])])].sort()
+  return [{ value: '', label: t('dash.my.allModels') }, ...names.map((m) => ({ value: m, label: m }))]
+})
+
+/* ---- what is shown ---- */
+type Variant = 'brand' | 'success' | 'warning' | 'danger'
+const cards = computed<Array<{ key: string; title: string; value: string; hint?: string; icon: GxIconName; variant: Variant }>>(() => {
+  const s = stats.data
+  if (!s) return []
+  const c = totalsOf({ requests: s.total_requests, input: s.total_input_tokens, cacheCreation: s.total_cache_creation_tokens, cacheRead: s.total_cache_read_tokens, output: s.total_output_tokens })
+  return [
+    { key: 'requests', title: t('dash.my.requests'), value: formatCompact(s.total_requests), icon: 'chartBar', variant: 'success' },
+    { key: 'tokens', title: 'Token', value: formatCompact(s.total_tokens), hint: t('dash.my.tokensDetail', { input: formatCompact(s.total_input_tokens), output: formatCompact(s.total_output_tokens) }), icon: 'grid', variant: 'warning' },
+    { key: 'cache', title: t('dash.my.cache'), value: `${c.cacheHitRate.toFixed(1)}%`, hint: t('dash.my.cacheDetail', { read: formatCompact(s.total_cache_read_tokens), write: formatCompact(s.total_cache_creation_tokens) }), icon: 'inbox', variant: 'brand' },
+    { key: 'cost', title: t('dash.my.cost'), value: formatMoney(s.total_actual_cost), hint: t('dash.my.costStandard', { cost: formatMoney(s.total_cost) }), icon: 'link', variant: 'brand' },
+    { key: 'duration', title: t('dash.my.duration'), value: msText(s.average_duration_ms), icon: 'clock', variant: 'danger' }
+  ]
+})
+
+const gridKeys = (): string[] => {
+  const start = dayOf(range.value.from)
+  const end = new Date(dayOf(range.value.to).getTime() + DAY)
+  return bucketKeys({ start, end }, granularity.value)
+}
+const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: snapshot.loading, error: snapshot.error, data: snapshot.data ? trendRows(gridKeys(), snapshot.data.trend, []) : null }))
+const snapshotRows = <T,>(f: (s: MySnapshot) => T[]): PanelView<T[]> => ({ loading: snapshot.loading, error: snapshot.error, data: snapshot.data ? f(snapshot.data) : null })
+const modelRows = computed<PanelView<DistRow[]>>(() => snapshotRows((s) => s.models.map((m) => ({ key: m.model, name: m.model, requests: m.requests, tokens: m.total_tokens }))))
+const groupRows = computed<PanelView<DistRow[]>>(() => snapshotRows((s) => s.groups.map((g) => ({ key: g.group_id, name: g.group_name, requests: g.requests, tokens: g.total_tokens }))))
+const keyRows = computed<PanelView<DistRow[]>>(() => ({ loading: keyDist.loading || keys.loading, error: keyDist.error, data: keyDist.data }))
 </script>

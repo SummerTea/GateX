@@ -29,6 +29,14 @@ export interface TokenTotals {
 /** A ranking row with the person and team behind its upstream user (null: GateX does not know that user). */
 export type RankedRow = RankedUser & { who: ResolvedNativeUser | null }
 
+/** One row of a distribution card (a model, a plan, an API key). */
+export interface DistRow {
+  key: string | number
+  name: string
+  requests: number
+  tokens: number
+}
+
 const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 export function totalsOf(c: { requests: number; input: number; cacheCreation: number; cacheRead: number; output: number }): TokenTotals {

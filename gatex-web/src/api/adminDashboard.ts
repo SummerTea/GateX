@@ -90,6 +90,25 @@ export async function getPlatformTrend(p: DashboardRange & DashboardScope & { gr
   return (await http.get<{ trend: PlatformTrendPoint[] | null }>('/admin/dashboard/trend', { params: p, signal })).data.trend ?? []
 }
 
+/** The keys of one upstream user (GET /admin/users/:id/api-keys): only what a filter needs. The key itself is never read here. */
+export interface UserKeyOption {
+  id: number
+  name: string
+  status: string
+}
+
+/** Every key of the user, 100 at a time (the server pages this list). */
+export async function listUserKeys(userId: number, signal?: AbortSignal): Promise<UserKeyOption[]> {
+  const out: UserKeyOption[] = []
+  for (let page = 1; page <= 20; page++) {
+    const { data } = await http.get<{ items: Array<UserKeyOption & Record<string, unknown>> | null; total: number }>(`/admin/users/${userId}/api-keys`, { params: { page, page_size: 100 }, signal })
+    const items = data.items ?? []
+    out.push(...items.map((k) => ({ id: k.id, name: k.name, status: k.status })))
+    if (items.length === 0 || out.length >= data.total) break
+  }
+  return out
+}
+
 export async function getPlatformModels(p: DashboardRange & Omit<DashboardScope, 'model'>, signal?: AbortSignal): Promise<PlatformModelStat[]> {
   return (await http.get<{ models: PlatformModelStat[] | null }>('/admin/dashboard/models', { params: p, signal })).data.models ?? []
 }

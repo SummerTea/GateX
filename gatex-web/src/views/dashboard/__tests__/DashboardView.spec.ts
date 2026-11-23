@@ -1,119 +1,251 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RouterView } from 'vue-router'
-import { cleanup, mountReal, $, $$ } from '@/components/base/__tests__/real'
-import DashboardView from '../DashboardView.vue'
-import { captureRequests, loginAs, makeRouter, waitFor } from '@/views/keys/__tests__/helpers'
+import { flushPromises } from '@vue/test-utils'
+import { GxDateRangePicker } from '@/components/base'
+import { cleanup } from '@/components/base/__tests__/real'
+import { getUsageStats } from '@/api/usageRecords'
 import { setMockFault } from '@/api/mock'
-
-const usage = vi.hoisted(() => ({ fail: false }))
-vi.mock('@/api/usage', async (orig) => {
-  const real = await orig<typeof import('@/api/usage')>()
-  return { ...real, getDashboardStats: (...a: Parameters<typeof real.getDashboardStats>) => (usage.fail ? Promise.reject({ status: 500, message: '统计服务异常' }) : real.getDashboardStats(...a)) }
-})
+import DashboardView from '../DashboardView.vue'
+import { $, $$, btn, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
-async function mountDash(email: string, index = 0) {
-  const { pinia } = await loginAs(email, index)
-  const router = await makeRouter(DashboardView, '/dashboard')
-  mountReal(RouterView, { global: { plugins: [router, pinia] } })
+let cap: ReturnType<typeof captureRequests>
+let con: ReturnType<typeof spyConsole>
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const dayStr = (offset: number) => {
+  const d = new Date()
+  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset)
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`
+}
+const RANGE = { start_date: dayStr(-6), end_date: dayStr(0) }
+const get = (path: string) => cap.where('GET', path)
+const stats = () => get('/usage/stats')
+const snapshot = () => get('/usage/dashboard/snapshot-v2')
+const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+const rowsOf = (card: string) => $$(`[data-test=${card}] [data-test=dist-row]`).map((r) => r.querySelector('td')!.textContent!.trim())
+
+const ready = async () => {
+  await waitFor(() => !$('[data-test=my-refresh]')!.hasAttribute('aria-busy'))
+  await flushPromises()
 }
 
-beforeEach(() => (usage.fail = false))
-afterEach(cleanup)
+async function mount(email = 'alice@gatex.dev', index = 0, setup?: () => void) {
+  cap = captureRequests()
+  const r = await mountView(DashboardView, '/dashboard', email, index, '/dashboard', async () => setup?.())
+  await ready()
+  return r
+}
 
-describe('DashboardView', () => {
-  it('renders context, four stat cards from /usage/dashboard/stats, trend and recent keys', async () => {
-    await mountDash('alice@gatex.dev', 0)
-    expect($('[data-test=stat-skeleton]')).not.toBeNull()
-    await waitFor(() => !$('[data-test=stat-skeleton]'))
-    const ctx = $('[data-test=dash-context]')!.textContent!
-    expect(ctx).toContain('欢迎回来，Alice')
-    expect(ctx).toContain('研发中心（rd）')
-    expect(ctx).toContain('团队管理员')
-    const cards = $('[data-test=stats-row]')!.textContent!
-    for (const s of ['今日请求数', '今日 Token', '今日消耗', 'API 密钥', '222', '3 / 6', '$2.34']) expect(cards).toContain(s)
-    await waitFor(() => !!$('[data-test=trend-bars]') && $$('[data-test=recent-panel] tbody tr').length > 0)
-    expect($$('[data-test=trend-bars] > div')).toHaveLength(7)
-    expect($('[data-test=recent-panel]')!.textContent).toMatch(/sk-…\w{4}/)
+beforeEach(() => {
+  con = spyConsole()
+})
+afterEach(() => {
+  cap?.stop()
+  con.restore()
+  cleanup()
+})
+
+describe('工作台: what is asked, and of whom', () => {
+  it('reads the member endpoints only, for the last seven days by day; no admin read, no platform read', async () => {
+    await mount()
+    expect(stats().find((c) => c.params.api_key_id === undefined)!.params).toMatchObject(RANGE)
+    expect(snapshot()).toHaveLength(1)
+    expect(snapshot()[0].params).toMatchObject({ ...RANGE, granularity: 'day', include_trend: true, include_model_stats: true, include_group_stats: true })
+    expect(get('/usage/dashboard/models')[0].params).toMatchObject({ ...RANGE, model_source: 'requested' })
+    expect(get('/groups/available')).toHaveLength(1)
+    expect(get('/keys')[0].params).toMatchObject({ page: 1, page_size: 100, sort_by: 'last_used_at', sort_order: 'desc' })
+    // (the login and team selection before the page mounts are the session's, not the page's)
+    expect(cap.calls.filter((c) => c.url.includes('/admin/') || c.url.includes('/gatex/admin'))).toEqual([])
+    expect(cap.calls.filter((c) => c.url.includes('/native-users'))).toEqual([])
+    // no group, key or model filter by default
+    expect(snapshot()[0].params.group_id).toBeUndefined()
+    expect(snapshot()[0].params.api_key_id).toBeUndefined()
+    expect(snapshot()[0].params.model).toBeUndefined()
   })
 
-  it('shows per-team data and an empty recent list', async () => {
-    await mountDash('alice@gatex.dev', 1)
-    await waitFor(() => !!$('[data-test=trend-empty]'))
-    expect($('[data-test=stats-row]')!.textContent).toContain('0 / 0')
-    await waitFor(() => !!$('[data-test=recent-panel] [data-test=list-empty]'))
+  it('one stats read per key that was used (not per row): each with its own api_key_id', async () => {
+    await mount()
+    const perKey = stats().filter((c) => c.params.api_key_id !== undefined)
+    expect(perKey.length).toBeGreaterThan(0)
+    expect(new Set(perKey.map((c) => c.params.api_key_id)).size).toBe(perKey.length)
+    expect(perKey.length).toBeLessThanOrEqual(20)
+  })
+})
+
+describe('工作台: what is shown', () => {
+  it('the five cards: requests, tokens with input and output, cache hit rate with read and write, cost with the standard cost, average response', async () => {
+    await mount()
+    const s = await getUsageStats(RANGE)
+    const card = (k: string) => text(`[data-test=my-card-${k}]`)
+    expect($$('[data-test^=my-card-]')).toHaveLength(5)
+    expect(card('requests')).toContain(String(s.total_requests))
+    expect(card('tokens')).toContain('输入')
+    expect(card('tokens')).toContain('输出')
+    const hit = (s.total_cache_read_tokens / (s.total_input_tokens + s.total_cache_creation_tokens + s.total_cache_read_tokens)) * 100
+    expect(card('cache')).toContain(`${hit.toFixed(1)}%`)
+    expect(card('cache')).toMatch(/读取 .+ \/ 写入 .+/)
+    expect(card('cost')).toContain(`$${s.total_actual_cost.toFixed(2)}`)
+    expect(card('cost')).toContain('标准费用')
+    expect(card('duration')).toMatch(/\d(\.\d)?s|\dms/)
+    expect($('[data-test=my-cards]')!.textContent).not.toMatch(/NaN|undefined/)
   })
 
-  it('shows an error state and recovers on retry', async () => {
-    usage.fail = true
-    await mountDash('bob@gatex.dev')
-    await waitFor(() => !!$('[data-test=stats-error]'))
-    expect($('[data-test=stats-error]')!.textContent).toContain('统计服务异常')
-    usage.fail = false
-    ;([...$('[data-test=stats-error]')!.querySelectorAll('button')].find((b) => b.textContent!.includes('重试')) as HTMLElement).click()
-    await waitFor(() => !!$('[data-test=stats-row]') && !$('[data-test=stats-error]') && !$('[data-test=stat-skeleton]'))
-    expect($('[data-test=stats-row]')!.textContent).toContain('1.3K')
+  it('the token trend: input, output, cache write, cache read and the hit rate, on the seven days', async () => {
+    await mount()
+    expect($$('[data-test=my-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存写入', '缓存读取', '缓存命中率'])
+    expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7)
+    expect($('[data-test=my-trend] [data-test=chart-axis-right]')!.textContent).toBe('100.0%')
   })
 
-  it('fills the days the backend omits with 0: 7 labelled days, no bar for zero days, accessible summary', async () => {
-    await mountDash('alice@gatex.dev', 0)
-    await waitFor(() => !!$('[data-test=trend-bars]'))
-    const chart = $('[data-test=trend-bars]')!
-    expect(chart.getAttribute('role')).toBe('img')
-    expect($$('[data-test=trend-bars] > div')).toHaveLength(7)
-    const bars = $$('[data-test=trend-bar]')
-    expect(bars.length).toBeGreaterThan(0)
-    expect(bars.length).toBeLessThan(7)
-    const label = chart.getAttribute('aria-label')!
-    expect(label).toContain('近 7 天请求数')
-    expect(label.match(/\d\d-\d\d \d+/g)).toHaveLength(7)
-    expect(label).toMatch(/ 0(，|$)/) // zero days are spelled out
-    // The request asks for exactly the local 7-day window.
-    expect($$('[data-test=trend-bars] > div > span').map((e) => e.textContent)).toHaveLength(7)
+  it('the three distributions: models, plans and API keys, with requests and tokens', async () => {
+    await mount()
+    expect(rowsOf('my-models').sort()).toEqual(['claude-sonnet-4', 'gemini-2.5-pro', 'gpt-4o'])
+    expect(rowsOf('my-groups').length).toBeGreaterThan(0)
+    expect(rowsOf('my-groups').every((n) => ['Claude 标准', 'OpenAI 标准', 'Gemini 实验'].includes(n))).toBe(true)
+    expect(rowsOf('my-keys').length).toBeGreaterThan(0)
+    expect($$('[data-test=my-models] [data-test=chart-arc]').length).toBeGreaterThan(0)
   })
 
-  it('recent keys: the larger window is filtered and sorted client-side (NULL last_used first for DESC)', async () => {
-    await loginAs('bob@gatex.dev')
-    const cap = captureRequests()
-    try {
-      await mountDash('bob@gatex.dev')
-      await waitFor(() => $$('[data-test=recent-panel] tbody tr').length === 5 && !$('[data-test=recent-panel] .animate-pulse'))
-      const keysCall = cap.where('GET', '/keys')[0]
-      expect(keysCall.params).toMatchObject({ page: 1, page_size: 100, sort_by: 'last_used_at', sort_order: 'desc' })
-      const times = $$('[data-test=recent-panel] tbody tr').map((r) => r.querySelectorAll('td')[2].textContent!.trim())
-      expect(times.every((x) => /^\d{4}-/.test(x))).toBe(true)
-      expect(times).toEqual(times.slice().sort().reverse())
-    } finally {
-      cap.stop()
-    }
+  it('has no AIStack-only block and nothing of the old page', async () => {
+    await mount()
+    expect($('[data-test=recent-panel]')).toBeNull()
+    expect($('[data-test=dash-context]')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/快捷操作|场景|模型 Token 使用趋势|GPU/)
+    // the secret of a key is never on the page
+    expect(document.body.textContent).not.toMatch(/sk-[a-z0-9]{20}/)
   })
 
-  it('no groups: no 新建密钥 CTA; a team admin is pointed at the group grants', async () => {
-    await mountDash('alice@gatex.dev', 1)
-    await waitFor(() => !!$('[data-test=recent-panel] [data-test=list-empty]'))
-    const panel = $('[data-test=recent-panel]')!.textContent!
-    expect(panel).toContain('分组授权')
-    expect(panel).not.toContain('联系团队管理员')
-    expect([...panel.matchAll(/新建密钥/g)]).toHaveLength(0)
+  it('a member without use: zero cards, empty chart and distributions, no error', async () => {
+    const ok = (data: object) => ({ code: 0, message: 'success', data })
+    await mount('alice@gatex.dev', 0, () => {
+      const zero = { total_requests: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_tokens: 0, total_cache_creation_tokens: 0, total_cache_read_tokens: 0, total_tokens: 0, total_cost: 0, total_actual_cost: 0, average_duration_ms: 0 }
+      setMockFault({ method: 'GET', path: '/usage/stats', body: ok(zero) })
+      setMockFault({ method: 'GET', path: '/usage/dashboard/snapshot-v2', body: ok({ granularity: 'day', trend: null, models: null, groups: null }) })
+      setMockFault({ method: 'GET', path: '/keys', body: ok({ items: [], total: 0, page: 1, page_size: 100, pages: 1 }) })
+    })
+    expect($$('[data-test$=-error]')).toHaveLength(0)
+    expect(text('[data-test=my-card-requests]')).toContain('0')
+    expect(text('[data-test=my-card-cache]')).toContain('0.0%')
+    expect($('[data-test=my-trend] [data-test=chart-empty]')).not.toBeNull()
+    for (const id of ['my-models', 'my-groups', 'my-keys']) expect($(`[data-test=${id}-empty]`), id).not.toBeNull()
+    expect(document.body.textContent).not.toMatch(/NaN|undefined/)
+  })
+})
+
+describe('工作台: the filters', () => {
+  it('a model narrows the cards, the trend and the distributions; the model list is not read again', async () => {
+    await mount()
+    const modelReads = get('/usage/dashboard/models').length
+    await pickOption('my-model', 'gpt-4o')
+    await waitFor(() => stats().some((c) => c.params.model === 'gpt-4o' && c.params.api_key_id === undefined) && snapshot().length === 2)
+    await ready()
+    expect(snapshot()[1].params.model).toBe('gpt-4o')
+    expect(stats().filter((c) => c.params.model === 'gpt-4o' && c.params.api_key_id !== undefined).length).toBeGreaterThan(0)
+    expect(get('/usage/dashboard/models')).toHaveLength(modelReads)
+    expect(rowsOf('my-models')).toEqual(['gpt-4o'])
+    const s = await getUsageStats({ ...RANGE, model: 'gpt-4o' })
+    expect(text('[data-test=my-card-requests]')).toContain(String(s.total_requests))
   })
 
-  it('no groups: a plain member is told to ask the team admin', async () => {
-    await loginAs('bob@gatex.dev')
-    setMockFault({ method: 'GET', path: '/groups/available', status: 200, body: { code: 0, message: 'success', data: [] } })
-    const { pinia } = await loginAs('bob@gatex.dev')
-    setMockFault({ method: 'GET', path: '/groups/available', status: 200, body: { code: 0, message: 'success', data: [] } })
-    setMockFault({ method: 'GET', path: '/keys', status: 200, body: { code: 0, message: 'success', data: { items: [], total: 0, page: 1, page_size: 100, pages: 1 } } })
-    const router = await makeRouter(DashboardView, '/dashboard')
-    mountReal(RouterView, { global: { plugins: [router, pinia] } })
-    await waitFor(() => !!$('[data-test=recent-panel] [data-test=list-empty]'))
-    expect($('[data-test=recent-panel]')!.textContent).toContain('联系团队管理员')
+  it('an API key narrows everything and resets the model; the keys list is not read again', async () => {
+    await mount()
+    await pickOption('my-model', 'gpt-4o')
+    await ready()
+    const keysReads = get('/keys').length
+    click(document.getElementById('my-key'))
+    await waitFor(() => $$('[role=option]').length > 1)
+    const first = $$('[role=option]')[1]
+    const name = first.textContent!.trim()
+    click(first)
+    await waitFor(() => snapshot().length === 3)
+    await ready()
+    const last = snapshot()[2].params
+    expect(last.api_key_id).toBeTypeOf('number')
+    expect(last.model).toBeUndefined()
+    expect(get('/keys')).toHaveLength(keysReads)
+    // the key distribution then holds that key alone
+    expect(name).not.toBe('全部 API Key')
+    expect(rowsOf('my-keys').length).toBeLessThanOrEqual(1)
   })
 
-  it('the day note names the server day and the timezone', async () => {
-    await mountDash('alice@gatex.dev', 0)
-    await waitFor(() => !!$('[data-test=tz-note]'))
-    expect($('[data-test=tz-note]')!.textContent).toContain('服务器日期')
-    expect($('[data-test=tz-note]')!.textContent).toMatch(/\（.+\）/)
+  it('a plan resets the key and the model, and the keys offered are those of the plan', async () => {
+    await mount()
+    await pickOption('my-group', 'Claude 标准')
+    await waitFor(() => get('/keys').length === 2)
+    await ready()
+    expect(get('/keys')[1].params).toMatchObject({ group_id: 1 })
+    expect(snapshot()[1].params).toMatchObject({ group_id: 1 })
+    expect(snapshot()[1].params.api_key_id).toBeUndefined()
+    expect(get('/usage/dashboard/models')[1].params.group_id).toBe(1)
+  })
+
+  it('another range reads every block again and clears the model', async () => {
+    const { w } = await mount()
+    await pickOption('my-model', 'gpt-4o')
+    await ready()
+    w.findComponent(GxDateRangePicker).vm.$emit('change', { startDate: dayStr(-2), endDate: dayStr(0), preset: null })
+    await waitFor(() => snapshot().length === 3)
+    await ready()
+    expect(snapshot()[2].params).toMatchObject({ start_date: dayStr(-2), end_date: dayStr(0) })
+    expect(snapshot()[2].params.model).toBeUndefined()
+    expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(3)
+  })
+
+  it('by hour reads the trend again (the hours of the days); over seven days it is disabled with its reason and falls back', async () => {
+    const { w } = await mount()
+    click($('[data-test=my-granularity] [data-value=hour]'))
+    await waitFor(() => snapshot().length === 2)
+    await ready()
+    expect(snapshot()[1].params.granularity).toBe('hour')
+    expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7 * 24)
+    expect(stats().filter((c) => c.params.api_key_id === undefined)).toHaveLength(1)
+    w.findComponent(GxDateRangePicker).vm.$emit('change', { startDate: dayStr(-20), endDate: dayStr(0), preset: null })
+    await waitFor(() => snapshot().length === 3)
+    await ready()
+    expect(snapshot()[2].params.granularity).toBe('day')
+    expect(($('[data-test=my-granularity] [data-value=hour]') as HTMLButtonElement).disabled).toBe(true)
+    expect($('[data-test=my-granularity] [data-test=segmented-reason]')!.textContent).toContain('按小时最多查看 7 天')
+  })
+
+  it('refresh reads everything again', async () => {
+    await mount()
+    const before = { stats: stats().length, snap: snapshot().length }
+    click($('[data-test=my-refresh]'))
+    await waitFor(() => snapshot().length === before.snap + 1 && stats().length > before.stats)
+    await ready()
+  })
+})
+
+describe('工作台: a block fails on its own', () => {
+  const fault = (path: string) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+
+  it('the stats fail: the cards say so with a retry; the trend and distributions are there', async () => {
+    await mount('alice@gatex.dev', 0, () => setMockFault({ method: 'GET', path: '/usage/stats', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=my-stats-error]')).not.toBeNull()
+    expect($$('[data-test^=my-card-]')).toHaveLength(0)
+    expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7)
+    expect(rowsOf('my-models').length).toBeGreaterThan(0)
+    click(btn('重试', $('[data-test=my-stats-error]')!))
+    await waitFor(() => $$('[data-test^=my-card-]').length === 5)
+  })
+
+  it('the snapshot fails: the trend, the models and the plans say so; the cards and the keys are there', async () => {
+    await mount('alice@gatex.dev', 0, () => fault('/usage/dashboard/snapshot-v2'))
+    for (const id of ['my-trend', 'my-models', 'my-groups']) expect($(`[data-test=${id}-error]`), id).not.toBeNull()
+    expect($$('[data-test^=my-card-]')).toHaveLength(5)
+    expect(rowsOf('my-keys').length).toBeGreaterThan(0)
+    click(btn('重试', $('[data-test=my-trend-error]')!))
+    await waitFor(() => !$('[data-test=my-trend-error]') && !$('[data-test=my-models-error]') && snapshot().length === 2)
+  })
+
+  it('the keys fail: the key distribution and the lookup say so; the rest is there', async () => {
+    await mount('alice@gatex.dev', 0, () => fault('/keys'))
+    expect($('[data-test=my-keys-error]')).not.toBeNull()
+    expect($('[data-test=my-lookup-error]')).not.toBeNull()
+    expect($$('[data-test^=my-card-]')).toHaveLength(5)
+    expect(rowsOf('my-models').length).toBeGreaterThan(0)
+    click(btn('重试', $('[data-test=my-lookup-error]')!))
+    await waitFor(() => !$('[data-test=my-keys-error]') && !$('[data-test=my-lookup-error]') && rowsOf('my-keys').length > 0)
   })
 })

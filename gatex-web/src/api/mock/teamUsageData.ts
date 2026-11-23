@@ -429,6 +429,8 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         total_input_tokens: sum((r) => r.input_tokens),
         total_output_tokens: sum((r) => r.output_tokens),
         total_cache_tokens: sum((r) => r.cache_creation_tokens + r.cache_read_tokens),
+        total_cache_creation_tokens: sum((r) => r.cache_creation_tokens),
+        total_cache_read_tokens: sum((r) => r.cache_read_tokens),
         total_tokens: sum((r) => r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens),
         total_cost: Number(sum((r) => r.total_cost).toFixed(6)),
         total_actual_cost: Number(sum((r) => r.actual_cost).toFixed(6)),

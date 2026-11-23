@@ -157,6 +157,18 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
   }
 
   return {
+    /** Upstream: the keys of one user, paged (the real rows also carry the key itself, which no page reads). */
+    'GET /admin/users/:id/api-keys': (c) => {
+      admin(c)
+      const userId = Number(/\/admin\/users\/(\d+)\//.exec(String(c.url))?.[1])
+      const page = Math.max(1, Number(q(c).page) || 1)
+      const size = Math.max(1, Number(q(c).page_size) || 20)
+      const all = Object.entries(MOCK_KEYS)
+        .filter(([, k]) => k.user === userId)
+        .map(([id, k]) => ({ id: Number(id), user_id: userId, key: `sk-mock-secret-${id}`, name: k.name, status: Number(id) === 12 ? 'inactive' : 'active' }))
+      return { items: all.slice((page - 1) * size, page * size), total: all.length, page, page_size: size, pages: Math.max(1, Math.ceil(all.length / size)) }
+    },
+
     /** Upstream: buckets with rows only, by day or hour; `model` narrows it. */
     'GET /admin/dashboard/trend': (c) => {
       admin(c)

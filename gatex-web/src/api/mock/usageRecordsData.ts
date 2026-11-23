@@ -7,7 +7,7 @@
  */
 import type { PaginatedResponse } from '../types'
 import type { UsageErrorDetail, UsageErrorRow, UsageRecord, UsageStats } from '../usageRecords'
-import { keysOf } from './userData'
+import { GROUPS, keysOf } from './userData'
 
 export interface UsageCtx {
   memberId: (c: Req) => number
@@ -133,9 +133,16 @@ function errors(memberId: number): UsageErrorDetail[] {
   })
 }
 
-/** `YYYY-MM-DD` day bounds in UTC: the end day is inclusive (the server adds one day). */
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+/** The local `YYYY-MM-DD` of an instant: the zone the page sends as `timezone` is the browser's, which is this process's. */
+const localDay = (iso: string): string => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** `YYYY-MM-DD` day bounds in the caller's zone: the end day is inclusive (the server adds one day). */
 function inRange(iso: string, from?: string, to?: string): boolean {
-  const day = iso.slice(0, 10)
+  const day = localDay(iso)
   return (!from || day >= from) && (!to || day <= to)
 }
 
@@ -144,10 +151,36 @@ function filterRecords(memberId: number, p: Record<string, string>): UsageRecord
     (r) =>
       inRange(r.created_at, p.start_date, p.end_date) &&
       (!p.api_key_id || r.api_key_id === Number(p.api_key_id)) &&
+      (!p.group_id || r.group_id === Number(p.group_id)) &&
       (!p.model || r.model === p.model) &&
       (!p.request_type || r.request_type === p.request_type) &&
       (p.billing_type === undefined || p.billing_type === '' || r.billing_type === Number(p.billing_type))
   )
+}
+
+/** The bucket key upstream's trend uses: `YYYY-MM-DD HH:00` by hour, `YYYY-MM-DD` by day. */
+const bucketKey = (iso: string, hourly: boolean): string => (hourly ? `${localDay(iso)} ${pad2(new Date(iso).getHours())}:00` : localDay(iso))
+
+function sums(list: UsageRecord[]) {
+  const sum = (f: (r: UsageRecord) => number) => list.reduce((s, r) => s + f(r), 0)
+  const r6 = (v: number) => Number(v.toFixed(6))
+  return {
+    requests: list.length,
+    input_tokens: sum((r) => r.input_tokens),
+    output_tokens: sum((r) => r.output_tokens),
+    cache_creation_tokens: sum((r) => r.cache_creation_tokens),
+    cache_read_tokens: sum((r) => r.cache_read_tokens),
+    total_tokens: sum((r) => r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens),
+    cost: r6(sum((r) => r.total_cost)),
+    actual_cost: r6(sum((r) => r.actual_cost))
+  }
+}
+
+/** The split by requested model, most tokens first. */
+function modelStats(rows: UsageRecord[]) {
+  const by = new Map<string, UsageRecord[]>()
+  for (const r of rows) by.set(r.model, [...(by.get(r.model) ?? []), r])
+  return [...by.entries()].map(([model, list]) => ({ model, ...sums(list) })).sort((a, b) => b.total_tokens - a.total_tokens)
 }
 
 export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
@@ -172,11 +205,45 @@ export function usageRecordsRoutes(ctx: UsageCtx): Record<string, Handler> {
         total_input_tokens: sum((r) => r.input_tokens),
         total_output_tokens: sum((r) => r.output_tokens),
         total_cache_tokens: sum((r) => r.cache_creation_tokens + r.cache_read_tokens),
+        total_cache_creation_tokens: sum((r) => r.cache_creation_tokens),
+        total_cache_read_tokens: sum((r) => r.cache_read_tokens),
         total_tokens: sum((r) => r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens),
         total_cost: Number(sum((r) => r.total_cost).toFixed(6)),
         total_actual_cost: Number(sum((r) => r.actual_cost).toFixed(6)),
         average_duration_ms: rows.length ? sum((r) => r.duration_ms ?? 0) / rows.length : 0
       }
+    },
+    // handler.UsageHandler.DashboardModels: the member's own model split of the days (only model_source=requested).
+    'GET /usage/dashboard/models': (c) => {
+      const p = q(c)
+      if (p.model_source && p.model_source !== 'requested') bad('Invalid model_source, user usage only supports requested')
+      return { models: modelStats(filterRecords(ctx.memberId(c), p)), start_date: p.start_date, end_date: p.end_date }
+    },
+    // handler.UsageHandler.DashboardSnapshotV2: trend (buckets with rows only), models and groups, each by its include_* flag.
+    'GET /usage/dashboard/snapshot-v2': (c) => {
+      const p = q(c)
+      // The wire carries text: a boolean param is `true` or `false` (strconv.ParseBool also reads 1 and 0).
+      const flag = (k: string): string => String((p as Record<string, unknown>)[k] ?? '')
+      for (const k of ['include_trend', 'include_model_stats', 'include_group_stats']) if (flag(k) !== '' && !['true', 'false', '1', '0'].includes(flag(k))) bad(`Invalid ${k} value, use true or false`)
+      const on = (k: string, fallback: boolean): boolean => (flag(k) === '' ? fallback : flag(k) === 'true' || flag(k) === '1')
+      const rows = filterRecords(ctx.memberId(c), p)
+      const hourly = p.granularity === 'hour'
+      const out: Record<string, unknown> = { generated_at: new Date().toISOString(), start_date: p.start_date, end_date: p.end_date, granularity: hourly ? 'hour' : 'day' }
+      if (on('include_trend', true)) {
+        const buckets = new Map<string, UsageRecord[]>()
+        for (const r of rows) buckets.set(bucketKey(r.created_at, hourly), [...(buckets.get(bucketKey(r.created_at, hourly)) ?? []), r])
+        out.trend = [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, list]) => ({ date, ...sums(list) }))
+      }
+      if (on('include_model_stats', true)) out.models = modelStats(rows)
+      if (on('include_group_stats', false)) {
+        const byGroup = new Map<number, UsageRecord[]>()
+        for (const r of rows) if (r.group_id) byGroup.set(r.group_id, [...(byGroup.get(r.group_id) ?? []), r])
+        out.groups = [...byGroup.entries()].map(([group_id, list]) => {
+          const s = sums(list)
+          return { group_id, group_name: GROUPS.find((g) => g.id === group_id)?.name ?? '', requests: s.requests, total_tokens: s.total_tokens, cost: s.cost, actual_cost: s.actual_cost }
+        })
+      }
+      return out
     },
     'GET /usage/errors': (c): PaginatedResponse<UsageErrorRow> => {
       const memberId = ctx.memberId(c)

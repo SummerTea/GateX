@@ -22,14 +22,15 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { getPlatformModels, getPlatformStats, getPlatformTrend, type PlatformModelStat, type PlatformStats, type PlatformTrendPoint } from '@/api/adminDashboard'
+import { getPlatformStats, type PlatformModelStat, type PlatformStats, type PlatformTrendPoint } from '@/api/adminDashboard'
 import type { ResolvedNativeUser } from '@/api/admin'
 import { getLatencySummary, getLatencyTrend, getUsersRanking, type LatencySummary, type LatencyTrend, type RankBy } from '@/api/dashboardAdmin'
 import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumTrend, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, gatexWindow, hourlyAllowed, localInput, rangeFromQuery, rangeQuery, rollingRange, upstreamDays, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, gatexWindow, hourlyAllowed, localInput, rangeFromQuery, rangeQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { idlePanel, runPanel, type PanelView } from './panel'
 import DashFilterBar from './parts/DashFilterBar.vue'
@@ -78,11 +79,11 @@ const failed = (): string => t('house.list.loadFailed')
 const scope = () => (model.value ? { model: model.value } : {})
 const needsHourTotals = (): boolean => granularity.value === 'day' && hourlyAllowed(range.value)
 const loadStats = () => runPanel(stats, (s) => getPlatformStats(s), failed())
-const loadTrend = () => runPanel(trend, (s) => getPlatformTrend({ ...upstreamDays(range.value), ...scope(), granularity: granularity.value }, s), failed())
-const loadHourTotals = () => (needsHourTotals() ? runPanel(hourTrend, (s) => getPlatformTrend({ ...upstreamDays(range.value), ...scope(), granularity: 'hour' }, s), failed()) : idlePanel(hourTrend))
+const loadTrend = () => runPanel(trend, (s) => readTrend(range.value, scope(), granularity.value, s), failed())
+const loadHourTotals = () => (needsHourTotals() ? runPanel(hourTrend, (s) => readTrend(range.value, scope(), 'hour', s), failed()) : idlePanel(hourTrend))
 const loadSummary = () => runPanel(summary, (s) => getLatencySummary({ ...gatexWindow(range.value), ...scope() }, s), failed())
 const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexWindow(range.value), ...scope(), granularity: granularity.value }, s), failed())
-const loadModels = () => runPanel(models, (s) => getPlatformModels(upstreamDays(range.value), s), failed())
+const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed())
 const loadRanking = () =>
   runPanel(
     ranking,

@@ -153,6 +153,25 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/dashboard/PlatformDashboardView.vue'),
     meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
+  // The drill-downs of the platform dashboard: a model, a user, a user's model. The platform administrator only.
+  {
+    path: '/platform/dashboard/models',
+    name: 'platform-dashboard-model',
+    component: () => import('@/views/dashboard/DashboardModelView.vue'),
+    meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/dashboard/users/:userId',
+    name: 'platform-dashboard-user',
+    component: () => import('@/views/dashboard/DashboardUserView.vue'),
+    meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/platform/dashboard/users/:userId/models',
+    name: 'platform-dashboard-user-model',
+    component: () => import('@/views/dashboard/DashboardUserModelView.vue'),
+    meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
   {
     path: '/platform/ops',
     name: 'platform-ops',

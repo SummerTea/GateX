@@ -12,7 +12,7 @@
     <form v-else id="sub-team-form" class="space-y-4" novalidate @submit.prevent="submit">
       <div class="flex min-w-0 flex-col gap-1">
         <label for="sub-team-team" class="text-body text-fg">{{ t('billing.subs.team') }}</label>
-        <TeamPicker id="sub-team-team" v-model="team" :teams="scope.teams.value" :placeholder="t('billing.subs.pickTeam')" :aria-label="t('billing.subs.team')" :error="!!errors.team" data-test="team-team" />
+        <TeamPicker id="sub-team-team" v-model="team" :teams="teams" :placeholder="t('billing.subs.pickTeam')" :aria-label="t('billing.subs.team')" :error="!!errors.team" data-test="team-team" />
         <p v-if="errors.team" class="text-caption text-danger-500">{{ errors.team }}</p>
         <p v-if="team !== null" class="text-caption text-fg-muted" data-test="team-members">{{ membersText }}</p>
       </div>
@@ -46,10 +46,9 @@ import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { bulkAssignSubscriptions, type AdminGroup } from '@/api/subscriptions'
 import { getTeamGroups, listMembers } from '@/api/team'
-import type { MemberView } from '@/api/types'
+import type { MemberView, TeamListItem } from '@/api/types'
 import { GxButton, GxInput, GxModal, GxSelect, useToast } from '@/components/base'
 import { TeamPicker } from '@/components/house'
-import { useTeamScope } from '@/composables/useTeamScope'
 import { groupLimitsParts } from './subscriptionHelpers'
 
 /**
@@ -58,11 +57,10 @@ import { groupLimitsParts } from './subscriptionHelpers'
  * member (an existing one is kept, an expired one renewed), so a run that stopped half way can be run again.
  * What happened to each member is shown at the end, with the reason for every failure.
  */
-const props = defineProps<{ show: boolean; groups: AdminGroup[] }>()
+const props = defineProps<{ show: boolean; groups: AdminGroup[]; teams: TeamListItem[] }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const toast = useToast()
-const scope = useTeamScope()
 
 const team = ref<number | null>(null)
 const group = ref<number | null>(null)
@@ -134,6 +132,18 @@ function requestClose(): void {
   if (!submitting.value) emit('close')
 }
 
+/**
+ * A member's failure in `errors` is the service's own print of the error: `error: code=409 reason="X"
+ * message="..." metadata=map[...]` (or a plain database message). The reason is put in words when it is a known
+ * one; else the quoted message; else the text as it is.
+ */
+function failureText(raw: string): string {
+  const reason = /reason="([A-Z_]+)"/.exec(raw)?.[1]
+  if (reason === 'SUBSCRIPTION_ASSIGN_CONFLICT') return t('billing.subs.conflictShort')
+  if (reason && te(`apiError.${reason}`)) return t(`apiError.${reason}`)
+  return /message="([^"]*)"/.exec(raw)?.[1] ?? raw
+}
+
 async function submit(): Promise<void> {
   if (submitting.value) return
   for (const k of Object.keys(errors)) delete errors[k]
@@ -156,9 +166,7 @@ async function submit(): Promise<void> {
         // `user <id>: <message>`
         const m = /^user (\d+): (.*)$/s.exec(line)
         const id = m ? Number(m[1]) : 0
-        // The server's per-member messages are English text (no code): the one that is expected is put in words.
-        const message = m ? m[2] : line
-        out.failures.push({ id, name: nameOf.get(id) ?? (m ? `#${m[1]}` : ''), message: /conflicts with existing assignment/.test(message) ? t('billing.subs.conflictShort') : message })
+        out.failures.push({ id, name: nameOf.get(id) ?? (m ? `#${m[1]}` : ''), message: failureText(m ? m[2] : line) })
       }
     }
     result.value = out

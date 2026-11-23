@@ -138,10 +138,6 @@ function view(r: Row): AdminSubscription {
 }
 
 const q = (c: Req): Record<string, string> => (c.params ?? {}) as Record<string, string>
-const header = (c: Req, name: string): string => {
-  const h = c.headers as { get?: (n: string) => unknown } & Record<string, unknown>
-  return String((typeof h?.get === 'function' ? h.get(name) : h?.[name]) ?? '')
-}
 
 export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler> {
   const admin = (c: Req): void => {
@@ -157,8 +153,16 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
     if (!r) ctx.fail(404, 'SUBSCRIPTION_NOT_FOUND', 'subscription not found')
     return r
   }
+  /** A user that does not exist is not checked first: the insert fails on the foreign key (a bare 500 for one assignment). */
   const knownUser = (id: number): void => {
-    if (!mockAllUsageMembers().some((m) => m.native_user_id === id)) ctx.fail(404, 'USER_NOT_FOUND', 'user not found')
+    if (!mockAllUsageMembers().some((m) => m.native_user_id === id)) ctx.fail(500, '', 'internal error')
+  }
+  /** How the service writes a failure of one user of a bulk assignment into `errors` (an `infraerrors` value prints so). */
+  const bulkLine = (id: number, e: unknown): string => {
+    const err = e as { status?: number; reason?: string; message?: string; extra?: { metadata?: Record<string, string> } }
+    if (err.status === 500 && !err.reason) return `user ${id}: ent: constraint failed: pq: insert or update on table "user_subscriptions" violates foreign key constraint "user_subscriptions_user_id_fkey"`
+    const meta = Object.entries(err.extra?.metadata ?? {}).map(([k, v]) => `${k}:${v}`).join(' ')
+    return `user ${id}: error: code=${err.status} reason="${err.reason}" message="${err.message}" metadata=map[${meta}]`
   }
   const days = (v: unknown): number => {
     const n = typeof v === 'number' ? v : 0
@@ -275,7 +279,7 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
           }
         } catch (e) {
           out.failed_count++
-          out.errors.push(`user ${id}: ${(e as { message?: string }).message ?? 'failed'}`)
+          out.errors.push(bulkLine(id, e))
           out.statuses![String(id)] = 'failed'
         }
       }
@@ -286,8 +290,8 @@ export function subscriptionRoutes(ctx: SubscriptionCtx): Record<string, Handler
       const id = idOf(c)
       const b = (raw ?? {}) as { days?: number }
       if (typeof b.days !== 'number' || b.days === 0 || b.days < -MAX_DAYS || b.days > MAX_DAYS || !Number.isInteger(b.days)) ctx.fail(400, 'BAD_REQUEST', 'Invalid request: days')
-      // The idempotent executor demands a key whenever the coordinator is on (it is, in the real server).
-      if (!header(c, 'Idempotency-Key')) ctx.fail(400, 'IDEMPOTENCY_KEY_REQUIRED', 'idempotency key is required')
+      // The idempotent executor demands a key only where an idempotency coordinator is installed; the walkthrough
+      // server has none and answers without a key. The page always sends one.
       const r = byId(id)
       const now = nowMs()
       const expired = Date.parse(r.expires_at) <= now

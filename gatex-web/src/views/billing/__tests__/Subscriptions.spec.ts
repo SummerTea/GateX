@@ -64,6 +64,13 @@ describe('账单 & 充值 · 订阅', () => {
     expect(listCalls()).toHaveLength(1)
     expect(listCalls()[0].params).toMatchObject({ page: 1 })
     expect(page.get(/\/native-users\/resolve$/)).toHaveLength(1)
+    // the teams are read once for the page (the dialogs share them), the groups once
+    expect(page.get(/\/gatex\/team\/teams$/)).toHaveLength(1)
+    expect(page.get(/\/admin\/groups\/all$/)).toHaveLength(1)
+    // nothing chosen reads as "all", not as an empty choice
+    expect($('[data-test=group-filter] button')!.textContent).toContain('全部分组')
+    expect($('[data-test=status-filter] button')!.textContent).toContain('全部状态')
+    expect($('[data-test=member-filter] button')!.textContent).toContain('全部成员')
     expect(rows()).toHaveLength(5)
     // newest first (the first four were made ten days ago, in order; the lapsed one forty days ago)
     expect(rows().map((r) => [cell(r, 'sub-member'), cell(r, 'sub-group'), cell(r, 'sub-status')])).toEqual([
@@ -358,13 +365,15 @@ describe('账单 & 充值 · 订阅', () => {
     setMockFault({
       method: 'POST',
       path: '/admin/subscriptions/bulk-assign',
-      body: { code: 0, message: 'success', data: { success_count: 1, created_count: 1, reused_count: 0, failed_count: 1, subscriptions: [], errors: ['user 1004: group is not a subscription type'], statuses: { '1004': 'failed' } } },
+      body: { code: 0, message: 'success', data: { success_count: 1, created_count: 1, reused_count: 0, failed_count: 1, subscriptions: [], errors: ['user 1004: error: code=400 reason="GROUP_NOT_SUBSCRIPTION_TYPE" message="group is not a subscription type" metadata=map[]'], statuses: { '1004': 'failed' } } },
       times: 1
     })
     click($('[data-test=team-save]'))
     await waitFor(() => !!$('[data-test=team-failures]'))
     expect(text('[data-test=team-failures]')).toContain('Bob')
-    expect(text('[data-test=team-failures]')).toContain('group is not a subscription type')
+    // the service's own print of the error is put in words by its reason
+    expect(text('[data-test=team-failures]')).toContain('所选分组不是订阅类型的分组')
+    expect(text('[data-test=team-failures]')).not.toContain('reason=')
   })
 
   it('subscription groups cannot be granted to a team (the grant means nothing for them): the team groups dialog does not offer them', async () => {

@@ -1,7 +1,8 @@
 <template>
   <div class="flex flex-col gap-4" data-test="subscriptions">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <QueryFilter class="min-w-0 flex-1" @search="list.search" @reset="list.reset()">
+    <!-- On a phone the filters take the width and the assign buttons go below them. -->
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <QueryFilter class="w-full min-w-0 lg:flex-1" @search="list.search" @reset="list.reset()">
         <QueryField :label="t('billing.subs.member')">
           <template #default="{ id }">
             <MemberSelect :id="id" :model-value="list.filters.user" :root-id="rootId" include-removed clearable :fallback-label="filterLabel" :placeholder="t('billing.subs.allMembers')" :aria-label="t('billing.subs.member')" data-test="member-filter" @update:model-value="(v) => list.apply({ user: v })" />
@@ -9,7 +10,7 @@
         </QueryField>
         <QueryField :label="t('billing.subs.group')">
           <template #default="{ id }">
-            <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
+            <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group ?? ''" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
           </template>
         </QueryField>
         <QueryField :label="t('billing.subs.col.status')">
@@ -18,7 +19,7 @@
           </template>
         </QueryField>
       </QueryFilter>
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex shrink-0 items-center gap-2 lg:pt-6">
         <GxButton :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-team-open" @click="teamOpen = true">{{ t('billing.subs.assignTeam') }}</GxButton>
         <GxButton variant="primary" :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-open" @click="assignOpen = true">{{ t('billing.subs.assign') }}</GxButton>
       </div>
@@ -71,7 +72,7 @@
     </div>
 
     <SubscriptionAssignDialog :show="assignOpen" :root-id="rootId" :groups="groups" @close="assignOpen = false" @done="afterWrite(() => (assignOpen = false))" />
-    <SubscriptionTeamAssignDialog :show="teamOpen" :groups="groups" @close="teamOpen = false" @done="afterWrite(() => (teamOpen = false))" />
+    <SubscriptionTeamAssignDialog :show="teamOpen" :groups="groups" :teams="scope.teams.value" @close="teamOpen = false" @done="afterWrite(() => (teamOpen = false))" />
     <SubscriptionExtendDialog :show="!!extendRow" :sub="extendRow" :name="nameOf(extendRow)" @close="extendRow = null" @done="afterWrite(() => (extendRow = null))" />
     <SubscriptionResetDialog :show="!!resetRow" :sub="resetRow" :name="nameOf(resetRow)" @close="resetRow = null" @done="afterWrite(() => (resetRow = null))" />
     <GxConfirmDialog

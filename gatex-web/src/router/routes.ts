@@ -59,6 +59,19 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.keys', access: 'member', layout: 'app' }
   },
   {
+    // The keys of a team's members: the same menu entry, another tab. The role is on the route.
+    path: '/keys/team',
+    name: 'keys-team',
+    component: () => import('@/views/keys/TeamKeysView.vue'),
+    meta: { titleKey: 'nav.keys', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
+    path: '/team/limits',
+    name: 'team-limits',
+    component: () => import('@/views/team/LimitsView.vue'),
+    meta: { titleKey: 'nav.limits', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
     path: '/profile',
     name: 'profile',
     component: () => import('@/views/profile/ProfileView.vue'),

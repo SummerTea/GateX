@@ -379,8 +379,10 @@ export interface MemberRow {
 export interface MemberView extends MemberRow {
   person: PersonInfo
   team: TeamNode
-  /** The status after the team chain and the person are taken into account. */
+  /** The status after the team chain and the person are taken into account: can the membership be used. */
   effective_status: string
+  /** What to show: `removed` for a removed membership, else equal to `effective_status` (see house/memberStatus.ts). */
+  display_status?: string
   /** The member's upstream balance (display only). */
   balance: number
 }
@@ -485,6 +487,22 @@ export interface PatchTeamResult extends TeamNode {
 export interface RemoveResult {
   person_disabled: boolean
   admin_row_untouched: boolean
+  /** The balance the removal moved from the member's row to the acting administrator's own row (0 when none). */
+  reclaimed_amount?: number
+}
+
+/**
+ * dto.go heldBalanceDTO: a member row whose upstream row still holds balance. Carried as `data.held[]` by
+ * 409 GATEX_TEAM_HAS_BALANCE, GATEX_PERSON_HAS_BALANCE and GATEX_MEMBER_HAS_FROZEN_BALANCE.
+ */
+export interface HeldBalance {
+  member_id: number
+  native_user_id: number
+  team_id: number
+  team_code: string
+  balance: number
+  /** An upstream hold that has not settled yet. */
+  frozen: number
 }
 
 /** usage/usage.go:35 Metrics (embedded, flattened in the JSON) */

@@ -4,7 +4,7 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { setMockFault } from '@/api/mock'
 import { setMockFlags } from '@/api/mock/adminData'
 import OpsView from '../OpsView.vue'
-import { $, $$, btn, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, answered, btn, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -197,7 +197,7 @@ describe('OpsView: a refresh that fails, and a switch that comes back on', () =>
     setHidden(true)
     setHidden(false)
     await waitFor(() => cap.where('GET', '/admin/settings').length === 2)
-    await flushPromises()
+    await answered()
     expect($('[data-test=ops-disabled]')).not.toBeNull()
     expect(cap.where('GET', '/admin/ops/')).toHaveLength(0)
     // turned on in the console meanwhile
@@ -220,8 +220,7 @@ describe('OpsView: a refresh that fails, and a switch that comes back on', () =>
     setHidden(true)
     setHidden(false)
     await waitFor(() => cap.where('GET', '/admin/settings').length === 2)
-    await flushPromises()
-    await flushPromises()
+    await answered()
     expect($('[data-test=ops-disabled]')).not.toBeNull()
     setMockFlags({ ops_monitoring_enabled: true })
     setHidden(true)

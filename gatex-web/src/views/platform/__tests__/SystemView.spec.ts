@@ -173,7 +173,7 @@ describe('SystemView', () => {
     await waitFor(() => containCalls().length === 1)
     await waitFor(() => $('[data-test=rec-tampered]')!.textContent!.includes('已隔离'))
     expect($('[data-test=rec-tampered] [data-test=contain]')).toBeNull()
-    expect(useToast().toasts.value.some((x) => x.type === 'success' && x.message.includes('降级：是') && x.message.includes('重置密码：是'))).toBe(true)
+    await waitFor(() => useToast().toasts.value.some((x) => x.type === 'success' && x.message.includes('降级：是') && x.message.includes('重置密码：是')))
   })
 
   it('a contain answer that demoted nothing and rotated nothing is a warning with the returned status; the row is NOT marked isolated', async () => {

@@ -59,8 +59,10 @@ import {
   type RowMenuItem
 } from '@/components/house'
 import { GxIcon } from '@/components/icons'
+import { createNativeResolver } from '@/composables/nativeUsers'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
+import { heldLabels, settleHeld } from '@/views/platform/settle'
 import TeamFormDialog from './TeamFormDialog.vue'
 import TeamTabs from './TeamTabs.vue'
 import TeamGroupsDialog from './TeamGroupsDialog.vue'
@@ -71,6 +73,7 @@ const toast = useToast()
 const session = useSessionStore()
 const outcome = provideOutcome()
 const scope = useTeamScope()
+const resolver = createNativeResolver()
 
 const teams = computed(() => scope.teams.value)
 const tree = computed(() => buildTeamTree(teams.value))
@@ -165,7 +168,9 @@ async function onAction(key: string, row: TeamNode): Promise<void> {
       const res = await deleteTeam(row.id)
       outcome.done(res, t('team.toast.deleted'))
     } catch (e) {
-      outcome.failed(e, { title: t('team.outcome.deleteTitle') })
+      // 409 GATEX_TEAM_HAS_BALANCE: removed members of the team still hold balance. The list names them
+      // (deleting is platform-only, so the resolve endpoint is available) and each row can be settled.
+      outcome.failed(e, { title: t('team.outcome.deleteTitle'), heldLabels: (rows) => heldLabels(resolver, rows), settle: settleHeld })
     }
     await onChanged(() => {})
   }

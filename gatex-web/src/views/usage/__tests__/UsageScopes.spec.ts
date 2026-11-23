@@ -308,7 +308,8 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     await open('alice@gatex.dev', '/usage/team')
     click($('[data-test=usage-detail]'))
     await waitFor(() => page.get(/^\/gatex\/team\/usage-records\/\d+$/).length === 1)
-    await flushPromises()
+    // the member and the team come with the answer: wait for them, not for the request
+    await waitFor(() => /团队研发中心（rd）/.test($('[data-test=usage-detail-body]')?.textContent ?? ''))
     const text = $('[data-test=usage-detail-body]')!.textContent!
     expect(text).toMatch(/成员(Alice（alice@gatex\.dev）|Dave（dave@gatex\.dev）)/)
     expect(text).toContain('团队研发中心（rd）')
@@ -394,10 +395,13 @@ describe('调用明细 · 全平台 (upstream GET /admin/usage)', () => {
     expect(adminCalls()).toHaveLength(1)
     expect(adminCalls()[0].params).toMatchObject({ page: 1, page_size: 20, start_date: range().from, end_date: range().to, sort_by: 'created_at', sort_order: 'desc', exact_total: true })
     for (const k of ['user_id', 'api_key_id', 'account_id', 'model', 'request_id', 'stream', 'billing_type']) expect(adminCalls()[0].params).not.toHaveProperty(k)
-    // 上游用户: the e-mail of the upstream row (`<team code>-<person's e-mail>`), not the person's own address
-    expect(headers().slice(0, 4)).toEqual(['时间', '上游用户', '上游账号', '模型'])
+    // 用户: the person and team behind the upstream row (resolved), not its `<team code>-<e-mail>` address
+    expect(headers().slice(0, 4)).toEqual(['时间', '用户', '上游账号', '模型'])
     expect(tableRows()).toHaveLength(20)
-    expect(tableRows().every((r) => /@gatex\.dev$/.test(cellsOf(r)[1]) && /^(openai-main|anthropic-pool)$/.test(cellsOf(r)[2]))).toBe(true)
+    expect(tableRows().every((r) => cellsOf(r)[1].includes('@gatex.dev') && /^(openai-main|anthropic-pool)$/.test(cellsOf(r)[2]))).toBe(true)
+    expect($$('[data-test=usage-who]')).toHaveLength(20)
+    expect($$('[data-test=usage-upstream-user]')).toHaveLength(0)
+    expect(tableRows().every((r) => !/^(rd|platform|mkt|root)-/.test(cellsOf(r)[1]))).toBe(true)
     await waitFor(() => adminStats().length === 1 && $('[data-test=usage-stats]')!.textContent!.includes('平均耗时'))
     expect(adminStats()[0].params).toMatchObject({ start_date: range().from, end_date: range().to })
     expect(adminStats()[0].params).not.toHaveProperty('page')
@@ -439,7 +443,7 @@ describe('调用明细 · 全平台 (upstream GET /admin/usage)', () => {
     expect(adminCalls()[1].params).toMatchObject({ user_id: 1004 })
     await waitFor(() => keyLookups().length === 2)
     expect(keyLookups()[1].params).toMatchObject({ user_id: 1004 })
-    await waitFor(() => tableRows().length > 0 && tableRows().every((r) => cellsOf(r)[1] === 'platform-bob@gatex.dev'))
+    await waitFor(() => tableRows().length > 0 && tableRows().every((r) => cellsOf(r)[1].includes('bob@gatex.dev') && cellsOf(r)[1].startsWith('Bob')))
     expect(document.getElementById(labelFor('上游用户'))!.textContent).toContain('platform-bob@gatex.dev')
 
     await pickOption(labelFor('上游账号'), 'anthropic-pool')

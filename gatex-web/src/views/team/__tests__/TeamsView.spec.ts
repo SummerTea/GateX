@@ -132,6 +132,7 @@ describe('TeamsView', () => {
     await waitFor(() => rowOf('市场部').textContent!.includes('已停用'))
     expect(cap.where('PATCH', '/teams/4')[0].body).toEqual({ status: 'disabled' })
     expect(rowOf('市场部').querySelector('[data-test=row-inline]')!.hasAttribute('disabled')).toBe(true)
+    await waitFor(() => !$('[data-test=confirm-ok]'))
     click(await menuItem(more('市场部'), '启用'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
@@ -177,6 +178,7 @@ describe('TeamsView', () => {
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error'))
     expect(useToast().toasts.value.find((x) => x.type === 'error')!.message).toBe('团队下还有成员，请先移除全部成员')
     expect(names()).toContain('平台组')
+    await waitFor(() => !$('[data-test=confirm-ok]'))
     click(await menuItem(more('空团队'), '删除'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
@@ -213,8 +215,7 @@ describe('TeamsView', () => {
     click($('[data-test=groups-save]'))
     await waitFor(() => cap.where('PUT', '/groups').length === 1)
     expect(cap.where('PUT', '/groups')[0].body).toEqual({ group_ids: [2, 3] })
-    await waitFor(() => !$('.modal-content'))
-    expect(useToast().toasts.value.some((x) => x.type === 'success' && x.message === '分组授权已保存')).toBe(true)
+    await waitFor(() => !$('.modal-content') && useToast().toasts.value.some((x) => x.type === 'success' && x.message === '分组授权已保存'))
   })
 
   it('groups (team admin): only what its own team holds can be granted', async () => {

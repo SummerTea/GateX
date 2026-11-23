@@ -368,7 +368,24 @@ export function setMockUnavailable(on: boolean): void {
   unavailable = on
 }
 
+/**
+ * Requests the transport has received and not answered yet. Test aid: a request is "sent" long before its
+ * answer is there (the answer comes on a timer, even at latency 0), so a test that must know the answer has
+ * arrived waits for this to be 0 (see `answered()` in the test helpers).
+ */
+let inFlight = 0
+export const mockInFlight = (): number => inFlight
+
 export const mockAdapter: AxiosAdapter = async (config) => {
+  inFlight++
+  try {
+    return await answer(config)
+  } finally {
+    inFlight--
+  }
+}
+
+const answer: AxiosAdapter = async (config) => {
   const method = String(config.method || 'get').toUpperCase()
   const path = String(config.url || '').replace(/^\/api\/v1/, '').split('?')[0]
   const route = normalisePath(path)

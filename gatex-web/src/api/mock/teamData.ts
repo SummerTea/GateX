@@ -8,11 +8,15 @@
  *  - `failing`: group changes answer 500 GATEX_REVOCATION_OPEN, deletion 500 GATEX_PURGE_INCOMPLETE,
  *    both with a `failed[]` report.
  */
-import { GROUPS, keysOf } from './userData'
+import { GROUPS, keysOf, lockedKeys } from './userData'
 import { people, teams as seedTeams } from './seed'
+import { QUOTA_PLATFORMS, type MemberLimits, type PlatformQuota } from '../limits'
+import type { TeamKey } from '../teamKeys'
 import type {
+  ApiKey,
   CreateMemberResult,
   GrantResult,
+  HeldBalance,
   LedgerRow,
   MemberKey,
   MemberRole,
@@ -144,8 +148,8 @@ export function resetTeamData(): void {
   ])
   ledger = []
   seq = { team: 100, person: 100, member: 100, ledger: 1 }
+  resetLimitsData()
 }
-resetTeamData()
 
 /** The people of the mock (gatex_users) for the platform admin routes in adminData.ts. */
 export const mockPersons = (): PersonInfo[] => persons
@@ -176,10 +180,139 @@ function view(m: MMember): MemberView {
   const eff = m.status !== 'active' ? m.status : chainActive(t) && p.status === 'active' ? 'active' : 'disabled'
   const { deleted: _d, ...tn } = t
   void _d
-  return { ...m, person: p, team: tn, effective_status: eff, balance: balances.get(m.native_user_id) ?? 0 }
+  // dto.go: display_status is `removed` for a removed membership, else the effective status.
+  return { ...m, person: p, team: tn, effective_status: eff, display_status: m.status === 'removed' ? 'removed' : eff, balance: balances.get(m.native_user_id) ?? 0 }
 }
 
 const isPlatformRow = (m: MMember) => m.team_id === 1 && m.role === 'team_admin'
+
+/* ---- keys, limits, held balance (F-wave-4) ---- */
+
+/** dto.go keyDTO: the key masked, with the membership that owns it. */
+function keyView(k: ApiKey, m: MMember): TeamKey {
+  const t = teams.find((x) => x.id === m.team_id)!
+  const p = person(m.gatex_user_id)
+  return {
+    id: k.id,
+    name: k.name,
+    masked_key: `${k.key.slice(0, 7)}…${k.key.slice(-4)}`,
+    group_id: k.group_id,
+    group_name: GROUPS.find((g) => g.id === k.group_id)?.name ?? '',
+    status: k.status,
+    admin_locked: lockedKeys.has(k.id),
+    last_used_at: k.last_used_at,
+    created_at: k.created_at,
+    updated_at: k.updated_at,
+    expires_at: k.expires_at,
+    quota: k.quota,
+    quota_used: k.quota_used,
+    ip_whitelist: k.ip_whitelist ?? [],
+    ip_blacklist: k.ip_blacklist ?? [],
+    rate_limit_5h: k.rate_limit_5h,
+    rate_limit_1d: k.rate_limit_1d,
+    rate_limit_7d: k.rate_limit_7d,
+    usage_5h: k.usage_5h,
+    usage_1d: k.usage_1d,
+    usage_7d: k.usage_7d,
+    window_5h_start: k.window_5h_start ?? null,
+    window_1d_start: k.window_1d_start ?? null,
+    window_7d_start: k.window_7d_start ?? null,
+    reset_5h_at: null,
+    reset_1d_at: null,
+    reset_7d_at: null,
+    member_id: m.id,
+    member_email: p.email,
+    member_display_name: p.display_name,
+    member_status: m.status,
+    team_id: t.id,
+    team_code: t.code,
+    team_name: t.name
+  }
+}
+
+type MockQuota = Omit<PlatformQuota, 'daily_window_resets_at' | 'weekly_window_resets_at' | 'monthly_window_resets_at'>
+const QUOTA_PLATFORM_IDS = QUOTA_PLATFORMS.map((p) => p.id)
+/** native user id -> concurrency / rpm (default 5 / unlimited). */
+let rowLimitsStore = new Map<number, { concurrency: number; rpm: number }>()
+let quotas = new Map<number, MockQuota[]>()
+/** member id -> frozen balance (an upstream hold that has not settled). */
+let frozen = new Map<number, number>()
+
+function rowLimits(nativeId: number): { concurrency: number; rpm: number } {
+  let l = rowLimitsStore.get(nativeId)
+  if (!l) rowLimitsStore.set(nativeId, (l = { concurrency: 5, rpm: 0 }))
+  return l
+}
+
+function limitsView(m: MMember): MemberLimits {
+  const l = rowLimits(m.native_user_id)
+  const at = new Date(Date.now() + 6 * 3600_000).toISOString()
+  return {
+    ...view(m),
+    concurrency: l.concurrency,
+    rpm_limit: l.rpm,
+    platform_quotas: (quotas.get(m.native_user_id) ?? []).map((x) => ({ ...x, daily_window_resets_at: at, weekly_window_resets_at: at, monthly_window_resets_at: at })),
+    limits_version: versionOf(m.native_user_id)
+  }
+}
+
+/**
+ * limits_version as the server makes it (teamsvc limitsVersion): 16 lowercase hex characters derived from the
+ * LIMITS themselves (concurrency, rpm_limit, the three limits of each platform), not from the usage. So a
+ * usage reset does not move it, and neither does a save that changes nothing. Opaque to the client.
+ */
+const hash32 = (text: string, seed: number): string => {
+  let h = seed >>> 0
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0
+  return h.toString(16).padStart(8, '0')
+}
+const versionOf = (nativeId: number): string => {
+  const l = rowLimits(nativeId)
+  const set = [...(quotas.get(nativeId) ?? [])].sort((a, b) => a.platform.localeCompare(b.platform)).map((x) => [x.platform, x.daily_limit_usd, x.weekly_limit_usd, x.monthly_limit_usd])
+  const text = JSON.stringify([l.concurrency, l.rpm, set])
+  return hash32(text, 2166136261) + hash32(text, 40503)
+}
+/** Test hook: the limits_version a read of this member would carry right now. */
+export const mockLimitsVersion = (memberId: number): string => versionOf(nativeOf(memberId))
+
+/**
+ * Test hook: another administrator changes a member's limits behind the page's back (the version moves with
+ * the limits). `quotas` replaces the member's set as a PATCH would.
+ */
+export function mockOtherAdminSetsLimits(memberId: number, change: { concurrency?: number; rpm?: number; quotas?: MockQuota[] }): void {
+  const nativeId = nativeOf(memberId)
+  const cur = rowLimits(nativeId)
+  if (change.concurrency !== undefined) cur.concurrency = change.concurrency
+  if (change.rpm !== undefined) cur.rpm = change.rpm
+  if (change.quotas) quotas.set(nativeId, change.quotas)
+}
+
+const heldOf = (m: MMember): HeldBalance => ({ member_id: m.id, native_user_id: m.native_user_id, team_id: m.team_id, team_code: teams.find((x) => x.id === m.team_id)?.code ?? '', balance: balances.get(m.native_user_id) ?? 0, frozen: frozen.get(m.id) ?? 0 })
+
+function resetLimitsData(): void {
+  rowLimitsStore = new Map([[nativeOf(4), { concurrency: 3, rpm: 60 }]])
+  // bob (member 4): two platforms, so replacing the set is observable.
+  quotas = new Map([
+    [
+      nativeOf(4),
+      [
+        { platform: 'anthropic', daily_limit_usd: 10, weekly_limit_usd: null, monthly_limit_usd: 100, daily_usage_usd: 2.5, weekly_usage_usd: 0, monthly_usage_usd: 40 },
+        { platform: 'openai', daily_limit_usd: null, weekly_limit_usd: null, monthly_limit_usd: 50, daily_usage_usd: 0, weekly_usage_usd: 0, monthly_usage_usd: 5.25 }
+      ]
+    ]
+  ])
+  frozen = new Map()
+}
+// The first fill, here because every piece of state above must be declared before it runs.
+resetTeamData()
+
+/** Test hooks: the balance / frozen hold of a member's upstream row. */
+export function setMockBalance(memberId: number, amount: number): void {
+  balances.set(nativeOf(memberId), amount)
+}
+export function setMockFrozen(memberId: number, amount: number): void {
+  frozen.set(memberId, amount)
+}
 
 function paginate<T>(rows: T[], q: Record<string, string>): PaginatedResponse<T> {
   const num = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : NaN)
@@ -464,6 +597,9 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       if (t.kind === 'root') fail(403, 'GATEX_ROOT_IMMUTABLE', 'operation not allowed on the root team')
       if (members.some((m) => m.team_id === t.id && m.status !== 'removed')) fail(409, 'GATEX_HAS_MEMBERS', 'the team has members')
       if (liveTeams().some((x) => x.parent_id === t.id)) fail(409, 'GATEX_HAS_CHILDREN', 'the team has child teams')
+      // Removed members whose upstream row still holds (or owes) balance block the deletion.
+      const held = members.filter((m) => m.team_id === t.id && !m.purged && (balances.get(m.native_user_id) ?? 0) !== 0).map(heldOf)
+      if (held.length > 0) fail(409, 'GATEX_TEAM_HAS_BALANCE', 'a member of the team still holds balance; reclaim it first', { held })
       const purged = members.filter((m) => m.team_id === t.id).map((m) => m.id)
       if (t.code.includes('failing')) {
         const report = { purged: [], failed: purged.slice(0, 1).map((id) => ({ member_id: id, native_user_id: nativeOf(id), reason: 'PROJECTION_FAILED', disabled: false, exposed: false })) }
@@ -558,6 +694,11 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       if (p) {
         const existing = members.find((m) => m.team_id === t.id && m.gatex_user_id === p!.id)
         if (existing && existing.status !== 'removed') fail(409, 'GATEX_CANNOT_ADD_PERSON', 'this person cannot be added to the team')
+        // A person who had no team becomes usable with the first membership.
+        if (p.disabled_reason === 'no_team') {
+          p.status = 'active'
+          delete p.disabled_reason
+        }
         if (existing) {
           existing.status = 'active'
           existing.role = role
@@ -597,13 +738,24 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       return view(m)
     },
     'DELETE /gatex/team/members/:id': (c) => {
-      const { m } = target(c, idOf(c, 'members'))
+      const { a, m } = target(c, idOf(c, 'members'))
       if (m.status === 'removed') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
       if (holder(m)) fail(409, 'GATEX_PLATFORM_ADMIN_HOLDER', 'a platform administrator cannot be demoted, disabled or removed through GateX')
+      // A hold that has not settled: nothing is removed, the row is named.
+      if ((frozen.get(m.id) ?? 0) !== 0) fail(409, 'GATEX_MEMBER_HAS_FROZEN_BALANCE', 'the member has a frozen balance that has not settled yet; try again later', { held: [heldOf(m)] })
+      // The removal moves the member's balance to the acting administrator's own row.
+      const bal = balances.get(m.native_user_id) ?? 0
+      const reclaimed = bal > 0 ? bal : 0
+      if (reclaimed > 0) {
+        if ((balances.get(a.nativeId) ?? 0) < 0 && (balances.get(a.nativeId) ?? 0) + reclaimed < 0) fail(409, 'GATEX_RECIPIENT_BALANCE_NEGATIVE', "the recipient's balance would remain negative")
+        balances.set(m.native_user_id, 0)
+        balances.set(a.nativeId, +((balances.get(a.nativeId) ?? 0) + reclaimed).toFixed(8))
+        ledger.push({ id: seq.ledger++, kind: 'reclaim', amount: reclaimed, notes: 'gatex:removed_member', created_at: NOW(), actor_member_id: a.memberId || null, from: m.native_user_id, to: a.nativeId, actor_external: false, from_external: false, to_external: false, actorNative: a.nativeId, sig: `removed|${m.id}` })
+      }
       m.status = 'removed'
       m.updated_at = NOW()
       const last = !members.some((x) => x.gatex_user_id === m.gatex_user_id && x.id !== m.id && x.status !== 'removed')
-      return { person_disabled: last, admin_row_untouched: false }
+      return { person_disabled: last, admin_row_untouched: false, reclaimed_amount: reclaimed }
     },
     'POST /gatex/team/members/:id/force-logout': (c) => {
       target(c, idOf(c, 'members'))
@@ -691,6 +843,196 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
           })
       }
       return res
+    },
+    /* ---- team keys (handlers_keys.go teamKeys / patchKey, teamsvc/keys.go) ---- */
+    'GET /gatex/team/teams/:id/keys': (c) => {
+      const { a, t } = scopedTeam(c, idOf(c, 'teams'))
+      const p = q(c)
+      const sub = ['1', 'true'].includes(String(p.subtree))
+      if (p.status && !['active', 'inactive', 'disabled', 'quota_exhausted', 'expired'].includes(p.status)) fail(400, 'GATEX_INVALID_REQUEST', 'invalid status')
+      const needle = String(p.q ?? '').trim().toLowerCase()
+      const rows = members
+        .filter((m) => {
+          const mt = team(m.team_id)
+          return !!mt && (sub ? mt.path.startsWith(t.path) : mt.id === t.id) && !m.purged && (a.platform || !isUpstreamAdmin(m))
+        })
+        .filter((m) => !p.member_id || m.id === Number(p.member_id))
+        .flatMap((m) => keysOf(m.id).map((k) => keyView(k, m)))
+        .filter((k) => (!p.status || k.status === p.status) && (!p.group_id || k.group_id === Number(p.group_id)))
+        .filter((k) => !needle || k.name.toLowerCase().includes(needle) || k.member_email.toLowerCase().includes(needle) || k.member_display_name.toLowerCase().includes(needle))
+        .sort((x, y) => y.id - x.id)
+      return paginate(rows, p)
+    },
+    'PATCH /gatex/team/keys/:id': (c, raw) => {
+      const { a } = admin(c)
+      const next = (raw as { status?: string })?.status
+      if (next !== 'active' && next !== 'inactive') fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: status')
+      const keyId = idOf(c, 'keys')
+      const owner = members.find((m) => !m.purged && keysOf(m.id).some((k) => k.id === keyId))
+      // Out of scope is the same answer as a key that does not exist.
+      if (!owner) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      scopedMember(c, owner.id)
+      const key = keysOf(owner.id).find((k) => k.id === keyId)!
+      if (owner.status === 'removed') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      const stored = key.status as string
+      if (stored === 'disabled' && !a.platform) fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      if (stored !== 'active' && stored !== 'inactive' && stored !== 'disabled') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      const own = owner.id === a.memberId
+      // The owner never lifts a lock, not even as an administrator.
+      if (own && next === 'active' && lockedKeys.has(key.id)) fail(403, 'GATEX_KEY_ADMIN_LOCKED', 'this key was disabled by an administrator')
+      if (!own) {
+        if (next === 'inactive') lockedKeys.add(key.id)
+        else lockedKeys.delete(key.id)
+      }
+      key.status = next
+      key.updated_at = NOW()
+      return keyView(key, owner)
+    },
+
+    /* ---- member limits (handlers_keys.go teamLimits / patchMemberLimits / resetMemberQuota) ---- */
+    'GET /gatex/team/teams/:id/limits': (c) => {
+      const { a, t } = scopedTeam(c, idOf(c, 'teams'))
+      const sub = ['1', 'true'].includes(String(q(c).subtree))
+      const rows = members
+        .filter((m) => {
+          const mt = team(m.team_id)
+          return !!mt && (sub ? mt.path.startsWith(t.path) : mt.id === t.id) && !m.purged && m.status !== 'removed' && (a.platform || !isUpstreamAdmin(m))
+        })
+        .sort((x, y) => x.id - y.id)
+      return paginate(rows.map(limitsView), q(c))
+    },
+    // One member's limits as they are now: what the edit dialog starts from.
+    // Same scope as the list and, like the list, not for removed members (404). A team administrator may read
+    // their own item (only changing it is refused).
+    'GET /gatex/team/members/:id/limits': (c) => {
+      const { m } = scopedMember(c, idOf(c, 'members'))
+      if (m.status === 'removed' || m.purged) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      return limitsView(m)
+    },
+    'PATCH /gatex/team/members/:id/limits': (c, raw) => {
+      const { m } = target(c, idOf(c, 'members'))
+      const body = (raw ?? {}) as { concurrency?: unknown; rpm_limit?: unknown; platform_quotas?: unknown; limits_version?: unknown }
+      if (body.limits_version !== undefined && (typeof body.limits_version !== 'string' || body.limits_version.length > 64)) fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: limits_version')
+      if (body.concurrency === undefined && body.rpm_limit === undefined && body.platform_quotas === undefined) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+      const whole = (v: unknown, min: number) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= 1_000_000
+      if (body.concurrency !== undefined && !whole(body.concurrency, 1)) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+      if (body.rpm_limit !== undefined && !whole(body.rpm_limit, 0)) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+      let next: MockQuota[] | null = null
+      if (body.platform_quotas !== undefined && body.platform_quotas !== null) {
+        if (!Array.isArray(body.platform_quotas)) fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: platform_quotas')
+        const seen = new Set<string>()
+        const old = quotas.get(m.native_user_id) ?? []
+        next = []
+        for (const item of body.platform_quotas as Array<Record<string, unknown>>) {
+          const platform = String(item.platform ?? '')
+          if (!QUOTA_PLATFORM_IDS.includes(platform) || seen.has(platform)) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+          seen.add(platform)
+          const lim = (k: string): number | null => {
+            const v = item[k]
+            if (v === null || v === undefined) return null
+            if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+            return v
+          }
+          const limits = { daily_limit_usd: lim('daily_limit_usd'), weekly_limit_usd: lim('weekly_limit_usd'), monthly_limit_usd: lim('monthly_limit_usd') }
+          // A platform with no limit at all is not stored.
+          if (limits.daily_limit_usd === null && limits.weekly_limit_usd === null && limits.monthly_limit_usd === null) continue
+          const prior = old.find((x) => x.platform === platform)
+          next.push({ platform, ...limits, daily_usage_usd: prior?.daily_usage_usd ?? 0, weekly_usage_usd: prior?.weekly_usage_usd ?? 0, monthly_usage_usd: prior?.monthly_usage_usd ?? 0 })
+        }
+      }
+      if (m.status === 'removed') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      // Scope, self and validation are decided above; only then the version. One that is not the current one
+      // means somebody else wrote in between: nothing is saved and the current item is the data. An absent or
+      // empty version is an unversioned change and is not checked.
+      if (typeof body.limits_version === 'string' && body.limits_version !== '' && body.limits_version !== versionOf(m.native_user_id)) fail(409, 'GATEX_LIMITS_CHANGED', "the member's limits were changed in the meantime; review the current values and try again", limitsView(m))
+      const cur = rowLimits(m.native_user_id)
+      if (typeof body.concurrency === 'number') cur.concurrency = body.concurrency
+      if (typeof body.rpm_limit === 'number') cur.rpm = body.rpm_limit
+      // REPLACES the whole set: a platform that was not sent is gone, with its usage.
+      if (next) quotas.set(m.native_user_id, next)
+      return limitsView(m)
+    },
+    'POST /gatex/team/members/:id/limits/reset-quota': (c, raw) => {
+      const { m } = target(c, idOf(c, 'members'))
+      const body = (raw ?? {}) as { platform?: string; window?: string }
+      if (!body.platform || !body.window) fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request')
+      if (!QUOTA_PLATFORM_IDS.includes(body.platform) || !['daily', 'weekly', 'monthly'].includes(body.window)) fail(400, 'GATEX_INVALID_INPUT', 'invalid input')
+      const quota = (quotas.get(m.native_user_id) ?? []).find((x) => x.platform === body.platform)
+      if (!quota) fail(404, 'GATEX_PLATFORM_QUOTA_NOT_FOUND', 'the member has no quota for this platform')
+      quota[`${body.window as 'daily' | 'weekly' | 'monthly'}_usage_usd`] = 0
+      // The version follows the LIMITS, not the usage: a reset does not move it.
+      return limitsView(m)
+    },
+
+    /* ---- platform: people, settle, resolve (handlers_keys.go createUser / deleteUser / settleMember, handlers_admin.go) ---- */
+    'POST /gatex/admin/users': (c, raw) => {
+      if (!ctx.actor(c).platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      const body = (raw ?? {}) as { email?: string; display_name?: string }
+      const email = String(body.email ?? '').trim().toLowerCase()
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail(400, 'GATEX_INVALID_EMAIL', 'invalid email')
+      if (persons.some((x) => x.email === email)) fail(409, 'GATEX_PERSON_EXISTS', 'a person with this email already exists')
+      // A person without a team starts disabled with the reason no_team.
+      const p: MPerson = { id: seq.person++, email, display_name: String(body.display_name ?? '').trim(), status: 'disabled', disabled_reason: 'no_team', must_change_password: true }
+      persons.push(p)
+      return new MockReply(201, { code: 0, message: 'success', data: { person: p, temp_password: `New-${Math.random().toString(36).slice(2, 10)}A1` } })
+    },
+    'DELETE /gatex/admin/users/:id': (c) => {
+      if (!ctx.actor(c).platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      const p = persons.find((x) => x.id === idOf(c, 'users'))
+      if (!p) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      const own = members.filter((m) => m.gatex_user_id === p.id && !m.purged)
+      if (own.some((m) => isUpstreamAdmin(m) && isPlatformRow(m))) fail(409, 'GATEX_PLATFORM_ADMIN_HOLDER', 'a platform administrator cannot be demoted, disabled or removed through GateX')
+      if (own.some((m) => m.status !== 'removed')) fail(409, 'GATEX_PERSON_HAS_MEMBERSHIPS', 'the person still has memberships; remove them first')
+      const held = own.filter((m) => (balances.get(m.native_user_id) ?? 0) !== 0).map(heldOf)
+      if (held.length > 0) fail(409, 'GATEX_PERSON_HAS_BALANCE', 'a removed membership still holds balance; reclaim it first', { held })
+      if (p.email.includes('failing')) {
+        fail(500, 'GATEX_PURGE_INCOMPLETE', 'the team purge is incomplete; run it again or reconcile', { purged: [], failed: own.slice(0, 1).map((m) => ({ member_id: m.id, native_user_id: m.native_user_id, reason: 'PROJECTION_FAILED', disabled: false, exposed: false })) })
+      }
+      for (const m of own) m.purged = true
+      persons = persons.filter((x) => x !== p)
+      return { purged: own.map((m) => m.id), failed: [] }
+    },
+    'POST /gatex/admin/members/:id/settle': (c) => {
+      const a = ctx.actor(c)
+      if (!a.platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      const m = memberById(idOf(c, 'members'))
+      if (!m) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      if (m.status !== 'removed') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+      if ((frozen.get(m.id) ?? 0) !== 0) fail(409, 'GATEX_MEMBER_HAS_FROZEN_BALANCE', 'the member has a frozen balance that has not settled yet; try again later', { held: [heldOf(m)] })
+      const bal = balances.get(m.native_user_id) ?? 0
+      balances.set(m.native_user_id, 0)
+      if (bal === 0) return { direction: 'none', amount: 0 }
+      if (bal > 0) balances.set(a.nativeId, +((balances.get(a.nativeId) ?? 0) + bal).toFixed(8))
+      ledger.push({ id: seq.ledger++, kind: bal > 0 ? 'reclaim' : 'mint', amount: Math.abs(bal), notes: 'gatex:settle', created_at: NOW(), actor_member_id: a.memberId, from: bal > 0 ? m.native_user_id : null, to: bal > 0 ? a.nativeId : m.native_user_id, actor_external: false, from_external: false, to_external: false, actorNative: a.nativeId, sig: `settle|${m.id}` })
+      return { direction: bal > 0 ? 'reclaimed' : 'covered', amount: Math.abs(bal) }
+    },
+    'GET /gatex/admin/native-users/resolve': (c) => {
+      if (!ctx.actor(c).platform) fail(403, 'GATEX_PLATFORM_ONLY', 'platform administrator only')
+      const raw = q(c).ids
+      if (raw === undefined) fail(400, 'GATEX_INVALID_REQUEST', 'ids is required')
+      const ids = String(raw).trim() === '' ? [] : String(raw).split(',').map((s) => s.trim())
+      if (ids.some((s) => !/^-?\d+$/.test(s))) fail(400, 'GATEX_INVALID_REQUEST', 'invalid ids')
+      if (ids.length > 200) fail(400, 'GATEX_INVALID_REQUEST', 'too many ids')
+      const resolved: unknown[] = []
+      const unknown: number[] = []
+      for (const id of [...new Set(ids.map(Number))]) {
+        const m = members.find((x) => x.native_user_id === id)
+        const p = m && persons.find((x) => x.id === m.gatex_user_id)
+        const t = m && teams.find((x) => x.id === m.team_id)
+        if (!m || !p || !t) {
+          unknown.push(id)
+          continue
+        }
+        resolved.push({
+          native_user_id: id,
+          member_id: m.id,
+          member_status: m.status,
+          member_purged: !!m.purged,
+          person: { id: p.id, email: p.email, display_name: p.display_name, deleted: false },
+          team: { id: t.id, code: t.code, name: t.name, path: t.path, deleted: t.deleted }
+        })
+      }
+      return { resolved, unknown }
     },
     'POST /gatex/admin/members/:id/mint': (c, raw) => {
       const a = ctx.actor(c)

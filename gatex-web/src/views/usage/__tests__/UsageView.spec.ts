@@ -7,7 +7,7 @@ import { createKey, listKeys, updateKey } from '@/api/keys'
 import { setMockUserErrorView } from '@/api/mock/usageRecordsData'
 import UsageView from '../UsageView.vue'
 import { effectiveRange } from '../usageFilters'
-import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, answered, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 20000 })
 
@@ -138,6 +138,8 @@ describe('UsageView: detail drawer', () => {
     click($('[data-test=usage-detail]'))
     await waitFor(() => !!$('[data-test=usage-detail-body]'))
     await waitFor(() => cap.calls.some((c) => c.method === 'GET' && /^\/usage\/\d+$/.test(c.url)))
+    // the drawer shows the list's record at once; what is asserted is the drawer after the refresh answered
+    await answered()
     const text = $('[data-test=usage-detail-body]')!.textContent!
     expect(text).toContain('请求 ID')
     expect(text).toContain('req_')

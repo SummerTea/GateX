@@ -36,8 +36,9 @@ const PLATFORM: Role[] = ['platform_admin']
  * docs/gatex/v1-plan.md §2. An entry whose native page does not exist yet is a console link for the
  * platform administrator and absent for everyone else (no dead links, no placeholders).
  *
- * A console page appears once, under its §2 name: 路由策略 is the console's groups page and 限流策略 its
- * users page, so the 高级控制台 group lists neither again.
+ * A console page appears once, under its §2 name: 路由策略 is the console's groups page, so the 高级控制台
+ * group does not list it again. 限流策略 is native (member limits); the console's users page, which it used
+ * to link, is not in the menu any more (people are managed under 用户管理 and 团队管理).
  */
 export const menu: MenuItem[] = [
   {
@@ -52,7 +53,8 @@ export const menu: MenuItem[] = [
       { key: 'team-dashboard', labelKey: 'nav.teamDashboard', icon: 'dashboard', to: '/team/dashboard', roles: TEAM_ROLES, notRoles: PLATFORM },
       // No flag: while ops monitoring is off the page itself says so and where to turn it on.
       { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', to: '/platform/ops', roles: PLATFORM },
-      { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys' }
+      // One entry for the own keys and the team's (/keys, /keys/team).
+      { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys', activeFor: ['/keys'] }
     ]
   },
   {
@@ -64,7 +66,8 @@ export const menu: MenuItem[] = [
       { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog' },
       { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', href: '/console/admin/accounts', roles: PLATFORM },
       { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', href: '/console/admin/groups', roles: PLATFORM },
-      { key: 'p-limits', labelKey: 'nav.limits', icon: 'lock', href: '/console/admin/users', roles: PLATFORM }
+      // 成员限额 is native (team administrators in their scope); group RPM and key quotas are linked from that page.
+      { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', roles: TEAM_ROLES }
     ]
   },
   {

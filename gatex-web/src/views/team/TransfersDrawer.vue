@@ -8,6 +8,8 @@
         <template #cell-from="{ row }">{{ party(row.from, row.from_external) }}</template>
         <template #cell-to="{ row }">{{ party(row.to, row.to_external) }}</template>
         <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
+        <!-- Notes the system writes (`gatex:removed_member`, `gatex:settle`) are named; a note somebody typed is shown as typed. -->
+        <template #cell-notes="{ row }"><span data-test="transfer-note">{{ SYSTEM_NOTES.has(row.notes) ? t(SYSTEM_NOTES.get(row.notes)!) : row.notes }}</span></template>
         <template #empty><TableEmpty :error="error" :title="t('team.transfers.empty')" @retry="load" /></template>
       </GxDataTable>
       <GxPagination v-if="total > 0" :total="total" :page="page" :page-size="pageSize" :show-page-size-selector="false" @update:page="(p) => ((page = p), load())" />
@@ -35,6 +37,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
+
+/** teamsvc.RemovalReclaimNote and teamsvc.SettleNote: the notes of ledger rows GateX writes itself. */
+const SYSTEM_NOTES = new Map([
+  ['gatex:removed_member', 'team.transfers.note.removedMember'],
+  ['gatex:settle', 'team.transfers.note.settle']
+])
 
 const tab = ref<'member' | 'team'>('member')
 const rows = ref<TransferRow[]>([])

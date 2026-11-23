@@ -11,7 +11,21 @@
       </div>
     </template>
     <template #cell-team="{ row }">{{ row.team?.name ?? '-' }}</template>
-    <template #cell-user="{ row }">{{ row.user?.email ?? '-' }}</template>
+    <template #cell-user="{ row }">
+      <!-- Platform list: the person and team behind the upstream user; an upstream user GateX does not know keeps its upstream address, marked. -->
+      <div v-if="row.who" class="flex items-center gap-2" data-test="usage-who">
+        <div class="min-w-0">
+          <p class="truncate text-fg">{{ row.who.name }}<code class="ml-2 font-mono text-caption text-fg-muted">{{ row.who.team_code }}</code></p>
+          <p v-if="showEmailUnder(row.who.name, row.who.email)" class="truncate text-caption text-fg-muted">{{ row.who.email }}</p>
+        </div>
+        <GxTag v-if="row.who.member_status !== 'active' && te(`team.memberStatus.${row.who.member_status}`)" :tone="row.who.member_status === 'removed' ? 'danger' : 'warning'">{{ t(`team.memberStatus.${row.who.member_status}`) }}</GxTag>
+      </div>
+      <div v-else-if="row.user" class="flex items-center gap-2" data-test="usage-upstream-user">
+        <span class="truncate text-fg">{{ row.user.email }}</span>
+        <GxTag tone="neutral">{{ t('usage.upstreamUser') }}</GxTag>
+      </div>
+      <span v-else>-</span>
+    </template>
     <template #cell-account="{ row }">{{ row.account?.name ?? '-' }}</template>
     <template #cell-model="{ row }"><span class="font-medium text-fg">{{ row.model }}</span></template>
     <template #cell-key="{ row }">{{ keyLabel(row) }}</template>
@@ -34,7 +48,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
 import { GxButton, GxDataTable, GxTag, type Column } from '@/components/base'
-import { formatDateTime, formatNumber } from '@/components/house'
+import { formatDateTime, formatNumber, showEmailUnder } from '@/components/house'
 import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'
 import type { UsageExtraColumn } from './usageSource'
 

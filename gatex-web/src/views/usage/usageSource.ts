@@ -12,6 +12,7 @@ import {
   type UsageRecord
 } from '@/api/usageRecords'
 import { teamUsage } from '@/api/team'
+import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'
 import { i18n } from '@/i18n'
 import {
   browserTimezone,
@@ -183,6 +184,27 @@ export function toPlatformParams(f: PlatformUsageFilterValues): AdminUsageFilter
  */
 export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
   let known: { query: string; total: number } | null = null
+  /**
+   * Upstream's rows name the upstream user (a synthetic `<team code>-<e-mail>` address). Each page read is
+   * followed by the resolve of that page's user ids: de-duplicated, ids answered in the last five minutes
+   * are not asked again, at most 200 ids per request. A list page (20 to 50 rows) is one request; an export
+   * page (1000 rows) is at most five, one after the other. Never a request per row.
+   * When the resolve fails the page is still shown, with the upstream addresses; its rows are marked
+   * (`whoFailed`) so the list can say so and the export does not pass them off as "no such person".
+   */
+  const resolver = createNativeResolver()
+  async function withPeople(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
+    try {
+      const people = await resolver.resolve(items.map((r) => r.user?.id), signal)
+      return items.map((r) => {
+        const p = r.user ? people.get(r.user.id) : null
+        return p ? { ...r, who: { name: resolvedName(p), email: p.person.email, team_code: p.team.code, team_name: p.team.name, member_status: p.member_status } } : r
+      })
+    } catch (e) {
+      if (signal.aborted) throw e
+      return items.map((r) => (r.user ? { ...r, whoFailed: true } : r))
+    }
+  }
   return {
     paging: 'page',
     maxPageSize: 1000,
@@ -197,7 +219,7 @@ export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
         q.signal
       )
       if (reuse === null) known = { query, total: res.total }
-      return { items: res.items, total: reuse ?? res.total }
+      return { items: await withPeople(res.items, q.signal), total: reuse ?? res.total }
     },
     async stats(f, signal) {
       if (f.request.trim()) return null

@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { $, $$, mountReal } from '@/components/base/__tests__/real'
 import { loginAs, makeRouter, waitFor } from '@/views/keys/__tests__/helpers'
 
-export { captureRequests, spyConsole, waitFor } from '@/views/keys/__tests__/helpers'
+export { answered, captureRequests, spyConsole, waitFor } from '@/views/keys/__tests__/helpers'
 export { loginAs }
 
 export const click = (el: Element | null | undefined) => {

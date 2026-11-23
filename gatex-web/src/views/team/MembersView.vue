@@ -49,9 +49,10 @@
           <template #cell-team="{ row }">{{ row.team.name }}</template>
           <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
           <template #cell-status="{ row }">
-            <GxStatusBadge :status="badge(row.effective_status)" :label="t(`team.memberStatus.${row.effective_status}`)" />
+            <GxStatusBadge :status="badge(displayStatus(row as MemberView))" :label="t(`team.memberStatus.${displayStatus(row as MemberView)}`)" />
           </template>
-          <template #cell-balance="{ row }"><span class="tabular-nums" data-test="member-balance">{{ formatMoney(row.balance, 2) }}</span></template>
+          <!-- Four decimals, as the removal confirmation states the amount: the two must read the same. -->
+          <template #cell-balance="{ row }"><span class="tabular-nums" data-test="member-balance">{{ formatMoney(row.balance, 4) }}</span></template>
           <template #cell-last_login_at="{ row }">
             <span v-if="row.person.last_login_at" class="tabular-nums">{{ formatDateTime(row.person.last_login_at) }}</span>
             <span v-else class="text-fg-muted">{{ t('team.members.neverLoggedIn') }}</span>
@@ -94,7 +95,7 @@ import { errorMessage } from '@/api/errors'
 import type { CreateMemberResult, MemberView } from '@/api/types'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider,
+  displayStatus, formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider,
   TableEmpty, TeamPicker, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
 import { GxIcon } from '@/components/icons'
@@ -212,7 +213,17 @@ function menuItems(row: MemberView): RowMenuItem[] {
       danger: true,
       disabled: !!blocked,
       title: blocked,
-      confirm: { title: t('team.members.remove'), message: t('team.members.removeMessage', { name: row.person.email }) }
+      // Removal moves whatever balance the member still has to the administrator who removes them; a debt
+      // is not taken over, it stays on the closed row until the platform administrator settles it.
+      confirm: {
+        title: t('team.members.remove'),
+        message:
+          row.balance > 0
+            ? t('team.members.removeMessageBalance', { name: row.person.email, amount: formatMoney(row.balance, 4) })
+            : row.balance < 0
+              ? t('team.members.removeMessageDebt', { name: row.person.email, amount: formatMoney(-row.balance, 4) })
+              : t('team.members.removeMessage', { name: row.person.email })
+      }
     }
   )
   return items
@@ -271,8 +282,14 @@ async function onAction(key: string, row: MemberView): Promise<void> {
       await forceLogoutMember(row.id)
       toast.success(t('team.toast.loggedOut'))
     } else if (key === 'remove') {
-      const res = await removeMember(row.id)
-      outcome.done(res, t('team.toast.memberRemoved'))
+      try {
+        const res = await removeMember(row.id)
+        const reclaimed = res.data?.reclaimed_amount ?? 0
+        outcome.done(res, reclaimed > 0 ? t('team.toast.memberRemovedReclaimed', { amount: formatMoney(reclaimed, 4) }) : t('team.toast.memberRemoved'))
+      } catch (e) {
+        // 409 GATEX_MEMBER_HAS_FROZEN_BALANCE carries held[] (a hold that has not settled): shown, not just a toast.
+        outcome.failed(e, { title: t('team.outcome.removeTitle'), memberLabel: (id) => list.items.value.find((m) => m.id === id)?.person.email ?? t('house.outcome.member', { id }) })
+      }
       await list.reload()
     }
   } catch (e) {

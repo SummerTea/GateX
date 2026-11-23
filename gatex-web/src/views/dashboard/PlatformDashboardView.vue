@@ -56,15 +56,26 @@
       </section>
 
       <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="pd-users">
-        <!-- The user of upstream's ranking is the upstream row (one per team membership), not the person. -->
+        <!-- Upstream ranks upstream rows (one per team membership); each is shown as the person and team behind it. -->
         <h3 class="mb-3 text-body font-medium text-fg">{{ t('platformDashboard.topUsers') }}</h3>
         <GxSkeleton v-if="users.loading" height="140px" />
         <PanelError v-else-if="users.error" :message="users.error" data-test="pd-users-error" @retry="loadUsers" />
         <template v-else>
+          <p v-if="usersUnresolved" class="mb-2 text-caption text-fg-muted" data-test="pd-users-unresolved">{{ t('platform.users.resolveFailed') }}</p>
           <BarChart :items="userBars" :aria-label="t('platformDashboard.topUsers')" :format-value="money4" />
           <ol v-if="(users.data ?? []).length > 0" class="mt-3 divide-y divide-border text-body" data-test="pd-users-list">
             <li v-for="(u, i) in users.data ?? []" :key="u.user_id" class="flex items-center justify-between gap-3 py-1.5">
-              <span class="min-w-0 truncate text-fg"><span class="mr-2 tabular-nums text-fg-muted">{{ i + 1 }}</span>{{ u.email || `#${u.user_id}` }}</span>
+              <span class="flex min-w-0 items-center gap-2 text-fg">
+                <span class="tabular-nums text-fg-muted">{{ i + 1 }}</span>
+                <template v-if="u.who">
+                  <span class="truncate" data-test="pd-user-name">{{ resolvedName(u.who) }}</span>
+                  <code class="font-mono text-caption text-fg-muted">{{ u.who.team.code }}</code>
+                </template>
+                <template v-else>
+                  <span class="truncate" data-test="pd-user-upstream">{{ u.email || `#${u.user_id}` }}</span>
+                  <GxTag tone="neutral">{{ t('usage.upstreamUser') }}</GxTag>
+                </template>
+              </span>
               <span class="shrink-0 tabular-nums text-fg-muted">{{ money4(u.actual_cost) }} · {{ formatNumber(u.requests) }}</span>
             </li>
           </ol>
@@ -89,8 +100,10 @@ import {
   type PlatformTrendPoint,
   type PlatformUserRank
 } from '@/api/adminDashboard'
+import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
-import { GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, type Column } from '@/components/base'
+import { GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
+import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'
 import { BarChart, DonutChart, LineChart } from '@/components/charts'
 import { formatCompact, formatDate, formatDateTime, formatMoney, formatNumber, Page, Segmented, TableEmpty } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
@@ -158,7 +171,12 @@ const loaded = <T,>(): Loaded<T> => ({ loading: true, error: '', data: null, con
 const trend = reactive(loaded<PlatformTrendPoint[]>())
 const models = reactive(loaded<PlatformModelStat[]>())
 const groups = reactive(loaded<PlatformGroupStat[]>())
-const users = reactive(loaded<PlatformUserRank[]>())
+/** A ranking row with the person and team behind its upstream user (null: GateX does not know that user). */
+type RankedUser = PlatformUserRank & { who: ResolvedNativeUser | null }
+const users = reactive(loaded<RankedUser[]>())
+const resolver = createNativeResolver()
+/** The ranking is shown, but who its upstream users are could not be read. */
+const usersUnresolved = ref(false)
 
 async function run<T>(state: Loaded<T>, fetch: (signal: AbortSignal) => Promise<T>): Promise<void> {
   state.controller?.abort()
@@ -180,7 +198,21 @@ const dates = () => ({ start_date: range.value.from, end_date: range.value.to })
 const loadTrend = () => run(trend, (s) => getPlatformTrend({ ...dates(), granularity: granularity.value }, s))
 const loadModels = () => run(models, (s) => getPlatformModels(dates(), s))
 const loadGroups = () => run(groups, (s) => getPlatformGroups(dates(), s))
-const loadUsers = () => run(users, (s) => getPlatformUserRanking({ ...dates(), limit: 10 }, s))
+// The ranking, then ONE resolve request for its (at most ten) upstream user ids. When that fails the
+// ranking is still shown, with the upstream addresses.
+const loadUsers = () =>
+  run(users, async (s): Promise<RankedUser[]> => {
+    const rows = await getPlatformUserRanking({ ...dates(), limit: 10 }, s)
+    let people = new Map<number, ResolvedNativeUser | null>()
+    usersUnresolved.value = false
+    try {
+      people = await resolver.resolve(rows.map((r) => r.user_id), s)
+    } catch (e) {
+      if (s.aborted) throw e
+      usersUnresolved.value = rows.length > 0
+    }
+    return rows.map((r) => ({ ...r, who: people.get(r.user_id) ?? null }))
+  })
 watch(
   range,
   () => {
@@ -220,7 +252,7 @@ const groupColumns = computed<Column[]>(() => [
   { key: 'total_tokens', label: t('team.usage.tokens'), sortable: true },
   { key: 'actual_cost', label: t('team.usage.cost'), sortable: true }
 ])
-const userBars = computed(() => (users.data ?? []).filter((u) => u.actual_cost > 0).map((u) => ({ label: u.email || `#${u.user_id}`, value: u.actual_cost })))
+const userBars = computed(() => (users.data ?? []).filter((u) => u.actual_cost > 0).map((u) => ({ label: u.who ? resolvedName(u.who) : u.email || `#${u.user_id}`, value: u.actual_cost })))
 
 const icon = (name: GxIconName) => (_p: unknown, { attrs }: { attrs: Record<string, unknown> }) => h(GxIcon, { name, ...attrs })
 </script>

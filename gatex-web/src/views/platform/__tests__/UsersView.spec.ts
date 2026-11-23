@@ -114,6 +114,7 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     await waitFor(() => rowOf('bob@gatex.dev').textContent!.includes('已停用'))
     expect(cap.where('PATCH', '/gatex/admin/users/')[0].body).toEqual({ status: 'disabled' })
     expect(rowOf('bob@gatex.dev').querySelector('[data-test=disabled-reason]')!.textContent).toBe('管理员停用')
+    await waitFor(() => !$('[data-test=confirm-ok]'))
     click(await menuItem(rowOf('bob@gatex.dev').querySelector('[data-test=row-more]')!, '启用'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
@@ -126,9 +127,11 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     click(rowOf('admin@gatex.dev').querySelector('[data-test=row-more]'))
     await waitFor(() => $$('[role=menuitem]').length > 0)
     const item = (label: string) => $$('[role=menuitem]').find((e) => e.textContent!.trim().startsWith(label))!
-    expect($$('[role=menuitem]')).toHaveLength(3)
+    expect($$('[role=menuitem]')).toHaveLength(4)
     expect(item('停用').hasAttribute('disabled')).toBe(true)
-    expect(item('停用').textContent).toContain('平台管理员账号不能停用')
+    expect(item('停用').textContent).toContain('平台管理员账号不能停用或删除')
+    expect(item('删除用户').hasAttribute('disabled')).toBe(true)
+    expect(item('删除用户').textContent).toContain('平台管理员账号不能停用或删除')
     expect(item('重置密码').hasAttribute('disabled')).toBe(false)
     expect(item('强制下线').hasAttribute('disabled')).toBe(false)
   })
@@ -162,7 +165,7 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error'))
-    expect(useToast().toasts.value.find((x) => x.type === 'error')!.message).toBe('平台管理员账号不能被降级、停用或移除')
+    expect(useToast().toasts.value.find((x) => x.type === 'error')!.message).toBe('平台管理员账号不能被降级、停用、移除或删除')
   })
 
   it('a refused or failed disable still reloads the list so it shows what is true now', async () => {

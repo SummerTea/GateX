@@ -130,6 +130,8 @@ const overview = computed<KeyValueItem[]>(() => {
     ...(r.member ? [text('member', 'member', r.member.display_name ? `${memberLabel(r.member)}（${r.member.email}）` : memberLabel(r.member))] : []),
     ...(r.team ? [text('team', 'team', `${r.team.name}（${r.team.code}）`)] : []),
     // Own rows carry the caller's upstream user as well; naming it is only of use in the platform list.
+    // The platform list: the person and team behind the upstream user (when GateX knows them), then that user itself.
+    ...(props.showUpstream && r.who ? [text('who', 'who', r.who.name === r.who.email ? r.who.email : `${r.who.name}（${r.who.email}）`), text('whoTeam', 'team', `${r.who.team_name}（${r.who.team_code}）`)] : []),
     ...(props.showUpstream && r.user ? [text('user', 'user', r.user.email)] : []),
     text('model', 'model', r.model),
     text('key', 'key', keyLabel(r)),

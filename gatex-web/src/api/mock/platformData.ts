@@ -310,7 +310,9 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       const ranking = [
         { user_id: 1002, email: 'rd-alice@gatex.dev', username: 'Alice', actual_cost: 9.5, requests: 800, tokens: 4000000 },
         { user_id: 1004, email: 'rd-bob@gatex.dev', username: 'Bob', actual_cost: 7.25, requests: 640, tokens: 3100000 },
-        { user_id: 1001, email: 'admin@gatex.dev', username: 'Admin', actual_cost: 4.3025, requests: 400, tokens: 2020000 }
+        { user_id: 1001, email: 'admin@gatex.dev', username: 'Admin', actual_cost: 4.3025, requests: 400, tokens: 2020000 },
+        // An upstream user that is no GateX member row (made in the console): the resolve endpoint does not know it.
+        { user_id: 9001, email: 'legacy@upstream.invalid', username: '', actual_cost: 1.5, requests: 30, tokens: 9000 }
       ]
       return { ranking: ranking.slice(0, Number(q(c).limit) || 12), total_actual_cost: 21.0525, total_requests: 1840, total_tokens: 9120000 }
     },

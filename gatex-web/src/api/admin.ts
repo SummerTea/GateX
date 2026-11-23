@@ -7,7 +7,9 @@ import type {
   PaginatedResponse,
   MemberView,
   PendingStats,
+  PersonInfo,
   PersonListItem,
+  PurgeReport,
   PersonLogoutResult,
   PersonStatusResult,
   PreflightWarning,
@@ -49,6 +51,54 @@ export async function setUserStatus(id: number, status: 'active' | 'disabled'): 
 /** The new temporary password is returned once (the person must change it at the next login). */
 export async function resetUserPassword(id: number): Promise<{ temp_password: string }> {
   return (await http.post<{ temp_password: string }>(`${A}/users/${id}/reset-password`, {})).data
+}
+
+/**
+ * Creates a person WITHOUT any membership. The person starts disabled with `disabled_reason: "no_team"` and
+ * becomes usable when added to a team. The temporary password is returned once.
+ * 409 GATEX_PERSON_EXISTS, 400 GATEX_INVALID_EMAIL.
+ */
+export async function createUser(body: { email: string; display_name?: string }): Promise<{ person: PersonInfo; temp_password: string }> {
+  return (await http.post<{ person: PersonInfo; temp_password: string }>(`${A}/users`, body)).data
+}
+
+/**
+ * Deletes a person who has no membership left. 409 GATEX_PERSON_HAS_MEMBERSHIPS, 409 GATEX_PERSON_HAS_BALANCE
+ * (`data.held[]`), 409 GATEX_PLATFORM_ADMIN_HOLDER, 500 GATEX_PURGE_INCOMPLETE (`data.failed[]`).
+ */
+export async function deleteUser(id: number): Promise<PurgeReport | null> {
+  return (await http.delete<PurgeReport | null>(`${A}/users/${id}`)).data
+}
+
+/** What POST /admin/members/:id/settle did with the balance of a removed member's upstream row. */
+export interface SettleResult {
+  /** reclaimed: a positive balance went to the platform administrator's row; covered: a negative one was written off by a mint. */
+  direction: 'reclaimed' | 'covered' | 'none'
+  amount: number
+}
+
+export async function settleMember(memberId: number): Promise<SettleResult> {
+  return (await http.post<SettleResult>(`${A}/members/${memberId}/settle`, {})).data
+}
+
+/** One upstream user id resolved to the person and team behind it. */
+export interface ResolvedNativeUser {
+  native_user_id: number
+  member_id: number
+  member_status: string
+  /** The member row is purged or claimed for purge. */
+  member_purged: boolean
+  person: { id: number; email: string; display_name: string; deleted: boolean }
+  team: { id: number; code: string; name: string; path: string; deleted: boolean }
+}
+
+/** At most this many ids per request (handlers_admin.go resolveNativeUsers). */
+export const RESOLVE_MAX_IDS = 200
+
+/** GET /admin/native-users/resolve?ids=1,2,3 (platform administrator). Ids that are no GateX member row come back in `unknown`. */
+export async function resolveNativeUsers(ids: number[], signal?: AbortSignal): Promise<{ resolved: ResolvedNativeUser[]; unknown: number[] }> {
+  const { data } = await http.get<{ resolved: ResolvedNativeUser[] | null; unknown: number[] | null }>(`${A}/native-users/resolve`, { params: { ids: ids.join(',') }, signal })
+  return { resolved: data.resolved ?? [], unknown: data.unknown ?? [] }
 }
 
 /* ---- system ---- */

@@ -6,7 +6,7 @@ import { createAnnouncement } from '@/api/announcements'
 import { setMockFault } from '@/api/mock'
 import AnnouncementBell from '../AnnouncementBell.vue'
 import TopBar from '../TopBar.vue'
-import { $, $$, btn, captureRequests, click, loginAs, spyConsole, waitFor } from '../../views/team/__tests__/helpers'
+import { $, $$, answered, btn, captureRequests, click, loginAs, spyConsole, waitFor } from '../../views/team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -91,7 +91,7 @@ describe('AnnouncementBell', () => {
     await waitFor(() => items().length === 3)
     click(items()[0].querySelector('[data-test=bell-item-toggle]'))
     await waitFor(() => reads().some((r) => r.url === `/announcements/${made.id}/read`))
-    await flushPromises()
+    await answered()
 
     const drawer = $('[data-test=bell-drawer]')!
     for (const bad of ['script', 'img', 'b', 'iframe']) expect(drawer.querySelector(bad)).toBeNull()
@@ -114,7 +114,8 @@ describe('AnnouncementBell', () => {
     await waitFor(() => items().length === 2)
     click(items()[0].querySelector('[data-test=bell-item-toggle]'))
     await waitFor(() => reads().length === 1)
-    await flushPromises()
+    // nothing to see when the refusal arrives: wait for the answer itself
+    await answered()
     expect($('[data-test=bell-content]')).not.toBeNull()
     expect(badge()).toBe('1')
     expect(items()[0].querySelector('[data-test=bell-unread]')).not.toBeNull()
@@ -140,8 +141,7 @@ describe('AnnouncementBell', () => {
     setMockFault({ method: 'GET', path: '/announcements', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
     vi.advanceTimersByTime(5 * 60 * 1000)
     await waitFor(() => lists().length === 3)
-    await flushPromises()
-    await flushPromises()
+    await answered()
     expect($('[data-test=bell-error]')).toBeNull()
     expect(items()).toHaveLength(2)
     expect($('[data-test=bell-content]')!.textContent).toContain('claude-haiku-4-5')

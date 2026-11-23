@@ -145,7 +145,12 @@ const BOM = String.fromCodePoint(0xfeff)
 const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
   member: { head: ['member', 'memberEmail'], cells: (r) => [r.member ? memberLabel(r.member) : '', r.member?.email ?? ''] },
   team: { head: ['team'], cells: (r) => [r.team ? `${r.team.name}（${r.team.code}）` : ''] },
-  user: { head: ['user'], cells: (r) => [r.user?.email ?? ''] },
+  // The person and team when GateX knows the upstream user, and always the upstream address. A row whose
+  // resolve request failed says 未解析 (an empty cell would read as "this user is nobody in GateX").
+  user: {
+    head: ['who', 'whoEmail', 'whoTeam', 'user'],
+    cells: (r) => [r.who?.name ?? (r.whoFailed ? i18n.global.t('usage.unresolved') : ''), r.who?.email ?? '', r.who ? `${r.who.team_name}（${r.who.team_code}）` : '', r.user?.email ?? '']
+  },
   account: { head: ['account', 'upstreamModel'], cells: (r) => [r.account?.name ?? '', r.upstream_model ?? ''] }
 }
 

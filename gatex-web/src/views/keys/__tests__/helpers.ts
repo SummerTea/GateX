@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Component } from 'vue'
 import { http } from '@/api/http'
-import { installMock, resetMockState, setMockLatency } from '@/api/mock'
+import { installMock, mockInFlight, resetMockState, setMockLatency } from '@/api/mock'
 import { useSessionStore } from '@/stores/session'
 
 /** Poll until `fn` is true (condition based, no fixed sleeps). */
@@ -15,6 +15,22 @@ export const waitFor = (fn: () => boolean, timeout = 8000): Promise<void> => {
     },
     { timeout, interval: 5 }
   )
+}
+
+/**
+ * Every request sent so far has been answered, and the code that awaited the answer has run.
+ *
+ * `captureRequests` records a request when it is SENT; the mock answers on a later timer. "The request was
+ * recorded" therefore says nothing about its effect, and `flushPromises()` does not wait for a timer. A test
+ * that asserts an effect waits for the effect itself (the toast, the row, the closed dialog); a test whose
+ * point is that NOTHING changes after the answer has nothing to wait for, and waits for this instead.
+ */
+export async function answered(): Promise<void> {
+  do {
+    await waitFor(() => mockInFlight() === 0)
+    // a macrotask later: the awaiting code and the renders it caused have run (it may have sent a follow-up)
+    await new Promise((r) => setTimeout(r, 0))
+  } while (mockInFlight() > 0)
 }
 
 /** Fresh pinia + mock backend (latency 0), logged in as `email` inside membership `index`. */

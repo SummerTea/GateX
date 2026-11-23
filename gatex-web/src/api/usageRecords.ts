@@ -53,6 +53,13 @@ export interface UsageRecord {
   /* ---- only in the platform list (upstream's admin usage log) ---- */
   /** The upstream user row. */
   user?: { id: number; email: string } | null
+  /**
+   * Who that upstream user is in GateX (filled in by the platform list from the resolve endpoint);
+   * null/absent = not a GateX member row, the upstream e-mail is all there is.
+   */
+  who?: { name: string; email: string; team_code: string; team_name: string; member_status: string } | null
+  /** The resolve request for this row's page failed: who the user is could not be read (not the same as "not a GateX member"). */
+  whoFailed?: boolean
   /** The serving account. */
   account?: { id: number; name: string } | null
   /** The model actually sent upstream, when a mapping changed it. */

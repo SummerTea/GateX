@@ -218,9 +218,9 @@ describe('AnnouncementsView: delete and read status', () => {
     click(await menuItem(rowOf('新模型上线').querySelector('[data-test=row-more]')!, '删除公告'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
-    await waitFor(() => cap.where('DELETE', '/admin/announcements/2').length === 1 && rows().length === 2)
+    await waitFor(() => rows().length === 2 && toasts().includes('公告已删除'))
+    expect(cap.where('DELETE', '/admin/announcements/2')).toHaveLength(1)
     expect(rows().map((r) => cells(r)[0])).not.toContain('新模型上线')
-    expect(toasts()).toContain('公告已删除')
   })
 
   it('已读情况 lists the upstream users with when each read it', async () => {
@@ -232,9 +232,27 @@ describe('AnnouncementsView: delete and read status', () => {
     expect(call[0].params).toMatchObject({ page: 1, page_size: 20 })
     const readRows = $$('[data-test=ann-reads] tbody tr').filter((r) => r.querySelector('td')).map(cells)
     expect(readRows.filter((r) => r[2] === '未读').length).toBe(readRows.length - 1)
-    const bob = readRows.find((r) => r[0] === 'bob@gatex.dev')!
+    const bob = readRows.find((r) => r[0].includes('bob@gatex.dev'))!
     expect(bob[1]).toBe('在范围内')
     expect(bob[2]).toMatch(/^\d{4}-\d{2}-\d{2} /)
+    // The readers are named by person and team: ONE resolve request for the page's upstream user ids.
+    const resolves = cap.where('GET', '/gatex/admin/native-users/resolve')
+    expect(resolves).toHaveLength(1)
+    expect(String(resolves[0].params.ids).split(',').map(Number).sort()).toEqual([1001, 1002, 1003, 1004, 1005, 1006])
+    const who = $$('[data-test=reader-who]').map((e) => e.textContent!.replace(/\s+/g, ' ').trim())
+    expect(who).toContain('Bobplatformbob@gatex.dev')
+    expect(who).toContain('Alicerdalice@gatex.dev')
+    expect($$('[data-test=reader-upstream]')).toHaveLength(0)
+  })
+
+  it('已读情况: a reader GateX does not know, and a resolve that fails, keep the upstream address (marked)', async () => {
+    await mount(undefined, () => setMockFault({ method: 'GET', path: '/gatex/admin/native-users/resolve', status: 500, body: { code: 500, message: 'boom' } }))
+    click(await menuItem(rowOf('新模型上线').querySelector('[data-test=row-more]')!, '已读情况'))
+    await waitFor(() => $$('[data-test=reader-upstream]').length === 6)
+    expect($$('[data-test=reader-who]')).toHaveLength(0)
+    expect($$('[data-test=reader-upstream]')[0].textContent).toContain('上游用户')
+    expect($('[data-test=ann-reads] [data-test=list-error]')).toBeNull()
+    expect($('[data-test=readers-unresolved]')!.textContent).toBe('无法读取用户信息')
   })
 
   it('read status that cannot be read shows the error in the drawer', async () => {

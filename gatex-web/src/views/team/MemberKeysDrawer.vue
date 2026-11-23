@@ -4,7 +4,7 @@
       <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
         <template #cell-masked_key="{ row }"><code class="font-mono text-body">{{ row.masked_key }}</code></template>
         <template #cell-status="{ row }"><GxStatusBadge :status="row.status === 'active' ? 'active' : row.status === 'inactive' ? 'inactive' : 'warning'" :label="t(`keys.status.${row.status}`)" /></template>
-        <template #cell-usage="{ row }"><span class="tabular-nums">{{ formatMoney(row.quota_used) }} / {{ row.quota > 0 ? formatMoney(row.quota) : t('keys.unlimited') }}</span></template>
+        <template #cell-usage="{ row }"><span class="tabular-nums">{{ row.quota > 0 ? formatMoney(row.quota_used) : t('keys.notCounted') }} / {{ row.quota > 0 ? formatMoney(row.quota) : t('keys.unlimited') }}</span></template>
         <template #cell-last_used_at="{ row }">{{ row.last_used_at ? formatDateTime(row.last_used_at) : t('keys.neverUsed') }}</template>
         <template #cell-expires_at="{ row }">{{ row.expires_at ? formatDay(row.expires_at) : t('keys.neverExpires') }}</template>
         <template #empty>

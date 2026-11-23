@@ -151,9 +151,10 @@ describe('MembersView list', () => {
     await mount('alice@gatex.dev', 1)
     expect($$('thead th').map((th) => th.textContent!.trim())).toContain('余额')
     const bal = (email: string) => rowOf(email).querySelector('[data-test=member-balance]')!.textContent
-    expect(bal('bob@gatex.dev')).toBe('$50.00')
-    expect(bal('alice@gatex.dev')).toBe('$200.00')
-    expect(bal('carol@gatex.dev')).toBe('$12.50')
+    // four decimals: the removal confirmation states the same amount to the same precision
+    expect(bal('bob@gatex.dev')).toBe('$50.0000')
+    expect(bal('alice@gatex.dev')).toBe('$200.0000')
+    expect(bal('carol@gatex.dev')).toBe('$12.5000')
   })
 
   it('重置 clears the filters but keeps the picked team', async () => {
@@ -269,6 +270,7 @@ describe('MembersView member actions', () => {
     click($('[data-test=confirm-ok]'))
     await waitFor(() => rowOf('dave@gatex.dev').textContent!.includes('已停用'))
     expect(cap.where('PATCH', '/members/11')[0].body).toEqual({ status: 'disabled' })
+    await waitFor(() => !$('[data-test=confirm-ok]'))
     click(await menuItem(more('dave@gatex.dev'), '启用'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
@@ -280,8 +282,11 @@ describe('MembersView member actions', () => {
     click(await menuItem(more('dave@gatex.dev'), '强制下线'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
-    await waitFor(() => cap.where('POST', '/force-logout').length === 1)
-    expect(useToast().toasts.value.some((x) => x.message === '已强制该成员下线')).toBe(true)
+    // The request is recorded when it is sent; the toast comes with the answer, a macrotask later. So the
+    // toast itself is waited for, and the first confirmation is gone before the next menu is opened.
+    await waitFor(() => useToast().toasts.value.some((x) => x.message === '已强制该成员下线'))
+    expect(cap.where('POST', '/force-logout')).toHaveLength(1)
+    await waitFor(() => !$('[data-test=confirm-ok]'))
     click(await menuItem(more('dave@gatex.dev'), '移除'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     expect($('[data-test=confirm-ok]')!.className).toContain('danger')
@@ -297,7 +302,7 @@ describe('MembersView member actions', () => {
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     click($('[data-test=confirm-ok]'))
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error'))
-    expect(useToast().toasts.value.find((x) => x.type === 'error')!.message).toBe('平台管理员账号不能被降级、停用或移除')
+    expect(useToast().toasts.value.find((x) => x.type === 'error')!.message).toBe('平台管理员账号不能被降级、停用、移除或删除')
   })
 
   it('查看密钥: read-only drawer with masked keys and paging; the full key never reaches the DOM', async () => {
@@ -311,6 +316,9 @@ describe('MembersView member actions', () => {
     expect(document.body.innerHTML).not.toMatch(/sk-[a-z0-9]{20}/)
     expect($('.drawer-panel')!.textContent).toContain('共 35 条')
     expect($$('.drawer-panel button').some((b) => ['删除', '编辑'].includes(b.textContent!.trim()))).toBe(false)
+    // usage of a key without a quota is not counted upstream: 未统计, never $0
+    expect($('.drawer-panel')!.textContent).toContain('未统计 / 不限额')
+    expect($('.drawer-panel')!.textContent).not.toMatch(/\$\d+\.\d{2} \/ 不限额/)
   })
 })
 
@@ -395,7 +403,7 @@ describe('MembersView balance', () => {
     submit()
     await waitFor(() => !$('.modal-content'))
     expect(cap.where('POST', '/balance')[0].body).toMatchObject({ direction: 'reclaim', amount: 20 })
-    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=member-balance]')!.textContent === '$30.00')
+    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=member-balance]')!.textContent === '$30.0000')
   })
 
   it('a grant above the actor\'s own balance is refused by the server and shown inline; the dialog stays open', async () => {

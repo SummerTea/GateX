@@ -80,8 +80,7 @@ describe('ProfileView: account', () => {
     await waitFor(() => cap.where('PATCH', '/gatex/auth/me').length === 1)
     expect(cap.where('PATCH', '/gatex/auth/me')[0].body).toEqual({ display_name: 'Alice Chen' })
     await waitFor(() => session.gatex?.user.display_name === 'Alice Chen')
-    expect(useToast().toasts.value.some((x) => x.type === 'success' && x.message === '姓名已保存')).toBe(true)
-    expect(save().disabled).toBe(true)
+    await waitFor(() => useToast().toasts.value.some((x) => x.type === 'success' && x.message === '姓名已保存') && save().disabled)
   })
 
   it('an empty name can be submitted and is refused client side with the reason under the field', async () => {

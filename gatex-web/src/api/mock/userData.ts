@@ -108,9 +108,16 @@ export function keysOf(memberId: number): ApiKey[] {
   return list
 }
 
+/**
+ * Keys an administrator switched off (the admin lock of teamsvc/keys.go): the owner can neither switch such
+ * a key on nor delete it; upstream's own key update / delete answer 403 GATEX_KEY_ADMIN_LOCKED.
+ */
+export const lockedKeys = new Set<number>()
+
 export function resetUserData(): void {
   store = new Map()
   idCounter = 1000
+  lockedKeys.clear()
 }
 
 const groupOf = (id: number | null): Group | undefined => GROUPS.find((g) => g.id === id)
@@ -264,6 +271,8 @@ export function userRoutes(ctx: MockCtx): Record<string, Handler> {
       } else if (body.expires_at === '') expiresAt = null
       assertIPs(body.ip_whitelist, body.ip_blacklist)
 
+      // The key status guard (teamsvc.NewKeyStatusGuard): any status but "active" may be set on a locked key.
+      if (body.status === 'active' && lockedKeys.has(k.id)) ctx.fail(403, 'GATEX_KEY_ADMIN_LOCKED', 'this key was disabled by an administrator')
       const original = k.status
       if (typeof body.name === 'string' && body.name !== '') k.name = goEscape(body.name)
       if (typeof body.group_id === 'number') {
@@ -302,6 +311,8 @@ export function userRoutes(ctx: MockCtx): Record<string, Handler> {
     'DELETE /keys/:id': (c) => {
       const m = ctx.memberId(c)
       const k = findKey(m, idOf(c))
+      // The key delete guard (teamsvc.NewKeyDeleteGuard).
+      if (lockedKeys.has(k.id)) ctx.fail(403, 'GATEX_KEY_ADMIN_LOCKED', 'this key was disabled by an administrator')
       store.set(m, keysOf(m).filter((x) => x !== k))
       return { message: 'API key deleted successfully' }
     },

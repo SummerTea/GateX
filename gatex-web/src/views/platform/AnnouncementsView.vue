@@ -45,9 +45,19 @@
 
     <GxDrawer :show="reads.open" :title="t('announce.admin.readsTitle', { title: reads.target?.title ?? '' })" size="lg" @close="reads.open = false">
       <div data-test="ann-reads">
-        <!-- Readers are upstream rows, one per team membership. -->
+        <!-- Readers are upstream rows, one per team membership: each is shown as the person and team behind it. -->
+        <p v-if="reads.unresolved" class="mb-2 text-caption text-fg-muted" data-test="readers-unresolved">{{ t('platform.users.resolveFailed') }}</p>
         <GxDataTable :columns="readColumns" :data="reads.items" :loading="reads.loading" row-key="user_id">
-          <template #cell-email="{ row }"><span class="text-fg">{{ row.email || `#${row.user_id}` }}</span></template>
+          <template #cell-email="{ row }">
+            <div v-if="(row as ReadRow).who" data-test="reader-who">
+              <p class="text-fg">{{ resolvedName((row as ReadRow).who!) }}<code class="ml-2 font-mono text-caption text-fg-muted">{{ (row as ReadRow).who!.team.code }}</code></p>
+              <p v-if="showEmailUnder((row as ReadRow).who!.person.display_name, (row as ReadRow).who!.person.email)" class="text-caption text-fg-muted">{{ (row as ReadRow).who!.person.email }}</p>
+            </div>
+            <div v-else class="flex items-center gap-2" data-test="reader-upstream">
+              <span class="text-fg">{{ row.email || `#${row.user_id}` }}</span>
+              <GxTag tone="neutral">{{ t('usage.upstreamUser') }}</GxTag>
+            </div>
+          </template>
           <template #cell-eligible="{ row }">{{ row.eligible ? t('announce.admin.eligible') : t('announce.admin.notEligible') }}</template>
           <template #cell-read_at="{ row }">
             <span v-if="row.read_at" class="tabular-nums">{{ formatDateTime(row.read_at) }}</span>
@@ -66,9 +76,11 @@ import { computed, onBeforeUnmount, reactive } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { deleteAnnouncement, listAdminAnnouncements, listAnnouncementReadStatus, type Announcement, type AnnouncementReadRow } from '@/api/announcements'
+import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
+import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'
 import { GxButton, GxDataTable, GxDrawer, GxInput, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, showEmailUnder, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -132,7 +144,11 @@ async function onAction(key: string, a: Announcement): Promise<void> {
 }
 
 /* ---- who has read it ---- */
-const reads = reactive<{ open: boolean; target: Announcement | null; items: AnnouncementReadRow[]; total: number; page: number; pageSize: number; loading: boolean; error: string }>({
+/** A reader with the person and team behind the upstream user (null: GateX does not know that user). */
+type ReadRow = AnnouncementReadRow & { who: ResolvedNativeUser | null }
+const resolver = createNativeResolver()
+const reads = reactive<{ open: boolean; target: Announcement | null; items: ReadRow[]; total: number; page: number; pageSize: number; loading: boolean; error: string; unresolved: boolean }>({
+  unresolved: false,
   open: false,
   target: null,
   items: [],
@@ -152,7 +168,17 @@ async function loadReads(): Promise<void> {
   try {
     const res = await listAnnouncementReadStatus(reads.target.id, { page: reads.page, page_size: reads.pageSize }, mine.signal)
     if (mine.signal.aborted) return
-    reads.items = res.items
+    // One resolve request for the page's readers; if it fails the upstream addresses are shown.
+    let people = new Map<number, ResolvedNativeUser | null>()
+    let failed = false
+    try {
+      people = await resolver.resolve(res.items.map((r) => r.user_id), mine.signal)
+    } catch {
+      failed = res.items.length > 0 // shown with the upstream addresses, and said
+    }
+    if (!mine.signal.aborted) reads.unresolved = failed
+    if (mine.signal.aborted) return
+    reads.items = res.items.map((r) => ({ ...r, who: people.get(r.user_id) ?? null }))
     reads.total = res.total
   } catch (e) {
     if (mine.signal.aborted || axios.isCancel(e)) return
@@ -163,7 +189,7 @@ async function loadReads(): Promise<void> {
   if (!mine.signal.aborted) reads.loading = false
 }
 function openReads(a: Announcement): void {
-  Object.assign(reads, { open: true, target: a, items: [], total: 0, page: 1 })
+  Object.assign(reads, { open: true, target: a, items: [], total: 0, page: 1, unresolved: false })
   void loadReads()
 }
 onBeforeUnmount(() => readsController?.abort())

@@ -104,12 +104,33 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount()
     const groupRows = $$('[data-test=pd-groups] tbody tr').filter((r) => r.querySelector('td'))
     expect(groupRows.map((r) => r.querySelector('td')!.textContent!.trim())).toEqual(['Claude 标准', 'OpenAI 高峰'])
-    expect($('[data-test=pd-users] h3')!.textContent).toBe('上游用户 Top 10（按费用）')
+    expect($('[data-test=pd-users] h3')!.textContent).toBe('用户 Top 10（按费用）')
+    // The person and team behind each upstream user; one GateX does not know keeps its upstream address, marked.
     expect($$('[data-test=pd-users-list] li').map((li) => li.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
-      '1rd-alice@gatex.dev$9.5000 · 800',
-      '2rd-bob@gatex.dev$7.2500 · 640',
-      '3admin@gatex.dev$4.3025 · 400'
+      '1Alicerd$9.5000 · 800',
+      '2Bobplatform$7.2500 · 640',
+      '3平台管理员root$4.3025 · 400',
+      '4legacy@upstream.invalid上游用户$1.5000 · 30'
     ])
+    expect($$('[data-test=pd-user-upstream]')).toHaveLength(1)
+  })
+
+  it('the ranking is resolved with ONE request for its user ids (de-duplicated); a failed resolve keeps the upstream addresses', async () => {
+    await mount()
+    const resolves = () => cap.where('GET', '/gatex/admin/native-users/resolve')
+    expect(resolves()).toHaveLength(1)
+    expect(String(resolves()[0].params.ids).split(',').sort()).toEqual(['1001', '1002', '1004', '9001'])
+    // another range: the same users, already known to this page, are not asked about again
+    click($('[data-test=pd-granularity] [data-value=hour]'))
+    await flushPromises()
+    expect(resolves()).toHaveLength(1)
+    cleanup()
+    cap.stop()
+    await mount(() => setMockFault({ method: 'GET', path: '/gatex/admin/native-users/resolve', status: 500, body: { code: 500, message: 'boom' } }))
+    expect($$('[data-test=pd-users-list] li')).toHaveLength(4)
+    expect($$('[data-test=pd-user-upstream]').map((e) => e.textContent)).toEqual(['rd-alice@gatex.dev', 'rd-bob@gatex.dev', 'admin@gatex.dev', 'legacy@upstream.invalid'])
+    expect($('[data-test=pd-users-error]')).toBeNull()
+    expect($('[data-test=pd-users-unresolved]')!.textContent).toBe('无法读取用户信息')
   })
 
   it('the platform administrator sees the 全平台 / 团队 tabs, 全平台 current', async () => {
@@ -127,7 +148,7 @@ describe('PlatformDashboardView: a panel fails on its own', () => {
     await mount(() => setMockFault({ method: 'GET', path: '/admin/dashboard/trend', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
     expect($('[data-test=pd-trend-error]')).not.toBeNull()
     expect($$('[data-test^=pd-card-]')).toHaveLength(8)
-    expect($$('[data-test=pd-users-list] li')).toHaveLength(3)
+    expect($$('[data-test=pd-users-list] li')).toHaveLength(4)
     click(btn('重试', $('[data-test=pd-trend-error]')!))
     await waitFor(() => !$('[data-test=pd-trend-error]') && get('trend').length === 2)
   })

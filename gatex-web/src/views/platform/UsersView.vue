@@ -1,5 +1,14 @@
 <template>
   <Page>
+    <PageHeader>
+      <template #actions>
+        <GxButton variant="primary" data-test="user-create" @click="createOpen = true">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('platform.users.create') }}
+        </GxButton>
+      </template>
+    </PageHeader>
+
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
         <template #default="{ id }">
@@ -20,8 +29,12 @@
           <template #cell-name="{ row }">{{ row.display_name || '-' }}</template>
           <template #cell-status="{ row }">
             <div class="flex flex-wrap items-center gap-2">
-              <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`platform.users.state.${row.status}`)" />
-              <span v-if="row.disabled_reason" class="text-caption text-fg-muted" data-test="disabled-reason">{{ reasonText(row.disabled_reason) }}</span>
+              <!-- A person who is in no team yet is "disabled" on the server with the reason no_team: shown as what it is, not as 已停用. -->
+              <GxStatusBadge v-if="row.status !== 'active' && row.disabled_reason === 'no_team'" status="inactive" :label="t('platform.users.noTeam')" data-test="no-team" />
+              <template v-else>
+                <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`platform.users.state.${row.status}`)" />
+                <span v-if="row.disabled_reason" class="text-caption text-fg-muted" data-test="disabled-reason">{{ reasonText(row.disabled_reason) }}</span>
+              </template>
               <GxTag v-if="row.must_change_password" tone="warning" data-test="must-change">{{ t('platform.users.mustChange') }}</GxTag>
             </div>
           </template>
@@ -43,6 +56,7 @@
 
     <OutcomeDialog :state="outcome.state.value" @close="outcome.close" />
     <PersonMembershipsDrawer :show="drawer.open" :person="drawer.row" @close="drawer.open = false" />
+    <UserCreateDialog :show="createOpen" @close="createOpen = false" @created="onCreated" />
 
     <OneTimeSecretDialog
       :show="!!secret"
@@ -59,17 +73,21 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { forceLogoutPerson, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
+import { deleteUser, forceLogoutPerson, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { PersonInfo, PersonListItem } from '@/api/types'
-import { GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
+  formatDateTime, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
+import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
+import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
 import { useSessionStore } from '@/stores/session'
 import PersonMembershipsDrawer from './PersonMembershipsDrawer.vue'
+import { heldLabels, settleHeld } from './settle'
+import UserCreateDialog from './UserCreateDialog.vue'
 
 const { t, te } = useI18n()
 const toast = useToast()
@@ -113,6 +131,9 @@ function menuItems(row: PersonInfo): RowMenuItem[] {
   const self = isSelf(row)
   const active = row.status === 'active'
   const reason = self ? t('platform.users.selfLocked') : undefined
+  // A person without a team is "disabled" only because there is nothing to sign in to: enabling is not the
+  // way out (the server keeps the reason), joining a team is.
+  const noTeam = !active && row.disabled_reason === 'no_team'
   return [
     {
       key: 'reset',
@@ -127,14 +148,33 @@ function menuItems(row: PersonInfo): RowMenuItem[] {
     {
       key: 'status',
       label: active ? t('team.members.disable') : t('team.members.enable'),
-      disabled: self,
-      title: reason,
+      disabled: self || noTeam,
+      title: noTeam ? t('platform.users.noTeamEnable') : reason,
       confirm: {
         title: active ? t('team.members.disable') : t('team.members.enable'),
         message: active ? t('platform.users.disableMessage', { name: row.email }) : t('team.members.enableMessage', { name: row.email })
       }
+    },
+    { key: 'sep', label: '', divider: true },
+    {
+      // The server decides whether it can be done (memberships left, balance held, a platform-admin holder).
+      key: 'delete',
+      label: t('platform.users.delete'),
+      danger: true,
+      disabled: self,
+      title: reason,
+      confirm: { title: t('platform.users.delete'), message: t('platform.users.deleteMessage', { name: row.email }) }
     }
   ]
+}
+
+const createOpen = ref(false)
+const resolver = createNativeResolver()
+function onCreated(res: { person: PersonInfo; temp_password: string }): void {
+  createOpen.value = false
+  secret.value = { value: res.temp_password, items: [{ key: 'email', label: t('team.members.email'), value: res.person.email }] }
+  toast.success(t('platform.users.created'))
+  void list.reload()
 }
 
 const drawer = reactive<{ open: boolean; row: PersonInfo | null }>({ open: false, row: null })
@@ -168,6 +208,22 @@ async function onAction(key: string, row: PersonInfo): Promise<void> {
         toast.error(errorMessage(e))
       }
       // Applied, partly applied or refused: the list shows what is true now.
+      await list.reload()
+    } else if (key === 'delete') {
+      try {
+        await deleteUser(row.id)
+        toast.success(t('platform.users.deleted'))
+      } catch (e) {
+        // 409 GATEX_PERSON_HAS_BALANCE (held[]: settle each row, then delete again) and 500
+        // GATEX_PURGE_INCOMPLETE (failed[]) open the dialog; the other refusals are a translated toast.
+        outcome.failed(e, {
+          title: t('platform.users.deleteFailed'),
+          heldLabels: (rows) => heldLabels(resolver, rows),
+          settle: settleHeld,
+          // The shared text of this reason speaks of a team; here it is a person's memberships.
+          summary: (reason, n) => (reason === 'GATEX_PURGE_INCOMPLETE' ? t('platform.users.purgeIncomplete', { n }) : undefined)
+        })
+      }
       await list.reload()
     }
   } catch (e) {

@@ -7,11 +7,20 @@
           <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
         </template>
         <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
-        <template #cell-status="{ row }"><GxStatusBadge :status="row.effective_status === 'active' ? 'active' : row.effective_status === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${row.effective_status}`)" /></template>
+        <template #cell-status="{ row }"><GxStatusBadge :status="shown(row as MemberView) === 'active' ? 'active' : shown(row as MemberView) === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${shown(row as MemberView)}`)" data-test="membership-status" /></template>
+        <template #cell-balance="{ row }"><span class="tabular-nums" data-test="membership-balance">{{ formatMoney(row.balance, 4) }}</span></template>
         <template #cell-actions="{ row }">
-          <div class="flex items-center justify-end gap-2">
-            <span v-if="lockReason(row)" class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
-            <GxButton size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" data-test="force-logout" @click="ask = row">{{ t('team.members.forceLogout') }}</GxButton>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <!-- A removed membership whose upstream row still holds (or owes) balance: it blocks deleting the person and the team until settled. -->
+            <template v-if="row.status === 'removed'">
+              <span v-if="settled[row.id]" class="text-caption text-success-700" data-test="settled">{{ settled[row.id] }}</span>
+              <GxButton v-else-if="row.balance !== 0" size="sm" :loading="busy.has(row.id)" data-test="settle" @click="askSettle = row">{{ t('house.outcome.settle') }}</GxButton>
+              <span v-else class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
+            </template>
+            <template v-else>
+              <span v-if="lockReason(row)" class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
+              <GxButton size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" data-test="force-logout" @click="ask = row">{{ t('team.members.forceLogout') }}</GxButton>
+            </template>
           </div>
         </template>
         <template #empty><TableEmpty :error="error" :title="t('platform.users.noMemberships')" @retry="load" /></template>
@@ -29,6 +38,15 @@
     @confirm="forceLogout"
     @cancel="ask = null"
   />
+  <GxConfirmDialog
+    :show="!!askSettle"
+    :title="t('house.outcome.settle')"
+    :message="askSettle ? t(askSettle.balance < 0 ? 'house.outcome.settleNegative' : 'house.outcome.settleMessage', { name: `${person?.email ?? ''}（${askSettle.team.name}）`, amount: formatMoney(Math.abs(askSettle.balance), 4) }) : ''"
+    :confirm-text="t('house.outcome.settle')"
+    :cancel-text="t('common.cancel')"
+    @confirm="settle"
+    @cancel="askSettle = null"
+  />
 </template>
 
 <script setup lang="ts">
@@ -39,8 +57,9 @@ import { forceLogoutMember } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDataTable, GxDrawer, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
-import { TableEmpty } from '@/components/house'
+import { displayStatus, formatMoney, TableEmpty } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
+import { settleHeld } from './settle'
 
 const props = defineProps<{ show: boolean; person: PersonInfo | null }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -59,8 +78,32 @@ const columns = computed<Column[]>(() => [
   { key: 'team', label: t('team.members.team') },
   { key: 'role', label: t('team.members.role') },
   { key: 'status', label: t('team.members.status') },
+  { key: 'balance', label: t('team.members.balanceCol'), class: 'text-right' },
   { key: 'actions', label: t('team.col.actions'), class: 'text-right' }
 ])
+
+/** The server's `display_status`. */
+const shown = displayStatus
+
+/* ---- settle a removed membership (POST /gatex/admin/members/:id/settle) ---- */
+const askSettle = ref<MemberView | null>(null)
+/** What settling did, by member id. */
+const settled = reactive<Record<number, string>>({})
+async function settle() {
+  const row = askSettle.value
+  askSettle.value = null
+  if (!row || busy.has(row.id)) return
+  busy.add(row.id)
+  try {
+    const text = await settleHeld({ member_id: row.id })
+    await load()
+    settled[row.id] = text
+  } catch (e) {
+    toast.error(errorMessage(e))
+  } finally {
+    busy.delete(row.id)
+  }
+}
 
 /** GET /gatex/admin/users/:id/memberships: every membership of the person, unpaginated. */
 async function load() {
@@ -87,6 +130,7 @@ watch(
   ([open]) => {
     if (open) {
       rows.value = []
+      for (const k of Object.keys(settled)) delete settled[Number(k)]
       void load()
     } else seq++
   },

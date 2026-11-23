@@ -39,6 +39,8 @@
         <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
         <GxButton size="sm" data-test="export-partial-download" @click="downloadPartial">{{ t('usage.export.partialDownload') }}</GxButton>
       </div>
+      <!-- The platform list could not read who its upstream users are: said, so the addresses are not taken for the whole truth. -->
+      <p v-if="list.items.value.some((r) => r.whoFailed)" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-who-failed">{{ t('usage.resolveFailed') }}</p>
       <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" :columns="source.columns" @detail="openDetail">
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.empty')" @retry="list.reload" @reset="list.reset(resetKeep)" /></template>
       </UsageRecordsTable>

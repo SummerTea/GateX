@@ -1,5 +1,6 @@
 <template>
   <Page>
+    <KeyTabs />
     <PageHeader :scope="t('keys.scope')">
       <template #actions>
         <GxButton variant="primary" :disabled="!canCreate" :title="createHint" data-test="create-key" @click="openCreate">
@@ -72,7 +73,8 @@
           </template>
           <template #cell-status="{ row }"><GxStatusBadge :status="badgeStatus(row.status)" :label="t(`keys.status.${row.status}`)" /></template>
           <template #cell-usage="{ row }">
-            <span class="tabular-nums">{{ formatMoney(row.quota_used) }} / {{ row.quota > 0 ? formatMoney(row.quota) : t('keys.unlimited') }}</span>
+            <!-- Upstream counts a key's usage only when the key has a quota: without one there is no number, not a zero. -->
+            <span class="tabular-nums">{{ row.quota > 0 ? formatMoney(row.quota_used) : t('keys.notCounted') }} / {{ row.quota > 0 ? formatMoney(row.quota) : t('keys.unlimited') }}</span>
           </template>
           <template #cell-expires_at="{ row }">
             <span v-if="row.expires_at" class="tabular-nums">{{ formatDay(row.expires_at) }}</span>
@@ -135,6 +137,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorMessage } from '@/api/errors'
 import { deleteKey, listKeys, toggleKeyStatus } from '@/api/keys'
 import { getAvailableGroups } from '@/api/groups'
 import type { ApiKey, ApiKeyStatus } from '@/api/types'
@@ -150,6 +153,7 @@ import { useListPage } from '@/composables/useListPage'
 import { useSessionStore } from '@/stores/session'
 import GroupTag from './GroupTag.vue'
 import KeyFormDrawer from './KeyFormDrawer.vue'
+import KeyTabs from './KeyTabs.vue'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -269,7 +273,10 @@ async function onAction(action: string, row: ApiKey): Promise<void> {
       await list.reload()
     }
   } catch (e) {
-    toast.error((e as { message?: string }).message || t('keys.toast.actionFailed'))
+    // A key an administrator switched off answers 403 GATEX_KEY_ADMIN_LOCKED to being switched on and to
+    // being deleted. Upstream's own key list does not say which keys are locked, so the member learns it
+    // here, on the action that was refused. Other reasons are translated when known, else the server's text.
+    toast.error(errorMessage(e, t('keys.toast.actionFailed')))
   } finally {
     busy.delete(row.id)
   }

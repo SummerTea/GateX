@@ -21,7 +21,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('a team admin adds 仪表盘 and 团队管理 and nothing that has no page; no console link', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'team', 'team-manage'])
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'team-dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'team', 'team-manage'])
     const walk = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? walk(i.children) : [])])
     expect(walk(visibleMenu(menu, ['team_admin'])).filter((i) => i.href)).toEqual([])
   })
@@ -30,7 +30,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system', 'console'])
     const k = keys(['platform_admin', 'team_admin'], ALL)
     expect(k).toEqual(
-      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'p-limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
+      expect.arrayContaining(['dashboard', 'p-dashboard', 'p-ops', 'keys', 'catalog', 'p-accounts', 'p-routing', 'limits', 'usage', 'p-billing', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', ...CONSOLE_KEYS])
     )
   })
 
@@ -60,7 +60,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
       expect(keys(['platform_admin'], { risk_control_enabled: true })).toContain(k)
     }
     // the links with no switch are always offered
-    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'p-limits']))
+    expect(keys(['platform_admin'])).toEqual(expect.arrayContaining(['c-settings', 'c-proxies', 'c-monitor', 'c-redeem', 'c-plugins', 'c-channels', 'p-dashboard', 'p-accounts', 'p-routing', 'limits']))
   })
 
   it('运维监控 and 模型目录 are native pages offered whatever their switch says (the page explains an off switch)', () => {
@@ -90,14 +90,26 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(keys(['team_member'])).not.toEqual(expect.arrayContaining(['p-dashboard']))
   })
 
-  it('no console page is linked twice: 路由策略 and 限流策略 are the only links to the groups and users pages', () => {
+  it('限流策略 is the native member-limits page for team and platform administrators; API 密钥 stays highlighted on its team tab', () => {
+    const all = menu.flatMap((s) => s.children ?? [])
+    const limits = all.find((i) => i.key === 'limits')!
+    expect(limits).toMatchObject({ to: '/team/limits', roles: ['team_admin', 'platform_admin'] })
+    expect(limits.href).toBeUndefined()
+    expect(keys(['team_admin'])).toContain('limits')
+    expect(keys(['platform_admin', 'team_admin'])).toContain('limits')
+    expect(keys(['team_member'])).not.toContain('limits')
+    expect(all.map((i) => i.key)).not.toContain('p-limits')
+    expect(all.find((i) => i.key === 'keys')!.activeFor).toEqual(['/keys'])
+  })
+
+  it('no console page is linked twice: 路由策略 is the only link to the groups page, and the users page is not linked', () => {
     const items: MenuItem[] = []
     const walk = (list: MenuItem[]) => list.forEach((i) => (items.push(i), i.children && walk(i.children)))
     walk(menu)
     const hrefs = items.filter((i) => i.href).map((i) => i.href!)
     expect(new Set(hrefs).size).toBe(hrefs.length)
     expect(items.filter((i) => i.href === '/console/admin/groups').map((i) => i.key)).toEqual(['p-routing'])
-    expect(items.filter((i) => i.href === '/console/admin/users').map((i) => i.key)).toEqual(['p-limits'])
+    expect(items.filter((i) => i.href === '/console/admin/users')).toEqual([])
     expect(items.map((i) => i.key)).not.toEqual(expect.arrayContaining(['c-groups']))
     expect(items.map((i) => i.key)).not.toContain('c-users')
   })

@@ -30,7 +30,19 @@ const showcaseRoutes: RouteRecordRaw[] = import.meta.env.DEV
 
 export const routes: RouteRecordRaw[] = [
   // The dashboard view of the role (全平台 / 团队 / 我的); a visitor with no session is sent to sign in by the guard.
-  { path: '/', redirect: () => dashboardHome(useSessionStore().roles) },
+  // A redirect is resolved BEFORE the navigation guards run, so on a full page load the session has not been read yet:
+  // it is read here (restore is idempotent), or the roles would be empty and everybody would land on 我的.
+  {
+    path: '/',
+    redirect: () => {
+      const session = useSessionStore()
+      session.restore()
+      // No session: straight to sign in with nothing to come back to (a redirect back to a fixed page would
+      // send the platform administrator to 我的 after signing in, not to their own view).
+      if (!session.isAuthenticated) return { name: 'login' }
+      return dashboardHome(session.roles)
+    }
+  },
   {
     path: '/login',
     name: 'login',

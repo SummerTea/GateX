@@ -990,7 +990,7 @@ export default {
     forbiddenFromConsole: '仅平台管理员可进入上游控制台',
     notFoundTitle: '页面不存在',
     notFoundDesc: '请检查地址是否正确',
-    backHome: '返回工作台',
+    backHome: '返回仪表盘',
     underConstruction: '建设中',
     underConstructionDesc: '该功能正在开发，敬请期待'
   },

@@ -72,6 +72,17 @@ const ledgerQuery = (p: LedgerParams & { team_id?: number | null }) => ({
 /** A row of the caller's own ledger: `in` = the caller received it, `out` = the caller gave it away (or had it reclaimed). */
 export interface OwnTransfer extends TransferRow {
   direction: 'in' | 'out'
+  /**
+   * Who a masked side is, when the server can say: the name and role (`team_admin`, `platform_admin`) of a team
+   * administrator of the caller's team or one above it, or of a platform administrator. `null` otherwise.
+   * (Typed from the backend DTO, not yet checked against a real response.)
+   */
+  actor_name?: string | null
+  actor_role?: string | null
+  from_name?: string | null
+  from_role?: string | null
+  to_name?: string | null
+  to_role?: string | null
 }
 
 export async function ownTransfers(p: LedgerParams, signal?: AbortSignal): Promise<PaginatedResponse<OwnTransfer>> {

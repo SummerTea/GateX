@@ -316,6 +316,24 @@ export function setMockBalance(memberId: number, amount: number): void {
 export function setMockFrozen(memberId: number, amount: number): void {
   frozen.set(memberId, amount)
 }
+/** Test hook: a ledger row between two members (by member id; null for none), as if its actor had made it. */
+export function mockSeedTransfer(row: { from: number | null; to: number | null; actorMemberId: number; amount?: number; kind?: string }): void {
+  ledger.push({
+    id: seq.ledger++,
+    kind: row.kind ?? 'transfer',
+    amount: row.amount ?? 5,
+    notes: '',
+    created_at: NOW(),
+    actor_member_id: row.actorMemberId,
+    from: row.from === null ? null : nativeOf(row.from),
+    to: row.to === null ? null : nativeOf(row.to),
+    actor_external: false,
+    from_external: false,
+    to_external: false,
+    actorNative: nativeOf(row.actorMemberId),
+    sig: `seed|${seq.ledger}`
+  })
+}
 /** Test hook: the member row is claimed for a purge that did not finish. */
 export function setMockClaimed(memberId: number): void {
   claimed.add(memberId)
@@ -845,8 +863,24 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       const a = ctx.actor(c)
       const scope = a.platform ? '/1/' : team(a.teamId)?.path ?? '/-/'
       const page = transferRows(ledgerWindow(ledger.filter((r) => r.from === a.nativeId || r.to === a.nativeId), c), c, a, scope)
-      // The direction is the caller's own side of the row, read before any masking.
-      return { ...page, items: page.items.map((r) => ({ ...r, direction: ledger.find((x) => x.id === r.id)!.to === a.nativeId ? 'in' : 'out' })) }
+      // The direction is the caller's own side of the row, read before any masking. Each side that is the team admin of the
+      // caller's team or one above it, or a platform administrator, also comes with its name and role (even when it is masked).
+      const named = (nid: number | null): { name: string | null; role: string | null } => {
+        const m = nid === null ? undefined : memberOfNative(nid)
+        const person = m && persons.find((p) => p.id === m.gatex_user_id)
+        if (!m || !person) return { name: null, role: null }
+        if (isUpstreamAdmin(m)) return { name: person.display_name, role: 'platform_admin' }
+        if (m.role === 'team_admin' && scope.startsWith(team(m.team_id)?.path ?? '/-/')) return { name: person.display_name, role: 'team_admin' }
+        return { name: null, role: null }
+      }
+      return {
+        ...page,
+        items: page.items.map((r) => {
+          const raw = ledger.find((x) => x.id === r.id)!
+          const [actor, from, to] = [named(raw.actorNative), named(raw.from), named(raw.to)]
+          return { ...r, direction: raw.to === a.nativeId ? 'in' : 'out', actor_name: actor.name, actor_role: actor.role, from_name: from.name, from_role: from.role, to_name: to.name, to_role: to.role }
+        })
+      }
     },
     'GET /gatex/team/teams/:id/balances': (c) => {
       const { a, t } = scopedTeam(c, idOf(c, 'teams'))

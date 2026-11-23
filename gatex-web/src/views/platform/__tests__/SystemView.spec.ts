@@ -103,7 +103,7 @@ describe('SystemView', () => {
     await flushPromises()
     click($('[data-test=drain]'))
     await waitFor(() => cap.where('POST', '/gatex/admin/pending/drain').length === 2)
-    await waitFor(() => $('[data-test=pending-stats]')!.textContent!.includes('0') && !($('[data-test=drain]') as HTMLButtonElement).classList.contains('loading') && ($('[data-test=drain]') as HTMLButtonElement).title !== '')
+    await waitFor(() => $('[data-test=pending-stats]')!.textContent!.includes('0') && !$('[data-test=drain]')!.hasAttribute('aria-busy') && ($('[data-test=drain]') as HTMLButtonElement).title !== '')
     expect(($('[data-test=drain]') as HTMLButtonElement).disabled).toBe(true)
     expect(($('[data-test=drain]') as HTMLButtonElement).title).toBe('队列为空，无需处理')
     expect($('[data-test=drain-reason]')).toBeNull() // no caption repeating the button

@@ -90,7 +90,7 @@ import PartyCell from './PartyCell.vue'
  * numbers 调用明细 shows, not a second tally), the active subscriptions (read only) and the own ledger: the
  * quota received and the quota taken back. There is no top-up here: a member's balance comes from the team.
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const session = useSessionStore()
 
 const KINDS = ['transfer', 'reclaim', 'mint'] as const
@@ -167,7 +167,16 @@ const otherSide = (r: OwnTransfer): number | null => (r.direction === 'in' ? r.f
 function counterparty(r: OwnTransfer): string {
   const id = otherSide(r)
   const external = r.direction === 'in' ? r.from_external : r.to_external
-  if (id === null) return external ? t('team.transfers.external') : '-'
+  if (id === null && external) {
+    // Masked, but the server may still say who: "name · role", or the role alone.
+    const name = (r.direction === 'in' ? r.from_name : r.to_name) || ''
+    const role = (r.direction === 'in' ? r.from_role : r.to_role) || ''
+    const roleText = role && te(`role.${role}`) ? t(`role.${role}`) : ''
+    if (name && roleText) return `${name} · ${roleText}`
+    if (roleText) return roleText
+    return t('team.transfers.external')
+  }
+  if (id === null) return '-'
   return t('team.transfers.unknownAccount', { id })
 }
 </script>

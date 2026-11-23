@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault, setMockSubscriptions } from '@/api/mock'
-import { setMockFrozen } from '@/api/mock/teamData'
+import { mockSeedTransfer, setMockFrozen } from '@/api/mock/teamData'
 import { mintBalance, transferBalance, reclaimBalance } from './seedLedger'
 import { $, $$, click, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { cellsOf, openBilling, tableRows, text } from './billingHelpers'
@@ -141,6 +141,26 @@ describe('账单 & 充值 · 我的账单', () => {
     })
     expect(tableRows('own-transfers').map((r) => cellsOf(r)[3])).toEqual(['账号 #1004'])
     expect(page.get(/\/native-users\/resolve$/)).toHaveLength(0)
+  })
+
+  it('a masked other side: an administrator above is named with the role; a parallel team stays "团队外账号"; a role with no name shows the role alone', async () => {
+    await open('bob@gatex.dev', '/billing', 0, () => {
+      mockSeedTransfer({ from: 2, to: 4, actorMemberId: 2 }) // 研发中心's administrator (Alice), above bob
+      mockSeedTransfer({ from: 12, to: 4, actorMemberId: 12 }) // Erin, in the parallel team 市场部
+      mockSeedTransfer({ from: 1, to: 4, actorMemberId: 1 }) // a platform administrator
+    })
+    // newest first: the platform administrator, Erin, Alice
+    const sides = () => tableRows('own-transfers').map((r) => cellsOf(r)[3])
+    expect(sides()).toEqual(['平台管理员 · 平台管理员', '团队外账号', 'Alice · 团队管理员'])
+    expect(page.get(/\/native-users\/resolve$/)).toHaveLength(0)
+    cleanup()
+    page.cap.stop()
+    // the server gives a role but no name: the role alone
+    await open('bob@gatex.dev', '/billing', 0, async () => {
+      mockSeedTransfer({ from: 2, to: 4, actorMemberId: 2 })
+      setMockFault({ method: 'GET', path: '/gatex/team/me/transfers', times: 1, status: 200, body: { code: 0, message: 'success', data: { items: [{ id: 1, kind: 'transfer', amount: 5, notes: '', created_at: new Date().toISOString(), actor_member_id: null, from: null, to: 4, actor_external: true, from_external: true, to_external: false, direction: 'in', from_name: null, from_role: 'team_admin' }], total: 1, page: 1, page_size: 20 } } })
+    })
+    expect(tableRows('own-transfers').map((r) => cellsOf(r)[3])).toEqual(['团队管理员'])
   })
 
   it('every scope link is offered by role: the platform administrator gets 我的 / 团队 / 全平台 and the console link', async () => {

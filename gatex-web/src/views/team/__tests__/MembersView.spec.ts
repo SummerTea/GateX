@@ -369,10 +369,10 @@ describe('MembersView balance', () => {
     await open('bob@gatex.dev')
     setInput($<HTMLInputElement>('#balance-amount'), '5')
     submit()
-    await waitFor(() => !!$('[data-test=balance-error]'))
+    await waitFor(() => !!$('[data-test=balance-error]') && !$('[data-test=balance-save]')!.hasAttribute('aria-busy'))
     submit()
-    await waitFor(() => cap.where('POST', '/balance').length === 2)
-    await flushPromises()
+    // "the request went out" is not "the answer came back": a click while the button is still busy is ignored
+    await waitFor(() => cap.where('POST', '/balance').length === 2 && !$('[data-test=balance-save]')!.hasAttribute('aria-busy') && !!$('[data-test=balance-error]'))
     const [a, b] = cap.where('POST', '/balance').map((c) => c.headers['Idempotency-Key'])
     expect(a).toBe(b)
     setInput($<HTMLInputElement>('#balance-amount'), '6')

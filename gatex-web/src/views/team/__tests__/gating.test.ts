@@ -96,5 +96,6 @@ describe('team page role gating', () => {
       const mod = await (route.component as () => Promise<{ default: { __name?: string } }>)()
       expect(mod.default.__name).toBe(view)
     }
-  })
+    // Cold-imports every routed page (and, through them, their whole component trees): import time, not a race, and it grows with every page added.
+  }, 20_000)
 })

@@ -43,9 +43,35 @@
 
 ## 6. 子代理
 
-- `fe2`：前端实现者，守工具规则，继续用它（用 SendMessage 续派）。
-- `b10-backend`：后端实现者，当前空闲；后端初版接口已齐，有缺口再派。
-- 评审每次新开（code-reviewer / security-reviewer），只读，结果通过 SendMessage 回报。
+这些子代理都是本会话（会话名 `gatex-e5`）的队友，用 `SendMessage({to: "<名字>"})` 联系，回报也只送回本会话。**新会话很可能看不到、也收不到它们的回报**：新会话里先 `ListAgents` 看看；找不到就按下面的"重建简报"新开代理，不要指望旧代理的上下文。
+
+### 6.1 仍在用的两个实现者
+
+**`fe2`（前端实现者，general-purpose）**——交接时状态 `running`。
+- 接手过：调用明细三个视图（我的/团队/全平台）+ 正文查看 + 导出；团队仪表盘；模型目录；全平台仪表盘；运维监控；公告；审计日志；团队密钥；限流策略；真实身份显示；余额界面；新建/删除用户。
+- 当前任务：F-wave-4 修复轮的收尾——修 `LimitsView.spec.ts` 里未定义的 `mockLimitsVersion`（导致 `pnpm build` 失败）和 `AnnouncementBell.spec.ts` 的偶发失败，然后跑 vue-tsc、build、3 次全量测试，用 SendMessage 报告后停下。
+- 表现：守工具规则（偶有只读的 `&&` 串联查看，已自报）；会主动在真实服务上发现问题（`/models` 被网关占用、`exact_total`、图表刻度等）；报告诚实，会列出只在模拟数据上验证过的路径。
+- 工作习惯：临时文件在 `…/scratchpad/fe2/w2`、`w3`、`w4`、`w4fix/`；走查容器名 `gatex-fe2-pg`、`gatex-fe2-redis`、`gatex-fe2-es`；走查服务从 `git archive HEAD` 构建；自写了一个假上游模型服务脚本用于产生真实调用。
+
+**`b10-backend`（后端实现者，general-purpose）**——交接时 `idle`，没有未完成的任务。
+- 接手过：人员管理接口、团队用量记录/趋势/按模型、取消安全的收尾、团队密钥与管理员锁（含上游两处挂钩和触发器）、成员限额与配额、余额规则（自动回收、冻结、结清、清除认领）、余额总览与全局流水、余留列表、上游用户反查、`display_status`、限额版本号、上游合并演练。
+- 表现：严格守范围；遇到需要越界的改动会先停下报告（例如平台配额需要动 `ModuleDeps`、上游挂钩登记测试）；会做"故意改坏再恢复"的反向验证；交接时确认最后一次反向验证已恢复。
+- 测试库：`GATEX_TEST_DATABASE_URL='postgres://qqz@/gatex_test?host=/tmp&sslmode=disable'`。
+
+### 6.2 已退役的代理（只作参考，不要再派活）
+
+- 最早的前端代理（无名字，id 以 `a2815af` 开头）：做了外壳、密钥页、团队管理、平台管理页、菜单/个人资料/调用明细初版；多次违反工具规则（heredoc、`sed -i`、重定向写文件），因此换成 `fe2`。
+- `p4-s1`：请求体日志第一、二块（采集、写 ES、读取接口），已完成。
+- `b9-backend`、`i1-integration`：早期后端补缺口和前后端联调，已完成。
+- `p4-plan`、`v1-map`：只读调查（请求体日志方案、初版范围），结论已写进 `followups.md` 和 `v1-plan.md`。
+- 各轮评审（只读，每次新开，结果已处理）：`b6-security-review`、`b7-review`、`i1-review`、`t1-review`、`p4-s1-review`、`a1-review`、`b11-review`、`f1-review`、`p4-s2-review`、`b12-review`、`b12-review2`、`f2-review`、`f3-review`、`f4-review`。
+
+### 6.3 新会话重建简报的要点
+
+派任何代理时任务包都要写明：目标、范围（允许改的路径）、背景文件（`v1-plan.md`、`followups.md`、相关 handler 源码）、验收和验证命令、输出格式（用 SendMessage 回报，因为最终文本会被截断）、以及第 2 节的工具规则。
+- **前端实现者**：只改 `gatex-web/`；后端缺口只报告不修；用 house 组件和 `useListPage`；中文、无多余说明文字、禁用操作要显示原因、390px 可用；验证 `pnpm exec vue-tsc --noEmit`、`pnpm lint:check`、`pnpm test`（多跑几次查偶发）、`pnpm build`；需要时在一次性实例上做真实服务走查（容器按名字清理），截图给编排者看。
+- **后端实现者**：只改 `backend/internal/gatex/**`（越界先报告）；HTTP 层不直接调用存储层的写方法；错误走 `errTable`；新接口要进团队服务的隔离矩阵测试；验证 `go build ./...`、`gofmt -l internal/gatex`、`go vet -tags integration,unit ./internal/gatex/...`、单元和集成测试。
+- **评审**：只读、不改文件、不派生；给出严重度、`file:line`、复现场景、一句话修法、确认/推测；结尾给结论。安全相关的用 security-reviewer，其余用 code-reviewer。
 - 代理撞用量上限时，等恢复后用 SendMessage 让它从停下处继续，不要新开代理重做。
 
 ## 7. 需要用户知道或决定的事

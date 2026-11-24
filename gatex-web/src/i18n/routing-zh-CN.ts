@@ -50,7 +50,15 @@ export default {
     ruleAccounts: '优先使用的账号',
     noAccounts: '该分组没有同平台的账号',
     notInGroup: '账号 #{id}（已不在该分组）',
+    compositeNote: '复合分组的模型路由请在控制台编辑。',
+    staleRule: '这条规则的账号都已不在该分组，不会生效',
+    conflict: '规则已被他人修改，请重新载入后再改。',
+    notEligible: '{name}（不参与该分组调度）',
+    reload: '重新载入',
+    fallbackLocked: '该分组没有开启「仅限 Claude Code」，只能清除已有的回退分组。',
+    invalidTargetOf: '它是「{names}」的无效请求回退分组，自己再设置会使那些分组之后的保存都被拒绝，所以不能设置。',
     problem: {
+      wildcard: '* 只能放在末尾',
       pattern: '填写模型模式',
       duplicate: '模型模式重复',
       accounts: '至少选择一个账号'
@@ -68,6 +76,8 @@ export default {
     blocked: {
       claudeCodeOnly: '已开启「仅限 Claude Code」',
       cycle: '会形成回退环',
+      dangling: '回退链上有已不存在的分组',
+      inactive: '已停用',
       notAnthropic: '不是 Anthropic 分组',
       subscription: '是订阅分组',
       hasOwnInvalid: '自己设置了无效请求回退'
@@ -78,6 +88,7 @@ export default {
   accountsDrawer: {
     title: '{name} · 账号调度',
     empty: '该分组没有绑定账号',
+    truncated: '仅显示前 {n} 个账号，共 {total} 个',
     refresh: '刷新',
     col: { name: '账号', status: '状态', schedulable: '调度', priority: '优先级', concurrency: '并发', loadFactor: '负载系数', actions: '操作' },
     status: { active: '正常', inactive: '已停用', error: '异常' },

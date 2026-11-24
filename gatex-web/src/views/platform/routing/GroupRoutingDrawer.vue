@@ -10,9 +10,17 @@
       <section class="space-y-3" data-test="routing-section">
         <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.modelRouting') }}</h4>
         <p v-if="!supportsRouting(group.platform)" class="text-body text-fg-muted" data-test="routing-unsupported">
-          {{ t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
+          {{ group.platform === COMPOSITE_PLATFORM ? t('routing.drawer.compositeNote') : t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
+          <a v-if="group.platform === COMPOSITE_PLATFORM" href="/console/admin/groups" class="ml-1 inline-flex items-center gap-1 text-brand-500 hover:text-brand-600" data-test="composite-console-link">
+            {{ t('routing.console') }}
+            <GxIcon name="externalLink" size="12px" />
+          </a>
         </p>
         <template v-else>
+          <div v-if="conflict" class="flex flex-wrap items-center justify-between gap-2 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="routing-conflict">
+            <span>{{ t('routing.drawer.conflict') }}</span>
+            <GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton>
+          </div>
           <label class="flex items-center gap-2 text-body text-fg">
             <GxToggle v-model="enabled" :aria-label="t('routing.drawer.routingEnabled')" data-test="routing-enabled" />
             {{ t('routing.drawer.routingEnabled') }}
@@ -30,15 +38,16 @@
             </div>
             <fieldset class="space-y-1">
               <legend class="mb-1 text-body text-fg">{{ t('routing.drawer.ruleAccounts') }}</legend>
-              <p v-if="choicesOf(rule).length === 0" class="text-body text-fg-muted" data-test="rule-no-accounts">{{ t('routing.drawer.noAccounts') }}</p>
+              <p v-if="(choices.get(rule.key) ?? []).length === 0" class="text-body text-fg-muted" data-test="rule-no-accounts">{{ t('routing.drawer.noAccounts') }}</p>
               <div v-else class="max-h-44 space-y-0.5 overflow-y-auto rounded border border-border p-1">
-                <label v-for="c in choicesOf(rule)" :key="c.id" class="flex min-h-ctl cursor-pointer items-center gap-2 rounded px-2 text-body text-fg hover:bg-canvas-hover">
+                <label v-for="c in choices.get(rule.key)" :key="c.id" class="flex min-h-ctl cursor-pointer items-center gap-2 rounded px-2 text-body text-fg hover:bg-canvas-hover">
                   <input type="checkbox" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
                   <span class="min-w-0 truncate" :class="c.stale && 'text-warning-700'">{{ c.label }}</span>
                   <span v-if="!c.stale" class="text-caption text-fg-muted tabular-nums">#{{ c.id }}</span>
                 </label>
               </div>
             </fieldset>
+            <p v-if="allStale(rule)" class="text-caption text-warning-700" data-test="rule-stale">{{ t('routing.drawer.staleRule') }}</p>
             <p v-if="problems.get(rule.key)" class="text-caption text-danger-500" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
           </div>
           <GxButton size="sm" data-test="rule-add" @click="rules.push(newRule())">
@@ -56,6 +65,7 @@
           <GxSelect id="fallback-group" v-model="fallback" :options="fallbackOptions" :disabled="!fallbackEditable" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.fallbackLabel')" />
           <p v-if="!supportsFallback(group.platform)" class="text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
           <p v-else-if="!fallbackEditable" class="text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
+          <p v-else-if="fallbackLocked" class="text-caption text-fg-muted" data-test="fallback-locked">{{ t('routing.drawer.fallbackLocked') }}</p>
         </div>
 
         <div class="space-y-1">
@@ -64,6 +74,7 @@
           <p v-if="!invalidSupported" class="text-caption text-fg-muted" data-test="invalid-unsupported">
             {{ group.subscription_type === 'subscription' && supportsInvalidPlatform ? t('routing.drawer.invalidUnsupportedSubscription') : t('routing.drawer.invalidUnsupportedPlatform') }}
           </p>
+          <p v-else-if="invalidUsers.length > 0" class="text-caption text-fg-muted" data-test="invalid-target-of">{{ t('routing.drawer.invalidTargetOf', { names: invalidUsers.map((g) => g.name).join('、') }) }}</p>
         </div>
       </section>
 
@@ -88,9 +99,13 @@ import { GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast }
 import { GxIcon } from '@/components/icons'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import {
+  canonicalRules,
+  COMPOSITE_PLATFORM,
+  eligibleForRule,
   fallbackCandidates,
   INVALID_FALLBACK_PLATFORMS,
   invalidFallbackCandidates,
+  invalidFallbackUsers,
   newRule,
   ruleProblems,
   rulesOf,
@@ -120,7 +135,9 @@ const { t } = useI18n()
 const toast = useToast()
 
 const group = ref<RoutingGroup | null>(null)
-const accounts = ref<SchedulingAccount[]>([])
+/** Every account bound to the group; the ones a rule may name are `eligible`. */
+const bound = ref<SchedulingAccount[]>([])
+const conflict = ref(false)
 const loading = ref(false)
 const loadError = ref('')
 const submitting = ref(false)
@@ -138,6 +155,7 @@ function fill(g: RoutingGroup): void {
   fallback.value = g.fallback_group_id
   invalidFallback.value = g.fallback_group_id_on_invalid_request
   formError.value = ''
+  conflict.value = false
 }
 
 let seq = 0
@@ -150,7 +168,7 @@ async function load(): Promise<void> {
   try {
     const [g, list] = await Promise.all([getRoutingGroup(props.groupId), listGroupAccounts(props.groupId)])
     if (mine !== seq) return
-    accounts.value = list.filter((a) => a.platform === g.platform)
+    bound.value = list.items
     fill(g)
   } catch (e) {
     if (mine === seq) loadError.value = errorMessage(e, t('routing.drawer.loadFailed'))
@@ -176,12 +194,24 @@ interface Choice {
   label: string
   stale: boolean
 }
-/** The accounts of the group, and the ids a rule still holds that are not (any more): shown so they can be taken out. */
+/**
+ * The accounts a rule may name (the group's own platform, and for an Anthropic group the Antigravity accounts with
+ * mixed scheduling), and the ids a rule still holds that are not among them: an account bound to the group that no
+ * longer takes part, or one that is not bound at all (stale). They stay on show so they can be taken out.
+ */
 function choicesOf(rule: RuleDraft): Choice[] {
-  const list: Choice[] = accounts.value.map((a) => ({ id: a.id, label: a.name, stale: false }))
-  for (const id of rule.accountIds) if (!list.some((c) => c.id === id)) list.push({ id, label: t('routing.drawer.notInGroup', { id }), stale: true })
+  const g = group.value
+  const list: Choice[] = bound.value.filter((a) => !!g && eligibleForRule(a, g.platform)).map((a) => ({ id: a.id, label: a.name, stale: false }))
+  for (const id of rule.accountIds) {
+    if (list.some((c) => c.id === id)) continue
+    const other = bound.value.find((a) => a.id === id)
+    list.push(other ? { id, label: t('routing.drawer.notEligible', { name: other.name }), stale: false } : { id, label: t('routing.drawer.notInGroup', { id }), stale: true })
+  }
   return list
 }
+const choices = computed(() => new Map(rules.value.map((r) => [r.key, choicesOf(r)])))
+/** A rule whose accounts are all unbound ids: it cannot match anything. */
+const allStale = (rule: RuleDraft): boolean => rule.accountIds.length > 0 && rule.accountIds.every((id) => !bound.value.some((a) => a.id === id))
 function toggleAccount(rule: RuleDraft, id: number, on: boolean): void {
   rule.accountIds = on ? [...rule.accountIds.filter((x) => x !== id), id] : rule.accountIds.filter((x) => x !== id)
 }
@@ -196,17 +226,24 @@ const invalidSupported = computed(() => !!group.value && supportsInvalidFallback
 /** The fallback only acts while the group is Claude Code only; a set one can always be cleared. */
 const fallbackEditable = computed(() => !!group.value && supportsFallback(group.value.platform) && (group.value.claude_code_only || group.value.fallback_group_id !== null))
 
-function options(cands: Candidate[], current: number | null) {
+/** `lock`: nothing but the current value may be chosen (it can only be cleared). */
+function options(cands: Candidate[], current: number | null, lock: boolean) {
   const list = cands.map((c) =>
-    c.blocked && c.group.id !== current
-      ? { value: c.group.id, label: t('routing.drawer.optionBlocked', { name: c.group.name, reason: t(`routing.drawer.blocked.${c.blocked}`) }), disabled: true }
-      : { value: c.group.id, label: c.group.name }
+    c.group.id === current
+      ? { value: c.group.id, label: c.group.name }
+      : c.blocked
+        ? { value: c.group.id, label: t('routing.drawer.optionBlocked', { name: c.group.name, reason: t(`routing.drawer.blocked.${c.blocked}`) }), disabled: true }
+        : { value: c.group.id, label: c.group.name, disabled: lock }
   )
   if (current !== null && !list.some((o) => o.value === current)) list.unshift({ value: current, label: t('routing.group.unknown', { id: current }) })
   return list
 }
-const fallbackOptions = computed(() => (group.value ? options(fallbackCandidates(group.value, props.groups), group.value.fallback_group_id) : []))
-const invalidOptions = computed(() => (group.value ? options(invalidFallbackCandidates(group.value, props.groups), group.value.fallback_group_id_on_invalid_request) : []))
+/** Not Claude Code only: the fallback does nothing, so a set one can only be taken away. */
+const fallbackLocked = computed(() => !!group.value && supportsFallback(group.value.platform) && !group.value.claude_code_only && group.value.fallback_group_id !== null)
+/** Giving this group an invalid-request fallback of its own would make every later update of the groups that use it as theirs fail. */
+const invalidUsers = computed(() => (group.value ? invalidFallbackUsers(group.value.id, props.groups) : []))
+const fallbackOptions = computed(() => (group.value ? options(fallbackCandidates(group.value, props.groups), group.value.fallback_group_id, fallbackLocked.value) : []))
+const invalidOptions = computed(() => (group.value ? options(invalidFallbackCandidates(group.value, props.groups), group.value.fallback_group_id_on_invalid_request, invalidUsers.value.length > 0) : []))
 
 /**
  * The current invalid-request fallback no longer meets the server's rules. The server checks it again on every
@@ -238,6 +275,7 @@ const changes = computed(() => {
 
 const blocked = computed<{ text: string; danger: boolean } | null>(() => {
   if (!group.value) return null
+  if (conflict.value) return { text: t('routing.drawer.conflict'), danger: true }
   if (changes.value.rules && problems.value.size > 0) return { text: t('routing.drawer.blockedProblem'), danger: true }
   if (invalidBroken.value && !changes.value.invalid) return { text: t('routing.drawer.invalidBroken'), danger: true }
   if (!changes.value.any) return { text: t('routing.drawer.nothingChanged'), danger: false }
@@ -262,6 +300,14 @@ async function submit(): Promise<void> {
   submitting.value = true
   formError.value = ''
   try {
+    // The rules are replaced as a whole: if somebody changed them since this drawer read them, nothing is sent.
+    if ('model_routing' in patch || 'model_routing_enabled' in patch) {
+      const fresh = await getRoutingGroup(g.id)
+      if (canonicalRules(fresh.model_routing) !== canonicalRules(g.model_routing) || fresh.model_routing_enabled !== g.model_routing_enabled) {
+        conflict.value = true
+        return
+      }
+    }
     const saved = await updateRoutingGroup(g.id, patch)
     toast.success(t('routing.drawer.saved'))
     emit('saved', saved)

@@ -19,8 +19,10 @@ beforeEach(async () => {
 describe('mock group routing matches the upstream handlers', () => {
   it('lists, filters by platform and name, counts the bound accounts', async () => {
     const all = await listRoutingGroups({ page_size: 1000 })
-    expect(all.total).toBe(7)
+    expect(all.total).toBe(8)
     expect(all.items.find((g) => g.id === 2)!.account_count).toBe(3)
+    // omitempty upstream: no accounts, no field
+    expect(all.items.find((g) => g.id === 4)).not.toHaveProperty('account_count')
     expect((await listRoutingGroups({ platform: 'openai' })).items.map((g) => g.id)).toEqual([2])
     expect((await listRoutingGroups({ search: ' 备用 ' })).items.map((g) => g.id)).toEqual([4, 7])
   })
@@ -98,8 +100,10 @@ describe('mock group routing matches the upstream handlers', () => {
 
 describe('mock account scheduling matches the upstream handlers', () => {
   it('lists the accounts of a group by name', async () => {
-    expect((await listGroupAccounts(2)).map((a) => a.name)).toEqual(['openai-backup', 'openai-limited', 'openai-main'])
-    expect(await listGroupAccounts(99)).toEqual([])
+    expect((await listGroupAccounts(2)).items.map((a) => a.name)).toEqual(['openai-backup', 'openai-limited', 'openai-main'])
+    expect(await listGroupAccounts(99)).toEqual({ items: [], total: 0 })
+    // mixed scheduling is read from extra
+    expect((await listGroupAccounts(1)).items.filter((a) => a.mixed_scheduling).map((a) => a.name)).toEqual(['antigravity-mixed'])
     await fails(http.get('/admin/accounts', { params: { group: 'x' } }), 400, 'INVALID_GROUP_FILTER')
   })
 

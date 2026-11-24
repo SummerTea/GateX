@@ -90,7 +90,9 @@ const seedGroups = (): StoredRoutingGroup[] => [
   group(4, 'Claude 备用', 'anthropic', { fallback_group_id: 6 }),
   group(5, 'Claude 订阅', 'anthropic', { subscription_type: 'subscription' }),
   group(6, 'Claude Code 专用', 'anthropic', { claude_code_only: true, fallback_group_id: 1 }),
-  group(7, 'Claude Code 备用', 'anthropic', { claude_code_only: true, fallback_group_id_on_invalid_request: 4 })
+  group(7, 'Claude Code 备用', 'anthropic', { claude_code_only: true, fallback_group_id_on_invalid_request: 4 }),
+  // Composite groups apply model_routing too (gateway_scheduling.go); the page shows the rules and leaves the editing to the console.
+  group(8, '复合分组', 'composite', { model_routing_enabled: true, model_routing: { 'claude-*': [2], 'gpt-*': [1] } })
 ]
 
 const account = (id: number, name: string, platform: string, over: Partial<StoredRoutingAccount> = {}): StoredRoutingAccount => ({
@@ -119,6 +121,9 @@ const seedAccounts = (): StoredRoutingAccount[] => [
   account(5, 'claude-max-oauth', 'anthropic', { type: 'oauth', priority: 3, concurrency: 3, group_ids: [1, 6], credentials: { access_token: 'at-mock-secret', refresh_token: 'rt-mock-secret', plan_type: 'max' } }),
   account(6, 'openai-limited', 'openai', { priority: 5, concurrency: 2, schedulable: false, group_ids: [2], credentials: { api_key: 'sk-mock-limited-secret-0000' } }),
   account(7, 'anthropic-broken', 'anthropic', { status: 'error', error_message: 'API error: 401 invalid x-api-key', group_ids: [1], credentials: { api_key: 'sk-ant-mock-broken-0000' } }),
+  // An Antigravity account that also serves Anthropic groups (extra.mixed_scheduling): a rule of group 1 may name it.
+  account(8, 'antigravity-mixed', 'antigravity', { type: 'oauth', group_ids: [1], credentials: { access_token: 'at-mock-ag-secret' }, extra: { mixed_scheduling: true } }),
+  account(10, 'antigravity-plain', 'antigravity', { type: 'oauth', group_ids: [1], credentials: { access_token: 'at-mock-ag2-secret' }, extra: {} }),
   account(9, 'openai-backup', 'openai', { priority: 10, concurrency: 4, load_factor: 20, group_ids: [2], credentials: { api_key: 'sk-mock-backup-secret-0000' } })
 ]
 
@@ -188,7 +193,8 @@ function paged<T>(c: Req, all: T[]): PaginatedResponse<T> {
 }
 
 const accountCount = (id: number): number => accounts.filter((a) => a.group_ids.includes(id)).length
-const groupView = (g: StoredRoutingGroup) => ({ ...clone(g), account_count: accountCount(g.id) })
+/** `account_count` is `omitempty` upstream: a group without accounts does not carry it. */
+const groupView = (g: StoredRoutingGroup) => ({ ...clone(g), ...(accountCount(g.id) > 0 ? { account_count: accountCount(g.id) } : {}) })
 
 /** An account as upstream answers it: secrets are not echoed. */
 function accountView(a: StoredRoutingAccount) {
@@ -298,7 +304,8 @@ export function routingRoutes(ctx: RoutingCtx): Record<string, Handler> {
       }
       const next = clone(a)
       if (b.priority !== undefined && b.priority !== null) next.priority = int(b.priority, 'priority')
-      if (b.concurrency !== undefined && b.concurrency !== null) next.concurrency = int(b.concurrency, 'concurrency')
+      // admin_account.go normalizeAccountConcurrency: a Grok OAuth account is never below 1.
+      if (b.concurrency !== undefined && b.concurrency !== null) next.concurrency = a.platform === 'grok' && a.type === 'oauth' && int(b.concurrency, 'concurrency') <= 0 ? 1 : int(b.concurrency, 'concurrency')
       if (b.load_factor !== undefined && b.load_factor !== null) {
         const lf = int(b.load_factor, 'load_factor')
         if (lf > 10000) plain()

@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
-import { mockRoutingAccount, mockRoutingGroup, patchMockRoutingGroup } from '@/api/mock/routingData'
+import { mockRoutingAccount, mockRoutingGroup, patchMockRoutingAccount, patchMockRoutingGroup } from '@/api/mock/routingData'
 import RoutingView from '../RoutingView.vue'
 import { $, $$, answered, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -62,7 +62,10 @@ describe('RoutingView: the group list', () => {
     expect(groupsGet()[0].params).toMatchObject({ page: 1, page_size: 20 })
     expect(groupsGet()[0].params).not.toHaveProperty('search')
     expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['分组', '平台', '倍率', '类型', 'RPM 上限', '模型路由', '回退分组', '账号', '操作'])
-    expect(names()).toEqual(['Claude 标准', 'OpenAI 标准', 'Gemini 实验', 'Claude 备用', 'Claude 订阅', 'Claude Code 专用', 'Claude Code 备用'])
+    expect(names()).toEqual(['Claude 标准', 'OpenAI 标准', 'Gemini 实验', 'Claude 备用', 'Claude 订阅', 'Claude Code 专用', 'Claude Code 备用', '复合分组'])
+    // a composite group shows its rules (editing is the console's); a group without accounts shows 0, not a dash
+    expect(cells(rowOf('复合分组'))[5]).toBe('已启用 · 2 条规则')
+    expect(cells(rowOf('Claude 备用'))[7]).toBe('0')
     expect(cells(rowOf('OpenAI 标准')).slice(1, 8)).toEqual(['OpenAI', '×1.2', '标准', '600', '已启用 · 1 条规则', '-', '3'])
     expect(cells(rowOf('Gemini 实验'))[5]).toBe('-') // no model routing on this platform
     expect(cells(rowOf('Claude 标准'))[4]).toBe('不限')
@@ -80,7 +83,7 @@ describe('RoutingView: the group list', () => {
     expect(groupsGet().at(-1)!.params).toMatchObject({ search: '备用', page: 1 })
     await waitFor(() => String(router.currentRoute.value.query.search).trim() === '备用')
     click($('[data-test=qf-reset]'))
-    await waitFor(() => names().length === 7)
+    await waitFor(() => names().length === 8)
     await pickOption($$('label').find((l) => l.textContent!.trim() === '平台')!.getAttribute('for')!, 'OpenAI')
     await waitFor(() => names().length === 1)
     expect(groupsGet().at(-1)!.params).toMatchObject({ platform: 'openai' })
@@ -203,7 +206,7 @@ describe('RoutingView: the routing editor', () => {
   it('a platform without model routing says so and offers no rule; nothing can be saved there', async () => {
     await mount()
     await openRouting('Gemini 实验')
-    expect($('[data-test=routing-unsupported]')!.textContent).toBe('Gemini 分组不使用模型路由，只有 Anthropic、OpenAI 分组支持。')
+    expect($('[data-test=routing-unsupported]')!.textContent!.trim()).toBe('Gemini 分组不使用模型路由，只有 Anthropic、OpenAI 分组支持。')
     expect($('[data-test=routing-enabled]')).toBeNull()
     expect($('[data-test=rule-add]')).toBeNull()
     expect($('[data-test=fallback-unsupported]')!.textContent).toContain('只有 Anthropic')
@@ -218,6 +221,77 @@ describe('RoutingView: the routing editor', () => {
     await waitFor(() => !!$('[data-test=routing-load-error]'))
     click($('[data-test=routing-load-error] button'))
     await waitFor(() => !!$('#routing-form'))
+  })
+})
+
+describe('RoutingView: rules and accounts of other platforms, edits by others', () => {
+  const labelsOf = (card: Element) => [...card.querySelectorAll('label')].map((l) => l.textContent!.replace(/\s+/g, ' ').trim())
+
+  it('an Anthropic group may name an Antigravity account with mixed scheduling, and not one without', async () => {
+    await mount()
+    await openRouting('Claude 标准')
+    click($('[data-test=rule-add]'))
+    await waitFor(() => ruleCards().length === 1)
+    expect(labelsOf(ruleCards()[0])).toEqual(['模型模式', 'anthropic-broken#7', 'anthropic-pool#2', 'antigravity-mixed#8', 'claude-max-oauth#5'])
+    setInput(ruleCards()[0].querySelector('[data-test=rule-pattern]') as HTMLInputElement, 'claude-*')
+    click(ruleCards()[0].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')[2])
+    await saveRouting()
+    expect(groupPuts()[0].body).toEqual({ model_routing: { 'claude-*': [8] } })
+  })
+
+  it('an account that is bound but does not take part is named so and is not called gone; one that is not bound is', async () => {
+    await mount(() => patchMockRoutingGroup(1, { model_routing: { 'a*': [10], 'b*': [55] } }))
+    await openRouting('Claude 标准')
+    const texts = ruleCards().flatMap(labelsOf)
+    expect(texts.some((x) => x.startsWith('antigravity-plain（不参与该分组调度）'))).toBe(true)
+    expect(texts).toContain('账号 #55（已不在该分组）')
+    // only the rule whose accounts are all unbound is flagged as dead
+    expect(ruleCards().map((c) => !!c.querySelector('[data-test=rule-stale]'))).toEqual([false, true])
+  })
+
+  it('a * anywhere but the end is refused, with the reason', async () => {
+    await mount()
+    await openRouting('OpenAI 标准')
+    setInput($('[data-test=rule-pattern]') as HTMLInputElement, 'gpt-*-mini')
+    await waitFor(() => ruleCards()[0].querySelector('[data-test=rule-problem]')?.textContent === '* 只能放在末尾')
+    expect(($('[data-test=routing-save]') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a stored pattern with a space is not a change until it is touched', async () => {
+    await mount(() => patchMockRoutingGroup(2, { model_routing: { ' gpt-5* ': [1] } }))
+    await openRouting('OpenAI 标准')
+    expect($('[data-test=routing-save-blocked]')!.textContent).toBe('没有改动')
+  })
+
+  it('rules somebody else changed meanwhile are not overwritten: nothing is sent until the editor is reloaded', async () => {
+    await mount()
+    await openRouting('OpenAI 标准')
+    click($('[data-test=rule-remove]'))
+    await flushPromises()
+    patchMockRoutingGroup(2, { model_routing: { 'gpt-5*': [1, 9], 'o3*': [6] } })
+    click($('[data-test=routing-save]'))
+    await waitFor(() => !!$('[data-test=routing-conflict]'))
+    expect(groupPuts()).toHaveLength(0)
+    expect(($('[data-test=routing-save]') as HTMLButtonElement).disabled).toBe(true)
+    click($('[data-test=routing-reload]'))
+    await waitFor(() => ruleCards().length === 2)
+    expect($('[data-test=routing-conflict]')).toBeNull()
+  })
+
+  it('the groups are read again each time the editor opens', async () => {
+    await mount()
+    const all = () => groupsGet().filter((c) => c.params.page_size === 1000).length
+    const before = all()
+    await openRouting('Claude 标准')
+    await waitFor(() => all() === before + 1)
+  })
+
+  it('a composite group shows no editor, and the console link', async () => {
+    await mount()
+    await openRouting('复合分组')
+    expect($('[data-test=routing-unsupported]')!.textContent).toContain('请在控制台编辑')
+    expect($('[data-test=composite-console-link]')!.getAttribute('href')).toBe('/console/admin/groups')
+    expect($('[data-test=rule-add]')).toBeNull()
   })
 })
 
@@ -236,14 +310,15 @@ describe('RoutingView: the fallback groups', () => {
     await waitFor(() => $$('[role=option]').length > 0)
     expect(optionTexts()).toEqual([
       'Claude 标准',
-      'OpenAI 标准',
-      'Gemini 实验',
+      'OpenAI 标准（不可选：不是 Anthropic 分组）',
+      'Gemini 实验（不可选：不是 Anthropic 分组）',
       'Claude 备用（不可选：会形成回退环）',
       'Claude 订阅',
-      'Claude Code 备用（不可选：已开启「仅限 Claude Code」）'
+      'Claude Code 备用（不可选：已开启「仅限 Claude Code」）',
+      '复合分组（不可选：不是 Anthropic 分组）'
     ])
     const blocked = $$('[role=option]').filter((o) => o.getAttribute('aria-disabled') === 'true')
-    expect(blocked.map((o) => o.textContent!.trim().split('（')[0])).toEqual(['Claude 备用', 'Claude Code 备用'])
+    expect(blocked.map((o) => o.textContent!.trim().split('（')[0])).toEqual(['OpenAI 标准', 'Gemini 实验', 'Claude 备用', 'Claude Code 备用', '复合分组'])
     click(blocked[0]) // a click on it does nothing
     await answered()
     expect($$('[role=option]').length).toBeGreaterThan(0)
@@ -277,9 +352,25 @@ describe('RoutingView: the fallback groups', () => {
     await mount(() => patchMockRoutingGroup(1, { fallback_group_id: 4 }))
     await openRouting('Claude 标准')
     expect(($('#fallback-group') as HTMLButtonElement).disabled).toBe(false)
+    // it can only be taken away, not changed to another one
+    expect($('[data-test=fallback-locked]')!.textContent).toContain('只能清除')
+    click($('#fallback-group'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').filter((o) => o.getAttribute('aria-disabled') !== 'true').map((o) => o.textContent!.trim())).toEqual(['Claude 备用'])
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await waitFor(() => $$('[role=option]').length === 0)
     click($('#routing-form [aria-label=清除选择]'))
     await saveRouting()
     expect(groupPuts()[0].body).toEqual({ fallback_group_id: 0 })
+  })
+
+  it('a group that is the invalid-request fallback of another cannot get one of its own', async () => {
+    await mount()
+    await openRouting('Claude 备用') // group 7 uses it
+    expect($('[data-test=invalid-target-of]')!.textContent).toContain('Claude Code 备用')
+    click($('#invalid-fallback-group'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').every((o) => o.getAttribute('aria-disabled') === 'true')).toBe(true)
   })
 
   it('the invalid-request fallback: plain Anthropic targets only, the others show their reason', async () => {
@@ -293,7 +384,8 @@ describe('RoutingView: the fallback groups', () => {
       'Claude 备用',
       'Claude 订阅（不可选：是订阅分组）',
       'Claude Code 专用',
-      'Claude Code 备用（不可选：自己设置了无效请求回退）'
+      'Claude Code 备用（不可选：自己设置了无效请求回退）',
+      '复合分组（不可选：不是 Anthropic 分组）'
     ])
     click($$('[role=option]').find((o) => o.textContent!.trim() === 'Claude 备用'))
     await waitFor(() => $$('[role=option]').length === 0)
@@ -320,6 +412,8 @@ describe('RoutingView: the fallback groups', () => {
     click($('#routing-form [aria-label=清除选择]'))
     await waitFor(() => !$('[data-test=routing-save-blocked]'))
     await saveRouting()
+    // exactly what changed: the cleared fallback and the switch, nothing else
+    expect(groupPuts()[0].body).toEqual({ model_routing_enabled: true, fallback_group_id_on_invalid_request: 0 })
   })
 
   it('a refusal the server gives without a reason (500 internal error) is shown as a fallback refusal, and nothing is closed', async () => {
@@ -460,6 +554,56 @@ describe('RoutingView: account scheduling', () => {
     await waitFor(() => idle('openai-main', 'priority'))
     expect(shown('openai-main', 'priority')).toBe('1')
     expect(mockRoutingAccount(1)!.priority).toBe(1)
+  })
+
+  it('Enter and the blur that follows it send one request; leaving the field with a changed value saves it too', async () => {
+    await mount()
+    await openAccounts('OpenAI 标准')
+    click(cellOf('openai-main', 'priority').querySelector('[data-test=cell-edit]'))
+    await waitFor(() => !!cellOf('openai-main', 'priority').querySelector('[data-test=cell-input]'))
+    const input = cellOf('openai-main', 'priority').querySelector<HTMLInputElement>('[data-test=cell-input]')!
+    setInput(input, '4')
+    enter(input)
+    input.dispatchEvent(new FocusEvent('blur'))
+    await waitFor(() => idle('openai-main', 'priority') && shown('openai-main', 'priority') === '4')
+    expect(accountPuts()).toHaveLength(1)
+    // blur alone commits
+    click(cellOf('openai-main', 'concurrency').querySelector('[data-test=cell-edit]'))
+    await waitFor(() => !!cellOf('openai-main', 'concurrency').querySelector('[data-test=cell-input]'))
+    const second = cellOf('openai-main', 'concurrency').querySelector<HTMLInputElement>('[data-test=cell-input]')!
+    setInput(second, '11')
+    second.dispatchEvent(new FocusEvent('blur'))
+    await waitFor(() => idle('openai-main', 'concurrency') && shown('openai-main', 'concurrency') === '11')
+    expect(accountPuts().map((c) => c.body)).toEqual([{ priority: 4 }, { concurrency: 11 }])
+  })
+
+  it('two rows edited at once each send their own single field and keep their own value', async () => {
+    await mount()
+    await openAccounts('OpenAI 标准')
+    // `edit` returns once the value is sent, not when it is answered: the second goes out while the first is in flight
+    await edit('openai-main', 'priority', '8')
+    await edit('openai-backup', 'priority', '9')
+    await waitFor(() => shown('openai-main', 'priority') === '8' && shown('openai-backup', 'priority') === '9' && idle('openai-main', 'priority') && idle('openai-backup', 'priority'))
+    expect(accountPuts().map((c) => [c.url.split('/').pop(), c.body])).toEqual(expect.arrayContaining([['1', { priority: 8 }], ['9', { priority: 9 }]]))
+    expect(accountPuts()).toHaveLength(2)
+    expect([mockRoutingAccount(1)!.priority, mockRoutingAccount(9)!.priority]).toEqual([8, 9])
+  })
+
+  it('the row takes everything the server answers, not only the edited field', async () => {
+    await mount()
+    await openAccounts('OpenAI 标准')
+    // somebody paused openai-main since the list was read: the answer to our edit says so
+    patchMockRoutingAccount(1, { schedulable: false })
+    await edit('openai-main', 'priority', '3')
+    await waitFor(() => accountRow('openai-main').querySelector('[data-test=schedulable]')!.textContent === '已暂停')
+  })
+
+  it('a list cut at 1000 says how many are shown', async () => {
+    await mount()
+    setMockFault({ method: 'GET', path: '/admin/accounts', body: { code: 0, message: 'success', data: { items: [{ id: 1, name: 'openai-main', platform: 'openai', type: 'apikey', status: 'active', schedulable: true, priority: 1, concurrency: 10 }], total: 1500, page: 1, page_size: 1000, pages: 2 } }, times: 1 })
+    click(rowOf('OpenAI 标准').querySelector('[data-test=edit-accounts]'))
+    await waitFor(() => !!$('[data-test=accounts-truncated]'))
+    expect($('[data-test=accounts-truncated]')!.textContent).toBe('仅显示前 1 个账号，共 1500 个')
   })
 
   it('a group without accounts says so; a failed read has its retry', async () => {

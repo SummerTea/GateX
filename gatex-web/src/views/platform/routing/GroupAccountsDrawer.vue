@@ -7,6 +7,7 @@
         </GxButton>
       </div>
 
+      <p v-if="total > rows.length" class="text-caption text-warning-700" data-test="accounts-truncated">{{ t('routing.accountsDrawer.truncated', { n: rows.length, total }) }}</p>
       <PanelError v-if="error" :message="error" data-test="accounts-error" @retry="load" />
 
       <div v-else class="overflow-hidden rounded-lg border border-border bg-surface" :aria-busy="loading" data-test="accounts-table">
@@ -76,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { errorMessage } from '@/api/errors'
@@ -98,10 +99,11 @@ const { t } = useI18n()
 const toast = useToast()
 
 const rows = ref<SchedulingAccount[]>([])
+const total = ref(0)
 const loading = ref(false)
 const error = ref('')
 
-const columns: Column[] = [
+const columns = computed<Column[]>(() => [
   { key: 'name', label: t('routing.accountsDrawer.col.name') },
   { key: 'status', label: t('routing.accountsDrawer.col.status') },
   { key: 'schedulable', label: t('routing.accountsDrawer.col.schedulable') },
@@ -109,7 +111,7 @@ const columns: Column[] = [
   { key: 'concurrency', label: t('routing.accountsDrawer.col.concurrency'), class: 'text-right' },
   { key: 'load_factor', label: t('routing.accountsDrawer.col.loadFactor'), class: 'text-right' },
   { key: 'actions', label: t('routing.accountsDrawer.col.actions'), class: 'text-right' }
-]
+])
 
 const statusText = (s: string): string => (['active', 'inactive', 'error'].includes(s) ? t(`routing.accountsDrawer.status.${s}`) : s)
 
@@ -120,8 +122,11 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const list = await listGroupAccounts(props.group.id)
-    if (mine === seq) rows.value = list
+    const res = await listGroupAccounts(props.group.id)
+    if (mine === seq) {
+      rows.value = res.items
+      total.value = res.total
+    }
   } catch (e) {
     if (mine === seq) error.value = errorMessage(e, t('routing.loadFailed'))
   } finally {
@@ -146,9 +151,9 @@ async function saveField(row: SchedulingAccount, field: keyof typeof FIELD_LABEL
   const field_ = t(`routing.accountsDrawer.col.${FIELD_LABEL[field]}`)
   try {
     const saved = await updateAccountScheduling(row.id, { [field]: value } as SchedulingPatch)
-    // The answer is the truth now: the row shows what the server stored (a cleared load factor is null).
+    // The answer is the truth now: the row is what the server stored (a cleared load factor is null), state included.
     const at = rows.value.findIndex((r) => r.id === row.id)
-    if (at >= 0) rows.value[at] = { ...rows.value[at], priority: saved.priority, concurrency: saved.concurrency, load_factor: saved.load_factor ?? null }
+    if (at >= 0) rows.value[at] = saved
     toast.success(t('routing.accountsDrawer.saved', { field: field_ }))
   } catch (e) {
     toast.error(`${t('routing.accountsDrawer.saveFailed', { field: field_ })}：${errorMessage(e)}`)

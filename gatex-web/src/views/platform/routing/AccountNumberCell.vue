@@ -1,4 +1,3 @@
-
 <template>
   <div class="inline-flex min-w-0 flex-col items-end gap-0.5" :aria-busy="saving" :data-test="dataTest">
     <input

@@ -38,7 +38,7 @@
           <span v-else class="text-fg-muted">{{ t('routing.unlimited') }}</span>
         </template>
         <template #cell-routing="{ row }">
-          <span v-if="!supportsRouting(row.platform)" class="text-fg-muted" data-test="routing-state">-</span>
+          <span v-if="!supportsRouting(row.platform) && row.platform !== COMPOSITE_PLATFORM" class="text-fg-muted" data-test="routing-state">-</span>
           <GxStatusBadge v-else :status="row.model_routing_enabled ? 'active' : 'inactive'" :label="routingText(row)" data-test="routing-state" />
         </template>
         <template #cell-fallback="{ row }">
@@ -51,7 +51,7 @@
           </div>
           <span v-else class="text-fg-muted">-</span>
         </template>
-        <template #cell-accounts="{ row }"><span class="tabular-nums">{{ row.account_count ?? '-' }}</span></template>
+        <template #cell-accounts="{ row }"><span class="tabular-nums">{{ row.account_count ?? 0 }}</span></template>
         <template #cell-actions="{ row }">
           <div class="flex justify-end gap-1">
             <GxButton size="sm" data-test="edit-routing" @click="routingFor = row.id">{{ t('routing.editRouting') }}</GxButton>
@@ -73,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { platformLabel, QUOTA_PLATFORMS } from '@/api/limits'
 import { listRoutingGroups, MAX_PAGE_SIZE, type RoutingGroup } from '@/api/routing'
@@ -84,7 +84,7 @@ import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import GroupAccountsDrawer from './routing/GroupAccountsDrawer.vue'
 import GroupRoutingDrawer from './routing/GroupRoutingDrawer.vue'
-import { supportsRouting } from './routing/routingRules'
+import { COMPOSITE_PLATFORM, supportsRouting } from './routing/routingRules'
 import SchedulerSettingsCard from './routing/SchedulerSettingsCard.vue'
 
 const { t } = useI18n()
@@ -137,6 +137,10 @@ function routingText(g: RoutingGroup): string {
 }
 
 const routingFor = ref<number | null>(null)
+// The candidates are read again each time the editor opens: the other groups may have changed since the list was.
+watch(routingFor, (id) => {
+  if (id !== null) void loadAll()
+})
 const accountsFor = ref<{ id: number; name: string } | null>(null)
 
 async function onSaved(): Promise<void> {

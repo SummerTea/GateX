@@ -87,6 +87,8 @@ export interface SchedulingAccount {
   load_factor?: number | null
   /** Requests in flight now. */
   current_concurrency?: number
+  /** Antigravity account that also serves Anthropic groups (`extra.mixed_scheduling`). */
+  mixed_scheduling?: boolean
 }
 
 export const PRIORITY_RANGE = { min: 1, max: 9999 } as const
@@ -94,12 +96,14 @@ export const CONCURRENCY_RANGE = { min: 1, max: 100000 } as const
 export const LOAD_FACTOR_MAX = 10000
 
 /** GET /admin/accounts?group=<id>: the accounts bound to a group (lite rows, sorted by name). */
-export async function listGroupAccounts(groupId: number, signal?: AbortSignal): Promise<SchedulingAccount[]> {
-  const res = await http.get<PaginatedResponse<SchedulingAccount>>('/admin/accounts', { params: { group: groupId, page: 1, page_size: MAX_PAGE_SIZE, lite: 1 }, signal })
-  return res.data.items.map(pick)
+export async function listGroupAccounts(groupId: number, signal?: AbortSignal): Promise<{ items: SchedulingAccount[]; total: number }> {
+  const res = await http.get<PaginatedResponse<RawAccount>>('/admin/accounts', { params: { group: groupId, page: 1, page_size: MAX_PAGE_SIZE, lite: 1 }, signal })
+  return { items: res.data.items.map(pick), total: res.data.total }
 }
 
-const pick = (a: SchedulingAccount): SchedulingAccount => ({
+type RawAccount = SchedulingAccount & { extra?: Record<string, unknown> }
+
+const pick = (a: RawAccount): SchedulingAccount => ({
   id: a.id,
   name: a.name,
   platform: a.platform,
@@ -110,14 +114,15 @@ const pick = (a: SchedulingAccount): SchedulingAccount => ({
   priority: a.priority,
   concurrency: a.concurrency,
   load_factor: a.load_factor ?? null,
-  current_concurrency: a.current_concurrency
+  current_concurrency: a.current_concurrency,
+  mixed_scheduling: a.extra?.mixed_scheduling === true
 })
 
 /** ONE scheduling field per request. `load_factor <= 0` clears it; above 10000 the server refuses. */
 export type SchedulingPatch = { priority: number } | { concurrency: number } | { load_factor: number }
 
 export async function updateAccountScheduling(id: number, patch: SchedulingPatch): Promise<SchedulingAccount> {
-  return pick((await http.put<SchedulingAccount>(`/admin/accounts/${id}`, patch)).data)
+  return pick((await http.put<RawAccount>(`/admin/accounts/${id}`, patch)).data)
 }
 
 /* ---- global scheduler parameters (read only) ---- */

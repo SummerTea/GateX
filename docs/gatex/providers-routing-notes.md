@@ -11,7 +11,7 @@
 - **安全做法**：只提交改动的顶层字段；改凭据时提交"详情里的非敏感 credentials 展开 + 改动键"，api_key 留空表示保留（须详情 `credentials_status.has_api_key` 为真）；不改 extra 就不发 extra。实测这样编辑 api_key、model_mapping、extra 都不变。
 - 列表和详情都已脱敏，不回显 api_key。
 - 加入分组可能返回 409 `mixed_channel_warning`，用户确认后带 `confirm_mixed_channel_risk=true` 重试。
-- 新建不传 group_ids 会自动绑 `<platform>-default` 分组，团队未必被授权它。
+- 新建时 group_ids 不传**或传空数组**，都会自动绑启用中的 `<platform>-default` 分组（`service/admin_account.go:499-512`，按名字匹配；handler 不设 `SkipDefaultGroupBind`），没有这个分组才不绑。新账号会立刻承接被授权该分组的团队流量，混合渠道检查也对它做。
 
 ## 测试账号（POST /admin/accounts/:id/test）
 

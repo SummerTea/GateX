@@ -40,7 +40,8 @@ const PLATFORM: Role[] = ['platform_admin']
  * platform administrator and absent for everyone else (no dead links, no placeholders).
  *
  * A console page appears once, under its §2 name: 路由策略 is the console's groups page, so the 高级控制台
- * group does not list it again. 账单 & 充值 is native; the console's subscriptions page it used to link is
+ * group does not list it again. 模型供应商 is native; the console's accounts page (OAuth, import, proxies) is
+ * linked from that page and is not in the menu. 账单 & 充值 is native; the console's subscriptions page it used to link is
  * reached by the link on that page (platform administrator), not by a second menu entry. 限流策略 is native (member limits); the console's users page, which it used
  * to link, is not in the menu any more (people are managed under 用户管理 and 团队管理).
  */
@@ -66,7 +67,8 @@ export const menu: MenuItem[] = [
     children: [
       // Every role; while the model plaza is off the page says so and who can turn it on.
       { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog' },
-      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', href: '/console/admin/accounts', roles: PLATFORM },
+      // Native (API Key accounts); OAuth, import, proxies and the multi-protocol providers are linked from the page.
+      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', to: '/platform/providers', roles: PLATFORM },
       { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', href: '/console/admin/groups', roles: PLATFORM },
       // 成员限额 is native (team administrators in their scope); group RPM and key quotas are linked from that page.
       { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', roles: TEAM_ROLES }

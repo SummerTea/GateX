@@ -212,6 +212,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.platformPeople', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
+    path: '/platform/providers',
+    name: 'platform-providers',
+    component: () => import('@/views/platform/ProvidersView.vue'),
+    meta: { titleKey: 'nav.platformAccounts', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/platform/system',
     name: 'platform-system',
     component: () => import('@/views/platform/SystemView.vue'),

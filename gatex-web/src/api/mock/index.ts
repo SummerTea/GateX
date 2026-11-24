@@ -9,6 +9,7 @@ import { http } from '../http'
 import type { SubscriptionItem } from '../billing'
 import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
+import { accountsRoutes, mockAccountTestFetch, resetAccountsData, type AccountsCtx } from './accountsData'
 import { adminRoutes, resetAdminData } from './adminData'
 import { dashboardRoutes } from './dashboardData'
 import { setMockServerTimezone } from './zone'
@@ -223,6 +224,13 @@ export function expireMockCaptchas(): void {
 /** How many questions were asked of the mock (a refresh is one more). */
 export const mockCaptchasIssued = (): number => mathSeq
 
+const accountsCtx: AccountsCtx = {
+  platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+  fail: (status, reason, message, data) => {
+    throw new MockHttpError(status, reason, message, data === undefined ? {} : { data })
+  }
+}
+
 const routes: Record<string, Handler> = {
   'GET /gatex/auth/login-options': () => {
     if (captcha) return { captcha: { provider: captcha.provider, required: false, ...(captcha.site_key ? { site_key: captcha.site_key } : {}), ...(captcha.region ? { extra: { region: captcha.region } } : {}) } }
@@ -377,6 +385,7 @@ const routes: Record<string, Handler> = {
       if (st) Object.assign(st, { password: temp, mustChange: true })
     }
   }),
+  ...accountsRoutes(accountsCtx),
   ...platformRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
@@ -561,6 +570,7 @@ export function resetMockState(): void {
   resetUserData()
   resetTeamData()
   resetAdminData()
+  resetAccountsData()
   resetPlatformData()
   resetUsageRecords()
   setMockServerTimezone(null)
@@ -600,9 +610,41 @@ export function setMockBackendMode(on: boolean): void {
   backendMode = on
 }
 
+/**
+ * `fetch` for the one streaming endpoint (POST /admin/accounts/:id/test, an SSE body axios cannot read);
+ * every other URL goes to the real fetch.
+ */
+function installMockFetch(): void {
+  const real = globalThis.fetch
+  if (typeof real !== 'function' || (real as { __gatexMock?: boolean }).__gatexMock) return
+  const mocked = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const m = /\/admin\/accounts\/(\d+)\/test$/.exec(url.split('?')[0])
+    if (!m || String(init?.method ?? 'GET').toUpperCase() !== 'POST') return real(input, init)
+    const headers = new Headers(init?.headers)
+    await new Promise((resolve) => setTimeout(resolve, latencyMs))
+    let body: unknown = {}
+    try {
+      body = JSON.parse(String(init?.body ?? '{}'))
+    } catch {
+      /* an empty body is allowed */
+    }
+    const config = { url, headers: { Authorization: headers.get('Authorization') ?? '' } }
+    try {
+      return mockAccountTestFetch(accountsCtx, config, Number(m[1]), body, init?.signal)
+    } catch (e) {
+      if (!(e instanceof MockHttpError)) throw e
+      return new Response(JSON.stringify(e.body()), { status: e.status, headers: { 'Content-Type': 'application/json' } })
+    }
+  }) as typeof fetch & { __gatexMock?: boolean }
+  mocked.__gatexMock = true
+  globalThis.fetch = mocked
+}
+
 /** Route the shared axios instances (http.ts and the bare axios used by tokenRefresh.ts) to the mock. */
 export function installMock(): void {
   if (new URLSearchParams(window.location.search).get('mock') === 'backend-mode') backendMode = true
   axios.defaults.adapter = mockAdapter
   http.defaults.adapter = mockAdapter
+  installMockFetch()
 }

@@ -159,10 +159,18 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     const hrefs: string[] = []
     const walk = (items: MenuItem[]) => items.forEach((i) => (i.href && hrefs.push(i.href), i.children && walk(i.children)))
     walk(menu)
-    expect(hrefs.length).toBeGreaterThan(10)
+    expect(hrefs.length).toBeGreaterThan(8)
     hrefs.forEach((h) => expect(h.startsWith('/console/admin/')).toBe(true))
     // The pages that became native are no longer linked into the console.
-    for (const gone of ['/console/admin/ops', '/console/model-plaza', '/console/admin/dashboard', '/console/admin/announcements', '/console/admin/audit-logs']) expect(hrefs).not.toContain(gone)
+    for (const gone of ['/console/admin/ops', '/console/model-plaza', '/console/admin/dashboard', '/console/admin/announcements', '/console/admin/audit-logs', '/console/admin/accounts']) expect(hrefs).not.toContain(gone)
+  })
+
+  it('模型供应商 is the native providers page for the platform administrator only; the console accounts page is linked from that page, not twice', () => {
+    const entry = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'p-accounts')!
+    expect(entry).toMatchObject({ to: '/platform/providers', roles: ['platform_admin'] })
+    expect(entry.href).toBeUndefined()
+    expect(keys(['platform_admin'])).toContain('p-accounts')
+    for (const role of [['team_admin'], ['team_member']] as Role[][]) expect(keys(role)).not.toContain('p-accounts')
   })
 
   it('团队管理 stays highlighted on both of its pages', () => {

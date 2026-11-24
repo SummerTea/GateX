@@ -456,12 +456,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         .flatMap((m) => keysOf(m.member_id).map((k) => ({ id: k.id, name: k.name, user_id: m.native_user_id })))
         .filter((k) => !needle || k.name.toLowerCase().includes(needle))
         .slice(0, 30)
-    },
-    'GET /admin/accounts': (c) => {
-      platform(c)
-      const needle = str(q(c).search).toLowerCase()
-      const items = ACCOUNTS.filter((a) => !needle || a.name.includes(needle))
-      return { items, total: items.length, page: 1, page_size: 20, pages: 1 }
     }
+    // GET /admin/accounts (the account picker of the usage filter) is answered by accountsData.ts.
   }
 }

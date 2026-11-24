@@ -17,7 +17,8 @@
 
 - SSE（test_start、status、content、test_complete{success}、error）。**失败也是 HTTP 200**，要解析事件。
 - 真实打一次上游（可能产生上游费用）；**不写 usage_logs、不计费、不写 ops 错误日志**（实测）。
-- 成功后自动恢复账号的 error/限流等运行态。
+- 成功后自动恢复账号的 error/限流等运行态，**但不恢复 `schedulable`**（walkenv 实测）：测试失败（如上游 401）会把账号置为 `status=error` 且 `schedulable=false`；清除错误或再测试成功只把 status 拉回 active，可调度开关仍是关，要手动打开。
+- `GET /:id/models` 返回的不一定是 model_mapping 的键（实测 openai 账号只返回 gpt-4o）。
 - 上游前端 `api/admin/accounts.ts` 的 testAccount 封装是旧版（按 JSON），不要照抄。
 
 ## 启停与清错误

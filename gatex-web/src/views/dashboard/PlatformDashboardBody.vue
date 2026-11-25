@@ -15,6 +15,8 @@
     </div>
 
     <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" @update:sort="(s) => (sort = s)" @retry="loadRanking" @open="openUser" />
+
+    <OpsPanels :range="range" :refresh-token="opsToken" />
   </Page>
 </template>
 
@@ -35,6 +37,7 @@ import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
 import DashFilterBar from './parts/DashFilterBar.vue'
 import ModelDistribution from './parts/ModelDistribution.vue'
+import OpsPanels from './parts/OpsPanels.vue'
 import RangeMetrics from './parts/RangeMetrics.vue'
 import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
@@ -72,6 +75,8 @@ const latTrend = reactive(loaded<LatencyTrend>())
 const models = reactive(loaded<PlatformModelStat[]>())
 const ranking = reactive(loaded<RankedRow[]>())
 const unresolved = ref(false)
+/** Bumped to make the ops panels (which read on their own) read again with a fixed window. */
+const opsToken = ref(0)
 const resolver = createNativeResolver()
 const panels = (): Array<Loaded<unknown>> => [stats, trend, summary, latTrend, models, ranking]
 const busy = computed(() => panels().some((p) => p.loading))
@@ -142,7 +147,10 @@ function refresh(): void {
   latCache.clear()
   void loadStats()
   if (range.value.rolling) range.value = rollingRange()
-  else loadWindow()
+  else {
+    loadWindow()
+    opsToken.value++
+  }
 }
 
 /** The figures of the window: the sum of the model split (a chosen model: its row). */

@@ -209,6 +209,7 @@ export default {
       noUserId: '用户编号不对，请从仪表盘的用户排行进入。',
       resolveFailed: '无法读取用户信息'
     },
+    alerts: { time: '时间', rule: '告警', title: '标题', life: '持续时间' },
     users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
   },
   ops: {

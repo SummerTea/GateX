@@ -1,0 +1,80 @@
+<template>
+  <!-- 吞吐趋势: requests per second on the left, thousands of tokens per second on the right -->
+  <OpsCard :title="title ?? t('ops.chart.throughput')" data-test="ops-throughput-trend">
+    <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-throughput-trend">{{ stale }}</span></template>
+    <!-- Click a group (or, without groups, a platform) to make it the page's filter. -->
+    <div v-if="pickable && chips.length && !empty" class="mb-3 flex flex-wrap gap-2" data-test="ops-chips">
+      <button
+        v-for="c in chips"
+        :key="c.key"
+        type="button"
+        :title="c.title"
+        class="inline-flex h-6 items-center gap-2 rounded-full border border-border-strong bg-surface px-2.5 text-caption text-fg hover:bg-canvas-hover"
+        data-test="ops-chip"
+        @click="c.pick()"
+      >
+        <span class="max-w-[160px] truncate">{{ c.label }}</span>
+        <span class="tabular-nums text-fg-muted">{{ formatNumber(c.count) }}</span>
+      </button>
+    </div>
+    <GxSkeleton v-if="!snapshot && !error" height="180px" />
+    <PanelError v-else-if="!snapshot" :message="error" data-test="ops-snapshot-error" @retry="emit('retry')" />
+    <p v-else-if="empty" class="flex h-[180px] items-center justify-center text-body text-fg-muted" data-test="ops-throughput-empty">{{ t('ops.chart.emptyRequests') }}</p>
+    <LineChart v-else :series="series" area :height="180" :aria-label="t('ops.chart.throughput')" :format-value="rate" />
+  </OpsCard>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { OpsSnapshot } from '@/api/ops'
+import { platformLabel } from '@/api/limits'
+import { GxSkeleton } from '@/components/base'
+import { LineChart, type ChartSeries } from '@/components/charts'
+import { formatNumber } from '@/components/house'
+import PanelError from '@/views/dashboard/PanelError.vue'
+import { num } from './loaded'
+import { bucketLabel } from './opsFilters'
+import OpsCard from './OpsCard.vue'
+
+/**
+ * 吞吐趋势 (QPS against TPS in thousands, two axes). On the ops page a chip names a group or platform of the
+ * window and makes it the page's filter; a page without that filter (the dashboard) sets `pickable` off.
+ */
+const props = withDefaults(
+  defineProps<{
+    snapshot: OpsSnapshot | null
+    error: string
+    /** The window is longer than a day: the x axis carries the date. */
+    longWindow: boolean
+    stale: string
+    pickable?: boolean
+    /** The dashboard calls it 实时吞吐. */
+    title?: string
+  }>(),
+  { pickable: true, title: undefined }
+)
+const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'selectGroup', id: number): void; (e: 'retry'): void }>()
+const { t } = useI18n()
+
+const rate = (v: number): string => (v >= 100 ? formatNumber(v) : String(Number(v.toFixed(2))))
+
+const trend = computed(() => props.snapshot?.throughput_trend)
+const series = computed<ChartSeries[]>(() => {
+  const pts = trend.value?.points ?? []
+  const label = (p: { bucket_start: string }) => bucketLabel(p.bucket_start, props.longWindow)
+  return [
+    { key: 'qps', label: t('ops.qps'), points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
+    { key: 'tps', label: t('ops.tpsK'), axis: 'right', colour: 1, formatValue: (n) => n.toFixed(1), points: pts.map((p) => ({ label: label(p), value: num(p.tps) / 1000 })) }
+  ]
+})
+
+/** Nothing was requested (or failed) in the window: an empty chart says so, instead of a flat zero line with a "1" on its axis. */
+const empty = computed(() => (trend.value?.points ?? []).reduce((s, p) => s + num(p.request_count), 0) <= 0)
+
+const chips = computed(() => {
+  const groups = trend.value?.top_groups ?? []
+  if (groups.length > 0) return groups.map((g) => ({ key: `g${g.group_id}`, label: g.group_name || `#${g.group_id}`, count: num(g.request_count), title: t('ops.chart.pickGroup', { name: g.group_name || g.group_id }), pick: () => emit('selectGroup', g.group_id) }))
+  return (trend.value?.by_platform ?? []).map((p) => ({ key: `p${p.platform}`, label: platformLabel(p.platform), count: num(p.request_count), title: t('ops.chart.pickPlatform', { name: platformLabel(p.platform) }), pick: () => emit('selectPlatform', p.platform) }))
+})
+</script>

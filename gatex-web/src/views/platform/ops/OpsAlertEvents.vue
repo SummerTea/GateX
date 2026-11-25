@@ -70,7 +70,7 @@ import { getOpsAlertEvent, listOpsAlertEventsQuery, type OpsAlertEvent } from '@
 import { GxButton, GxDrawer, GxSelect, GxSkeleton, GxTag } from '@/components/base'
 import { formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
-import { lifeSeconds, sameSource, severityText, severityTone } from './alerts'
+import { lifeSeconds, sameSource, severityText, severityTone, spanText } from './alerts'
 
 /**
  * 告警事件 (read only): the alerts of a window, newest first, filtered by severity, state and whether the e-mail
@@ -222,17 +222,6 @@ async function loadHistory(): Promise<void> {
   }
 }
 
-const SPAN_UNITS: Array<[number, string]> = [
-  [86400, 'd'],
-  [3600, 'h'],
-  [60, 'm'],
-  [0, 's']
-]
-/** `3h`, `12m`, `45s` (the largest unit that fits). */
-function spanText(seconds: number): string {
-  const [size, unit] = SPAN_UNITS.find(([s]) => seconds >= s)!
-  return `${size ? Math.floor(seconds / size) : Math.floor(seconds)}${unit}`
-}
 const lifeText = (e: OpsAlertEvent): string => {
   const s = lifeSeconds(e)
   return s === null ? '-' : `${statusText(e.status === 'manual_resolved' ? 'manual_resolved' : e.resolved_at ? 'resolved' : 'firing')} ${spanText(s)}`

@@ -83,13 +83,7 @@
         />
 
         <!-- 延迟分布 -->
-        <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-latency">
-          <h3 class="mb-3 text-body font-medium text-fg">{{ t('ops.latency') }}</h3>
-          <p v-if="staleOf(latency, stale)" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ staleOf(latency, stale) }}</p>
-          <GxSkeleton v-if="latency.loading && !latency.data" height="140px" />
-          <PanelError v-else-if="latency.error && !latency.data" :message="latency.error" data-test="ops-latency-error" @retry="loadLatency" />
-          <BarChart v-else :items="latencyBars" wrap-labels :aria-label="t('ops.latency')" :format-value="formatNumber" />
-        </section>
+        <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="staleOf(latency, stale)" @retry="loadLatency" />
 
         <OpsErrorDistCard :dist="dist.data" :loading="dist.loading" :error="dist.error" :stale="staleOf(dist, stale)" @open="(codes) => openErrors('request', codes)" @retry="loadDist" />
       </div>
@@ -132,15 +126,12 @@ import {
 } from '@/api/ops'
 import { listAllGroups } from '@/api/team'
 import type { GroupOption } from '@/api/types'
-import { GxButton, GxEmptyState, GxSkeleton } from '@/components/base'
-import { BarChart } from '@/components/charts'
-import { formatNumber, Page, PageHeader } from '@/components/house'
+import { GxButton, GxEmptyState } from '@/components/base'
+import { Page, PageHeader } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'
 import { useFeaturesStore } from '@/stores/features'
-import PanelError from '@/views/dashboard/PanelError.vue'
-import { latencyLabel } from './ops/latency'
-import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
+import { loaded, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
 import OpsAlertEvents from './ops/OpsAlertEvents.vue'
 import OpsConcurrencyCard from './ops/OpsConcurrencyCard.vue'
@@ -148,6 +139,7 @@ import OpsErrorDetailDrawer from './ops/OpsErrorDetailDrawer.vue'
 import OpsErrorDistCard from './ops/OpsErrorDistCard.vue'
 import OpsErrorList from './ops/OpsErrorList.vue'
 import OpsFilterBar from './ops/OpsFilterBar.vue'
+import OpsLatencyCard from './ops/OpsLatencyCard.vue'
 import OpsHealthPanel from './ops/OpsHealthPanel.vue'
 import OpsMetricCards from './ops/OpsMetricCards.vue'
 import OpsRealtimePanel from './ops/OpsRealtimePanel.vue'
@@ -394,8 +386,6 @@ function setRealtimeWindow(w: OpsRealtimeWindow): void {
 }
 
 onBeforeUnmount(() => sources().forEach((s) => s.controller?.abort()))
-
-const latencyBars = computed(() => (latency.data?.buckets ?? []).map((b) => ({ label: latencyLabel(String(b.range)), value: num(b.count) })))
 
 /* ---- the lists behind the figures ---- */
 const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null }>({ open: false, kind: 'request', codes: null })

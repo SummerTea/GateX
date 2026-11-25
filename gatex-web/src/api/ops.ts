@@ -189,6 +189,9 @@ export interface OpsAlertEventsQuery {
   severity?: string
   email_sent?: boolean
   time_range?: string
+  /** An explicit window (ISO, at most 30 days) instead of `time_range`. */
+  start_time?: string
+  end_time?: string
   before_fired_at?: string
   before_id?: number
 }
@@ -380,6 +383,16 @@ export async function listOpsAlertEvents(limit: number, signal?: AbortSignal): P
 
 export async function listOpsAlertEventsQuery(p: OpsAlertEventsQuery, signal?: AbortSignal): Promise<OpsAlertEvent[]> {
   return (await http.get<OpsAlertEvent[] | null>('/admin/ops/alert-events', { params: opsParams(p), signal })).data ?? []
+}
+
+/** The alert rules, read only (the part of GET /admin/ops/alert-rules a name needs). */
+export interface OpsAlertRule {
+  id: number
+  name: string
+}
+
+export async function listOpsAlertRules(signal?: AbortSignal): Promise<OpsAlertRule[]> {
+  return (await http.get<OpsAlertRule[] | null>('/admin/ops/alert-rules', { signal })).data ?? []
 }
 
 export async function getOpsAlertEvent(id: number, signal?: AbortSignal): Promise<OpsAlertEvent> {

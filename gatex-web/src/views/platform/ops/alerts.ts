@@ -15,6 +15,18 @@ export function lifeSeconds(e: OpsAlertEvent, now = Date.now()): number | null {
   return Math.max(0, ((Number.isNaN(resolved) ? now : resolved) - fired) / 1000)
 }
 
+const SPAN_UNITS: Array<[number, string]> = [
+  [86400, 'd'],
+  [3600, 'h'],
+  [60, 'm'],
+  [0, 's']
+]
+/** `3h`, `12m`, `45s` (the largest unit that fits). */
+export function spanText(seconds: number): string {
+  const [size, unit] = SPAN_UNITS.find(([s]) => seconds >= s)!
+  return `${size ? Math.floor(seconds / size) : Math.floor(seconds)}${unit}`
+}
+
 /**
  * The same rule: what the history of an alert lists. (The server's events carry no scope, no `dimensions`, so
  * the rule is all there is to tell sources apart.)

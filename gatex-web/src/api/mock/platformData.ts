@@ -649,6 +649,8 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       let rows = alertEvents()
       if (p.severity) rows = rows.filter((e) => e.severity === p.severity)
       if (p.status) rows = rows.filter((e) => e.status === p.status)
+      // An explicit window, as the server reads it (the `time_range` presets are not applied by the mock).
+      if (p.start_time && p.end_time) rows = rows.filter((e) => Date.parse(e.fired_at) >= Date.parse(String(p.start_time)) && Date.parse(e.fired_at) <= Date.parse(String(p.end_time)))
       if (p.email_sent !== undefined && p.email_sent !== '') rows = rows.filter((e) => String(e.email_sent) === String(p.email_sent))
       // The cursor: rows after the one named (newest first, ties broken by id).
       if (p.before_fired_at && p.before_id) {
@@ -656,6 +658,15 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
         rows = rows.filter((e) => Date.parse(e.fired_at) < at || (Date.parse(e.fired_at) === at && e.id < Number(p.before_id)))
       }
       return rows.slice(0, Number(p.limit) || 20)
+    },
+    'GET /admin/ops/alert-rules': (c) => {
+      ops(c)
+      return [
+        { id: 1, name: '错误率过高', severity: 'P0' },
+        { id: 2, name: 'P99 延迟升高', severity: 'P1' },
+        { id: 3, name: '账号限流过多', severity: 'P2' },
+        { id: 4, name: 'CPU 使用率过高', severity: 'P3' }
+      ]
     },
     'GET /admin/ops/alert-events/:id': (c) => {
       ops(c)

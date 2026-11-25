@@ -5,6 +5,7 @@
       <DashFilterBar :range="d.range.value" :granularity="d.granularity.value" :busy="d.busy.value" @update:range="d.setRange" @update:granularity="(g) => (d.granularity.value = g)" @refresh="d.refresh" />
       <DrillStats :tokens="d.totals.value" :latency="d.summary" @retry-tokens="d.loadModels" @retry-latency="d.loadSummary" />
       <DrillTrends :state="d.rows.value" :latency="d.latRows.value" @retry="d.loadChart" @retry-latency="d.loadLatTrend" />
+      <SouthSection :range="d.range.value" :granularity="d.granularity.value" :refresh-token="d.readToken.value" :fixed-model="model" />
     </template>
   </DrillFrame>
 </template>
@@ -18,6 +19,7 @@ import DashFilterBar from './parts/DashFilterBar.vue'
 import DrillFrame from './parts/DrillFrame.vue'
 import DrillStats from './parts/DrillStats.vue'
 import DrillTrends from './parts/DrillTrends.vue'
+import SouthSection from './parts/SouthSection.vue'
 import { useDrill } from './useDrill'
 
 /**

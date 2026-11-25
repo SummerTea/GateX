@@ -120,3 +120,167 @@ export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter,
   const data = (await http.get<UsersRanking>(`${BASE}/users-ranking`, { params: withZone(p), signal })).data
   return { ...data, ranking: data.ranking ?? [] }
 }
+
+/** Whether the failed attempts of a window can be trusted: when they cannot, every rate that needs them is null (never a 100 %). */
+export interface ErrorsInfo {
+  available: boolean
+  /** '' while available. */
+  reason: '' | 'ops_disabled' | 'before_retention'
+  retention_days: number | null
+  /** Earlier attempts the server had to drop: the success rates are then upper bounds. */
+  dropped_attempts: number
+}
+
+/** One distribution of a metric: milliseconds (ttft, tpot, duration) or tokens/s (output_rate, percentiles run descending). */
+export interface Dist {
+  samples: number
+  avg: number | null
+  p50: number | null
+  p75: number | null
+  p90: number | null
+  p95: number | null
+  p99: number | null
+}
+
+export type PercentileKey = 'p50' | 'p75' | 'p90' | 'p95' | 'p99'
+
+/** One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD` or `YYYY-MM-DD HH:00`), `errors` null while errors are unavailable. */
+export interface BarBucket {
+  start: string
+  requests: number
+  errors: number | null
+  ttft_ms: number | null
+}
+
+/** One upstream account's share of a model. */
+export interface ProviderStat {
+  account_id: number
+  name: string
+  platform: string
+  deleted: boolean
+  upstream_model: string
+  upstream_model_requests: number
+  other_upstream_models: number
+  requests: number
+  failed_attempts: number | null
+  /** 0..1, null while errors are unavailable. */
+  success_rate: number | null
+  input_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  output_tokens: number
+  /** Input + cache creation + cache read. */
+  prompt_tokens: number
+  total_tokens: number
+  /** 0..1. */
+  token_share: number
+  cache_hit_rate: number | null
+  isl: number | null
+  osl: number | null
+  cost: number
+  actual_cost: number
+  account_cost: number
+  ttft: Dist
+  tpot: Dist
+  output_rate: Dist
+  duration: Dist
+  bar: BarBucket[]
+}
+
+export interface Availability {
+  requests: number
+  final_failed: number | null
+  recovered: number | null
+  /** 0..1. */
+  rate: number | null
+}
+
+/** GET /gatex/admin/dashboard/model-providers */
+export interface ModelProviders {
+  model: string
+  granularity: 'day' | 'hour'
+  start: string
+  end: string
+  buckets: string[]
+  errors: ErrorsInfo
+  model_availability: Availability
+  total_tokens: number
+  providers: ProviderStat[]
+}
+
+export interface MappingChain {
+  chain: string
+  requests: number
+}
+
+export interface ProviderTrendPoint {
+  start: string
+  requests: number
+  errors: number | null
+  ttft_p50: number | null
+  ttft_p90: number | null
+  output_rate_p50: number | null
+  output_rate_p90: number | null
+  duration_avg: number | null
+}
+
+/** GET /gatex/admin/dashboard/model-providers/:account_id */
+export interface ProviderDetail {
+  model: string
+  granularity: 'day' | 'hour'
+  start: string
+  end: string
+  buckets: string[]
+  errors: ErrorsInfo
+  provider: ProviderStat
+  mapping_chains: MappingChain[]
+  trend: ProviderTrendPoint[]
+}
+
+export async function getModelProviders(p: DashboardWindow & { model: string; granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<ModelProviders> {
+  const data = (await http.get<ModelProviders>(`${BASE}/model-providers`, { params: withZone(p), signal })).data
+  return { ...data, buckets: data.buckets ?? [], providers: (data.providers ?? []).map((x) => ({ ...x, bar: x.bar ?? [] })) }
+}
+
+export async function getProviderDetail(accountId: number, p: DashboardWindow & { model: string; granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<ProviderDetail> {
+  const data = (await http.get<ProviderDetail>(`${BASE}/model-providers/${accountId}`, { params: withZone(p), signal })).data
+  return { ...data, mapping_chains: data.mapping_chains ?? [], trend: data.trend ?? [], provider: { ...data.provider, bar: data.provider?.bar ?? [] } }
+}
+
+/** GET /gatex/admin/dashboard/active-members: member accounts with a request today, yesterday and this month (the server's calendar). */
+export interface ActiveMembers {
+  today_active: number
+  yesterday_active: number
+  month_active: number
+  today: string
+  month_start: string
+  timezone: string
+}
+
+export async function getActiveMembers(signal?: AbortSignal): Promise<ActiveMembers> {
+  return (await http.get<ActiveMembers>(`${BASE}/active-members`, { signal })).data
+}
+
+export interface ErrorDay {
+  day: string
+  total: number
+  /** Follows `codes`. */
+  counts: number[]
+  /** Every code that is not in `codes`. */
+  other: number
+}
+
+/** GET /gatex/admin/dashboard/error-days: the request errors by day and status code (the most frequent codes, the rest as `other`). Unavailable: no codes or days, `total` null. */
+export interface ErrorDays {
+  start: string
+  end: string
+  errors: ErrorsInfo
+  total: number | null
+  codes: number[]
+  days: ErrorDay[]
+}
+
+export async function getErrorDays(p: DashboardWindow & { group_id?: number; platform?: string }, signal?: AbortSignal): Promise<ErrorDays> {
+  const data = (await http.get<ErrorDays>(`${BASE}/error-days`, { params: withZone(p), signal })).data
+  return { ...data, codes: data.codes ?? [], days: (data.days ?? []).map((d) => ({ ...d, counts: d.counts ?? [] })) }
+}

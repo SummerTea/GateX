@@ -17,6 +17,7 @@
  *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
 import { dayText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { activeMembers, errorDays, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
@@ -59,7 +60,7 @@ export const MOCK_KEYS: Record<number, { user: number; name: string; status: str
   91: { user: 9001, name: '旧密钥', status: 'active' }
 }
 
-interface Row {
+export interface Row {
   at: number
   user: number
   key: number
@@ -92,7 +93,7 @@ const TEMPLATES: Array<Omit<Row, 'at'>> = [
 ]
 
 /** Every request row in [from, to) (instants): the slots of each wall day of the server's zone. The hours differ a little so a trend is not a straight line. */
-function rows(from: number, to: number, zone: string): Row[] {
+export function rows(from: number, to: number, zone: string): Row[] {
   const out: Row[] = []
   const w = wallOf(from, zone)
   for (let i = -1; i < 400 && out.length < 20000; i++) {
@@ -171,6 +172,17 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     if (end <= start) ctx.fail(400, 'GATEX_INVALID_RANGE', 'end must be after start')
     if (end - start > 93 * 86400000) ctx.fail(400, 'GATEX_RANGE_TOO_LARGE', 'the time range exceeds 93 days')
     return { start, end, zone: tz }
+  }
+
+  /** The window, the model and the granularity of the two provider reads. */
+  const providersParams = (c: Req) => {
+    const w = gatexWindow(c)
+    const model = String(q(c).model ?? '').trim()
+    if (!model) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'model is required')
+    const gran = String(q(c).granularity ?? '') || 'day'
+    if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
+    if (gran === 'hour' && w.end - w.start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+    return { ...w, model, hourly: gran === 'hour' }
   }
 
   return {
@@ -270,6 +282,27 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         }))
         .sort((a, b) => b.total_tokens - a.total_tokens || a.model.localeCompare(b.model))
       return { models, start_date: dayText(start, zone), end_date: dayText(end - 1, zone) }
+    },
+
+    /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default) or hour (at most 7 days). */
+    'GET /gatex/admin/dashboard/model-providers': (c) => {
+      const { start, end, zone, model, hourly } = providersParams(c)
+      return modelProviders(model, rows(start, end, zone).filter((r) => r.model === model), start, end, zone, hourly)
+    },
+    'GET /gatex/admin/dashboard/model-providers/:id': (c) => {
+      const { start, end, zone, model, hourly } = providersParams(c)
+      const id = Number(/\/model-providers\/(\d+)/.exec(String(c.url))?.[1])
+      const body = providerDetail(model, id, rows(start, end, zone).filter((r) => r.model === model), start, end, zone, hourly)
+      if (!body) ctx.fail(404, 'GATEX_NOT_FOUND', 'account not found')
+      return body
+    },
+    'GET /gatex/admin/dashboard/active-members': (c) => {
+      admin(c)
+      return activeMembers(mockServerZone())
+    },
+    'GET /gatex/admin/dashboard/error-days': (c) => {
+      const { start, end, zone } = gatexWindow(c)
+      return errorDays(start, end, zone)
     },
 
     'GET /gatex/admin/dashboard/users-ranking': (c) => {

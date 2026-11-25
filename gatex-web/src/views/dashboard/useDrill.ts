@@ -105,8 +105,13 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     trendCache.clear()
     latCache.clear()
     if (range.value.rolling) range.value = rollingRange()
-    else loadAll()
+    else {
+      loadAll()
+      readToken.value++
+    }
   }
+  /** Bumped by a refresh of a fixed window: what reads on its own (the south-bound split) reads again. */
+  const readToken = ref(0)
 
   const totals = computed<PanelView<DrillTotals>>(() => {
     const d = models.data ? sumModels(models.data) : null
@@ -129,5 +134,5 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     data: latTrend.data ? trendRows(keys(), [], latTrend.data.buckets) : null
   }))
 
-  return { range, granularity, busy, summary, latTrend, models, totals, rows, latRows, setRange, refresh, windowQuery, homeQuery, loadChart, loadSummary, loadLatTrend, loadModels }
+  return { range, granularity, readToken, busy, summary, latTrend, models, totals, rows, latRows, setRange, refresh, windowQuery, homeQuery, loadChart, loadSummary, loadLatTrend, loadModels }
 }

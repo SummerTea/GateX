@@ -431,7 +431,7 @@ describe('PlatformDashboardView: what is shown', () => {
       ['团队', '/team/dashboard', null],
       ['我的', '/dashboard', null]
     ])
-    expect($('main, body')!.textContent).not.toMatch(/南向|Provider|场景使用|导出|GPU/)
+    expect($('main, body')!.textContent).not.toMatch(/场景使用|导出|GPU/)
   })
 
   it('the skeleton of the range cards has as many blocks as there are cards', async () => {

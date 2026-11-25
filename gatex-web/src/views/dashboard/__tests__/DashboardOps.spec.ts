@@ -10,7 +10,8 @@ import { mockFireAlert } from '@/api/mock/platformData'
 import { useFeaturesStore } from '@/stores/features'
 import { setServerZone } from '@/utils/serverZone'
 import { browserZone, dayText, offsetAt } from '@/utils/zoned'
-import { errorsByDay, opsWindow, windowDays, zonedBucketLabel } from '../dashboardOps'
+import { setMockProviderErrors } from '@/api/mock/providersData'
+import { opsWindow, zonedBucketLabel } from '../dashboardOps'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
@@ -21,11 +22,14 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
+/** The reads of the block: upstream's ops reads, and `error-days` (GateX's own, of the dashboard's window). */
+const ops = (name: string) => (name === 'error-days' ? cap.where('GET', '/gatex/admin/dashboard/error-days') : cap.where('GET', `/admin/ops/${name}`))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const HOUR = 3600_000
 const DAY = 24 * HOUR
-const OPS_READS = ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'request-errors', 'alert-events']
+const UPSTREAM_READS = ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'alert-events']
+const OPS_READS = [...UPSTREAM_READS, 'error-days']
+const ERROR_DAYS = '/gatex/admin/dashboard/error-days'
 
 /** The dashboard has answered: its own blocks and the ops panels are no longer reading. */
 const ready = async () => {
@@ -46,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   setMockFlags({ ops_monitoring_enabled: true })
   setMockServerTimezone(null)
+  setMockProviderErrors(null)
   setServerZone(null)
   cap?.stop()
   con.restore()
@@ -93,13 +98,44 @@ describe('仪表盘 · 运维面板', () => {
 
   it('the error distribution: a column a day, the status codes as the legend', async () => {
     await mount()
-    expect($$('[data-test=dash-error-day]').length).toBeGreaterThanOrEqual(1)
+    // the rolling 24 hours touch two days
+    expect($$('[data-test=dash-error-day]')).toHaveLength(2)
     const legend = text('[data-test=dash-error-days-legend]')
-    for (const code of ['502', '429', '500']) expect(legend).toContain(code)
-    const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title') ?? '').join('\n')
-    // (the last day's errors may fall on two days when the test runs just after midnight: add them up)
-    const sum = (code: string) => [...titles.matchAll(new RegExp(`${code}: (\\d+)`, 'g'))].reduce((s, m) => s + Number(m[1]), 0)
-    expect([sum('502'), sum('429'), sum('500')]).toEqual([3, 2, 1])
+    for (const code of ['502', '429', '500', '401']) expect(legend).toContain(code)
+    const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title') ?? '')
+    expect(titles[0]).toMatch(/^\d{4}-\d{2}-\d{2}\n502: \d/)
+  })
+
+  it('the day columns are the server\'s own days and counts, not a split made here', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
+    expect(ops('error-days')).toHaveLength(1)
+    expect(ops('error-days')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-23T00:00' })
+    expect(typeof ops('error-days')[0].params.timezone).toBe('string')
+    // the three days the mock answers: 502 counts (i * 3 + 5) % 7 + 2 = 7, 3, 6
+    const cols = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title')!)
+    expect(cols).toHaveLength(3)
+    expect(cols[0]).toContain('2026-11-20')
+    expect(cols.map((c) => Number(/502: (\d+)/.exec(c)![1]))).toEqual([7, 3, 6])
+    // no request-errors list is read any more
+    expect(ops('request-errors')).toHaveLength(0)
+  })
+
+  it('errors unavailable: a dash with the reason, never "no errors"; the other panels are as they are', async () => {
+    await mount('/platform/dashboard', () => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
+    const box = $('[data-test=dash-error-days-unavailable]')!
+    expect(box.textContent!.trim()).toBe('—')
+    expect(box.getAttribute('title')).toContain('运维监控未开启')
+    expect($('[data-test=dash-error-days-empty]')).toBeNull()
+    expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
+  })
+
+  it('the error days fail: only that panel is an error, and its retry reads it again', async () => {
+    await mount('/platform/dashboard', () => setMockFault({ method: 'GET', path: ERROR_DAYS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=dash-error-days-error]')).toBeTruthy()
+    expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
+    click($('[data-test=dash-error-days-error] button'))
+    await waitFor(() => $$('[data-test=dash-error-day]').length > 0)
+    expect(ops('error-days')).toHaveLength(2)
   })
 })
 
@@ -109,13 +145,14 @@ describe('仪表盘 · 运维面板: the window', () => {
     const zone = getZone()
     const start = new Date(wallToMs(2026, 11, 20, 0, 0, zone)).toISOString()
     const end = new Date(wallToMs(2026, 11, 21, 0, 0, zone)).toISOString()
-    for (const name of OPS_READS) {
+    for (const name of UPSTREAM_READS) {
       expect(ops(name), name).toHaveLength(1)
       expect(ops(name)[0].params, name).toMatchObject({ start_time: start, end_time: end })
       expect(ops(name)[0].params.time_range, name).toBeUndefined()
     }
-    // the lists take what they always take
-    expect(ops('request-errors')[0].params).toMatchObject({ view: 'all', page: 1, page_size: 500 })
+    // the errors by day are GateX's read: the window as the dashboard's other GateX reads take it
+    expect(ops('error-days')).toHaveLength(1)
+    expect(ops('error-days')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
     expect(ops('alert-events')[0].params).toMatchObject({ limit: 50 })
     // and nothing is asked of the ops reads the panels do not show
     expect(ops('dashboard/error-distribution')).toHaveLength(0)
@@ -193,48 +230,19 @@ describe('仪表盘 · 运维面板: the window', () => {
     expect(Date.parse(String(ops('dashboard/snapshot-v2')[1].params.end_time)) - Date.parse(String(ops('dashboard/snapshot-v2')[1].params.start_time))).toBe(DAY)
   })
 
-  it('opsWindow and windowDays: a window and the days it touches (server zone)', () => {
+  it('opsWindow: a window as it is, or its last 30 days', () => {
     const zone = getZone()
     const at = (d: number, h = 0) => new Date(wallToMs(2026, 11, d, h, 0, zone))
-    const whole = opsWindow({ start: at(1), end: at(21) })
-    expect(whole.start.getTime()).toBe(at(1).getTime())
-    expect(windowDays({ start: at(20), end: at(21) })).toEqual(['2026-11-20'])
-    expect(windowDays({ start: at(20, 12), end: at(22, 6) })).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
+    expect(opsWindow({ start: at(1), end: at(21) }).start.getTime()).toBe(at(1).getTime())
     const long = opsWindow({ start: new Date(wallToMs(2026, 9, 1, 0, 0, zone)), end: at(21) })
     expect(long.end.getTime()).toBe(at(21).getTime())
     expect(long.end.getTime() - long.start.getTime()).toBe(30 * DAY)
   })
 
-  it('windowDays does not lose or double a day where midnight does not exist (clocks set forward at midnight)', () => {
-    setServerZone('America/Sao_Paulo')
-    // 2018-11-04: São Paulo went from 23:59:59 to 01:00 (there was no midnight)
-    const at = (d: number, h: number) => new Date(wallToMs(2018, 11, d, h, 0, 'America/Sao_Paulo'))
-    expect(windowDays({ start: at(3, 12), end: at(5, 12) })).toEqual(['2018-11-03', '2018-11-04', '2018-11-05'])
-    expect(windowDays({ start: at(4, 12), end: at(5, 12) })).toEqual(['2018-11-04', '2018-11-05'])
-  })
-
-  it('in a zone that is not the browser\'s the days, the labels and the alert times are the server\'s', () => {
+  it('the axis labels are the server\'s wall clock, whatever the browser\'s', () => {
     setServerZone('Asia/Shanghai')
-    const at = (d: number, h: number, mi = 0) => new Date(wallToMs(2026, 11, d, h, mi, 'Asia/Shanghai'))
-    // 23:00 to 01:00 on the wall of Shanghai: two days there, one in UTC
-    expect(windowDays({ start: at(20, 23), end: at(21, 1) })).toEqual(['2026-11-20', '2026-11-21'])
-    const row = { id: 1, created_at: '2026-11-20T16:30:00Z', status_code: 502 } as never
-    const { columns } = errorsByDay([row], ['2026-11-20', '2026-11-21'])
-    expect(columns.map((c) => c.total)).toEqual([0, 1])
     expect(zonedBucketLabel('2026-11-20T16:30:00Z', false)).toBe('00:30')
     expect(zonedBucketLabel('2026-11-20T16:30:00Z', true)).toBe('11-21 00:30')
-  })
-
-  it('errorsByDay: the five most frequent codes by name, the rest together, other days empty', () => {
-    const zone = getZone()
-    const row = (code: number, d: number) => ({ id: d * 100 + code, created_at: new Date(wallToMs(2026, 11, d, 12, 0, zone)).toISOString(), status_code: code }) as never
-    const rows = [row(502, 20), row(502, 20), row(429, 20), row(500, 21), row(400, 21), row(401, 21), row(403, 21), row(404, 21), row(418, 21)]
-    const { codes, columns } = errorsByDay(rows, ['2026-11-20', '2026-11-21', '2026-11-22'])
-    expect(codes).toHaveLength(6)
-    expect(codes[0]).toBe('502')
-    expect(codes.at(-1)).toBe('other')
-    expect(columns.map((c) => c.total)).toEqual([3, 6, 0])
-    expect(columns[1].parts.find((p) => p.code === 'other')!.count).toBe(2)
   })
 })
 
@@ -266,7 +274,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the errors fail: the distribution is an error, the trends are not', async () => {
-    await mount('/platform/dashboard', () => boom('/admin/ops/request-errors'))
+    await mount('/platform/dashboard', () => boom(ERROR_DAYS))
     expect($('[data-test=dash-error-days-error]')).toBeTruthy()
     expect($('[data-test=ops-error-trend-error]')).toBeNull()
     click($('[data-test=dash-error-days-error] button'))
@@ -298,7 +306,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
 
   it('the switch answers 404 OPS_DISABLED although the flags said on: the block closes', async () => {
     await mount('/platform/dashboard', () => {
-      for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/request-errors', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
+      for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
     })
     await waitFor(() => !$('[data-test=dash-ops]'))
     expect($('[data-test=dash-users-table]')).toBeTruthy()
@@ -372,7 +380,7 @@ describe('仪表盘 · 运维面板: while the page is open', () => {
 
   it('refused by the endpoints, then turned on: the block comes back and reads', async () => {
     await mount('/platform/dashboard', () => {
-      for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/request-errors', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
+      for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
       setMockFlags({ ops_monitoring_enabled: false })
     })
     // (flag off from the start: nothing was asked at all)

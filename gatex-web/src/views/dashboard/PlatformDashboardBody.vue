@@ -2,7 +2,7 @@
   <Page>
     <DashboardTabs />
 
-    <SystemMetrics :state="stats" @retry="loadStats" />
+    <SystemMetrics :state="stats" :active="active" @retry="loadStats" @retry-active="loadActive" />
 
     <DashFilterBar :range="range" :granularity="granularity" :busy="busy" @update:range="onRange" @update:granularity="(g) => (granularity = g)" @refresh="refresh" />
 
@@ -17,6 +17,8 @@
     <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" @update:sort="(s) => (sort = s)" @retry="loadRanking" @open="openUser" />
 
     <OpsPanels :range="range" :refresh-token="opsToken" />
+
+    <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" />
   </Page>
 </template>
 
@@ -26,7 +28,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { getPlatformStats, type PlatformModelStat, type PlatformStats, type PlatformTrendPoint } from '@/api/adminDashboard'
 import type { ResolvedNativeUser } from '@/api/admin'
-import { getLatencySummary, getLatencyTrend, getUsersRanking, type LatencySummary, type LatencyTrend, type RankBy } from '@/api/dashboardAdmin'
+import { getActiveMembers, getLatencySummary, getLatencyTrend, getUsersRanking, type ActiveMembers, type LatencySummary, type LatencyTrend, type RankBy } from '@/api/dashboardAdmin'
 import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
@@ -38,6 +40,7 @@ import { runPanel, type PanelView } from './panel'
 import DashFilterBar from './parts/DashFilterBar.vue'
 import ModelDistribution from './parts/ModelDistribution.vue'
 import OpsPanels from './parts/OpsPanels.vue'
+import SouthSection from './parts/SouthSection.vue'
 import RangeMetrics from './parts/RangeMetrics.vue'
 import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
@@ -69,6 +72,7 @@ watch(
 )
 
 const stats = reactive(loaded<PlatformStats>())
+const active = reactive(loaded<ActiveMembers>())
 const trend = reactive(loaded<PlatformTrendPoint[]>())
 const summary = reactive(loaded<LatencySummary>())
 const latTrend = reactive(loaded<LatencyTrend>())
@@ -78,7 +82,7 @@ const unresolved = ref(false)
 /** Bumped to make the ops panels (which read on their own) read again with a fixed window. */
 const opsToken = ref(0)
 const resolver = createNativeResolver()
-const panels = (): Array<Loaded<unknown>> => [stats, trend, summary, latTrend, models, ranking]
+const panels = (): Array<Loaded<unknown>> => [stats, active, trend, summary, latTrend, models, ranking]
 const busy = computed(() => panels().some((p) => p.loading))
 const failed = (): string => t('house.list.loadFailed')
 
@@ -89,6 +93,8 @@ const memoKey = (): string => `${range.value.start.getTime()}~${range.value.end.
 
 const scope = () => (model.value ? { model: model.value } : {})
 const loadStats = () => runPanel(stats, (s) => getPlatformStats(s), failed())
+/** Yesterday and this month's active members: "now" like the cards (the window does not move them). */
+const loadActive = () => runPanel(active, (s) => getActiveMembers(s), failed())
 const loadTrend = () => runPanel(trend, (s) => readTrend(range.value, scope(), granularity.value, s), failed(), { cache: trendCache, key: memoKey() })
 const loadSummary = () => runPanel(summary, (s) => getLatencySummary({ ...gatexWindow(range.value), ...scope() }, s), failed())
 const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexWindow(range.value), ...scope(), granularity: granularity.value }, s), failed(), { cache: latCache, key: memoKey() })
@@ -121,6 +127,7 @@ function loadWindow(): void {
 }
 
 void loadStats()
+void loadActive()
 loadWindow()
 watch([range, granularity, model], ([r, g, m], [pr, pg, pm]) => {
   if (r !== pr) return loadWindow()
@@ -146,6 +153,7 @@ function refresh(): void {
   trendCache.clear()
   latCache.clear()
   void loadStats()
+  void loadActive()
   if (range.value.rolling) range.value = rollingRange()
   else {
     loadWindow()

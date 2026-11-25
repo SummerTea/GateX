@@ -6,7 +6,7 @@
     </div>
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="''" @retry="loadLatency" />
-      <DashErrorDays :state="errorsView" :days="days" @retry="loadErrors" />
+      <DashErrorDays :state="errorsView" @retry="loadErrors" />
     </div>
     <DashAlertEvents :state="alertsView" @retry="loadAlerts" />
   </div>
@@ -16,14 +16,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey } from '@/api/errors'
-import { getOpsLatency, getOpsSnapshot, listOpsAlertEventsQuery, listOpsAlertRules, listOpsRequestErrors, type OpsLatencyHistogram, type OpsRequestError, type OpsSnapshot } from '@/api/ops'
+import { getErrorDays, type ErrorDays } from '@/api/dashboardAdmin'
+import { getOpsLatency, getOpsSnapshot, listOpsAlertEventsQuery, listOpsAlertRules, type OpsLatencyHistogram, type OpsSnapshot } from '@/api/ops'
 import { useFeaturesStore } from '@/stores/features'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import OpsErrorTrendCard from '@/views/platform/ops/OpsErrorTrendCard.vue'
 import OpsLatencyCard from '@/views/platform/ops/OpsLatencyCard.vue'
 import OpsThroughputCard from '@/views/platform/ops/OpsThroughputCard.vue'
-import { alertRows, longWindow, opsAlertsQuery, opsErrorsQuery, opsQuery, windowDays, zonedBucketLabel, type AlertRow } from '../dashboardOps'
-import type { DashRange } from '../dashboardRange'
+import { alertRows, longWindow, opsAlertsQuery, opsQuery, zonedBucketLabel, type AlertRow } from '../dashboardOps'
+import { gatexWindow, type DashRange } from '../dashboardRange'
 import { runPanel, type PanelView } from '../panel'
 import DashAlertEvents from './DashAlertEvents.vue'
 import DashErrorDays from './DashErrorDays.vue'
@@ -41,7 +42,7 @@ const features = useFeaturesStore()
 
 const snapshot = reactive(loaded<OpsSnapshot>())
 const latency = reactive(loaded<OpsLatencyHistogram>())
-const errors = reactive(loaded<OpsRequestError[]>())
+const errors = reactive(loaded<ErrorDays>())
 const alerts = reactive(loaded<AlertRow[]>())
 
 /** A read answered 404 OPS_DISABLED: the switch is off, whatever the flags said. */
@@ -61,7 +62,8 @@ async function guard<T>(read: () => Promise<T>): Promise<T> {
 
 const loadSnapshot = () => runPanel(snapshot, (s) => guard(() => getOpsSnapshot(opsQuery(props.range), s)), failed())
 const loadLatency = () => runPanel(latency, (s) => guard(() => getOpsLatency(opsQuery(props.range), s)), failed())
-const loadErrors = () => runPanel(errors, async (s) => (await guard(() => listOpsRequestErrors(opsErrorsQuery(props.range), s))).items, failed())
+/** The errors by day are GateX's own read, of the dashboard's whole window (up to 93 days); where the error log cannot be trusted it says so. */
+const loadErrors = () => runPanel(errors, (s) => getErrorDays(gatexWindow(props.range), s), failed())
 const loadAlerts = () =>
   runPanel(
     alerts,
@@ -107,7 +109,6 @@ onBeforeUnmount(() => {
 })
 
 const long = computed(() => longWindow(props.range))
-const days = computed(() => windowDays(props.range))
-const errorsView = computed<PanelView<OpsRequestError[]>>(() => ({ loading: errors.loading, error: errors.error, data: errors.data }))
+const errorsView = computed<PanelView<ErrorDays>>(() => ({ loading: errors.loading, error: errors.error, data: errors.data }))
 const alertsView = computed<PanelView<AlertRow[]>>(() => ({ loading: alerts.loading, error: alerts.error, data: alerts.data }))
 </script>

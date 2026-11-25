@@ -218,6 +218,7 @@ func newEnv(t *testing.T, eo envOpts) *env {
 	cfg := &config.Config{}
 	cfg.JWT.Secret = "test-jwt-secret-test-jwt-secret-1234"
 	cfg.JWT.AccessTokenExpireMinutes = 15
+	cfg.Ops.Enabled = true // the error log of the provider statistics counts as available
 	cfg.JWT.RefreshTokenExpireDays = 7
 	cfg.Database.MaxOpenConns = pool
 	settingRepo := repository.NewSettingRepository(ent)

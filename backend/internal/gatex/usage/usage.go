@@ -62,12 +62,16 @@ type Service struct {
 	metrics MetricsSource
 	// body is the request-body read configuration (body.go); nil = disabled.
 	body atomic.Pointer[BodyAccess]
+	// opsPolicy says whether ops_error_logs can be trusted (model_providers.go).
+	opsPolicy OpsPolicy
+	// now is the clock of the calendar-day statistics (tests replace it).
+	now func() time.Time
 }
 
 // New builds a Service whose request and token counts are read from the
 // store's database.
 func New(st *store.Store, src BatchStatsSource) *Service {
-	return &Service{st: st, src: src, metrics: sqlMetrics{db: st.DB()}}
+	return &Service{st: st, src: src, metrics: sqlMetrics{db: st.DB()}, opsPolicy: OpsPolicy{HardEnabled: true}, now: time.Now}
 }
 
 // PlatformCost is a cost split by upstream's effective platform.

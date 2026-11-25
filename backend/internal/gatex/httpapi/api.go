@@ -191,5 +191,9 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/latency-summary", a.d.Heavy, a.dashboardLatency)
 	ad.GET("/dashboard/latency-trend", a.d.Heavy, a.dashboardLatencyTrend)
 	ad.GET("/dashboard/models", a.d.Heavy, a.dashboardModels)
+	ad.GET("/dashboard/model-providers", a.d.Heavy, a.modelProviders)
+	ad.GET("/dashboard/model-providers/:account_id", a.d.Heavy, a.modelProviderDetail)
+	ad.GET("/dashboard/active-members", a.d.Heavy, a.activeMembers)
+	ad.GET("/dashboard/error-days", a.d.Heavy, a.errorDays)
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
 }

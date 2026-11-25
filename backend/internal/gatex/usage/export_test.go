@@ -34,6 +34,10 @@ func SetTimeoutsForTest(query, count time.Duration) func() {
 	return func() { queryTimeout, countTimeout = oldQ, oldC }
 }
 
+// SetNowForTest replaces the clock of the calendar-day statistics and of the
+// error-log retention check.
+func (s *Service) SetNowForTest(now func() time.Time) { s.now = now }
+
 // SetLateralMaxForTest changes the id count up to which the per-id query form is
 // used and returns a function that restores it.
 func SetLateralMaxForTest(n int) func() {

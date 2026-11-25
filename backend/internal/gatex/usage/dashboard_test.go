@@ -34,6 +34,8 @@ type lrow struct {
 	cost             float64
 	duration, ttft   any // nil = NULL
 	at               time.Time
+	// account (0 = the env's account) and the cache token kinds.
+	account, cc, cr int64
 }
 
 func (e *env) lput(r lrow) {
@@ -43,13 +45,17 @@ func (e *env) lput(r lrow) {
 	if r.group != 0 {
 		grp = r.group
 	}
+	acct := e.acct
+	if r.account != 0 {
+		acct = r.account
+	}
 	_, err := e.db.Exec(`
 INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, group_id, input_tokens, output_tokens,
   cache_creation_tokens, cache_read_tokens, input_cost, output_cost, total_cost, actual_cost, rate_multiplier,
   billing_type, request_type, stream, duration_ms, first_token_ms, created_at, requested_model)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,0,0,0,$9,$9,1,0,0,$10,$11,$12,$13,NULLIF($14,''))`,
-		r.user, r.key, e.acct, fmt.Sprintf("dash-%d", e.seq),
-		r.model, grp, r.in, r.out, r.cost, r.stream, r.duration, r.ttft, r.at, r.requested)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$15,$16,0,0,$9,$9,1,0,0,$10,$11,$12,$13,NULLIF($14,''))`,
+		r.user, r.key, acct, fmt.Sprintf("dash-%d", e.seq),
+		r.model, grp, r.in, r.out, r.cost, r.stream, r.duration, r.ttft, r.at, r.requested, r.cc, r.cr)
 	require.NoError(e.t, err)
 }
 

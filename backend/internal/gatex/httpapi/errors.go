@@ -157,6 +157,7 @@ var errTable = []errEntry{
 	{err: usage.ErrHourlyRangeTooLarge, status: http.StatusBadRequest, reason: "GATEX_HOURLY_RANGE_TOO_LARGE", msg: "hourly buckets are limited to a range of 7 days"},
 	{err: usage.ErrInvalidSortBy, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "sort_by must be cost, requests or tokens"},
 	{err: usage.ErrInvalidGranularity, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "granularity must be day or hour"},
+	{err: usage.ErrModelRequired, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "model is required"},
 	{err: usage.ErrInvalidLimit, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "limit must be between 1 and 50"},
 	{err: usage.ErrQueryTimeout, status: http.StatusServiceUnavailable, reason: "GATEX_USAGE_QUERY_TIMEOUT", msg: "the query took too long; narrow the time range or the filters"},
 	{err: usage.ErrInvalidCursor, status: http.StatusBadRequest, reason: "GATEX_INVALID_CURSOR", msg: "invalid cursor"},

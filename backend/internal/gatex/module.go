@@ -231,6 +231,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 
 	m := &Module{cfg: d.Config, opt: o, log: o.Logger, deps: d, Store: st, Auth: auth, Team: team,
 		Usage: usage.New(st, d.Dashboard), done: make(chan struct{})}
+	// Whether ops_error_logs can be trusted (the south-bound provider statistics).
+	m.Usage.SetOpsPolicy(usage.OpsPolicy{HardEnabled: d.Config.Ops.Enabled, CleanupEnabled: d.Config.Ops.Cleanup.Enabled,
+		RetentionDays: d.Config.Ops.Cleanup.ErrorLogRetentionDays})
 	captcha := d.Captcha
 	if o.LoginCaptcha != LoginCaptchaChallenge {
 		captcha = noCaptcha{}

@@ -18,7 +18,7 @@
 
     <OpsPanels :range="range" :refresh-token="opsToken" />
 
-    <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" />
+    <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" />
   </Page>
 </template>
 

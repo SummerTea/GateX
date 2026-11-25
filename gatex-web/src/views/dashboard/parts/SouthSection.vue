@@ -1,7 +1,7 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-south">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <h3 class="text-body font-medium text-fg">{{ t('dash.south.title') }}</h3>
+      <h3 ref="heading" tabindex="-1" class="rounded text-body font-medium text-fg outline-none" data-test="dash-south-title">{{ t('dash.south.title') }}</h3>
       <div class="flex flex-wrap items-center gap-2">
         <GxSelect v-if="!fixedModel" id="dash-south-model" class="w-[220px]" :model-value="model" :options="options" :placeholder="t('team.dashboard.model')" :aria-label="t('team.dashboard.model')" :searchable="options.length > 8" data-test="dash-south-model" @update:model-value="(v) => (chosen = typeof v === 'string' ? v : '')" />
         <Segmented v-model="percentile" :options="percentileOptions" :label="t('dash.south.percentile')" data-test="dash-south-percentile" />
@@ -11,7 +11,10 @@
     <p v-if="tooLong" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-toolong">{{ t('dash.south.tooLong', { days: SOUTH_MAX_DAYS }) }}</p>
     <GxSkeleton v-else-if="(state.loading && !state.data) || (!model && modelsLoading)" height="160px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-south-error" @retry="load" />
-    <p v-else-if="!model || !state.data || state.data.providers.length === 0" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-empty">{{ t('dash.south.empty') }}</p>
+    <!-- Without a model there is nothing to say here: when the split failed it says so itself. -->
+    <template v-else-if="!model || !state.data || state.data.providers.length === 0">
+      <p v-if="model || models" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-empty">{{ t('dash.south.empty') }}</p>
+    </template>
     <template v-else>
       <p class="mb-3 flex flex-wrap items-center gap-x-3 text-body text-fg-muted tabular-nums" data-test="dash-south-availability">
         <span>{{ t('dash.south.availability') }}</span>
@@ -28,17 +31,17 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
-            <tr v-for="p in state.data.providers" :key="p.account_id" tabindex="0" class="cursor-pointer hover:bg-canvas-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="south-row" @click="open = p" @keydown.enter.prevent="open = p" @keydown.space.prevent="open = p">
+            <tr v-for="p in state.data.providers" :key="p.account_id" tabindex="0" role="button" :aria-label="providerName(p)" class="cursor-pointer hover:bg-canvas-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="south-row" @click="openRow(p, $event)" @keydown.enter.prevent="openRow(p, $event)" @keydown.space.prevent="openRow(p, $event)">
               <td class="max-w-[240px] px-3 py-2">
                 <div class="flex min-w-0 items-center gap-1.5">
-                  <span class="truncate font-medium text-fg" :title="p.name" data-test="south-name">{{ p.name }}</span>
+                  <span class="truncate font-medium text-fg" :title="providerName(p)" data-test="south-name">{{ providerName(p) }}</span>
                   <span class="shrink-0 text-fg-muted">{{ platformLabel(p.platform) }}</span>
                   <GxTag v-if="p.deleted" tone="neutral" data-test="south-deleted">{{ t('dash.south.deleted') }}</GxTag>
                 </div>
                 <div v-if="p.upstream_model && p.upstream_model !== model" class="truncate text-fg-muted" :title="p.upstream_model" data-test="south-upstream">→ {{ p.upstream_model }}<span v-if="p.other_upstream_models > 0"> +{{ p.other_upstream_models }}</span></div>
                 <div v-else-if="p.other_upstream_models > 0" class="text-fg-muted" data-test="south-upstream">+{{ p.other_upstream_models }}</div>
               </td>
-              <td class="px-3 py-2"><TimeBar :buckets="p.bar" /></td>
+              <td class="w-40 px-3 py-2"><TimeBar :buckets="p.bar" /></td>
               <td v-for="c in numeric" :key="c.key" class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-fg" :data-test="`south-${c.key}`">
                 <template v-if="c.key === 'share'">
                   <span class="inline-flex items-center justify-end gap-2">
@@ -54,14 +57,15 @@
       </div>
     </template>
 
-    <ProviderDrawer :provider="open" :model="model" :range="range" :granularity="granularity" :errors="state.data?.errors ?? null" @close="open = null" />
+    <ProviderDrawer :provider="open" :model="model" :range="range" :granularity="granularity" :errors="state.data?.errors ?? null" :percentile="percentile" @close="open = null" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getModelProviders, type ModelProviders, type PercentileKey, type ProviderStat } from '@/api/dashboardAdmin'
+import { errorKey } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
 import { GxSelect, GxSkeleton, GxTag } from '@/components/base'
 import { formatCompact, formatMoney, formatNumber, Segmented } from '@/components/house'
@@ -70,7 +74,7 @@ import { DASH } from '../dashboardMetrics'
 import { gatexWindow, type DashRange, type Granularity } from '../dashboardRange'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
-import { barWidth, durationText, errorsReasonKey, outputRateText, PERCENTILES, pctText, SOUTH_MAX_DAYS, southTooLong, topModel, tpotText, ttftText } from '../southMetrics'
+import { barWidth, durationText, errorsReasonKey, outputRateText, PERCENTILES, pctText, providerName, SOUTH_MAX_DAYS, SOUTH_RANGE_REASON, southTooLong, successText, topModel, tpotText, ttftText } from '../southMetrics'
 import ProviderDrawer from './ProviderDrawer.vue'
 import TimeBar from './TimeBar.vue'
 
@@ -78,44 +82,70 @@ import TimeBar from './TimeBar.vue'
  * 南向 Provider 分布: for one model, the upstream accounts that served it and how each did: requests, success rate,
  * tokens and their share, cache hits, ISL / OSL, TTFT / TPOT / output rate / request time (at the chosen percentile:
  * the answer holds them all, so the switch reads nothing), the time bar and the cost. A row opens the account's
- * drawer. The model is chosen here (the most tokens of the window's model split to begin with), or fixed by the page
- * (`fixedModel`: the model drill-down). It follows the window and the granularity, and is read again with `refreshToken`.
+ * drawer. The model is chosen here, or fixed by the page (`fixedModel`: the model drill-down). To begin with it is
+ * the page's own model filter (`preferred`) when the window has it, else the model with the most tokens. It follows
+ * the window and the granularity, and is read again with `refreshToken`. A window longer than the server answers
+ * (31 days) is not asked: the block says so instead.
  */
 const props = defineProps<{
   range: DashRange
   granularity: Granularity
   refreshToken: number
-  /** The models of the window, most tokens first (the choices and the default). */
+  /** The models of the window, most tokens first (the choices and the default); null while unknown (being read, or failed). */
   models?: Array<{ model: string; total_tokens: number }> | null
   modelsLoading?: boolean
+  /** The model the page itself is filtered to: where the choice begins. */
+  preferred?: string
   /** The page's model: nothing to choose. */
   fixedModel?: string
 }>()
 const { t } = useI18n()
 
+const heading = ref<HTMLElement | null>(null)
 const chosen = ref('')
 const percentile = ref<PercentileKey>('p50')
 const open = ref<ProviderStat | null>(null)
 const options = computed(() => (props.models ?? []).map((m) => ({ value: m.model, label: m.model })))
-/** The model on show: the page's, else the one picked (while the window still has it), else the one with the most tokens. */
-const model = computed(() => props.fixedModel || ((props.models ?? []).some((m) => m.model === chosen.value) ? chosen.value : topModel(props.models)))
+const has = (m: string): boolean => !!m && (props.models ?? []).some((x) => x.model === m)
+/** The model on show: the page's, else the one picked (while the window still has it), else the page's filter, else the one with the most tokens. */
+const model = computed(() => props.fixedModel || (has(chosen.value) ? chosen.value : has(props.preferred ?? '') ? (props.preferred as string) : topModel(props.models)))
+// A change of the page's own filter is a new beginning: the choice made here no longer stands.
+watch(
+  () => props.preferred,
+  () => (chosen.value = '')
+)
 
-const tooLong = computed(() => southTooLong(props.range))
+const tooLongWindow = computed(() => southTooLong(props.range))
+/** The server refused the window (the same line as when it is known to be too long). */
+const refused = ref(false)
+const tooLong = computed(() => tooLongWindow.value || refused.value)
 const state = reactive(loaded<ModelProviders>())
 const load = (): Promise<void> => {
   const m = model.value
   open.value = null
+  refused.value = false
   // A window the server refuses (more than 31 days) is not asked: the block says so instead.
-  if (!m || tooLong.value) {
+  if (!m || tooLongWindow.value) {
     state.controller?.abort()
-    state.loading = !tooLong.value && !!props.modelsLoading
+    state.loading = !tooLongWindow.value && !!props.modelsLoading
     state.error = ''
     state.data = null
     return Promise.resolve()
   }
-  return runPanel(state, (s) => getModelProviders({ ...gatexWindow(props.range), model: m, granularity: props.granularity }, s), t('house.list.loadFailed'))
+  return runPanel(
+    state,
+    async (s) => {
+      try {
+        return await getModelProviders({ ...gatexWindow(props.range), model: m, granularity: props.granularity }, s)
+      } catch (e) {
+        if (errorKey(e) === SOUTH_RANGE_REASON) refused.value = true
+        throw e
+      }
+    },
+    t('house.list.loadFailed')
+  )
 }
-watch(() => [model.value, props.range, props.granularity, props.refreshToken, tooLong.value], () => void load(), { immediate: true })
+watch(() => [model.value, props.range, props.granularity, props.refreshToken, tooLongWindow.value], () => void load(), { immediate: true })
 // Without a model (the split is still being read, or failed) the block waits for the split, and shows nothing once it is over.
 watch(
   () => props.modelsLoading,
@@ -125,15 +155,33 @@ watch(
 )
 onBeforeUnmount(() => state.controller?.abort())
 
+/** Focus goes back to the row that opened the drawer; where the table has been drawn again meanwhile (a read) it goes to the heading. */
+let opener: HTMLElement | null = null
+function openRow(p: ProviderStat, e: Event): void {
+  opener = e.currentTarget as HTMLElement
+  open.value = p
+}
+watch(open, async (now, was) => {
+  if (now || !was) return
+  await nextTick()
+  setTimeout(() => {
+    const active = document.activeElement
+    if (active && active !== document.body && document.body.contains(active)) return
+    if (opener?.isConnected) opener.focus()
+    else heading.value?.focus()
+  }, 0)
+})
+
 const why = computed(() => (errorsReasonKey(state.data?.errors) ? t(errorsReasonKey(state.data?.errors)) : undefined))
 const percentileOptions = PERCENTILES.map((k) => ({ value: k, label: k.toUpperCase() }))
 
 const numeric = computed<Array<{ key: string; label: string; cell: (p: ProviderStat) => string }>>(() => {
   const k = percentile.value
   const c = (v: number | null): string => (v === null ? DASH : formatCompact(v))
+  const errors = state.data?.errors
   return [
     { key: 'requests', label: t('dash.south.requests'), cell: (p) => formatNumber(p.requests) },
-    { key: 'success', label: t('dash.south.successRate'), cell: (p) => pctText(p.success_rate) },
+    { key: 'success', label: t('dash.south.successRate'), cell: (p) => successText(p.success_rate, errors) },
     { key: 'input', label: t('dash.south.input'), cell: (p) => formatCompact(p.prompt_tokens) },
     { key: 'output', label: t('dash.south.output'), cell: (p) => formatCompact(p.output_tokens) },
     { key: 'total', label: t('dash.south.total'), cell: (p) => formatCompact(p.total_tokens) },

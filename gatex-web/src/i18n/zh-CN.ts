@@ -210,7 +210,12 @@ export default {
       noUserId: '用户编号不对，请从仪表盘的用户排行进入。',
       resolveFailed: '无法读取用户信息'
     },
-    alerts: { time: '时间', rule: '告警', title: '标题', life: '持续时间' },
+    alerts: {
+      time: '时间',
+      rule: '告警',
+      title: '标题',
+      life: '持续时间'
+    },
     south: {
       title: '南向 Provider 分布',      percentile: '分位',
       empty: '暂无数据',
@@ -243,6 +248,7 @@ export default {
       legendSlow: '偏慢 ≤ 3s',
       legendBad: '慢 > 3s',
       legendFault: '故障 错误 ≥ 20%',
+      legendNoSample: '无流式样本',
       legendNone: '无请求',
       chains: '模型映射',
       requestsErrors: '请求与上游错误'

@@ -1,11 +1,11 @@
 <template>
-  <GxDrawer :show="!!provider" :title="provider ? `${provider.name} · ${model}` : ''" size="lg" @close="emit('close')">
+  <GxDrawer :show="!!provider" :title="provider ? `${providerName(provider)} · ${model}` : ''" size="lg" @close="emit('close')">
     <div v-if="provider" class="space-y-5" data-test="provider-drawer">
       <p class="text-caption text-fg-muted tabular-nums" data-test="provider-window">{{ rangeText(range) }}</p>
 
       <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-test="provider-cards">
         <GxStatCard :title="t('dash.south.requests')" :value="formatNumber(provider.requests)" :hint="`${t('dash.south.upstreamErrors')} ${failedText}`" data-test="provider-card-requests" />
-        <GxStatCard :title="t('dash.south.successRate')" :value="successText" :hint="why" data-test="provider-card-success" />
+        <GxStatCard :title="t('dash.south.successRate')" :value="success" :hint="why" data-test="provider-card-success" />
         <GxStatCard title="ISL / OSL" :value="`${compact(provider.isl)} / ${compact(provider.osl)}`" data-test="provider-card-islosl" />
         <GxStatCard :title="t('dash.south.cacheHit')" :value="pctText(provider.cache_hit_rate)" data-test="provider-card-cache" />
         <GxStatCard :title="t('dash.south.input')" :value="formatCompact(provider.prompt_tokens)" data-test="provider-card-input" />
@@ -21,14 +21,14 @@
             <thead class="bg-surface-2 text-fg-muted">
               <tr>
                 <th class="px-3 py-2 text-left font-medium" />
-                <th v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right font-medium">{{ c.label }}</th>
+                <th v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right font-medium" :class="c.key === percentile ? 'bg-brand-50 text-brand-600' : ''" :data-selected="c.key === percentile ? 'true' : undefined">{{ c.label }}</th>
                 <th class="px-3 py-2 text-right font-medium">{{ t('dash.south.samples') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-border">
               <tr v-for="r in distRows" :key="r.key" :data-test="`provider-dist-${r.key}`">
                 <td class="px-3 py-2 text-fg">{{ r.label }}</td>
-                <td v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right tabular-nums text-fg">{{ r.show(r.dist[c.key]) }}</td>
+                <td v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right tabular-nums text-fg" :class="c.key === percentile ? 'bg-brand-50 font-medium' : ''">{{ r.show(r.dist[c.key]) }}</td>
                 <td class="px-3 py-2 text-right tabular-nums text-fg-muted">{{ formatNumber(r.dist.samples) }}</td>
               </tr>
             </tbody>
@@ -50,6 +50,7 @@
 
       <section data-test="provider-trends">
         <GxSkeleton v-if="detail.loading && !detail.data" height="220px" />
+        <p v-else-if="unknown" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="provider-detail-unknown">{{ DASH }}</p>
         <PanelError v-else-if="detail.error" :message="detail.error" data-test="provider-detail-error" @retry="loadDetail" />
         <template v-else-if="detail.data">
           <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -74,9 +75,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getProviderDetail, type Dist, type ErrorsInfo, type ProviderDetail, type ProviderStat } from '@/api/dashboardAdmin'
+import { getProviderDetail, type Dist, type ErrorsInfo, type PercentileKey, type ProviderDetail, type ProviderStat } from '@/api/dashboardAdmin'
 import { GxDrawer, GxSkeleton, GxStatCard } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
@@ -86,7 +87,7 @@ import { DASH, msText, rateText } from '../dashboardMetrics'
 import { gatexWindow, rangeText, type DashRange, type Granularity } from '../dashboardRange'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
-import { errorsReasonKey, pctText, TONE_CLASS, type BarTone } from '../southMetrics'
+import { errorsReasonKey, pctText, providerName, successText, TONE_CLASS, tpotMs, type BarTone } from '../southMetrics'
 import TimeBar from './TimeBar.vue'
 
 /**
@@ -94,7 +95,7 @@ import TimeBar from './TimeBar.vue'
  * distribution of its latency and rate, the time bar with its legend, and what the detail read adds: the trends of the
  * account and the model mapping chains it served. The detail is its own read, with its own error and retry.
  */
-const props = defineProps<{ provider: ProviderStat | null; model: string; range: DashRange; granularity: Granularity; errors: ErrorsInfo | null }>()
+const props = defineProps<{ provider: ProviderStat | null; model: string; range: DashRange; granularity: Granularity; errors: ErrorsInfo | null; percentile: PercentileKey }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
 
@@ -102,11 +103,12 @@ const compact = (v: number | null): string => (v === null ? DASH : formatCompact
 /** Why the success rate is a dash, said where the dash is. */
 const why = computed(() => (errorsReasonKey(props.errors) ? t(errorsReasonKey(props.errors)) : undefined))
 const failedText = computed(() => (props.provider?.failed_attempts == null ? DASH : formatNumber(props.provider.failed_attempts)))
-const successText = computed(() => pctText(props.provider?.success_rate))
+const success = computed(() => successText(props.provider?.success_rate, props.errors))
 
-const COLUMNS = computed<Array<{ key: 'avg' | 'p50' | 'p90' | 'p95' | 'p99'; label: string }>>(() => [
+const COLUMNS = computed<Array<{ key: 'avg' | PercentileKey; label: string }>>(() => [
   { key: 'avg', label: t('dash.south.avg') },
   { key: 'p50', label: 'P50' },
+  { key: 'p75', label: 'P75' },
   { key: 'p90', label: 'P90' },
   { key: 'p95', label: 'P95' },
   { key: 'p99', label: 'P99' }
@@ -116,7 +118,7 @@ const distRows = computed<Array<{ key: string; label: string; dist: Dist; show: 
   if (!p) return []
   return [
     { key: 'ttft', label: 'TTFT', dist: p.ttft, show: msText },
-    { key: 'tpot', label: 'TPOT', dist: p.tpot, show: msText },
+    { key: 'tpot', label: 'TPOT', dist: p.tpot, show: tpotMs },
     { key: 'rate', label: t('dash.south.rateTokens'), dist: p.output_rate, show: rateText },
     { key: 'duration', label: t('dash.south.duration'), dist: p.duration, show: msText }
   ]
@@ -126,14 +128,30 @@ const LEGEND = computed<Array<{ tone: BarTone; label: string }>>(() => [
   { tone: 'slow', label: t('dash.south.legendSlow') },
   { tone: 'bad', label: t('dash.south.legendBad') },
   { tone: 'fault', label: t('dash.south.legendFault') },
+  { tone: 'nosample', label: t('dash.south.legendNoSample') },
   { tone: 'none', label: t('dash.south.legendNone') }
 ])
 
 const detail = reactive(loaded<ProviderDetail>())
+/** The server does not know the account (404): there is nothing to retry, and the trends are a dash. */
+const unknown = ref(false)
 const loadDetail = (): Promise<void> => {
   const p = props.provider
   if (!p) return Promise.resolve()
-  return runPanel(detail, (s) => getProviderDetail(p.account_id, { ...gatexWindow(props.range), model: props.model, granularity: props.granularity }, s), t('house.list.loadFailed'))
+  unknown.value = false
+  return runPanel(
+    detail,
+    async (s) => {
+      try {
+        return await getProviderDetail(p.account_id, { ...gatexWindow(props.range), model: props.model, granularity: props.granularity }, s)
+      } catch (e) {
+        // (http.ts rejects with the server's error: its `status`)
+        if ((e as { status?: number } | null)?.status === 404) unknown.value = true
+        throw e
+      }
+    },
+    t('house.list.loadFailed')
+  )
 }
 watch(
   () => [props.provider?.account_id, props.model, props.range, props.granularity],
@@ -143,6 +161,7 @@ watch(
       detail.controller?.abort()
       detail.data = null
       detail.error = ''
+      unknown.value = false
     }
   },
   { immediate: true }

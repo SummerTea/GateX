@@ -289,12 +289,12 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default) or hour (at most 7 days). */
     'GET /gatex/admin/dashboard/model-providers': (c) => {
       const { start, end, zone, model, hourly } = providersParams(c)
-      return modelProviders(model, rows(start, end, zone).filter((r) => r.model === model), start, end, zone, hourly)
+      return modelProviders(model, rows(start, end, zone).some((r) => r.model === model), start, end, zone, hourly)
     },
     'GET /gatex/admin/dashboard/model-providers/:id': (c) => {
       const { start, end, zone, model, hourly } = providersParams(c)
       const id = Number(/\/model-providers\/(\d+)/.exec(String(c.url))?.[1])
-      const body = providerDetail(model, id, rows(start, end, zone).filter((r) => r.model === model), start, end, zone, hourly)
+      const body = providerDetail(model, id, rows(start, end, zone).some((r) => r.model === model), start, end, zone, hourly)
       if (!body) ctx.fail(404, 'GATEX_NOT_FOUND', 'account not found')
       return body
     },

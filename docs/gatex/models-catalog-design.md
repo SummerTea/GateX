@@ -97,6 +97,20 @@ M4 预检：近 30 天用过的模型都在「授权 ∩ 已发布」内；新�
 
 上游 `GATEX-HOOK`：只有 `server/routes/gateway.go:61` 一处；新增 GateX 文件 `server/middleware/gatex_model_grants.go`；`service/gatex_tripwire_test.go:452-464` 计数加一；`routes/gateway_model_allowlist_test.go:72-97` 只改变量定义行。
 
+## 5a. S0 验证结论（2026-11-26，`s0-verify`，原型提交 `3d7c7ce7f` 在 `wip/s0-spike`，仅作证据）
+
+- 运行模式是 standard（`config.go:2132`），composite 分组可建。§6a#7 的退路不需要。
+- composite 公共分组在 messages（流式/非流式）、count_tokens、chat、responses、v1beta、`/v1/models`、WS 上都跑通，计费行正常；别名编码经账号 `model_mapping` 生效。
+- 发布和接入必须处理的条件：
+  - 分组要 `allow_messages_dispatch=true`，否则用 Anthropic 协议调 OpenAI 模型 403。
+  - OpenAI API Key 账号要 extra `openai_apikey_responses_websockets_v2_enabled=true`，否则 WS 1013（`openai_ws_protocol_resolver.go:102`）。
+  - composite 下 WS 只支持 OpenAI 兼容模型；会话中途换模型需重连。
+  - Gemini 原生 v1beta 只服务 gemini 模型。
+  - 每个目录编码必须有精确路由，否则 400。
+- A′ 包裹层可行：准入、WS 首帧和逐轮、模型列表、计费都读 gin 键里的 APIKey，看到的是拷贝；调度、定价读请求 context 里的原分组，不涉及白名单。必须总是建拷贝，不能原地改（认证缓存对象共享）；公共分组 ID 要独立于快照得知，快照未就绪时失败关闭。
+- 用户×分组倍率在公共分组下生效（`gateway_usage_billing.go:915`），按整单生效；改动最长 30 秒后生效（`gateway_service.go:63` 缓存）；团队价 = 给每个成员写倍率，新成员加入时补写。
+- WS 撤销只在重连时生效：逐轮校验用的是建连时的 `apiKey.Group`（`openai_gateway_handler.go:3103`），且会话没有最长时长。决定：在 `:3103` 加第二处一行钩子，每轮按当前快照重建白名单（与上游每轮重取计费分组同一模式）。
+
 ## 6. 负责人决定（2026-11-26）
 
 1. 接受 A′：真正一个公共分组 + 授权表 + 一处钩子。

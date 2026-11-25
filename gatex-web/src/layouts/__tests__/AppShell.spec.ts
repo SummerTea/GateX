@@ -48,42 +48,38 @@ describe('the top bar and the logo row are one height', () => {
   })
 })
 
-describe('the team switcher is in the top bar', () => {
-  it('right side, before the bell and the user menu; no longer in the sidebar', async () => {
+describe('the top right is one menu: the person, with the teams in it', () => {
+  it('the old team switcher is gone (top bar and sidebar); the bell and the user menu are the two things there', async () => {
     await shell('alice@gatex.dev', 0)
-    expect($('aside [data-test=team-switcher]')).toBeNull()
-    const switcher = $('header [data-test=team-switcher]')!
-    expect(switcher).not.toBeNull()
+    expect($('[data-test=team-switcher]')).toBeNull()
+    expect($('header [data-test=team-switcher-name]')).toBeNull()
+    expect($('aside [data-test=user-menu]')).toBeNull()
     const bell = $('header [data-test=bell]')!
-    const user = $$('header button').find((b) => b.textContent!.includes('Alice'))!
+    const user = $('header [data-test=user-menu]')!
+    expect(user.textContent).toContain('Alice')
     const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(before(switcher, bell)).toBe(true)
     expect(before(bell, user)).toBe(true)
+    // exactly one dropdown trigger in the bar (the menu button of a phone aside)
+    expect($$('header [aria-haspopup=menu]')).toHaveLength(1)
   })
 
-  it('one line: team name and role, an arrow; the dropdown lists the teams, opens by click or the arrow key, closes with Escape', async () => {
+  it('the trigger shows the person and not the team; the menu lists the teams, 个人资料 and 退出登录, opens by click or the arrow key, closes with Escape', async () => {
     await shell('alice@gatex.dev', 0)
-    const trigger = $('header [data-test=team-switcher]') as HTMLButtonElement
-    expect(trigger.textContent).toContain('研发中心')
-    expect(trigger.textContent).toContain('团队管理员')
+    const trigger = $('header [data-test=user-menu]') as HTMLButtonElement
+    expect(trigger.textContent).not.toContain('研发中心')
     expect(trigger.querySelector('svg')).not.toBeNull()
     click(trigger)
     await waitFor(() => $$('[role=menuitem]').length > 0)
-    expect($$('[role=menuitem]').map((m) => m.textContent!.trim()).length).toBeGreaterThan(0)
+    const labels = $$('[role=menuitem]').map((m) => m.textContent!.trim())
+    expect(labels.at(-2)).toBe('个人资料')
+    expect(labels.at(-1)).toBe('退出登录')
+    expect(labels.join(' ')).toContain('研发中心')
+    expect($('[role=menu] [aria-current=true]')!.textContent).toContain('研发中心')
     // closes with Escape, opens again with the arrow key from the trigger
     ;(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await waitFor(() => $$('[role=menuitem]').length === 0)
     trigger.parentElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     await waitFor(() => $$('[role=menuitem]').length > 0)
-  })
-
-  it('the name is cut, never widening the bar: its own cap, the whole name in the title', async () => {
-    await shell('alice@gatex.dev', 0)
-    const trigger = $('header [data-test=team-switcher]') as HTMLButtonElement
-    expect(trigger.getAttribute('title')).toContain('研发中心')
-    const name = trigger.querySelector('[data-test=team-switcher-name]')!
-    expect(name.classList.contains('truncate')).toBe(true)
-    expect(name.className).toContain('max-sm:max-w-[84px]')
   })
 })
 

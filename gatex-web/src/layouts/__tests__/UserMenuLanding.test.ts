@@ -6,7 +6,7 @@ import { createAppRouter } from '@/router'
 import { pageNav } from '@/session/enter'
 import * as storage from '@/session/storage'
 import { useSessionStore } from '@/stores/session'
-import TeamSwitcher from '../TeamSwitcher.vue'
+import UserMenu from '../UserMenu.vue'
 import { currentMember } from '@/api/__tests__/fixtures'
 
 const t = (id: number, path: string, name: string) => ({ id, code: name.toLowerCase(), name, path })
@@ -30,16 +30,16 @@ async function switchOn(path: string, target: string, withParamRoute = false) {
   if (withParamRoute) router.addRoute({ path: '/teams/:id/keys', component: { template: '<i/>' }, meta: { access: 'member', layout: 'app' } })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(TeamSwitcher, { global: { plugins: [router] } })
+  const wrapper = mount(UserMenu, { global: { plugins: [router] } })
   await wrapper.find('button').trigger('click')
   vi.spyOn(useSessionStore(), 'selectTeam').mockResolvedValue()
   const assign = vi.spyOn(pageNav, 'assign').mockImplementation(() => {})
-  await wrapper.findAll('[role="menuitem"]').find((i) => i.text() === target)!.trigger('click')
+  await wrapper.findAll('[role="menuitem"]').find((i) => i.find('[data-test=team-name]').exists() && i.find('[data-test=team-name]').text() === target)!.trigger('click')
   await vi.waitFor(() => expect(assign).toHaveBeenCalled())
   return assign
 }
 
-describe('TeamSwitcher landing', () => {
+describe('UserMenu team switch: where it lands', () => {
   beforeEach(() => localStorage.clear())
 
   it('stays on the same route when the new role may open it', async () => {

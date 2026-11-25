@@ -12,17 +12,8 @@
       <h1 class="truncate text-emphasis font-medium text-fg">{{ title }}</h1>
     </div>
     <div class="flex min-w-0 shrink items-center gap-1">
-      <TeamSwitcher />
       <AnnouncementBell />
-      <GxDropdown align="right" :items="userItems" @select="onSelect">
-        <template #trigger>
-          <button type="button" class="flex h-ctl items-center gap-1.5 rounded px-2 text-body text-fg transition-colors hover:bg-canvas-hover">
-            <GxIcon name="user" size="16px" class="text-icon" />
-            <span class="max-w-[160px] truncate max-sm:hidden">{{ session.displayName }}</span>
-            <GxIcon name="chevronDown" size="14px" class="text-icon" />
-          </button>
-        </template>
-      </GxDropdown>
+      <UserMenu />
     </div>
   </header>
 </template>
@@ -30,33 +21,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
-import { GxDropdown } from '@/components/base'
-import type { DropdownItem } from '@/components/base'
+import { useRoute } from 'vue-router'
 import { GxIcon } from '@/components/icons'
-import { useSessionStore } from '@/stores/session'
 import AnnouncementBell from './AnnouncementBell.vue'
-import TeamSwitcher from './TeamSwitcher.vue'
+import UserMenu from './UserMenu.vue'
 
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
 
 const { t } = useI18n()
 const route = useRoute()
-const router = useRouter()
-const session = useSessionStore()
 
 const title = computed(() => (route.meta.titleKey ? t(route.meta.titleKey) : ''))
-const userItems = computed<DropdownItem[]>(() => [
-  { key: 'profile', label: t('nav.profile') },
-  { key: 'logout', label: t('auth.logout'), danger: true }
-])
-
-async function onSelect(key: string): Promise<void> {
-  if (key === 'profile') {
-    await router.push({ name: 'profile' })
-  } else if (key === 'logout') {
-    await session.logout()
-    await router.replace({ name: 'login' })
-  }
-}
 </script>

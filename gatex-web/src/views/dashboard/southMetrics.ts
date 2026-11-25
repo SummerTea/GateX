@@ -1,6 +1,10 @@
 import type { BarBucket, ErrorsInfo, PercentileKey, ProviderStat } from '@/api/dashboardAdmin'
 import { DASH, msText, rateText } from './dashboardMetrics'
 
+/** The longest window the south-bound reads answer (the server refuses more with a 400). */
+export const SOUTH_MAX_DAYS = 31
+export const southTooLong = (r: { start: Date; end: Date }): boolean => r.end.getTime() - r.start.getTime() > SOUTH_MAX_DAYS * 86_400_000
+
 export const PERCENTILES: PercentileKey[] = ['p50', 'p75', 'p90', 'p95', 'p99']
 export const percentileLabel = (k: PercentileKey): string => k.toUpperCase()
 

@@ -8,7 +8,8 @@
       </div>
     </div>
 
-    <GxSkeleton v-if="(state.loading && !state.data) || (!model && modelsLoading)" height="160px" />
+    <p v-if="tooLong" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-toolong">{{ t('dash.south.tooLong', { days: SOUTH_MAX_DAYS }) }}</p>
+    <GxSkeleton v-else-if="(state.loading && !state.data) || (!model && modelsLoading)" height="160px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-south-error" @retry="load" />
     <p v-else-if="!model || !state.data || state.data.providers.length === 0" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-empty">{{ t('dash.south.empty') }}</p>
     <template v-else>
@@ -69,7 +70,7 @@ import { DASH } from '../dashboardMetrics'
 import { gatexWindow, type DashRange, type Granularity } from '../dashboardRange'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
-import { barWidth, durationText, errorsReasonKey, outputRateText, PERCENTILES, pctText, topModel, tpotText, ttftText } from '../southMetrics'
+import { barWidth, durationText, errorsReasonKey, outputRateText, PERCENTILES, pctText, SOUTH_MAX_DAYS, southTooLong, topModel, tpotText, ttftText } from '../southMetrics'
 import ProviderDrawer from './ProviderDrawer.vue'
 import TimeBar from './TimeBar.vue'
 
@@ -99,20 +100,22 @@ const options = computed(() => (props.models ?? []).map((m) => ({ value: m.model
 /** The model on show: the page's, else the one picked (while the window still has it), else the one with the most tokens. */
 const model = computed(() => props.fixedModel || ((props.models ?? []).some((m) => m.model === chosen.value) ? chosen.value : topModel(props.models)))
 
+const tooLong = computed(() => southTooLong(props.range))
 const state = reactive(loaded<ModelProviders>())
 const load = (): Promise<void> => {
   const m = model.value
   open.value = null
-  if (!m) {
+  // A window the server refuses (more than 31 days) is not asked: the block says so instead.
+  if (!m || tooLong.value) {
     state.controller?.abort()
-    state.loading = !!props.modelsLoading
+    state.loading = !tooLong.value && !!props.modelsLoading
     state.error = ''
     state.data = null
     return Promise.resolve()
   }
   return runPanel(state, (s) => getModelProviders({ ...gatexWindow(props.range), model: m, granularity: props.granularity }, s), t('house.list.loadFailed'))
 }
-watch(() => [model.value, props.range, props.granularity, props.refreshToken], () => void load(), { immediate: true })
+watch(() => [model.value, props.range, props.granularity, props.refreshToken, tooLong.value], () => void load(), { immediate: true })
 // Without a model (the split is still being read, or failed) the block waits for the split, and shows nothing once it is over.
 watch(
   () => props.modelsLoading,

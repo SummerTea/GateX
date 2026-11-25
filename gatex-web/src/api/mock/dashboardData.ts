@@ -182,6 +182,8 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     const gran = String(q(c).granularity ?? '') || 'day'
     if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
     if (gran === 'hour' && w.end - w.start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+    // (the code is b-dash's to confirm)
+    if (w.end - w.start > 31 * 86400000) ctx.fail(400, 'GATEX_PROVIDERS_RANGE_TOO_LARGE', 'the provider distribution is limited to a range of 31 days')
     return { ...w, model, hourly: gran === 'hour' }
   }
 

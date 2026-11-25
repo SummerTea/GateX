@@ -195,6 +195,31 @@ describe('南向 Provider 分布: the model and the window', () => {
     expect(providers()).toHaveLength(0)
   })
 
+  it('more than 31 days: one line in place of the table, nothing asked; the other blocks are as they are', async () => {
+    await mount('/platform/dashboard?start=2026-10-01T00:00&end=2026-11-22T00:00&granularity=day')
+    expect(text('[data-test=dash-south-toolong]')).toBe('南向分布最多看 31 天')
+    expect($('[data-test=dash-south-table]')).toBeNull()
+    expect(providers()).toHaveLength(0)
+    expect($('[data-test=dash-models-table]')).toBeTruthy()
+    expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
+    // the error days follow the whole window, as before
+    expect(gx('error-days')).toHaveLength(1)
+  })
+
+  it('exactly 31 days is asked; shortening the window from longer reads the block', async () => {
+    await mount('/platform/dashboard?start=2026-10-22T00:00&end=2026-11-22T00:00&granularity=day')
+    expect(providers()).toHaveLength(1)
+    expect($$('[data-test=south-row]').length).toBeGreaterThan(0)
+    cap.stop()
+    cleanup()
+    await mount('/platform/dashboard?start=2026-10-01T00:00&end=2026-11-22T00:00&granularity=day')
+    expect(providers()).toHaveLength(0)
+    await pickOption('dash-preset', '昨天')
+    await waitFor(() => providers().length === 1)
+    await ready()
+    expect($('[data-test=dash-south-toolong]')).toBeNull()
+  })
+
   it('an hourly window reads hourly buckets', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
     expect(providers()[0].params.granularity).toBe('hour')

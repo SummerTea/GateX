@@ -214,6 +214,7 @@ export default {
     south: {
       title: '南向 Provider 分布',      percentile: '分位',
       empty: '暂无数据',
+      tooLong: '南向分布最多看 {days} 天',
       availability: '路由后可用性',
       recovered: '恢复',
       provider: '模型供应商',

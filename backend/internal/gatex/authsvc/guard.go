@@ -83,7 +83,17 @@ func IsPlatformAdminRow(ctx context.Context, lk MemberLookup, native *service.Us
 // is allowed only if it is the genuine platform-admin row (IsPlatformAdminRow);
 // everything else, and any lookup failure, is denied with the same error as a
 // wrong password.
-func NewGuard(lk MemberLookup) service.GatexTokenGuard {
+//
+// With BlockPlatformAdmin the genuine platform-admin row is denied as well
+// (ErrUpstreamLoginDisabled, 403): GateX login is then the only way in. The
+// guard only sees LOGIN-style issues; GateX's own sessions are minted with a
+// session family (and so are their refreshes), which the upstream hook never
+// guards, so they keep working.
+func NewGuard(lk MemberLookup, opts ...GuardOption) service.GatexTokenGuard {
+	var cfg guardConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	return func(ctx context.Context, user *service.User) error {
 		if user == nil {
 			return ErrInvalidCredentials
@@ -93,26 +103,40 @@ func NewGuard(lk MemberLookup) service.GatexTokenGuard {
 			slog.Error("gatex token guard lookup failed, denying", "user_id", user.ID, "error", err)
 			return ErrInvalidCredentials
 		}
-		if c == rowMember {
+		switch {
+		case c == rowMember:
 			return ErrInvalidCredentials
+		case c == rowPlatformAdmin && cfg.blockPlatformAdmin:
+			return ErrUpstreamLoginDisabled
 		}
 		return nil
 	}
 }
 
+type guardConfig struct{ blockPlatformAdmin bool }
+
+// GuardOption tunes NewGuard.
+type GuardOption func(*guardConfig)
+
+// BlockPlatformAdmin also denies upstream's own sign-in to the genuine
+// platform-admin row.
+func BlockPlatformAdmin() GuardOption {
+	return func(c *guardConfig) { c.blockPlatformAdmin = true }
+}
+
 // InstallGuard installs the guard into the upstream auth service.
-func InstallGuard(lk MemberLookup) {
-	service.SetGatexTokenGuard(NewGuard(lk))
+func InstallGuard(lk MemberLookup, opts ...GuardOption) {
+	service.SetGatexTokenGuard(NewGuard(lk, opts...))
 }
 
 // MustInstallGuard is what the wiring slice calls at startup: it marks the
 // process as a GateX build (an uninstalled guard then denies every login) and
 // installs the guard. Call service.RequireGatexTokenGuard() first thing in main
 // as well, so even code that runs before this point is covered.
-func MustInstallGuard(lk MemberLookup) {
+func MustInstallGuard(lk MemberLookup, opts ...GuardOption) {
 	if lk == nil {
 		panic("authsvc: MustInstallGuard needs a member lookup")
 	}
 	service.RequireGatexTokenGuard()
-	InstallGuard(lk)
+	InstallGuard(lk, opts...)
 }

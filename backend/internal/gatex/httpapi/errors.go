@@ -135,6 +135,7 @@ var errTable = []errEntry{
 	{err: authsvc.ErrInvalidCredentials, status: http.StatusUnauthorized, reason: "INVALID_CREDENTIALS", msg: "invalid email or password"},
 	{err: authsvc.ErrSessionInvalid, status: http.StatusUnauthorized, reason: ReasonSessionInvalid, msg: "session is invalid or expired"},
 	{err: authsvc.ErrTooManyAttempts, status: http.StatusTooManyRequests, reason: "GATEX_TOO_MANY_ATTEMPTS", msg: "too many attempts, please try again later"},
+	{err: authsvc.ErrUpstreamLoginDisabled, status: http.StatusForbidden, reason: "GATEX_UPSTREAM_LOGIN_DISABLED", msg: "direct sign-in is disabled; sign in through GateX"},
 	{err: authsvc.ErrChallengeRequired, status: http.StatusForbidden, reason: "GATEX_CHALLENGE_REQUIRED", msg: "verification challenge required"},
 	{err: authsvc.ErrTooManySessions, status: http.StatusTooManyRequests, reason: "GATEX_TOO_MANY_SESSIONS", msg: "too many team sessions, log out and in again"},
 	{err: authsvc.ErrMemberNotFound, status: http.StatusNotFound, reason: "GATEX_MEMBER_NOT_FOUND", msg: "membership not found"},

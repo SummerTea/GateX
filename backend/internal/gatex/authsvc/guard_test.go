@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -92,6 +93,35 @@ func TestGuardDecisions(t *testing.T) {
 		}
 	}
 	require.ErrorIs(t, authsvc.NewGuard(fakeLookup{})(ctx, nil), service.ErrInvalidCredentials)
+}
+
+func TestGuardBlockPlatformAdminOption(t *testing.T) {
+	ctx := context.Background()
+	member := &domain.Member{ID: 1, NativeUserID: 5, TeamID: 2, GatexUserID: 3, Status: domain.StatusActive}
+	root := &domain.Team{ID: 2, Kind: domain.KindRoot, Status: domain.StatusActive}
+	person := &domain.User{ID: 3, Email: "root@example.com", Status: domain.StatusActive}
+	realAdmin := &service.User{ID: 5, Role: service.RoleAdmin, Email: "root@example.com"}
+	synthAdmin := &service.User{ID: 5, Role: service.RoleAdmin, Email: "acme-root@example.com"}
+	plain := &service.User{ID: 6, Role: service.RoleUser, Email: "x@example.com"}
+	adminLk := fakeLookup{member: member, team: root, person: person}
+	unmapped := fakeLookup{memberErr: domain.ErrNotFound}
+
+	// Without the option the genuine platform-admin row passes (as before).
+	require.NoError(t, authsvc.NewGuard(adminLk)(ctx, realAdmin))
+	// With it, that row gets the dedicated 403, and nothing else changes.
+	block := authsvc.NewGuard(adminLk, authsvc.BlockPlatformAdmin())
+	err := block(ctx, realAdmin)
+	require.ErrorIs(t, err, authsvc.ErrUpstreamLoginDisabled)
+	require.Equal(t, 403, infraerrors.Code(err))
+	require.Equal(t, "GATEX_UPSTREAM_LOGIN_DISABLED", infraerrors.Reason(err))
+	// A promoted member row (synthetic address) is still the plain "wrong password".
+	require.ErrorIs(t, block(ctx, synthAdmin), service.ErrInvalidCredentials)
+	// An unmapped row is upstream's business, with or without the option.
+	require.NoError(t, authsvc.NewGuard(unmapped, authsvc.BlockPlatformAdmin())(ctx, plain))
+	require.NoError(t, authsvc.NewGuard(unmapped, authsvc.BlockPlatformAdmin())(ctx, realAdmin))
+	// A lookup failure still denies as a wrong password, never as the 403.
+	boom := fakeLookup{memberErr: errors.New("db down")}
+	require.ErrorIs(t, authsvc.NewGuard(boom, authsvc.BlockPlatformAdmin())(ctx, realAdmin), service.ErrInvalidCredentials)
 }
 
 func TestPreflightWarnsOnLongAccessTokens(t *testing.T) {

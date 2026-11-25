@@ -127,6 +127,7 @@ func TestMapErrorWrappedAndSpecial(t *testing.T) {
 		{"pending with open revocation is a failure", &teamsvc.ProjectionPendingError{Err: teamsvc.ErrRevocationOpen}, 500, ReasonRevocationOpen},
 		{"idempotency before conflict", teamsvc.ErrIdempotencyConflict, 409, "GATEX_IDEMPOTENCY_CONFLICT"},
 		{"challenge", authsvc.ErrChallengeRequired, 403, "GATEX_CHALLENGE_REQUIRED"},
+		{"upstream login disabled", authsvc.ErrUpstreamLoginDisabled, 403, "GATEX_UPSTREAM_LOGIN_DISABLED"},
 		{"totp required", authsvc.ErrTOTPRequired, 400, "TOTP_REQUIRED"},
 		{"totp invalid", authsvc.ErrTOTPInvalid, 400, "TOTP_INVALID"},
 		{"backend mode", authsvc.ErrBackendMode, 409, "GATEX_BACKEND_MODE"},

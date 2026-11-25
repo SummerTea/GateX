@@ -204,7 +204,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 
 	st := store.New(d.DB)
 	// Fail closed from here on: upstream logins of member rows are denied.
-	authsvc.MustInstallGuard(st)
+	// GateX login is the only sanctioned entry, in every login CAPTCHA mode: the
+	// platform administrator may not sign in through upstream's own paths either.
+	authsvc.MustInstallGuard(st, authsvc.BlockPlatformAdmin())
 	// An administrator's "key off" must hold against the key's owner.
 	teamsvc.InstallKeyStatusGuard(st)
 

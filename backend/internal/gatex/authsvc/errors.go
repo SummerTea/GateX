@@ -16,6 +16,13 @@ var (
 	// email, disabled or deleted person are all indistinguishable.
 	ErrInvalidCredentials = service.ErrInvalidCredentials
 
+	// ErrUpstreamLoginDisabled: a platform administrator tried one of upstream's own
+	// sign-in paths (password, 2FA, OAuth, passkey, ...). GateX login is the only
+	// sanctioned entry (it carries the login CAPTCHA and throttle). HTTP 403.
+	// Shown only after upstream has authenticated the person (the guard runs on
+	// the resolved user), so it does not reveal which emails are administrators.
+	ErrUpstreamLoginDisabled = infraerrors.Forbidden("GATEX_UPSTREAM_LOGIN_DISABLED", "direct sign-in is disabled; sign in through GateX")
+
 	// ErrSessionInvalid: missing, malformed, expired, revoked or bound-elsewhere
 	// GateX session, or its person is no longer active. HTTP 401.
 	ErrSessionInvalid = infraerrors.Unauthorized("GATEX_SESSION_INVALID", "session is invalid or expired")

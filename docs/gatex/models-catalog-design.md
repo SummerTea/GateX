@@ -1,0 +1,111 @@
+# 模型目录、公共分组、模型供应商接入设计（草案，2026-11-26）
+
+来源：Fable 只读调查（`fable-design`），待负责人确认 §6 后才实现。GateX 路径相对 `backend/internal/`，AIStack 路径相对 `aistack-tcl/`。标「待 S0 验证」的是读了代码但没跑过的判断。
+
+## 1. 核心冲突：团队×模型授权表 + 一处钩子（方案 A′）
+
+新表 `gatex_team_models` 记录团队可用模型；在网关链上加一处 `GATEX-HOOK`，把「本团队已授权的模型集合」作为本次请求的分组白名单，交给上游已有的白名单机制执行。全平台只有一个公共分组。
+
+调查发现：
+
+- **AIStack 并不是只有一个分组**。公共分组承载全员可用的模型；「某用户可用某模型」是给每个用户建一个隐藏分组 + 渠道，再把该用户的 Key 改绑过去（`backend/internal/modules/modelcatalog/user_access_model.go:25-38`，`user_access_sync.go:48-101`）。
+- **上游已有分组级模型白名单**：`server/middleware/group_model_allowlist.go:31-89`，挂在所有网关链上（`server/routes/gateway.go:61,206,364,392,409,522,539`）；WebSocket 逐帧校验 `handler/openai_gateway_handler.go:4114-4124`；`/v1/models` 过滤 `handler/gateway_handler.go:1180-1216,1300-1312`、`handler/gemini_v1beta_handler.go:53-125`。
+- **上游已有 composite 平台分组**，一个分组跨供应商、按模型解析平台（`service/composite_route_resolver.go:97-131`）。简易模式下不能建（`service/admin_group.go:396`）。
+
+| 选项 | 执行点 | 热路径 | 上游改动 | 结论 |
+|---|---|---|---|---|
+| A′ 授权表 + 白名单投影钩子 | `routes/gateway.go:61` 包一层 `GroupModelAllowlist()` | 进程内 map 查找 + 浅拷贝 | 1 文件 1 行 | 推荐 |
+| A 授权表 + 调度层钩子 | `gateway_forward.go:984`、`openai_gateway_service.go:647` | 同上 | 2 处，需传身份 | 不推荐：拒绝变成「无可用账号」，`/v1/models` 不过滤 |
+| B 每团队渠道 | — | — | — | 不成立：一个分组一个渠道（`channel_service.go:344-345`） |
+| C 每团队隐藏分组（AIStack 做法） | 沿用 `allowed_groups` 投影 | 0 | 0 | 不推荐：每次发布对账「团队数 + 1」套分组和渠道，存量 Key 必须改绑，路由、调度、用量按分组裂开 |
+
+A′ 做法：
+- `routes/gateway.go:61` 改为 `middleware.GatexModelGrants(middleware.GroupModelAllowlist())`，在 `apiKeyAuth` 之后运行。
+- Key 的分组是公共分组时：把 context 里的 `APIKey`、`Group` 换成浅拷贝，`ModelAllowlist = {Enabled: true, Models: 本团队已授权且已发布的编码}`。准入、WS 逐帧、模型列表都随之按团队生效。
+- 非公共分组原样放行，存量 Key 不受影响。
+- 快照 `map[native_user_id] → 白名单`，`atomic.Value` 持有；变更经 Redis 广播重载，30 秒兜底；未就绪时拒绝。
+- 未授权报错沿用上游 404 `Model "x" is not available for this group`。
+- 待 S0 验证：`setGroupContext` 在分组 ID 相同时跳过（`api_key_auth.go:395`）；所有读取点是否拿到拷贝；WS 会话撤销后何时生效。
+- 授权粒度：团队级（成员行一人一团队一个上游用户，`gatex/store/members.go:254`）。
+
+## 2. 目录数据模型与发布
+
+| 表 | 主要列 |
+|---|---|
+| `gatex_models` | `code`（小写唯一）、`platform`、`status` draft/published/delisted、`access` all_teams/granted、`draft_version_id`、`published_version_id`、`last_publish_error`、`row_version`、`deleted_at` |
+| `gatex_model_versions` | 不可变快照：`version_no`、显示名、供应商、模型类型、上下文窗口、描述、`billing_mode`、`prices` jsonb（单位同 `service/channel.go:90-113`） |
+| `gatex_model_sources` | `version_id`、`account_id`、`upstream_model`、`enabled`；唯一 `(version_id, account_id)` |
+| `gatex_team_models` | `team_id`、`model_id`、`granted_by_member_id` |
+| `gatex_public_gateway` | 单行：`group_id`、`channel_id`、`applied_summary` jsonb、`desired_rev`、`applied_rev`、`last_error` |
+| `gatex_providers` | `account_id` 主键、`kind` self_hosted/vendor/external、`vendor`、`model_type`、`context_window`、`metrics_url` |
+
+发布 = 由全部已发布版本算出目标态，整体覆盖写：
+1. 账号：来源账号 `credentials.model_mapping` 增补 `{code → upstream_model}`，并加入公共分组（只增减这一项）。写法按 `providers-routing-notes.md:9-11`。
+2. 渠道：`restrict_models=true`，`billing_model_source=requested`，每个模型一条 `model_pricing`；渠道级 `model_mapping` 留空。
+3. composite 路由：每个模型一条精确路由指向目标平台（`composite_route_resolver.go:115-129,141-148`）。
+4. 分组：`model_allowlist` = 已发布编码（钩子失效时兜底），`rate_multiplier = 1`。
+
+- 顺序：上架 1→4，最后放开白名单；下架反序。
+- 幂等：全量计算，PG advisory lock 串行。
+- 部分失败：不回滚，不切 `published_version_id`，记 `last_error`，重试收敛。
+- 漂移：`applied_summary` 与上游实际态比对，目录页显示差异并提供「重新对账」；后台 5 分钟巡检只告警。
+- 旧分组定价：Key 迁完之前原样保留；公共分组倍率 1，目录价即售价。差异化价格以后可用用户×分组倍率覆盖（`service/user_group_rate.go`）。
+- `ModelCatalogView.vue` 改读 GateX 目录接口。
+
+## 3. 模型供应商接入
+
+| | 私有化部署（一个模型） | 接供应商（多个模型） |
+|---|---|---|
+| 步骤 | 一屏：填写 → 测试 → 保存 | ① 供应商预设 + API Key ② 勾选/添加模型 ③ 调度参数 |
+| 字段 | 模型名称、上游模型 ID、对外编码、协议、Base URL、API Key、模型类型、上下文窗口、并发、Metrics 地址（选填） | 名称、供应商、Base URL（预设带出）、API Key；每模型一行：上游模型名、对外编码、类型、上下文窗口；优先级、并发、负载系数 |
+| 上游账号 | 1 个账号，`model_mapping` 一条 | 1 个账号，`model_mapping` 多条 |
+
+- 接供应商用「一个账号 + 映射」，不照搬 AIStack 的一行一账号一模型：并发、429、错误状态都是凭据级的。
+- 新建走 GateX 后端接口，`CreateAccount` 带 `SkipDefaultGroupBind`（`service/admin_account.go:501`）；新账号不进任何分组，模型发布时才进公共分组。
+- 测试沿用 SSE；失败会置不可调度且不自动恢复，需提示并提供恢复。
+- 模型清单以预设自带常用模型为主，加手动添加（`GET /:id/models` 不可靠）。
+- 列表加「接入方式」列和分段筛选（私有化部署 / 供应商 / 外部账号）。
+- 预设：前端静态表，起点为 AIStack 清单（`page.tsx:177-196`，19 项）；Kimi、智谱、DeepSeek、MiniMax 指向上游原生平台（`service/composite_platform.go:151-158`）。
+- 上游没有的字段放 `gatex_providers`，不放 `account.extra`。
+- 账号 `model_mapping` 的键即目录来源候选；接入时可勾「同时生成目录草稿」。
+- 已有账号（含 OAuth）算「外部账号」：可见、调度字段可改、凭据只读、可作来源；API Key 类可「认领」为供应商。
+
+## 4. 迁移（存量 Key 不停机）
+
+| 阶段 | 动作 | 影响 |
+|---|---|---|
+| M0 | 建公共分组和渠道；投影时并入每个有效成员的 `allowed_groups` | 无 |
+| M1 | 目录回填：按现有渠道定价和账号映射生成草稿，管理员确认后发布 | 无 |
+| M2 | 授权换算：团队分组授权 → `gatex_team_models`，出对照报告 | 无 |
+| M3 | 新 Key 默认公共分组；团队授权页改为「模型」 | 无 |
+| M4 | 按团队分批改绑存量 Key（`service/admin_group.go:1362`），可逐条改回 | 改绑瞬间切换，Key 不变 |
+| M5 | 撤销旧分组授权，旧分组停用不删除 | 无 |
+
+M4 预检：近 30 天用过的模型都在「授权 ∩ 已发布」内；新旧价格差异已确认；协议端点在 composite 分组下可用。
+
+## 5. 切片
+
+| 切片 | 内容 | 依赖 | 规模 |
+|---|---|---|---|
+| S0 | 验证 composite 公共分组跑通 messages、chat、responses、gemini、WS、count_tokens、models；运行模式；包裹层替换 context 可行 | — | 小 |
+| S1 | 目录表、草稿/版本 CRUD、目录管理页 | — | 中 |
+| S2 | 发布对账、公共网关、漂移检测 | S0、S1 | 大 |
+| S3 | 团队模型授权表、快照、钩子、授权页 | S0、S1 | 中 |
+| S4 | 供应商两种接入、`gatex_providers`、列表区分 | S1 | 中 |
+| S5 | 成员侧目录改读目录；新 Key 默认公共分组 | S2、S3 | 中 |
+| S6 | 迁移工具：回填、换算报告、分批改绑与回退 | S2、S3、S5 | 中 |
+
+上游 `GATEX-HOOK`：只有 `server/routes/gateway.go:61` 一处；新增 GateX 文件 `server/middleware/gatex_model_grants.go`；`service/gatex_tripwire_test.go:452-464` 计数加一；`routes/gateway_model_allowlist_test.go:72-97` 只改变量定义行。
+
+## 6. 待负责人决定
+
+| # | 问题 | 推荐默认 |
+|---|---|---|
+| 1 | AIStack 实际是「公共分组 + 每用户隐藏分组」；GateX 采用真正一个分组 + 模型授权表（A′） | 接受 |
+| 2 | 模型发布后默认全团队可用，还是逐团队授权 | 每模型一个开关，默认「需授权」 |
+| 3 | 成员级授权 | 首版只做团队级 |
+| 4 | 团队差异化价格 | 首版统一价，迁移报告列出受影响团队 |
+| 5 | 团队管理员向下级转授模型 | 沿用现规则，只能授本团队持有的（`gatex/teamsvc/groups.go:74-88`） |
+| 6 | OAuth 账号新建入口 | 现有只读可作来源；新建不在本批 |
+| 7 | S0 发现 composite 分组有端点不可用 | 退路：每协议一个系统分组，界面仍呈现为一个 |
+| 8 | 存量 Key 迁移节奏 | 按团队逐个确认后改绑 |

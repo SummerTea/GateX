@@ -366,8 +366,8 @@ describe('edit: what the account holds that the form does not show survives', ()
     expect(val('pf-concurrency')).toBe('10')
     expect(val('pf-load')).toBe('20')
     expect($<HTMLInputElement>('[data-group="2"]')!.checked).toBe(true)
-    // Another platform's groups are not offered.
-    expect($$('[data-group]').map((i) => i.getAttribute('data-group'))).toEqual(['2'])
+    // Another platform's groups are not offered (the openai ones: 标准 and 订阅).
+    expect($$('[data-group]').map((i) => i.getAttribute('data-group'))).toEqual(['2', '5'])
     expect($('[data-test=form-platform]')!.textContent).toBe('OpenAI · API Key')
   })
 
@@ -716,7 +716,7 @@ describe('create', () => {
     await pickOption('pf-platform', 'OpenAI')
     expect(val('pf-base')).toBe('https://api.openai.com')
     // Only the platform's own groups.
-    expect($$('[data-group]').map((i) => i.getAttribute('data-group'))).toEqual(['2'])
+    expect($$('[data-group]').map((i) => i.getAttribute('data-group'))).toEqual(['2', '5'])
     click($('[data-group="2"]'))
     setInput($('#pf-key'), 'sk-created-key')
     setInput($('#pf-allowed'), 'gpt-5')

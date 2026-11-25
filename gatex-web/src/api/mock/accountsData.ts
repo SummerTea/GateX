@@ -12,6 +12,7 @@
  * - POST /:id/test is an SSE stream that answers HTTP 200 even when the test fails (served through the fetch
  *   shim of `mockAccountTestFetch`, since axios cannot read a stream).
  */
+import { MOCK_ADMIN_GROUPS } from './subscriptionData'
 import { GROUPS } from './userData'
 import { MockReply } from './teamData'
 
@@ -169,7 +170,8 @@ function redact(a: StoredAccount) {
     if (SENSITIVE.includes(k)) status[`has_${k}`] = true
     else credentials[k] = v
   }
-  const groups = a.group_ids.map((id) => GROUPS.find((g) => g.id === id)).filter((g) => !!g).map((g) => ({ id: g!.id, name: g!.name, platform: g!.platform, subscription_type: g!.subscription_type, rate_multiplier: g!.rate_multiplier }))
+  const all = MOCK_ADMIN_GROUPS()
+  const groups = a.group_ids.map((id) => all.find((g) => g.id === id)).filter((g) => !!g).map((g) => ({ id: g!.id, name: g!.name, platform: g!.platform, subscription_type: g!.subscription_type }))
   return {
     ...JSON.parse(JSON.stringify(a)),
     credentials,
@@ -223,7 +225,7 @@ function mixedChannel(platform: string, groupIds: number[], selfId: number): str
       if (other.id === selfId || !other.group_ids.includes(gid)) continue
       const theirs = channel(other.platform)
       if (theirs && theirs !== mine) {
-        const name = GROUPS.find((g) => g.id === gid)?.name ?? `Group ${gid}`
+        const name = MOCK_ADMIN_GROUPS().find((g) => g.id === gid)?.name ?? `Group ${gid}`
         return `mixed_channel_warning: Group '${name}' contains both ${mine} and ${theirs} accounts. Using mixed channels in the same context may cause thinking block signature validation issues, which will fallback to non-thinking mode for historical messages.`
       }
     }
@@ -236,7 +238,7 @@ function mixedChannel(platform: string, groupIds: number[], selfId: number): str
  * if there is one (service/admin_account.go:499-512); nothing otherwise.
  */
 const defaultGroupOf = (platform: string): number[] => {
-  const g = GROUPS.find((x) => x.platform === platform && x.name === `${platform}-default` && x.status === 'active')
+  const g = MOCK_ADMIN_GROUPS().find((x) => x.platform === platform && x.name === `${platform}-default` && x.status === 'active')
   return g ? [g.id] : []
 }
 
@@ -265,7 +267,7 @@ export function accountsRoutes(ctx: AccountsCtx): Record<string, Handler> {
   const groupsExist = (ids: unknown): number[] => {
     if (!Array.isArray(ids)) return ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: group_ids must be an array')
     const list = ids.map(Number)
-    if (list.some((id) => !GROUPS.some((g) => g.id === id))) ctx.fail(404, 'GROUP_NOT_FOUND', 'group not found')
+    if (list.some((id) => !MOCK_ADMIN_GROUPS().some((g) => g.id === id))) ctx.fail(404, 'GROUP_NOT_FOUND', 'group not found')
     return list
   }
   const now = (): string => new Date().toISOString()

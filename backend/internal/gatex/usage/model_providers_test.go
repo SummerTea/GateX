@@ -374,12 +374,24 @@ func TestModelProvidersEmptyAndInvalid(t *testing.T) {
 	require.ErrorIs(t, err, usage.ErrInvalidGranularity)
 	_, err = e.svc.ModelProviders(ctx, mpStart, mpStart.Add(usage.MaxHourlyRange+time.Second), "m-x", usage.GranularityHour)
 	require.ErrorIs(t, err, usage.ErrHourlyRangeTooLarge)
-	_, err = e.svc.ModelProviders(ctx, mpStart, mpStart.Add(usage.MaxProvidersRange+time.Second), "m-x", usage.GranularityDay)
+	over := usage.MaxProvidersRange + time.Hour + time.Second // 31 days and an hour of clock-change slack
+	_, err = e.svc.ModelProviders(ctx, mpStart, mpStart.Add(over), "m-x", usage.GranularityDay)
 	require.ErrorIs(t, err, usage.ErrProvidersRangeTooLarge)
-	_, err = e.svc.ProviderDetail(ctx, mpStart, mpStart.Add(usage.MaxProvidersRange+time.Second), "m-x", usage.GranularityDay, e.a)
+	_, err = e.svc.ProviderDetail(ctx, mpStart, mpStart.Add(over), "m-x", usage.GranularityDay, e.a)
 	require.ErrorIs(t, err, usage.ErrProvidersRangeTooLarge)
 	_, err = e.svc.ModelProviders(ctx, mpStart, mpStart.Add(usage.MaxProvidersRange), "m-x", usage.GranularityDay)
 	require.NoError(t, err, "31 days exactly is allowed")
+
+	// A whole calendar month across the end of daylight saving time is 31 days and
+	// one hour long, and is allowed.
+	berlin, lerr := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, lerr)
+	octStart, novEnd := time.Date(2025, 10, 1, 0, 0, 0, 0, berlin), time.Date(2025, 11, 1, 0, 0, 0, 0, berlin)
+	require.Equal(t, usage.MaxProvidersRange+time.Hour, novEnd.Sub(octStart))
+	_, err = e.svc.ModelProviders(ctx, octStart, novEnd, "m-x", usage.GranularityDay)
+	require.NoError(t, err, "a whole month over a clock change")
+	_, err = e.svc.ProviderDetail(ctx, octStart, novEnd, "m-x", usage.GranularityDay, e.a)
+	require.NoError(t, err, "a whole month over a clock change (detail)")
 	_, err = e.svc.ModelProviders(ctx, mpEnd, mpStart, "m-x", usage.GranularityDay)
 	require.ErrorIs(t, err, usage.ErrInvalidRange)
 	_, err = e.svc.ModelProviders(ctx, mpStart, mpStart.Add(usage.MaxRange+time.Second), "m-x", usage.GranularityDay)

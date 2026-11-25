@@ -13,6 +13,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 // North-bound model -> south-bound provider distribution (platform dashboard):
@@ -64,6 +65,10 @@ var (
 
 // MaxProvidersRange is the longest window of the provider endpoints.
 const MaxProvidersRange = 31 * 24 * time.Hour
+
+// providersRangeSlack lets a whole calendar month through when a clock change
+// makes it 31 days and one hour long (1 October to 1 November in a DST zone).
+const providersRangeSlack = time.Hour
 
 // defaultErrorLogRetentionDays is upstream's default of the runtime
 // data_retention.error_log_retention_days (service/ops_settings.go).
@@ -634,7 +639,7 @@ func (s *Service) checkProviderQuery(start, end time.Time, model, granularity st
 	if err := checkRange(start, end); err != nil {
 		return "", "", err
 	}
-	if end.Sub(start) > MaxProvidersRange {
+	if end.Sub(start) > MaxProvidersRange+providersRangeSlack {
 		return "", "", ErrProvidersRangeTooLarge
 	}
 	format, ok := bucketFormat[granularity]
@@ -692,28 +697,19 @@ func (s *Service) effectiveCleanup(ctx context.Context, tx *sql.Tx) (enabled boo
 	if err != nil {
 		return enabled, days, err
 	}
-	var adv struct {
-		DataRetention struct {
-			CleanupEnabled             *bool   `json:"cleanup_enabled"`
-			CleanupSchedule            *string `json:"cleanup_schedule"`
-			ErrorLogRetentionDays      *int    `json:"error_log_retention_days"`
-			MinuteMetricsRetentionDays *int    `json:"minute_metrics_retention_days"`
-			HourlyMetricsRetentionDays *int    `json:"hourly_metrics_retention_days"`
-		} `json:"data_retention"`
-	}
+	// The whole settings document is decoded, onto the same defaults, so a field
+	// of any section that does not parse makes this fall back to the config
+	// exactly as it does for upstream's cleanup.
+	adv := service.OpsAdvancedSettings{DataRetention: service.OpsDataRetentionSettings{
+		CleanupEnabled:        enabled,
+		ErrorLogRetentionDays: defaultErrorLogRetentionDays,
+	}}
 	if json.Unmarshal([]byte(raw.String), &adv) != nil {
 		return enabled, days, nil
 	}
-	dr := adv.DataRetention
-	if dr.CleanupEnabled != nil {
-		enabled = *dr.CleanupEnabled
-	}
-	runtimeDays := defaultErrorLogRetentionDays
-	if dr.ErrorLogRetentionDays != nil {
-		runtimeDays = *dr.ErrorLogRetentionDays
-	}
-	if runtimeDays >= 0 {
-		days = runtimeDays
+	enabled = adv.DataRetention.CleanupEnabled
+	if adv.DataRetention.ErrorLogRetentionDays >= 0 {
+		days = adv.DataRetention.ErrorLogRetentionDays
 	}
 	return enabled, days, nil
 }

@@ -189,6 +189,11 @@ func TestModelProvidersEffectiveRetention(t *testing.T) {
 	setting(`not json`)
 	check("unreadable setting", false, usage.ErrorsReasonBeforeRetention, n(5))
 
+	// a field of ANOTHER section that does not parse spoils the whole document for
+	// upstream's cleanup too, which then runs on the config
+	setting(`{"data_retention":{"cleanup_enabled":false},"ignore_count_tokens_errors":"yes"}`)
+	check("unrelated corrupt field", false, usage.ErrorsReasonBeforeRetention, n(5))
+
 	// negative days in the config: the error log is never cleaned, any window is available
 	_, err := e.db.Exec(`DELETE FROM settings WHERE key = 'ops_advanced_settings'`)
 	require.NoError(t, err)

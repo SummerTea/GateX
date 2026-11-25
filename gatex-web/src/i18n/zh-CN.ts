@@ -851,6 +851,8 @@ export default {
         ask: {
           noGroupTitle: '未选择分组',
           noGroupMessage: '新账号不会加入任何分组，加入分组之前不会被调度。确定创建吗？',
+          maybeDefaultTitle: '可能加入默认分组',
+          maybeDefaultMessage: '没能读取分组列表。没有选择分组时，如果存在「{name}」分组，服务端会把新账号自动加入该分组。确定创建吗？',
           defaultGroupTitle: '将加入默认分组',
           defaultGroupMessage: '没有选择分组时，服务端会把新账号自动加入「{name}」分组。确定创建吗？',
           unbindTitle: '从所有分组解绑',

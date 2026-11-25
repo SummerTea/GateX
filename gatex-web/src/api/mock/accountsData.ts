@@ -136,7 +136,10 @@ export function addMockDefaultGroup(platform: string): number {
 }
 
 export function resetAccountsData(): void {
-  for (const id of addedGroups.splice(0)) GROUPS.splice(GROUPS.findIndex((g) => g.id === id), 1)
+  for (const id of addedGroups.splice(0)) {
+    const at = GROUPS.findIndex((g) => g.id === id)
+    if (at !== -1) GROUPS.splice(at, 1)
+  }
   accounts = seed()
   nextId = 100
   testPlans.clear()

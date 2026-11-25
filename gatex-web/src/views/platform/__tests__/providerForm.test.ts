@@ -99,7 +99,7 @@ describe('updateBody sends only what changed', () => {
     expect(updateBody(anth, { ...formFromAccount(anth), responsesMode: 'force_responses' }, true)).toEqual({})
   })
 
-  it('the extra spread leaves out the server\'s observations and counters, keeps the settings and capability probes', () => {
+  it('the extra spread keeps every key the server would delete (model limits, usage samples, probes) and drops only the server-managed ones it re-adds itself', () => {
     const a = account({
       extra: {
         openai_responses_mode: 'force_responses',
@@ -113,7 +113,14 @@ describe('updateBody sends only what changed', () => {
         codex_fingerprint_seed: 'abc'
       }
     })
-    expect(updateBody(a, { ...formFromAccount(a), responsesMode: 'auto' }, true).extra).toEqual({ openai_responses_supported: true, images_url_to_b64_json: true })
+    const limits = { m: { rate_limit_reset_at: '2026-11-24T00:00:00Z' } }
+    expect(updateBody(a, { ...formFromAccount(a), responsesMode: 'auto' }, true).extra).toEqual({
+      openai_responses_supported: true,
+      images_url_to_b64_json: true,
+      model_rate_limits: limits,
+      codex_primary_used_percent: 40,
+      passive_usage_7d_utilization: 0.2
+    })
   })
 
   it('a model restriction entry the form cannot express does not make an unrelated save rewrite the credentials', () => {
@@ -239,9 +246,9 @@ describe('validateForm', () => {
     expect(edit(a, { ...f, priority: '-1' }, true)).toEqual({ priority: 'priorityInvalid' })
     expect(edit(a, { ...f, baseUrl: 'ftp://other' }, true)).toEqual({ baseUrl: 'baseUrlInvalid' })
     expect(edit(a, { ...f, allowed: [...f.allowed, 'b*'] }, true)).toEqual({ allowed: 'allowedWildcard' })
-    expect(edit(a, { ...f, errorCodes: [] , errorCodesOn: true, name: 'x' }, true)).toEqual({})
+    expect(edit(a, { ...f, errorCodes: [], errorCodesOn: true, name: 'x' }, true)).toEqual({})
     expect(edit(a, { ...f, errorCodesOn: false }, true)).toEqual({})
-    expect(edit(a, { ...f, errorCodesOn: true, errorCodes: [] , baseUrl: 'https://ok.example.com' }, true)).toEqual({})
+    expect(edit(a, { ...f, errorCodesOn: true, errorCodes: [], baseUrl: 'https://ok.example.com' }, true)).toEqual({})
   })
 
   it('the scheduling-only form checks only its own fields', () => {

@@ -29,7 +29,7 @@ export type GeminiTier = (typeof GEMINI_TIERS)[number]
 /** `load_factor` is capped by the server at 10000. */
 export const MAX_LOAD_FACTOR = 10000
 
-export const RESPONSES_MODES =['auto', 'force_responses', 'force_chat_completions'] as const
+export const RESPONSES_MODES = ['auto', 'force_responses', 'force_chat_completions'] as const
 export type ResponsesMode = (typeof RESPONSES_MODES)[number]
 
 /** The usual upstream error codes offered as chips (useModelWhitelist.commonErrorCodes). */
@@ -264,20 +264,27 @@ function credentialsTouched(before: ProviderForm, f: ProviderForm): boolean {
 }
 
 /**
- * `extra` keys that are the server's observations or counters, not settings (service/admin_account.go:100-150,
- * 698-716): sending the stored value back would only overwrite a fresher one, so they are left out of the spread.
- * (Capability probes such as openai_responses_supported stay: the server does not keep them across an update.)
+ * `extra` keys the server copies from the stored account into an update that replaces `extra`
+ * (service/admin_account.go:694-716) and refuses from the request (probe, usage-service state, codex seed): they
+ * are the server's, so the spread leaves them out. EVERY other key must go back as it is: the server replaces
+ * `extra` as a whole, so a key left out of the request is deleted (a left-out `model_rate_limits` would clear the
+ * account's model limits, `openai_responses_supported` its capability probe).
  */
-const RUNTIME_EXTRA = new Set([
-  'model_rate_limits', 'antigravity_credits_overages', 'session_window_utilization',
-  'quota_used', 'quota_daily_used', 'quota_daily_start', 'quota_weekly_used', 'quota_weekly_start', 'quota_daily_reset_at', 'quota_weekly_reset_at',
-  'grok_usage_snapshot', 'grok_billing_snapshot', 'grok_observed_models', 'upstream_model_metadata',
+const SERVER_MANAGED_EXTRA = new Set([
+  'quota_used', 'quota_daily_used', 'quota_daily_start', 'quota_weekly_used', 'quota_weekly_start',
+  'grok_billing_snapshot', 'grok_observed_models', 'upstream_model_metadata',
   'upstream_billing_probe', 'upstream_billing_probe_enabled', 'upstream_billing_rate_sync_enabled',
   'ollama_cloud_usage_session', 'ollama_cloud_usage_auto_refresh', 'ollama_cloud_usage_snapshot',
   'opencode_go_usage_auto_refresh', 'opencode_go_usage_snapshot', 'codex_auto_reset_credit_state', 'codex_fingerprint_seed'
 ])
-const RUNTIME_EXTRA_PREFIXES = ['passive_usage_', 'codex_primary_', 'codex_secondary_', 'drive_', 'antigravity_force_']
-const isRuntimeExtra = (k: string): boolean => RUNTIME_EXTRA.has(k) || RUNTIME_EXTRA_PREFIXES.some((p) => k.startsWith(p))
+
+/** The `extra` an update carries to set the Responses mode: the account's own extra (as just read), with that one key changed. */
+export function extraWithMode(extra: Record<string, unknown> | undefined, mode: ResponsesMode): Record<string, unknown> {
+  const out = Object.fromEntries(Object.entries(extra ?? {}).filter(([k]) => !SERVER_MANAGED_EXTRA.has(k)))
+  if (mode === 'auto') delete out.openai_responses_mode
+  else out.openai_responses_mode = mode
+  return out
+}
 
 /** utils/geminiExplicitCache.isOfficialGeminiBaseUrl: blank, or https://generativelanguage.googleapis.com with no path. */
 export function isOfficialGeminiBase(raw: string): boolean {
@@ -368,10 +375,7 @@ export function updateBody(a: ProviderAccount, f: ProviderForm, full: boolean): 
   if (credentialsChanged) body.credentials = next
 
   if (a.platform === 'openai' && f.responsesMode !== before.responsesMode) {
-    const extra: Record<string, unknown> = Object.fromEntries(Object.entries(a.extra ?? {}).filter(([k]) => !isRuntimeExtra(k)))
-    if (f.responsesMode === 'auto') delete extra.openai_responses_mode
-    else extra.openai_responses_mode = f.responsesMode
-    body.extra = extra
+    body.extra = extraWithMode(a.extra, f.responsesMode)
   }
   return body
 }

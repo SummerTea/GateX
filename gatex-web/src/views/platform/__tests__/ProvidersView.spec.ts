@@ -457,6 +457,35 @@ describe('edit: what the account holds that the form does not show survives', ()
     expect(mockAccountRecord(1)!.credentials.api_key).toBe(secret)
   })
 
+  const limits = { 'gpt-5': { rate_limited_at: '2026-11-23T10:00:00Z', rate_limit_reset_at: '2099-01-01T00:00:00Z' } }
+
+  it('changing the responses mode keeps the model limits and usage samples in extra (the server deletes what the request leaves out)', async () => {
+    await mount('/platform/providers', async () => {
+      patchMockAccount(1, { extra: { ...mockAccountRecord(1)!.extra, model_rate_limits: limits, codex_primary_used_percent: 40, passive_usage_7d_utilization: 0.2 } })
+    })
+    await openEdit('openai-main')
+    await pickOption('pf-responses', '强制 Chat Completions')
+    save()
+    await saved()
+    const extra = mockAccountRecord(1)!.extra
+    expect(extra).toMatchObject({ openai_responses_mode: 'force_chat_completions', model_rate_limits: limits, codex_primary_used_percent: 40, passive_usage_7d_utilization: 0.2, openai_responses_supported: true })
+    expect((puts(1)[0].body as { extra: Record<string, unknown> }).extra).toHaveProperty('model_rate_limits')
+  })
+
+  it('the extra spread is read again just before the PUT: what the server wrote while the form was open is not overwritten', async () => {
+    await mount()
+    await openEdit('openai-main')
+    // The gateway records a model limit after the form loaded.
+    patchMockAccount(1, { extra: { ...mockAccountRecord(1)!.extra, model_rate_limits: limits } })
+    await pickOption('pf-responses', '自动')
+    save()
+    await saved()
+    expect(cap.where('GET', '/admin/accounts/1').length).toBeGreaterThanOrEqual(2)
+    const extra = mockAccountRecord(1)!.extra
+    expect(extra.model_rate_limits).toEqual(limits)
+    expect(extra).not.toHaveProperty('openai_responses_mode')
+  })
+
   it('自动 removes the responses mode key and keeps the rest of extra', async () => {
     await mount()
     await openEdit('openai-main')
@@ -750,6 +779,42 @@ describe('create', () => {
     // No unbind follows the create: the account stays in the group the server chose.
     expect(cap.calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
     await waitFor(() => rowOf('to-default').querySelector('[data-test=row-groups]')?.textContent?.includes('openai-default') === true)
+  })
+
+  it('the groups are read again when the confirmation opens: a failed first load does not turn into "joins none"', async () => {
+    await mount('/platform/providers', async () => {
+      addMockDefaultGroup('openai')
+      setMockFault({ method: 'GET', path: '/admin/groups/all', status: 500, body: { code: 500, message: 'x', reason: 'INTERNAL_ERROR' }, times: 1 })
+    })
+    await openCreate()
+    expect($('[data-test=groups-error]')).not.toBeNull()
+    setInput($('#pf-name'), 'late')
+    setInput($('#pf-key'), 'sk-created-key')
+    await pickOption('pf-platform', 'OpenAI')
+    save()
+    await waitFor(() => !!dialogButton('将加入默认分组', '确定'))
+    expect($$('.modal-content').find((d) => d.textContent!.includes('将加入默认分组'))!.textContent).toContain('「openai-default」')
+    expect(cap.where('GET', '/admin/groups/all')).toHaveLength(2)
+    click(dialogButton('将加入默认分组', '确定'))
+    await saved()
+  })
+
+  it('and when the second read fails too, the confirmation says it MAY join <platform>-default', async () => {
+    await mount('/platform/providers', async () => {
+      setMockFault({ method: 'GET', path: '/admin/groups/all', status: 500, body: { code: 500, message: 'x', reason: 'INTERNAL_ERROR' }, times: 2 })
+    })
+    await openCreate()
+    setInput($('#pf-name'), 'late')
+    setInput($('#pf-key'), 'sk-created-key')
+    save()
+    await waitFor(() => !!dialogButton('可能加入默认分组', '确定'))
+    const text = $$('.modal-content').find((d) => d.textContent!.includes('可能加入默认分组'))!.textContent!
+    expect(text).toContain('「anthropic-default」')
+    expect(text).not.toContain('不会加入任何分组')
+    expect(posts()).toHaveLength(0)
+    click(dialogButton('可能加入默认分组', '确定'))
+    await saved()
+    expect(posts()[0].body).toMatchObject({ group_ids: [] })
   })
 
   it('a Gemini key on the official address asks for the AI Studio tier (free by default) and sends it as tier_id', async () => {

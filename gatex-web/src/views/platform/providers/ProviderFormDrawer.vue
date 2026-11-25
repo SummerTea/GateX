@@ -174,6 +174,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { listAllGroups } from '@/api/team'
 import { createAccount, getAccount, isMixedChannelWarning, updateAccount, type AccountStatus, type ProviderAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
 import type { GroupOption } from '@/api/types'
@@ -186,6 +187,7 @@ import {
   createBody,
   DEFAULT_BASE_URL,
   defaultGroupFor,
+  extraWithMode,
   FORM_PLATFORMS,
   formFromAccount,
   GEMINI_TIERS,
@@ -397,10 +399,24 @@ async function submit(): Promise<void> {
     }
   } else if (!editing && form.groupIds.length === 0) {
     // The server binds the platform's `<platform>-default` group when none is sent, so say which one it will be.
-    const dflt = defaultGroupFor(props.groups, form.platform)
-    ask.value = dflt
-      ? { kind: 'nogroup', title: t('platform.providers.form.ask.defaultGroupTitle'), message: t('platform.providers.form.ask.defaultGroupMessage', { name: dflt.name }) }
-      : { kind: 'nogroup', title: t('platform.providers.form.ask.noGroupTitle'), message: t('platform.providers.form.ask.noGroupMessage') }
+    // The list the page loaded may have failed or gone stale: read it again now.
+    submitting.value = true
+    let known: GroupOption[] | null
+    try {
+      known = await listAllGroups()
+    } catch {
+      known = null
+    } finally {
+      submitting.value = false
+    }
+    const dflt = known ? defaultGroupFor(known, form.platform) : undefined
+    if (!known) {
+      ask.value = { kind: 'nogroup', title: t('platform.providers.form.ask.maybeDefaultTitle'), message: t('platform.providers.form.ask.maybeDefaultMessage', { name: `${form.platform}-default` }) }
+    } else if (dflt) {
+      ask.value = { kind: 'nogroup', title: t('platform.providers.form.ask.defaultGroupTitle'), message: t('platform.providers.form.ask.defaultGroupMessage', { name: dflt.name }) }
+    } else {
+      ask.value = { kind: 'nogroup', title: t('platform.providers.form.ask.noGroupTitle'), message: t('platform.providers.form.ask.noGroupMessage') }
+    }
     return
   }
   await save(false)
@@ -418,6 +434,9 @@ async function save(confirmMixed: boolean): Promise<void> {
   try {
     if (editing && detail.value) {
       const body = updateBody(detail.value, form, full.value)
+      // `extra` is replaced as a whole: spread what it is right now (the server writes model limits and samples
+      // into it while the form is open), not what it was when the form was loaded.
+      if (body.extra) body.extra = extraWithMode((await getAccount(editing.id)).extra, form.responsesMode)
       await updateAccount(editing.id, confirmMixed ? { ...body, confirm_mixed_channel_risk: true } : body)
       toast.success(t('platform.providers.toast.saved'))
     } else {

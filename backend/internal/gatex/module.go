@@ -24,6 +24,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -81,7 +82,7 @@ type ModuleDeps struct {
 }
 
 // Options tune the startup sequence and the background loop. The zero value
-// selects the defaults. Only LoginChallenge and RequestLog come from
+// selects the defaults. Only LoginCaptcha, LoginCaptchaExpire and RequestLog come from
 // configuration (see ProvideModule).
 type Options struct {
 	// StartupBudget bounds how long New waits for the startup drain and the
@@ -100,10 +101,13 @@ type Options struct {
 	BodyLimit int64
 	// Throttle overrides the login throttle (zero value = authsvc.DefaultThrottle).
 	Throttle authsvc.ThrottleConfig
-	// LoginChallenge turns the CAPTCHA step of the GateX login on. Off (the
-	// default): no challenge is demanded and no proof is verified, whatever
-	// provider upstream has configured.
-	LoginChallenge bool
+	// LoginCaptcha selects the CAPTCHA of the GateX login (see LoginCaptchaMode).
+	// The zero value is off: no challenge is demanded and no proof is verified,
+	// whatever provider upstream has configured. The deployed default (the
+	// gatex.login_captcha setting, wire.go) is math.
+	LoginCaptcha LoginCaptchaMode
+	// LoginCaptchaExpire is the lifetime of a math challenge (default 2 minutes).
+	LoginCaptchaExpire time.Duration
 	// RequestLog configures the gateway request-body log (off by default). A
 	// misconfiguration leaves it off; it never stops the server.
 	RequestLog reqlog.Config
@@ -147,6 +151,8 @@ type Module struct {
 	Team  *teamsvc.Service
 	Usage *usage.Service
 	api   *httpapi.API
+	// loginCaptcha is the built-in login CAPTCHA; nil unless the mode is math.
+	loginCaptcha *logincaptcha.Service
 
 	// reqlog is the gateway request-body log; nil while the feature is off.
 	reqlog *reqlog.Service
@@ -208,7 +214,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	auth, err := authsvc.New(authsvc.Deps{Store: st, Sessions: sessions, Redis: d.Redis, Auth: d.Auth, Users: d.Users,
 		Settings: d.Settings, Totp: d.Totp, RefreshTokens: d.RefreshTokens, Throttle: o.Throttle,
-		ChallengeDisabled: !o.LoginChallenge})
+		// The failure-pressure challenge exists only with an upstream provider
+		// (challenge); math verifies a CAPTCHA on every login instead.
+		ChallengeDisabled: o.LoginCaptcha != LoginCaptchaChallenge})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: auth service: %w", err)
 	}
@@ -222,11 +230,24 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	m := &Module{cfg: d.Config, opt: o, log: o.Logger, deps: d, Store: st, Auth: auth, Team: team,
 		Usage: usage.New(st, d.Dashboard), done: make(chan struct{})}
 	captcha := d.Captcha
-	if !o.LoginChallenge {
+	if o.LoginCaptcha != LoginCaptchaChallenge {
 		captcha = noCaptcha{}
 	}
+	var math httpapi.MathCaptcha
+	switch o.LoginCaptcha {
+	case LoginCaptchaMath:
+		mc, merr := logincaptcha.New(d.Redis, d.Config.JWT.Secret, o.LoginCaptchaExpire)
+		if merr != nil {
+			return nil, fmt.Errorf("gatex: login captcha: %w", merr)
+		}
+		math = mc
+		m.loginCaptcha = mc
+	case "", LoginCaptchaOff, LoginCaptchaChallenge: // the zero value is off
+	default:
+		return nil, fmt.Errorf("gatex: unknown login captcha mode %q", string(o.LoginCaptcha))
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
-		Captcha: captcha, Ready: m.ready, Preflight: m.preflight,
+		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats})
@@ -510,7 +531,7 @@ func (m *Module) RequestLogStats() (stats reqlog.Stats, ok bool) {
 	return m.reqlog.Stats(), true
 }
 
-// noCaptcha is the Captcha used while Options.LoginChallenge is off.
+// noCaptcha is the Captcha used unless Options.LoginCaptcha is challenge.
 type noCaptcha struct{}
 
 func (noCaptcha) Info(context.Context) httpapi.CaptchaInfo { return httpapi.CaptchaInfo{} }

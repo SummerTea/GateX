@@ -168,6 +168,9 @@ type envOpts struct {
 	viaSetup bool
 	pool     int
 	opt      gatex.Options
+	// noLoginLimit leaves the per-IP login route limiter out, so a test can reach
+	// the login handler while Redis is down.
+	noLoginLimit bool
 }
 
 type env struct {
@@ -253,6 +256,9 @@ func newEnv(t *testing.T, eo envOpts) *env {
 	adminAuth := gin.HandlerFunc(servermiddleware.NewAdminAuthMiddleware(auth, userSvc, nil, nil))
 	loginLimit := middleware.NewRateLimiter(rdb).LimitWithOptions("gatex-login", 1000, time.Minute, middleware.RateLimitOptions{FailureMode: middleware.RateLimitFailClose})
 	noop := func(c *gin.Context) { c.Next() }
+	if eo.noLoginLimit {
+		loginLimit = noop
+	}
 	// Same rule as upstream's BackendModeUserGuard, reading the test setting
 	// (upstream's reads a process-wide 60s cache that tests cannot flip).
 	backendGuard := func(c *gin.Context) {

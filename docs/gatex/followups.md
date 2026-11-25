@@ -72,7 +72,12 @@
 
 - 已完成：腾讯验证码 `region` 下发；登录 429 带 `Retry-After` 和 `metadata.retry_after_seconds`；合规确认测试加强。
 - 阿里云验证码：后端已能接收（前端把 `captchaVerifyParam` 放在 `turnstile_token` 字段里发送，挑战体带 `scene_id`、`region`、`prefix`）。新前端的阿里云挑战组件还没做，启用阿里云的现场仍无法在被要求验证时登录。
-- 登录验证码开关：`config.yaml` 的 `gatex.login_captcha`（或环境变量 `GATEX_LOGIN_CAPTCHA=true`），默认关，改后需重启。关闭时 GateX 登录不要求也不校验验证码，不管上游配了哪家；逐 IP、逐（邮箱, IP）封禁、逐邮箱延迟和并发上限照常生效，也不再有"同一邮箱失败超过 50 次后整窗锁死"。打开后沿用上游配置的验证码（Turnstile、腾讯可用；阿里云前端组件未做，不要在启用阿里云的现场打开）。只影响 GateX 登录，上游控制台登录不受影响。
+- 登录验证码开关：`config.yaml` 的 `gatex.login_captcha`（或环境变量 `GATEX_LOGIN_CAPTCHA=true`，即现在的 `challenge`；**默认值已改为 `math`，见下一条**），改后需重启。关闭时 GateX 登录不要求也不校验验证码，不管上游配了哪家；逐 IP、逐（邮箱, IP）封禁、逐邮箱延迟和并发上限照常生效，也不再有"同一邮箱失败超过 50 次后整窗锁死"。打开后沿用上游配置的验证码（Turnstile、腾讯可用；阿里云前端组件未做，不要在启用阿里云的现场打开）。只影响 GateX 登录，上游控制台登录不受影响。
+- **登录验证码改为内置算术验证码，默认开启（部署清单）**：`gatex.login_captcha`（环境变量 `GATEX_LOGIN_CAPTCHA`）取 `off`、`challenge`、`math`，**默认 `math`**；`true`/`false` 仍按旧义（`challenge`/`off`），其他值启动报错。`math`：每次 GateX 登录都要带算术验证码，题目渲染成 PNG（答案不在响应里，只以 HMAC 摘要存 Redis，一次性、`gatex.login_captcha_expire` 默认 2m、按可信客户端 IP 每分钟 30 张、每小时 300 张）。**依赖 Redis**：Redis 不可用时验证码生成返回 503 `GATEX_CAPTCHA_UNAVAILABLE`，登录也失败，不放行。`math` 下上游的 Turnstile/腾讯设置对 GateX 登录不起作用，压力触发的 403 `GATEX_CHALLENGE_REQUIRED` 不会出现（每次登录都已带验证码）；验证码缺失或错误不计入登录失败次数。接口：`GET /api/v1/gatex/auth/login-options`、`POST /api/v1/gatex/auth/captcha`，登录请求新增 `captcha_id`、`captcha_answer`，错误 `GATEX_CAPTCHA_REQUIRED`/`GATEX_CAPTCHA_INVALID`（400）、`GATEX_CAPTCHA_RATE_LIMITED`（429，带 `Retry-After`）、`GATEX_CAPTCHA_DISABLED`（404）、`GATEX_CAPTCHA_UNAVAILABLE`（503）。密钥由 JWT secret 派生，换 JWT secret 会让已发出的验证码失效（最多影响 2 分钟内的登录）。位图字体加噪声对机器识别不是强防护（与 AIStack 相同），防线是一次性、生成限流和登录节流。用接口脚本登录的环境（走查脚本、探针、监控拨测）要设 `GATEX_LOGIN_CAPTCHA=off`，或先取题。
+  - **`gatex.login_captcha_expire` 必须带单位**，范围 30s 到 10m（如 `2m`、`90s`）；不设或 `0` 为默认 2m。不带单位的数字（YAML 里的 `120`、环境变量 `120`）会被 viper 当成 120 纳秒，验证码会立刻过期、所有登录失败且没有日志，所以现在启动时直接报错并点名这个键，范围外的值同样启动失败。
+  - **升级影响**：以前没设过 `gatex.login_captcha` 的部署，升级后会从 off 变成 math（默认值变了），所以后端和新前端（带验证码的登录页）必须一起发布；只升后端会让旧登录页的每次登录都收到 400 `GATEX_CAPTCHA_REQUIRED`。想保持旧行为就显式设 `off`。
+  - **`server.trusted_proxies` 配错的后果**：验证码的限流按可信客户端 IP 计。反向代理后若 `server.trusted_proxies` 配错，所有客户端都会共用代理的 IP，math 模式下整个平台每分钟只能生成 30 张验证码（每小时 300 张），表现为大量 429 `GATEX_CAPTCHA_RATE_LIMITED`。上线前确认审计日志里记录的是真实客户端 IP。
+  - 待定：平台管理员仍可直接走上游登录 `/api/v1/auth/login`，那条路不经过算术验证码，沿用上游的 Turnstile 设置。是否要封住或加同等验证码，等负责人决定。
 - `FastPathCrashWindow` 用例未补：评审当时的调度描述不在仓库里，无法照原样重建。提交后崩溃的收敛已有 `TestDrainPendingConvergesAfterCrash` 和 `queue_test.go` 覆盖。
 - 前端待接：登录限流提示里显示等待秒数；腾讯验证码按 `region` 选 SDK（前端已支持该字段）。
 

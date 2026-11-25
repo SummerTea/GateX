@@ -43,6 +43,10 @@ type Deps struct {
 	Store   ScopeStore
 	Users   NativeUsers
 	Captcha Captcha
+	// MathCaptcha is the built-in arithmetic login CAPTCHA. Optional: set (the
+	// math mode), every login must carry a solved challenge and Captcha is not
+	// asked for proofs; nil, login CAPTCHAs are Captcha's business.
+	MathCaptcha MathCaptcha
 	// Ready returns an error while the team system is unavailable.
 	Ready func() error
 	// Preflight lists the startup warnings (authsvc + teamsvc).
@@ -104,6 +108,8 @@ func (a *API) Register(r gin.IRouter) {
 
 	au := root.Group("/auth")
 	au.POST("/login", a.d.LoginLimit, a.login)
+	au.GET("/login-options", a.loginOptions)
+	au.POST("/captcha", a.createCaptcha)
 	authed := au.Group("", SessionAuth())
 	authed.GET("/memberships", a.memberships)
 	authed.POST("/select-team", a.selectTeam)

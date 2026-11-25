@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
-	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -21,6 +19,9 @@ type loginReq struct {
 	TurnstileToken        string `json:"turnstile_token" binding:"max=4096"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket" binding:"max=4096"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr" binding:"max=4096"`
+	// The built-in arithmetic CAPTCHA (gatex.login_captcha = math).
+	CaptchaID     string `json:"captcha_id" binding:"max=128"`
+	CaptchaAnswer string `json:"captcha_answer" binding:"max=16"`
 }
 
 func (r loginReq) hasCaptcha() bool {
@@ -35,17 +36,25 @@ func (a *API) login(c *gin.Context) {
 	ctx := c.Request.Context()
 	// The trusted client IP: the one the session binding and the audit log use
 	// (server.trusted_proxies / the forwarded-IP switch), never a raw header.
-	ip, err := authsvc.NormalizeClientIP(middleware.SecurityClientIP(c))
-	if err != nil {
-		fail(c, fmt.Errorf("client ip: %w", err), nil)
+	ip, ok := clientIP(c)
+	if !ok {
 		return
 	}
 	info := a.d.Captcha.Info(ctx)
 
-	// ChallengePassed is set only after upstream's verifier accepted a proof,
-	// and only when a provider is configured at all.
+	// ChallengePassed is set only after a verifier accepted a proof. In math
+	// mode every login carries the built-in CAPTCHA (spent here, before the
+	// password is looked at, and not counted as a login failure); upstream's
+	// Turnstile/Tencent fields are ignored then, and the failure-pressure
+	// challenge is satisfied by it. Otherwise upstream's verifier is used, and
+	// only when a provider is configured at all.
 	passed := false
-	if info.Provider != "" && req.hasCaptcha() {
+	if a.d.MathCaptcha != nil {
+		if !a.verifyMathCaptcha(c, req.CaptchaID, req.CaptchaAnswer) {
+			return
+		}
+		passed = true
+	} else if info.Provider != "" && req.hasCaptcha() {
 		proof := service.CaptchaProof{TurnstileToken: req.TurnstileToken, TencentTicket: req.TencentCaptchaTicket, TencentRandstr: req.TencentCaptchaRandstr}
 		if err := a.d.Captcha.Verify(ctx, proof, ip); err != nil {
 			response.ErrorFrom(c, err)

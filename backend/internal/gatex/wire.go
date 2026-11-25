@@ -29,10 +29,16 @@ var ServerProviderSet = wire.NewSet(
 	server.ProvideHTTPServer,
 )
 
-// LoginCaptchaKey is the config key of the login CAPTCHA switch (config.yaml
-// gatex.login_captcha, or env GATEX_LOGIN_CAPTCHA). Default off; read once at
-// startup from the process-wide viper that config.Load populates.
+// LoginCaptchaKey is the config key of the login CAPTCHA mode (config.yaml
+// gatex.login_captcha, or env GATEX_LOGIN_CAPTCHA): off, challenge or math (see
+// LoginCaptchaMode). Default math; read once at startup from the process-wide
+// viper that config.Load populates.
 const LoginCaptchaKey = "gatex.login_captcha"
+
+// LoginCaptchaExpireKey is the lifetime of a math challenge (gatex.login_captcha_expire,
+// env GATEX_LOGIN_CAPTCHA_EXPIRE, a Go duration WITH a unit, 30s to 10m; see
+// ParseLoginCaptchaExpire). Default 2m; math mode only.
+const LoginCaptchaExpireKey = "gatex.login_captcha_expire"
 
 // moduleStartTimeout bounds the construction-time database work (backfill).
 const moduleStartTimeout = 2 * time.Minute
@@ -61,6 +67,14 @@ func ProvideModule(
 ) (*Module, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleStartTimeout)
 	defer cancel()
+	mode, err := ParseLoginCaptchaMode(viper.GetString(LoginCaptchaKey))
+	if err != nil {
+		return nil, err
+	}
+	captchaExpire, err := ParseLoginCaptchaExpire(viper.GetString(LoginCaptchaExpireKey))
+	if err != nil {
+		return nil, err
+	}
 	panel := servermiddleware.NewPanelRateLimiter(rdb, settings)
 	return New(ctx, ModuleDeps{
 		Config: cfg, DB: db, Redis: rdb,
@@ -80,7 +94,8 @@ func ProvideModule(
 		AdminCompliance:  servermiddleware.AdminComplianceGuard(settings),
 		Global:           panel.Global(),
 		BackendModeGuard: servermiddleware.BackendModeUserGuard(settings),
-	}, Options{LoginChallenge: viper.GetBool(LoginCaptchaKey), RequestLog: reqlog.LoadConfig(viper.GetViper())})
+	}, Options{LoginCaptcha: mode, LoginCaptchaExpire: captchaExpire,
+		RequestLog: reqlog.LoadConfig(viper.GetViper())})
 }
 
 // ProvideRouter is server.ProvideRouter plus the GateX routes. Depending on the

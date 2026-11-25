@@ -454,7 +454,7 @@ func TestLoginBehaviour(t *testing.T) {
 
 func TestChallengeFlow(t *testing.T) {
 	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
-		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 3, MaxInFlight: 8}, LoginChallenge: true}})
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 3, MaxInFlight: 8}, LoginCaptcha: gatex.LoginCaptchaChallenge}})
 	e.admin()
 	e.captcha.provider = "turnstile"
 
@@ -681,7 +681,7 @@ func TestChallengeSwitchOff(t *testing.T) {
 // the provider's public values, including the Tencent region.
 func TestCaptchaProofFieldsAndChallengeBody(t *testing.T) {
 	e := newEnv(t, envOpts{opt: gatex.Options{Throttle: authsvc.ThrottleConfig{
-		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 2, MaxInFlight: 8}, LoginChallenge: true}})
+		Window: time.Minute, PerPair: 100, PerIP: 100, EmailDelayAfter: 1000, EmailDelay: time.Millisecond, ChallengeAfter: 2, MaxInFlight: 8}, LoginCaptcha: gatex.LoginCaptchaChallenge}})
 	e.admin()
 	e.captcha.provider = "tencent"
 	e.captcha.extra = map[string]string{"region": "intl"}

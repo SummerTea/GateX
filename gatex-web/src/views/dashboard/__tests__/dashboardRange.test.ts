@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setServerZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
 import { bucketKeys, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
-import { latencyRows, rateRow, sumModels, trendRows } from '../dashboardMetrics'
+import { latencyRows, rateRow, sumModels, tokensPerSecond, trendRows } from '../dashboardMetrics'
 
 // The dashboards work in the server's zone whatever the browser's is: every case runs in several, whole-hour and
 // half-hour ones, west and east, and must come out the same on the wall clock.
@@ -143,10 +143,33 @@ describe('the figures', () => {
     expect(rows[2]).toMatchObject({ totalTokens: 0, avgTtft: null })
   })
 
-  it('percentile rows: P50, P90, P95 only; a metric without sample has no row; the rate row keeps its descending percentiles', () => {
+  it('Token/s is 1000 / TPOT: 25ms is 40; no TPOT (null, zero, negative) is no rate', () => {
+    expect(tokensPerSecond(25)).toBe(40)
+    expect(tokensPerSecond(8)).toBe(125)
+    expect(tokensPerSecond(0)).toBeNull()
+    expect(tokensPerSecond(-3)).toBeNull()
+    expect(tokensPerSecond(null)).toBeNull()
+    expect(tokensPerSecond(undefined)).toBeNull()
+    expect(tokensPerSecond(Number.NaN)).toBeNull()
+  })
+
+  it('the Token/s row sits under TPOT and is 1000 / TPOT column by column; a null or 0 TPOT is a dash', () => {
+    const stats = (p50: number | null, p90: number | null, p95: number | null) => ({ sample_count: 5, avg_ms: p50, p50_ms: p50, p90_ms: p90, p95_ms: p95, p99_ms: p95 })
+    const ttft = stats(300, 400, 500)
+    const labels = { ttft: 'TTFT', tpot: 'TPOT', rate: 'Token/s', duration: '请求耗时' }
+    const rows = latencyRows({ ttft, tpot: stats(25, 50, 100), duration: ttft }, labels)
+    expect(rows.map((r) => r.label)).toEqual(['TTFT', 'TPOT', 'Token/s', '请求耗时'])
+    expect(rows[1].cells).toEqual(['25ms', '50ms', '100ms'])
+    // 25ms -> 40, 50ms -> 20, 100ms -> 10, written as the rate is elsewhere
+    expect(rows[2].cells).toEqual(['40.0', '20.0', '10.0'])
+    expect(latencyRows({ ttft, tpot: stats(25, 0, null), duration: ttft }, labels)[2].cells).toEqual(['40.0', '—', '—'])
+    expect(latencyRows({ ttft, tpot: stats(8, 4, 2), duration: ttft }, labels)[2].cells).toEqual(['125', '250', '500'])
+  })
+
+  it('percentile rows: P50, P90, P95 only; a metric without sample has no row (no TPOT sample: no Token/s row either)', () => {
     const none = { sample_count: 0, avg_ms: null, p50_ms: null, p90_ms: null, p95_ms: null, p99_ms: null }
     const some = { sample_count: 5, avg_ms: 300, p50_ms: 300, p90_ms: 460, p95_ms: 1480, p99_ms: 496 }
-    const rows = latencyRows({ ttft: some, tpot: none, duration: some }, { ttft: 'TTFT', tpot: 'TPOT', duration: '请求耗时' })
+    const rows = latencyRows({ ttft: some, tpot: none, duration: some }, { ttft: 'TTFT', tpot: 'TPOT', rate: 'Token/s', duration: '请求耗时' })
     expect(rows.map((r) => r.label)).toEqual(['TTFT', '请求耗时'])
     expect(rows[0].cells).toEqual(['300ms', '460ms', '1.5s'])
     expect(rateRow({ sample_count: 0, avg: null, p50: null, p90: null, p95: null, p99: null }, 'Token/s')).toBeNull()

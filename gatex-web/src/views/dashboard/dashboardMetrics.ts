@@ -145,11 +145,21 @@ export interface PercentileRow {
   cells: [string, string, string]
 }
 
-/** TTFT, TPOT and request time, one row each; a metric without a sample has no row. */
-export function latencyRows(s: { ttft: LatencyStats; tpot: LatencyStats; duration: LatencyStats }, labels: { ttft: string; tpot: string; duration: string }): PercentileRow[] {
+/**
+ * Tokens per second as the reciprocal of the time per output token: `1000 / TPOT(ms)` (25ms is 40 Token/s). Every
+ * rate of the range cards is derived this way from the same TPOT statistic, so the cards never disagree. Null while
+ * there is no TPOT (no sample, or zero).
+ */
+export function tokensPerSecond(tpotMs: number | null | undefined): number | null {
+  return typeof tpotMs === 'number' && Number.isFinite(tpotMs) && tpotMs > 0 ? 1000 / tpotMs : null
+}
+
+/** TTFT, TPOT, the rate (1000 / TPOT, column by column) and request time, one row each; a metric without a sample has no row. */
+export function latencyRows(s: { ttft: LatencyStats; tpot: LatencyStats; duration: LatencyStats }, labels: { ttft: string; tpot: string; rate: string; duration: string }): PercentileRow[] {
   const row = (key: 'ttft' | 'tpot' | 'duration', g: LatencyStats): PercentileRow[] =>
     g.sample_count > 0 ? [{ key, label: labels[key], cells: [msText(g.p50_ms), msText(g.p90_ms), msText(g.p95_ms)] }] : []
-  return [...row('ttft', s.ttft), ...row('tpot', s.tpot), ...row('duration', s.duration)]
+  const rate: PercentileRow[] = s.tpot.sample_count > 0 ? [{ key: 'rate', label: labels.rate, cells: [rateText(tokensPerSecond(s.tpot.p50_ms)), rateText(tokensPerSecond(s.tpot.p90_ms)), rateText(tokensPerSecond(s.tpot.p95_ms))] }] : []
+  return [...row('ttft', s.ttft), ...row('tpot', s.tpot), ...rate, ...row('duration', s.duration)]
 }
 
 /** The output rate row: P90 is the rate 90% of the requests reach (the percentiles run descending). */

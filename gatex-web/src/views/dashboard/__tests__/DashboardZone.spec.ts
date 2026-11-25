@@ -69,7 +69,7 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
 
   it('the totals are the window\'s: 15 requests in the server\'s day, the same as the model split, the cards and the ranking', async () => {
     await mount(DAY)
-    expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('15')
+    expect(text('[data-test=dash-requests]')).toBe('15')
     const rank = $$('[data-test=dash-user-row] td:nth-child(3)').map((e) => Number(e.textContent!.replace(/,/g, '')))
     expect(rank.reduce((s, n) => s + n, 0)).toBe(15)
   })
@@ -80,7 +80,7 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
     expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(2)
     expect(chartTitle('dash-token-trend', '11-20 09:00')).not.toBe('')
     // the 09:20 requests are before the window: its figures start with the 10:20 ones; the chart's 09:00 hour is upstream's whole hour
-    expect(text('[data-test=dash-card-requests] .font-semibold')).toBe('5')
+    expect(text('[data-test=dash-requests]')).toBe('5')
   })
 
   it('a preset is a day of the server\'s zone: today starts at the server\'s midnight', async () => {

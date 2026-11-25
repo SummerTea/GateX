@@ -15,7 +15,11 @@
           </template>
         </GxTooltip>
       </div>
-      <div class="mt-0.5 flex items-baseline gap-2">
+      <!-- The figure; a card with more than one (a total and a count side by side) draws them in the `value` slot, at the same size. -->
+      <div v-if="$slots.value" class="mt-0.5 flex flex-wrap items-baseline gap-x-4 gap-y-0 text-[20px] font-semibold leading-7 text-fg">
+        <slot name="value" />
+      </div>
+      <div v-else class="mt-0.5 flex items-baseline gap-2">
         <p class="truncate text-[20px] font-semibold leading-7 text-fg" :title="String(formattedValue)">
           {{ formattedValue }}
         </p>

@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest'
+import type { CatalogDetail, CatalogVersion } from '@/api/catalog'
+import { blankForm, createBody, formFromDetail, isDirty, mTokToPerToken, perTokenToMTok, priceSummary, updateBody, validateForm } from '../catalog/catalogForm'
+
+const version = (over: Partial<CatalogVersion> = {}): CatalogVersion => ({
+  id: 11,
+  version_no: 2,
+  display_name: 'GPT-4o',
+  vendor: 'OpenAI',
+  model_type: 'chat',
+  context_window: 128000,
+  description: '',
+  billing_mode: 'token',
+  prices: { input_price: 0.0000025, output_price: 0.00001, cache_read_price: 0.00000125 },
+  frozen: false,
+  sources: [{ account_id: 3, account_name: 'openai-main', account_platform: 'openai', account_status: 'active', health: 'healthy', upstream_model: 'gpt-4o-2024-08-06', enabled: true }],
+  updated_at: '2026-11-25T00:00:00Z',
+  ...over
+})
+
+const detail = (over: Partial<CatalogDetail> = {}): CatalogDetail => ({
+  id: 1,
+  code: 'gpt-4o',
+  platform: 'openai',
+  status: 'published',
+  access: 'all',
+  row_version: 7,
+  last_publish_error: '',
+  code_locked: true,
+  pending_draft: true,
+  created_at: '2026-11-01T00:00:00Z',
+  updated_at: '2026-11-25T00:00:00Z',
+  draft: version(),
+  published: version({ id: 10, version_no: 1, frozen: true }),
+  ...over
+})
+
+describe('prices: the form types per million tokens, the server stores per token (service/channel.go)', () => {
+  it('converts both ways without float noise', () => {
+    expect(perTokenToMTok(0.0000025)).toBe('2.5')
+    expect(perTokenToMTok(0.00001)).toBe('10')
+    expect(perTokenToMTok(0.000000075)).toBe('0.075')
+    expect(perTokenToMTok(0)).toBe('0')
+    expect(perTokenToMTok(undefined)).toBe('')
+    expect(mTokToPerToken('2.5')).toBe(0.0000025)
+    expect(mTokToPerToken('0.075')).toBe(0.000000075)
+    expect(mTokToPerToken(' 10 ')).toBe(0.00001)
+    expect(mTokToPerToken('')).toBeUndefined()
+    for (const s of ['0.01', '0.3', '1.1', '3', '15', '75', '999.999']) expect(perTokenToMTok(mTokToPerToken(s))).toBe(String(Number(s)))
+  })
+
+  it('per-request prices are USD per request, not scaled', () => {
+    const f = blankForm()
+    f.code = 'gpt-image-1'
+    f.billing_mode = 'per_request'
+    f.per_request = '0.04'
+    f.token.input_price = '5' // ignored outside token billing
+    expect(createBody(f).prices).toEqual({ per_request_price: 0.04 })
+    f.billing_mode = 'image'
+    expect(createBody(f).prices).toEqual({ per_request_price: 0.04 })
+  })
+})
+
+describe('formFromDetail', () => {
+  it('opens the draft when there is one, else the published version', () => {
+    const f = formFromDetail(detail())
+    expect(f).toMatchObject({ code: 'gpt-4o', platform: 'openai', access: 'all', display_name: 'GPT-4o', context_window: '128000', billing_mode: 'token' })
+    expect(f.token).toEqual({ input_price: '2.5', output_price: '10', cache_write_price: '', cache_read_price: '1.25' })
+    expect(f.sources).toEqual([{ account_id: 3, upstream_model: 'gpt-4o-2024-08-06', enabled: true }])
+    const pub = formFromDetail(detail({ draft: null, published: version({ display_name: 'Published', prices: { input_price: 0.000001 } }) }))
+    expect(pub.display_name).toBe('Published')
+    expect(pub.token.input_price).toBe('1')
+  })
+
+  it('a model without any version is an empty draft with its code and platform', () => {
+    const f = formFromDetail(detail({ draft: null, published: null, platform: 'gemini' }))
+    expect(f).toEqual({ ...blankForm('gemini'), code: 'gpt-4o' })
+  })
+})
+
+describe('validateForm', () => {
+  const valid = () => {
+    const f = blankForm()
+    f.code = 'gpt-5-mini'
+    return f
+  }
+
+  it('accepts a minimal draft (prices and sources are not required before publication)', () => {
+    expect(validateForm(valid())).toEqual({})
+  })
+
+  it('code: required, lower-case pattern of the server', () => {
+    const f = valid()
+    f.code = ''
+    expect(validateForm(f).code).toBe('codeRequired')
+    for (const bad of ['-gpt', 'gpt 4o', 'gpt*', 'a'.repeat(129)]) {
+      f.code = bad
+      expect(validateForm(f).code, bad).toBe('codeInvalid')
+    }
+    for (const ok of ['GPT-4o', 'qwen/qwen3:32b', 'a.b_c']) {
+      f.code = ok
+      expect(validateForm(f).code, ok).toBeUndefined()
+    }
+  })
+
+  it('prices: non-negative decimals within the server bound; the per-request price only outside token billing', () => {
+    const f = valid()
+    f.token.input_price = '-1'
+    f.token.output_price = '1e3'
+    f.token.cache_read_price = '1000.01'
+    f.token.cache_write_price = '1000'
+    expect(validateForm(f)).toEqual({ input_price: 'priceInvalid', output_price: 'priceInvalid', cache_read_price: 'priceInvalid' })
+    const r = valid()
+    r.billing_mode = 'per_request'
+    r.per_request = 'abc'
+    r.token.input_price = '-1' // not checked: not sent
+    expect(validateForm(r)).toEqual({ per_request_price: 'priceInvalid' })
+  })
+
+  it('context window, lengths, sources', () => {
+    const f = valid()
+    f.context_window = '1.5'
+    f.display_name = 'x'.repeat(101)
+    f.vendor = 'x'.repeat(65)
+    f.description = 'x'.repeat(2001)
+    f.sources = [
+      { account_id: 1, upstream_model: 'gpt 4o', enabled: true },
+      { account_id: 2, upstream_model: 'ok', enabled: true },
+      { account_id: 2, upstream_model: 'ok', enabled: false },
+      { account_id: 3, upstream_model: '  ', enabled: true }
+    ]
+    expect(validateForm(f)).toEqual({
+      context_window: 'contextInvalid',
+      display_name: 'tooLong100',
+      vendor: 'tooLong64',
+      description: 'tooLong2000',
+      'source.0': 'upstreamInvalid',
+      'source.2': 'sourceDuplicate',
+      'source.3': 'upstreamInvalid'
+    })
+    f.context_window = '100000001'
+    expect(validateForm(f).context_window).toBe('contextInvalid')
+  })
+})
+
+describe('request bodies', () => {
+  it('create: lower-cased code, trimmed text, per-token prices, sources', () => {
+    const f = blankForm('anthropic')
+    f.code = ' Claude-Haiku-5-5 '
+    f.display_name = ' Claude Haiku 5.5 '
+    f.context_window = '200000'
+    f.token.input_price = '1'
+    f.token.output_price = '5'
+    f.sources = [{ account_id: 4, upstream_model: ' claude-haiku-5-5 ', enabled: true }]
+    expect(createBody(f)).toEqual({
+      code: 'claude-haiku-5-5',
+      platform: 'anthropic',
+      access: 'all',
+      display_name: 'Claude Haiku 5.5',
+      vendor: '',
+      model_type: 'chat',
+      context_window: 200000,
+      description: '',
+      billing_mode: 'token',
+      prices: { input_price: 0.000001, output_price: 0.000005 },
+      sources: [{ account_id: 4, upstream_model: 'claude-haiku-5-5', enabled: true }]
+    })
+  })
+
+  it('update: the whole draft with the row version, sources always sent', () => {
+    const f = formFromDetail(detail())
+    f.sources = []
+    const b = updateBody(f, 7)
+    expect(b.row_version).toBe(7)
+    expect(b.sources).toEqual([])
+    expect(b.prices).toEqual({ input_price: 0.0000025, output_price: 0.00001, cache_read_price: 0.00000125 })
+  })
+
+  it('isDirty compares with what the drawer opened with', () => {
+    const a = formFromDetail(detail())
+    const b = formFromDetail(detail())
+    expect(isDirty(b, a)).toBe(false)
+    b.sources[0].enabled = false
+    expect(isDirty(b, a)).toBe(true)
+  })
+})
+
+describe('priceSummary', () => {
+  it('token, per request, none', () => {
+    expect(priceSummary(version())).toEqual({ kind: 'token', input: '2.5', output: '10' })
+    expect(priceSummary(version({ prices: { input_price: 0.00000013 } }))).toEqual({ kind: 'token', input: '0.13', output: '-' })
+    expect(priceSummary(version({ prices: {} }))).toEqual({ kind: 'none' })
+    expect(priceSummary(version({ billing_mode: 'image', prices: { per_request_price: 0.04 } }))).toEqual({ kind: 'request', request: '0.04' })
+    expect(priceSummary(version({ billing_mode: 'per_request', prices: {} }))).toEqual({ kind: 'none' })
+    expect(priceSummary(null)).toEqual({ kind: 'none' })
+  })
+})

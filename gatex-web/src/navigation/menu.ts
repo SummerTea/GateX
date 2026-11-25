@@ -54,10 +54,13 @@ export const menu: MenuItem[] = [
     labelKey: 'nav.sectionModels',
     icon: 'grid',
     children: [
-      // Every role; while the model plaza is off the page says so and who can turn it on.
-      { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog' },
+      // Members and team administrators; while the model plaza is off the page says so and who can turn it on.
+      // The platform administrator has the managed catalog below instead (one 模型目录 entry per role).
+      { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog', notRoles: PLATFORM },
       // Native (API Key accounts).
       { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', to: '/platform/providers', roles: PLATFORM },
+      // 模型目录 management (drafts, prices, sources), placed as in AIStack: after 模型供应商, before 路由策略.
+      { key: 'p-models', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/platform/models', roles: PLATFORM },
       { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', to: '/platform/routing', roles: PLATFORM },
       // 成员限额 (team administrators in their scope).
       { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', roles: TEAM_ROLES }

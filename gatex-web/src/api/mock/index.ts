@@ -11,6 +11,7 @@ import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { accountsRoutes, mockAccountTestFetch, resetAccountsData, type AccountsCtx } from './accountsData'
 import { adminRoutes, resetAdminData } from './adminData'
+import { catalogRoutes, resetCatalogData } from './catalogData'
 import { dashboardRoutes } from './dashboardData'
 import { setMockServerTimezone } from './zone'
 
@@ -387,6 +388,7 @@ const routes: Record<string, Handler> = {
     }
   }),
   ...accountsRoutes(accountsCtx),
+  ...catalogRoutes(accountsCtx),
   ...platformRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
@@ -578,6 +580,7 @@ export function resetMockState(): void {
   resetTeamData()
   resetAdminData()
   resetAccountsData()
+  resetCatalogData()
   resetPlatformData()
   resetRoutingData()
   resetUsageRecords()

@@ -1,0 +1,173 @@
+/**
+ * 模型目录 (management): /api/v1/gatex/admin/catalog/* (backend/internal/gatex/httpapi/handlers_catalog.go),
+ * platform administrator only.
+ *
+ * - Every write carries the model's `row_version`; another write in between answers 409 GATEX_MODEL_CHANGED.
+ * - Prices use upstream's channel pricing units: token prices in USD per token, `per_request_price` in USD per
+ *   request. The page shows token prices per million tokens (see views/platform/catalog/catalogForm.ts).
+ * - Nothing is published here (slice S2); delist / relist only change the status.
+ */
+import { http } from './http'
+import type { PaginatedResponse } from './types'
+
+const C = '/gatex/admin/catalog'
+
+export type CatalogStatus = 'draft' | 'published' | 'delisted'
+export type CatalogAccess = 'all' | 'granted'
+export type BillingMode = 'token' | 'per_request' | 'image'
+export type SourceHealth = 'healthy' | 'unschedulable' | 'error' | 'disabled' | 'missing'
+
+export const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'audio', 'video'] as const
+export type ModelType = (typeof MODEL_TYPES)[number]
+
+/** Upstream channel pricing keys; unset keys are absent. */
+export interface CatalogPrices {
+  input_price?: number
+  output_price?: number
+  cache_write_price?: number
+  cache_read_price?: number
+  per_request_price?: number
+}
+
+export interface CatalogSource {
+  account_id: number
+  /** Empty when the account no longer exists (`health: 'missing'`). */
+  account_name: string
+  account_platform: string
+  account_status: string
+  upstream_model: string
+  enabled: boolean
+  health: SourceHealth
+}
+
+export interface CatalogVersion {
+  id: number
+  version_no: number
+  display_name: string
+  vendor: string
+  model_type: ModelType
+  context_window: number
+  description: string
+  billing_mode: BillingMode
+  prices: CatalogPrices
+  /** Published once: the snapshot never changes. */
+  frozen: boolean
+  updated_at: string
+  sources: CatalogSource[]
+}
+
+export interface CatalogModelBase {
+  id: number
+  code: string
+  platform: string
+  status: CatalogStatus
+  access: CatalogAccess
+  row_version: number
+  last_publish_error: string
+  /** Published once: code and platform are fixed. */
+  code_locked: boolean
+  /** A draft differs from the published version. */
+  pending_draft: boolean
+  created_at: string
+  updated_at: string
+}
+
+/** A list row: `version` is the published version when there is one, else the draft. */
+export interface CatalogListItem extends CatalogModelBase {
+  version: CatalogVersion | null
+}
+
+export interface CatalogDetail extends CatalogModelBase {
+  draft: CatalogVersion | null
+  published: CatalogVersion | null
+}
+
+export interface CatalogCandidate {
+  account_id: number
+  name: string
+  platform: string
+  status: string
+  schedulable: boolean
+  health: SourceHealth
+  /** The concrete keys of the account's model mapping and what each is sent upstream as. */
+  models: Array<{ name: string; upstream: string }>
+}
+
+export interface ListCatalogParams {
+  page: number
+  page_size: number
+  search?: string
+  platform?: string
+  status?: CatalogStatus | ''
+}
+
+export interface SourceBody {
+  account_id: number
+  upstream_model: string
+  enabled?: boolean
+}
+
+export interface VersionBody {
+  display_name: string
+  vendor: string
+  model_type: ModelType
+  context_window: number
+  description: string
+  billing_mode: BillingMode
+  prices: CatalogPrices
+}
+
+export interface CreateCatalogBody extends VersionBody {
+  code: string
+  platform: string
+  access: CatalogAccess
+  sources: SourceBody[]
+}
+
+export interface UpdateCatalogBody extends VersionBody {
+  row_version: number
+  code: string
+  platform: string
+  access: CatalogAccess
+  /** Absent keeps the draft's sources; an array replaces them. */
+  sources?: SourceBody[]
+}
+
+const clean = (p: object): Record<string, unknown> => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+
+export async function listCatalogModels(p: ListCatalogParams, signal?: AbortSignal): Promise<PaginatedResponse<CatalogListItem>> {
+  return (await http.get<PaginatedResponse<CatalogListItem>>(`${C}/models`, { params: clean(p), signal })).data
+}
+
+export async function getCatalogModel(id: number, signal?: AbortSignal): Promise<CatalogDetail> {
+  return (await http.get<CatalogDetail>(`${C}/models/${id}`, { signal })).data
+}
+
+export async function createCatalogModel(body: CreateCatalogBody): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models`, body)).data
+}
+
+export async function updateCatalogModel(id: number, body: UpdateCatalogBody): Promise<CatalogDetail> {
+  return (await http.put<CatalogDetail>(`${C}/models/${id}`, body)).data
+}
+
+export async function deleteCatalogModel(id: number, rowVersion: number): Promise<void> {
+  await http.delete(`${C}/models/${id}`, { params: { row_version: rowVersion } })
+}
+
+export async function addCatalogSource(id: number, rowVersion: number, source: SourceBody): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models/${id}/sources`, { row_version: rowVersion, ...source })).data
+}
+
+export async function removeCatalogSource(id: number, rowVersion: number, accountId: number): Promise<CatalogDetail> {
+  return (await http.delete<CatalogDetail>(`${C}/models/${id}/sources/${accountId}`, { params: { row_version: rowVersion } })).data
+}
+
+/** Status only (published -> delisted, delisted -> published); the gateway follows in S2. */
+export async function setCatalogListed(id: number, rowVersion: number, listed: boolean): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models/${id}/${listed ? 'relist' : 'delist'}`, { row_version: rowVersion })).data
+}
+
+export async function listSourceCandidates(platform?: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
+  return (await http.get<CatalogCandidate[]>(`${C}/source-candidates`, { params: clean({ platform }), signal })).data
+}

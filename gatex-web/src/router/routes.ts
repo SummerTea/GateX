@@ -224,6 +224,13 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.platformAccounts', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
+    // 模型目录 management (not `/models`: the gateway answers GET /models itself).
+    path: '/platform/models',
+    name: 'platform-models',
+    component: () => import('@/views/platform/CatalogAdminView.vue'),
+    meta: { titleKey: 'nav.modelCatalog', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     path: '/platform/system',
     name: 'platform-system',
     component: () => import('@/views/platform/SystemView.vue'),

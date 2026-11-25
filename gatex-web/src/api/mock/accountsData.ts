@@ -153,6 +153,9 @@ export function mockAccountRecord(id: number): StoredAccount | undefined {
   return a ? JSON.parse(JSON.stringify(a)) : undefined
 }
 
+/** The accounts as the model catalog mock reads them (a copy, secrets included: the catalog mock never returns them). */
+export const mockAccountsSnapshot = (): StoredAccount[] => JSON.parse(JSON.stringify(accounts)) as StoredAccount[]
+
 /** How many accounts are bound to a group (the group list's `account_count`). */
 export const mockGroupAccountCount = (groupId: number): number => accounts.filter((a) => a.group_ids.includes(groupId)).length
 

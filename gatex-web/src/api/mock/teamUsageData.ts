@@ -21,7 +21,7 @@
  * Every request body carries `<img src=x onerror=...>` in the user message, so a view that rendered HTML would show it.
  */
 import type { PaginatedResponse } from '../types'
-import type { AdminUsageRecord, RequestBody, TeamUsagePage, TeamUsageRecordRaw, UsageRecord, UsageStats } from '../usageRecords'
+import type { AdminUsageRecord, PlatformUsagePage, PlatformUsageRecordRaw, RequestBody, TeamUsagePage, TeamUsageRecordRaw, UsageRecord, UsageStats } from '../usageRecords'
 import type { ModelUsage, TeamModels, TeamTrend, TrendBucket, UsageTotals } from '../team'
 import { mockAllUsageMembers, mockScopePath, mockUsageMember, mockUsageScope, type MockUsageMember, type TeamActor } from './teamData'
 import { mockRecordsOf } from './usageRecordsData'
@@ -107,6 +107,68 @@ function teamRow(r: UsageRecord, m: MockUsageMember): TeamUsageRecordRaw {
     team_id: m.team.id,
     team_code: m.team.code,
     team_name: m.team.name
+  }
+}
+
+/** Per model family: the group the key routes to, the accounts that serve it, the upstream path and the dated names upstream answers with. */
+const FAMILY: Record<string, { group: { id: number; name: string }; accounts: Array<{ id: number; name: string }>; endpoint: string; dated: string }> = {
+  claude: { group: { id: 1, name: 'Claude 标准' }, accounts: [{ id: 2, name: 'anthropic-pool' }, { id: 5, name: 'claude-max-oauth' }], endpoint: '/v1/messages', dated: 'claude-sonnet-4-20250514' },
+  gpt: { group: { id: 2, name: 'OpenAI 标准' }, accounts: [{ id: 1, name: 'openai-main' }, { id: 6, name: 'openai-limited' }], endpoint: '/v1/responses', dated: 'gpt-4o-2024-11-20' },
+  gemini: { group: { id: 3, name: 'Gemini 实验' }, accounts: [{ id: 3, name: 'gemini-labs' }], endpoint: '/v1beta/models/gemini-2.5-pro:streamGenerateContent', dated: 'gemini-2.5-pro-preview-06-05' }
+}
+
+/** A service account of upstream that no member row stands for: its calls have no person or team. */
+const STRAY = { seed: 1, userId: 7001, email: 'svc-batch@upstream.invalid' }
+const STRAY_MEMBER: MockUsageMember = { member_id: 0, native_user_id: STRAY.userId, email: '', display_name: '', status: '', team: { id: 0, code: '', name: '', path: '' }, upstreamAdmin: false }
+
+/** The platform shape of a team row (usage.PlatformRecord). */
+function platformRow(raw: TeamUsageRecordRaw, r: UsageRecord, i: number, userId: number, userEmail: string, memberId: number): PlatformUsageRecordRaw {
+  const fam = FAMILY[r.model.split('-')[0]] ?? FAMILY.gpt
+  const account = fam.accounts[(i + memberId) % fam.accounts.length]
+  // Old rows carry no upstream model; some calls were answered by a dated model (a mismatch).
+  const upstream = i % 9 === 8 ? null : i % 4 === 1 ? fam.dated : r.model
+  const mode = i % 11 === 5 ? 'per_request' : i % 13 === 7 ? 'image' : 'token'
+  const ip = memberId ? `10.${20 + (memberId % 5)}.${memberId}.${10 + (i % 3)}` : i % 2 ? '2001:db8::17' : '198.51.100.24'
+  // A member without seeded keys calls through a default key (upstream rows always name one).
+  const key = raw.api_key_name ? {} : { api_key_id: 9800 + memberId, api_key_name: '默认密钥' }
+  // People call with different prompt sizes: the generated counts (the same per index for everyone) are scaled per row.
+  const f = 1 + ((memberId * 7 + i) % 5) * 0.35
+  const n = (x: number) => Math.round(x * f)
+  const c = (x: number) => Number((x * f).toFixed(6))
+  const sized = {
+    input_tokens: n(raw.input_tokens),
+    output_tokens: n(raw.output_tokens),
+    cache_creation_tokens: n(raw.cache_creation_tokens),
+    cache_read_tokens: n(raw.cache_read_tokens),
+    total_tokens: n(raw.input_tokens) + n(raw.output_tokens) + n(raw.cache_creation_tokens) + n(raw.cache_read_tokens),
+    input_cost: c(raw.input_cost),
+    output_cost: c(raw.output_cost),
+    cache_creation_cost: c(raw.cache_creation_cost),
+    cache_read_cost: c(raw.cache_read_cost),
+    total_cost: c(raw.total_cost),
+    actual_cost: c(raw.actual_cost),
+    duration_ms: raw.duration_ms === null ? null : n(raw.duration_ms),
+    // ...and not all at the same instant: each row moves back by up to three hours, to the second
+    created_at: new Date(Date.parse(raw.created_at) - (((memberId * 37 + i * 11) % 170) * 60 + ((memberId * 13 + i * 7) % 60)) * 1000).toISOString()
+  }
+  return {
+    ...raw,
+    ...key,
+    ...sized,
+    group_id: fam.group.id,
+    group_name: fam.group.name,
+    billing_mode: mode,
+    first_token_ms: r.request_type === 'sync' || raw.first_token_ms === null ? null : Math.round(raw.first_token_ms * (1 + ((memberId * 3 + i) % 4) * 0.4)),
+    ip_address: ip,
+    user_agent: i % 4 === 0 ? 'claude-cli/2.1.3 (external, cli)' : i % 4 === 1 ? 'OpenAI/Python 1.82.0' : 'codex_cli_rs/0.45.0',
+    user_id: userId,
+    user_email: userEmail,
+    account_id: i % 17 === 16 ? null : account.id,
+    account_name: i % 17 === 16 ? '' : account.name,
+    upstream_model: upstream,
+    upstream_endpoint: fam.endpoint,
+    reasoning_effort: r.reasoning_effort ?? null,
+    image_count: mode === 'image' ? 2 : 0
   }
 }
 
@@ -290,6 +352,26 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
   const platform = (c: Req): void => {
     if (!ctx.actor(c).platform) fail(403, 'FORBIDDEN', 'Admin access required')
   }
+
+  /**
+   * Every record of the platform as GET /gatex/admin/usage-records answers it: the member rows, plus a service
+   * account upstream knows and no member row stands for (member_id 0). Accounts, groups, upstream models and
+   * client addresses follow the model, so the filters have something to tell apart.
+   */
+  const platformRows = (): PlatformUsageRecordRaw[] => {
+    const members = mockAllUsageMembers().flatMap((m) =>
+      mockRecordsOf(m.member_id).map((r, i) => platformRow(teamRow(r, m), r, i, m.native_user_id, `${m.team.code}-${m.email}`, m.member_id))
+    )
+    const strays = mockRecordsOf(STRAY.seed)
+      .slice(0, 12)
+      .map((r, i) => {
+        const raw = teamRow({ ...r, id: 900000 + i + 1, request_id: `req_svc_${String(i + 1).padStart(4, '0')}`, api_key: null, api_key_id: 9900 + (i % 2) }, STRAY_MEMBER)
+        return platformRow({ ...raw, member_id: 0, member_email: '', member_display_name: '', member_status: '', team_id: 0, team_code: '', team_name: '' }, r, i, STRAY.userId, STRAY.email, 0)
+      })
+    return [...members, ...strays]
+  }
+  const mismatchOf = (r: PlatformUsageRecordRaw): boolean => r.upstream_model !== null && r.upstream_model !== r.model
+  const tokensOf = (r: PlatformUsageRecordRaw): number => r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens
   const adminFilter = (c: Req): AdminUsageRecord[] => {
     const p = q(c)
     const from = str(p.start_date)
@@ -410,6 +492,80 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         }
       }
       return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), models: [...by.values()].sort((x, y) => y.cost - x.cost), totals: totalsOf(rows, start, end) }
+    },
+
+    /** handlers_usage.go adminUsageRecords: the platform records, keyset cursor, platform administrator only. */
+    'GET /gatex/admin/usage-records': (c): PlatformUsagePage => {
+      const a = ctx.actor(c)
+      if (!a.platform) fail(403, 'GATEX_FORBIDDEN', 'platform administrator required')
+      const p = q(c)
+      const { start, end } = range(c, true)
+      const asc = str(p.sort_order) === 'asc'
+      if (!['', 'asc', 'desc'].includes(str(p.sort_order))) bad('invalid sort_order')
+      for (const k of ['team_id', 'user_id', 'api_key_id', 'account_id', 'group_id', 'page_size', 'billing_type'] as const) {
+        if (p[k] !== undefined && !/^\d+$/.test(str(p[k]))) bad(`invalid ${k}`)
+      }
+      const bounds = ['duration', 'first_token', 'tokens'].map((n) => {
+        const lo = p[`${n}_min`] === undefined ? null : Number(p[`${n}_min`])
+        const hi = p[`${n}_max`] === undefined ? null : Number(p[`${n}_max`])
+        if ((lo !== null && !(lo >= 0)) || (hi !== null && !(hi >= 0)) || (lo !== null && hi !== null && lo > hi)) bad(`invalid ${n} range`)
+        return { n, lo, hi }
+      })
+      if (p.request_type !== undefined && !['unknown', 'sync', 'stream', 'ws_v2', 'cyber', 'live'].includes(str(p.request_type))) bad('invalid request_type')
+      if (p.billing_mode !== undefined && !['token', 'per_request', 'image', 'video'].includes(str(p.billing_mode))) bad('invalid filter')
+      const ip = str(p.client_ip).trim()
+      if (ip && !/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]+:[0-9a-fA-F:.]*)$/.test(ip)) bad('invalid client_ip')
+      const size = Math.min(p.page_size ? Number(p.page_size) || 20 : 20, 100)
+      const cur = p.cursor ? decodeCursor(str(p.cursor), asc) : null
+      if (p.cursor && !cur) fail(400, 'GATEX_INVALID_CURSOR', 'invalid cursor')
+
+      let members: Set<number> | null = null
+      if (p.team_id !== undefined) {
+        const scope = mockUsageScope(a, Number(p.team_id), truthy(p.subtree))
+        if (!scope) fail(404, 'GATEX_NOT_FOUND', 'not found')
+        members = new Set((scope as MockUsageMember[]).map((m) => m.member_id))
+      }
+      const value = { duration: (r: PlatformUsageRecordRaw) => r.duration_ms, first_token: (r: PlatformUsageRecordRaw) => r.first_token_ms, tokens: tokensOf } as Record<string, (r: PlatformUsageRecordRaw) => number | null>
+      let rows = platformRows().filter((r) => {
+        const at = Date.parse(r.created_at)
+        if (at < start || at >= end) return false
+        if (members && !members.has(r.member_id)) return false
+        if (p.user_id !== undefined && r.user_id !== Number(p.user_id)) return false
+        if (p.api_key_id !== undefined && r.api_key_id !== Number(p.api_key_id)) return false
+        if (p.account_id !== undefined && r.account_id !== Number(p.account_id)) return false
+        if (p.group_id !== undefined && r.group_id !== Number(p.group_id)) return false
+        if (p.model && r.model !== str(p.model).trim()) return false
+        if (p.request_id && r.request_id !== str(p.request_id).trim()) return false
+        if (ip && r.ip_address !== ip) return false
+        if (p.request_type !== undefined && r.request_type !== str(p.request_type)) return false
+        if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false
+        if (p.billing_mode !== undefined && (r.billing_mode || 'token') !== str(p.billing_mode)) return false
+        if (p.upstream_model_mismatch !== undefined && mismatchOf(r) !== truthy(p.upstream_model_mismatch)) return false
+        for (const b of bounds) {
+          if (b.lo === null && b.hi === null) continue
+          const v = value[b.n](r)
+          if (v === null || (b.lo !== null && v < b.lo) || (b.hi !== null && v > b.hi)) return false
+        }
+        return true
+      })
+      rows.sort((x, y) => (Date.parse(y.created_at) - Date.parse(x.created_at) || y.id - x.id) * (asc ? -1 : 1))
+      const total = rows.length
+      if (cur) {
+        rows = rows.filter((r) => {
+          const at = Date.parse(r.created_at)
+          return asc ? at > cur.at || (at === cur.at && r.id > cur.id) : at < cur.at || (at === cur.at && r.id < cur.id)
+        })
+      }
+      const page = rows.slice(0, size)
+      const more = rows.length > size
+      const last = page[page.length - 1]
+      return {
+        items: page,
+        next_cursor: more && last ? encodeCursor(asc, Date.parse(last.created_at), last.id) : '',
+        has_more: more,
+        page_size: size,
+        ...(truthy(p.with_total) ? { total } : {})
+      }
     },
 
     'GET /admin/usage': (c): PaginatedResponse<AdminUsageRecord> => {

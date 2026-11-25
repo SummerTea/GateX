@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { http } from '../http'
 import { clearMockFaults, setMockFault, setMockLatency } from '../mock'
 import { createKey, deleteKey, listKeys, updateKey } from '../keys'
@@ -200,9 +200,21 @@ describe('mock /usage/dashboard/snapshot-v2 matches the Go handler', () => {
   })
 
   it('days are the days of the request\'s own zone', async () => {
-    const all = (await snap({ include_trend: true, timezone: 'Pacific/Kiritimati' })).trend as Array<{ date: string }>
-    const east = (await snap({ include_trend: true, timezone: 'Pacific/Pago_Pago' })).trend as Array<{ date: string }>
-    // the same instants fall on different days a day apart (UTC+14 and UTC-11)
-    expect(JSON.stringify(all.map((p) => p.date))).not.toBe(JSON.stringify(east.map((p) => p.date)))
+    // The generated records sit every 3 hours back from now, so whether the two day lists differ depended on the
+    // hour the test ran (the edge days of the range may or may not hold a record in each zone). The clock is pinned
+    // (Date only; timers stay real for the mock's own latency) to 00:30 UTC: the range is 11-22..11-25 and the newest
+    // record (00:30Z on the 25th) is 14:30 on the 25th at UTC+14 but 13:30 on the 24th at UTC-11.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-25T00:30:00Z'))
+    try {
+      const all = (await snap({ include_trend: true, timezone: 'Pacific/Kiritimati' })).trend as Array<{ date: string }>
+      const east = (await snap({ include_trend: true, timezone: 'Pacific/Pago_Pago' })).trend as Array<{ date: string }>
+      // the same instants fall on different days a day apart (UTC+14 and UTC-11)
+      expect(JSON.stringify(all.map((p) => p.date))).not.toBe(JSON.stringify(east.map((p) => p.date)))
+      expect(all.map((p) => p.date)).toEqual(['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25'])
+      expect(east.map((p) => p.date)).toEqual(['2026-11-22', '2026-11-23', '2026-11-24'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

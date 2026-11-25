@@ -27,6 +27,8 @@
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-test="usage-table">
       <div class="flex flex-wrap items-center justify-end gap-3 border-b border-border px-4 py-2">
+        <!-- What the list adds to its toolbar (the column settings of the platform list). -->
+        <slot name="toolbar" />
         <span v-if="exporting" class="text-body text-fg-muted tabular-nums" role="status" data-test="export-progress">{{ progressText }}</span>
         <GxButton v-if="exporting" size="sm" data-test="export-cancel" @click="cancelExport">{{ t('usage.export.cancel') }}</GxButton>
         <GxButton v-else size="sm" :disabled="list.loading.value || list.items.value.length === 0" :title="list.items.value.length === 0 ? t('usage.export.empty') : undefined" data-test="export" @click="runExport">
@@ -41,9 +43,12 @@
       </div>
       <!-- The platform list could not read who its upstream users are: said, so the addresses are not taken for the whole truth. -->
       <p v-if="list.items.value.some((r) => r.whoFailed)" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-who-failed">{{ t('usage.resolveFailed') }}</p>
-      <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" :columns="source.columns" @detail="openDetail">
-        <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.empty')" @retry="list.reload" @reset="list.reset(resetKeep)" /></template>
-      </UsageRecordsTable>
+      <!-- A list may bring its own table (slot `table`); the empty state stays the panel's. -->
+      <slot name="table" :list="list" :loading="initialLoading" :open-detail="openDetail" :empty="emptyState">
+        <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" :columns="source.columns" @detail="openDetail">
+          <template #empty><component :is="emptyState" /></template>
+        </UsageRecordsTable>
+      </slot>
       <GxPagination
         v-if="source.paging === 'page' && list.total.value > 0"
         :total="list.total.value"
@@ -150,6 +155,10 @@ onBeforeUnmount(() => {
   statsController?.abort()
   exportController?.abort()
 })
+
+/** The table's empty state: an error with retry, "no match" with reset, or plain empty. */
+const emptyState = () =>
+  h(TableEmpty, { error: list.error.value, filtered: list.filtered.value, title: t('usage.empty'), onRetry: list.reload, onReset: () => list.reset(props.resetKeep) })
 
 /* ---- detail ---- */
 const drawer = reactive<{ open: boolean; row: UsageRecord | null }>({ open: false, row: null })

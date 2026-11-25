@@ -1,7 +1,7 @@
 import type { UsageErrorParams, UsageFilterParams } from '@/api/usageRecords'
 import { REQUEST_TYPES, USAGE_ERROR_CATEGORIES } from '@/api/usageRecords'
 import { formatDate } from '@/components/house'
-import { boolField, dateRangeField, enumField, idField, numberField, textField, type FilterValues } from '@/composables/listFields'
+import { boolField, dateRangeField, enumField, idField, numberField, textField, type FieldCodec, type FilterValues } from '@/composables/listFields'
 
 /** The filters of the call list; the key is also the URL key. */
 export const usageFields = {
@@ -71,16 +71,89 @@ export const teamUsageFields = {
 }
 export type TeamUsageFilterValues = FilterValues<typeof teamUsageFields>
 
-/** The filters of the platform-wide list (upstream GET /admin/usage). */
+/** A local wall time to the second, `YYYY-MM-DDTHH:mm:ss` (the browser's zone); '' = open. */
+export interface InstantRange {
+  from: string
+  to: string
+}
+
+const WALL_SECONDS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/
+
+/** The instant of a `YYYY-MM-DDTHH:mm:ss` in the browser's zone; null when it is not a real wall time. */
+export function parseWallSeconds(s: string): Date | null {
+  const m = WALL_SECONDS.exec(s)
+  if (!m) return null
+  const [y, mo, d, h, mi, se] = m.slice(1).map(Number)
+  const t = new Date(y, mo - 1, d, h, mi, se)
+  return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se ? t : null
+}
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+/** `YYYY-MM-DDTHH:mm:ss` of an instant in the browser's zone. */
+export const wallSeconds = (d: Date): string =>
+  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+
+/** Two URL keys, `<name>_from` / `<name>_to`, each a wall time to the second; an inverted pair resets to open. */
+export function instantRangeField(): FieldCodec<InstantRange> {
+  const def: InstantRange = { from: '', to: '' }
+  return {
+    default: def,
+    keys: (n) => [`${n}_from`, `${n}_to`],
+    parse: (n, raw) => {
+      const pick = (k: string): string => {
+        const v = raw[k]?.[0] ?? ''
+        return parseWallSeconds(v) ? v : ''
+      }
+      const r = { from: pick(`${n}_from`), to: pick(`${n}_to`) }
+      return r.from && r.to && r.from >= r.to ? { ...def } : r
+    },
+    serialise: (n, v) => ({ ...(v.from ? { [`${n}_from`]: v.from } : {}), ...(v.to ? { [`${n}_to`]: v.to } : {}) })
+  }
+}
+
+/** No window chosen: the last 24 hours up to now, to the second (AIStack's default). */
+export const DEFAULT_WINDOW_MS = 24 * 3600 * 1000
+
+/**
+ * The window a platform request carries. Open on both ends: the last 24 hours. Only the start: from there to now.
+ * Only the end: the 24 hours before it.
+ */
+export function effectiveInstants(r: InstantRange, now = new Date()): { from: Date; to: Date } {
+  const from = r.from ? parseWallSeconds(r.from) : null
+  const to = r.to ? parseWallSeconds(r.to) : null
+  const end = to ?? (from && from.getTime() > now.getTime() ? new Date(from.getTime() + DEFAULT_WINDOW_MS) : new Date(Math.floor(now.getTime() / 1000) * 1000))
+  return { from: from ?? new Date(end.getTime() - DEFAULT_WINDOW_MS), to: end }
+}
+
+export const REQUEST_TYPE_VALUES = ['sync', 'stream', 'ws_v2', 'cyber', 'live'] as const
+export const BILLING_MODE_VALUES = ['token', 'per_request', 'image', 'video'] as const
+
+const bound = () => numberField({ min: 0, max: 2 ** 40, int: true })
+
+/**
+ * The filters of the platform list (GET /gatex/admin/usage-records). The URL key is the name. `team` reads its
+ * subtree (a team with its descendants); `mismatch` is upstream's upstream_model_mismatch.
+ */
 export const platformUsageFields = {
-  range: dateRangeField(),
+  time: instantRangeField(),
   user: idField(),
+  team: idField(),
   key: idField(),
-  account: idField(),
   model: textField('', { maxLength: 200 }),
   request: textField('', { maxLength: 255 }),
-  stream: enumField(STREAM_VALUES),
-  billing: enumField(BILLING_VALUES)
+  account: idField(),
+  group: idField(),
+  ip: textField('', { maxLength: 64 }),
+  type: enumField(REQUEST_TYPE_VALUES),
+  billing: enumField(BILLING_VALUES),
+  mode: enumField(BILLING_MODE_VALUES),
+  mismatch: enumField(['1', '0'] as const),
+  dur_min: bound(),
+  dur_max: bound(),
+  ttft_min: bound(),
+  ttft_max: bound(),
+  tok_min: bound(),
+  tok_max: bound()
 }
 export type PlatformUsageFilterValues = FilterValues<typeof platformUsageFields>
 

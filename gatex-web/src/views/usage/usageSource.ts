@@ -1,21 +1,22 @@
 import {
-  getAdminUsageStats,
   getTeamUsageRecord,
   getUsageRecord,
   getUsageStats,
+  fromPlatformRecord,
   fromTeamRecord,
-  listAdminUsage,
+  listPlatformUsageRecords,
   listTeamUsageRecords,
   listUsageRecords,
-  type AdminUsageFilterParams,
+  type PlatformUsageParams,
   type TeamUsageRecordParams,
   type UsageRecord
 } from '@/api/usageRecords'
 import { teamUsage } from '@/api/team'
-import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'
+import { formatDate } from '@/components/house'
 import { i18n } from '@/i18n'
 import {
   browserTimezone,
+  effectiveInstants,
   effectiveRange,
   rangeDays,
   TEAM_RANGE_MAX_DAYS,
@@ -156,76 +157,76 @@ export function teamUsageSource(ownTeamId: () => number): UsageSource<TeamUsageF
   }
 }
 
-export function toPlatformParams(f: PlatformUsageFilterValues): AdminUsageFilterParams {
-  const { from, to } = effectiveRange(f.range)
+/** The window of a platform request, refused here when the server would refuse it (a deep link can carry any). */
+function platformWindow(f: PlatformUsageFilterValues): { from: Date; to: Date } {
+  const w = effectiveInstants(f.time)
+  if (w.from.getTime() >= w.to.getTime()) throw { message: i18n.global.t('team.usage.rangeInverted') }
+  if (w.to.getTime() - w.from.getTime() > TEAM_RANGE_MAX_DAYS * 86400000) throw { message: i18n.global.t('team.usage.rangeTooLarge', { max: TEAM_RANGE_MAX_DAYS }) }
+  return w
+}
+
+const optNum = (v: number | null): number | undefined => (v === null ? undefined : v)
+
+/** The query of GET /gatex/admin/usage-records for the applied filters (no paging). */
+export function toPlatformParams(f: PlatformUsageFilterValues): PlatformUsageParams {
+  const w = platformWindow(f)
   return {
-    start_date: from,
-    end_date: to,
-    timezone: browserTimezone(),
-    user_id: f.user ?? undefined,
-    api_key_id: f.key ?? undefined,
-    account_id: f.account ?? undefined,
+    start: w.from.toISOString(),
+    end: w.to.toISOString(),
+    team_id: optNum(f.team),
+    subtree: f.team !== null || undefined,
+    user_id: optNum(f.user),
+    api_key_id: optNum(f.key),
+    account_id: optNum(f.account),
+    group_id: optNum(f.group),
     model: f.model.trim() || undefined,
-    stream: streamOf(f.stream),
-    billing_type: billingOf(f.billing)
+    request_id: f.request.trim() || undefined,
+    client_ip: f.ip.trim() || undefined,
+    request_type: f.type || undefined,
+    billing_type: billingOf(f.billing),
+    billing_mode: f.mode || undefined,
+    upstream_model_mismatch: f.mismatch === '' ? undefined : f.mismatch === '1',
+    duration_min: optNum(f.dur_min),
+    duration_max: optNum(f.dur_max),
+    first_token_min: optNum(f.ttft_min),
+    first_token_max: optNum(f.ttft_max),
+    tokens_min: optNum(f.tok_min),
+    tokens_max: optNum(f.tok_max)
   }
 }
 
 /**
- * Every record of the platform: upstream's admin usage log (platform administrator only), page-number paging.
- * It has no single-record endpoint, so the drawer shows the row. /admin/usage/stats has no request-id filter:
- * no summary while one is set.
+ * Every record of the platform: GateX's GET /gatex/admin/usage-records (platform administrator only), keyset
+ * cursor paging like the team list, the membership (person and team) of each row attached by the server. It has
+ * no single-record endpoint, so the drawer shows the row, and no summary (the page has no stats strip).
  *
- * The total: without `exact_total` the endpoint answers only "this page and one more" (seen on a real
- * server: 4 for 11 rows at 3 a page), and with it every request pays a count over the filtered set. So the
- * count is asked for once per query, on its first page, and that total is reused while paging through the
- * same filters (the list's pager and the export alike); a later page whose query has no known total (a
- * reload in the middle) asks again. One source per list: it remembers the last total.
+ * The total: `with_total` makes the server count the filtered set (bounded; it may answer without one). It is
+ * asked for on the first page of a query only and kept while paging through the same filters, the list's
+ * pager and the export alike. One source per list: it remembers the last total.
  */
 export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
-  let known: { query: string; total: number } | null = null
-  /**
-   * Upstream's rows name the upstream user (a synthetic `<team code>-<e-mail>` address). Each page read is
-   * followed by the resolve of that page's user ids: de-duplicated, ids answered in the last five minutes
-   * are not asked again, at most 200 ids per request. A list page (20 to 50 rows) is one request; an export
-   * page (1000 rows) is at most five, one after the other. Never a request per row.
-   * When the resolve fails the page is still shown, with the upstream addresses; its rows are marked
-   * (`whoFailed`) so the list can say so and the export does not pass them off as "no such person".
-   */
-  const resolver = createNativeResolver()
-  async function withPeople(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
-    try {
-      const people = await resolver.resolve(items.map((r) => r.user?.id), signal)
-      return items.map((r) => {
-        const p = r.user ? people.get(r.user.id) : null
-        return p ? { ...r, who: { name: resolvedName(p), email: p.person.email, team_code: p.team.code, team_name: p.team.name, member_status: p.member_status } } : r
-      })
-    } catch (e) {
-      if (signal.aborted) throw e
-      return items.map((r) => (r.user ? { ...r, whoFailed: true } : r))
-    }
-  }
+  let known: { query: string; total: number | undefined } | null = null
   return {
-    paging: 'page',
-    maxPageSize: 1000,
+    paging: 'cursor',
+    maxPageSize: 100,
+    // What the export writes (the table is PlatformRecordsTable, with its own column settings).
     columns: ['user', 'account'],
     showUpstream: true,
     async list(q) {
-      const filters = { ...toPlatformParams(q.filters), request_id: q.filters.request.trim() || undefined }
-      const query = JSON.stringify(filters)
-      const reuse = q.page > 1 && known?.query === query ? known.total : null
-      const res = await listAdminUsage(
-        { ...filters, exact_total: reuse === null ? true : undefined, page: q.page, page_size: q.pageSize, sort_by: q.sort.by, sort_order: q.sort.order },
+      const filters = toPlatformParams(q.filters)
+      const query = JSON.stringify([filters, q.sort.order])
+      const first = q.cursor === null
+      const res = await listPlatformUsageRecords(
+        { ...filters, sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100), with_total: first || undefined },
         q.signal
       )
-      if (reuse === null) known = { query, total: res.total }
-      return { items: await withPeople(res.items, q.signal), total: reuse ?? res.total }
+      if (first) known = { query, total: res.total }
+      const total = known?.query === query ? known.total : undefined
+      return { items: res.items.map(fromPlatformRecord), nextCursor: res.has_more && res.next_cursor ? res.next_cursor : null, ...(total === undefined ? {} : { total }) }
     },
-    async stats(f, signal) {
-      if (f.request.trim()) return null
-      const s = await getAdminUsageStats(toPlatformParams(f), signal)
-      return { requests: s.total_requests, tokens: s.total_tokens, cost: s.total_actual_cost, durationMs: s.average_duration_ms }
-    },
-    range: (f) => effectiveRange(f.range)
+    range: (f) => {
+      const w = effectiveInstants(f.time)
+      return { from: formatDate(w.from), to: formatDate(w.to) }
+    }
   }
 }

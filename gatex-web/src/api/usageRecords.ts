@@ -349,6 +349,92 @@ export async function getUsageRecordBody(id: number, signal?: AbortSignal): Prom
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Platform records (GateX): GET /gatex/admin/usage-records (handlers_usage.go adminUsageRecords,
+ * usage/platform_records.go), platform administrator only. Keyset cursor like the team records; the
+ * filters upstream's /admin/usage also has keep upstream's semantics, the rest (team, client IP, an
+ * instant range, latency and token ranges) are GateX's.
+ * Errors: 400 GATEX_INVALID_REQUEST / GATEX_INVALID_RANGE / GATEX_RANGE_TOO_LARGE / GATEX_INVALID_CURSOR,
+ * 404 GATEX_NOT_FOUND (team), 503 GATEX_USAGE_QUERY_TIMEOUT.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** usage.PlatformRecord: the team view plus the upstream user, the serving account and the upstream side. */
+export interface PlatformUsageRecordRaw extends TeamUsageRecordRaw {
+  user_id: number
+  /** The upstream user row's (synthetic) address. */
+  user_email: string
+  account_id: number | null
+  account_name: string
+  upstream_model: string | null
+  upstream_endpoint: string | null
+  reasoning_effort: string | null
+  image_count: number
+}
+
+export interface PlatformUsagePage extends Omit<TeamUsagePage, 'items'> {
+  items: PlatformUsageRecordRaw[]
+}
+
+export interface PlatformUsageParams {
+  /** RFC 3339, to the second; [start, end), at most 93 days. */
+  start: string
+  end: string
+  team_id?: number
+  subtree?: boolean
+  user_id?: number
+  api_key_id?: number
+  account_id?: number
+  group_id?: number
+  model?: string
+  request_id?: string
+  request_type?: string
+  billing_type?: number
+  billing_mode?: string
+  upstream_model_mismatch?: boolean
+  client_ip?: string
+  duration_min?: number
+  duration_max?: number
+  first_token_min?: number
+  first_token_max?: number
+  tokens_min?: number
+  tokens_max?: number
+  sort_order?: 'asc' | 'desc'
+  cursor?: string
+  /** at most 100 */
+  page_size?: number
+  with_total?: boolean
+}
+
+/** A platform record as the record every list, the export and the drawer use. */
+export function fromPlatformRecord(r: PlatformUsageRecordRaw): UsageRecord {
+  const base = fromTeamRecord(r)
+  const member = r.member_id > 0
+  return {
+    ...base,
+    upstream_endpoint: r.upstream_endpoint,
+    reasoning_effort: r.reasoning_effort,
+    image_count: r.image_count,
+    member: member ? base.member : null,
+    team: member ? base.team : null,
+    user: { id: r.user_id, email: r.user_email },
+    who: member
+      ? { name: r.member_display_name || r.member_email, email: r.member_email, team_code: r.team_code, team_name: r.team_name, member_status: r.member_status }
+      : null,
+    account: r.account_id !== null ? { id: r.account_id, name: r.account_name } : null,
+    upstream_model: r.upstream_model
+  }
+}
+
+export async function listPlatformUsageRecords(p: PlatformUsageParams, signal?: AbortSignal): Promise<PlatformUsagePage> {
+  const params = clean({
+    ...p,
+    subtree: p.subtree ? 1 : undefined,
+    with_total: p.with_total ? 1 : undefined,
+    upstream_model_mismatch: p.upstream_model_mismatch === undefined ? undefined : p.upstream_model_mismatch ? 'true' : 'false'
+  })
+  return (await http.get<PlatformUsagePage>('/gatex/admin/usage-records', { params, signal })).data
+}
+
+/* ------------------------------------------------------------------------------------------------
  * Platform-wide records: upstream's admin endpoints (handler/admin/usage_handler.go), platform
  * administrator only. GET /admin/usage, /admin/usage/stats, /admin/usage/search-users,
  * /admin/usage/search-api-keys; accounts are searched with GET /admin/accounts.

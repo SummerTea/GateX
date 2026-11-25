@@ -4,9 +4,8 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { formatDate } from '@/components/house'
-import { collectUsageRows } from '../usageExport'
 import { effectiveRange } from '../usageFilters'
-import { platformUsageSource, toTeamRecordParams } from '../usageSource'
+import { toTeamRecordParams } from '../usageSource'
 import { $, $$, btn, click, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { cellsOf, headers, labelFor, openUsage, readBlob, tableRows } from './usageHelpers'
 
@@ -20,7 +19,7 @@ const TOTALS = /\/teams\/\d+\/usage$/
 const recordCalls = () => page.get(RECORDS)
 const totalCalls = () => page.get(TOTALS)
 const adminCalls = () => page.get(/^\/admin\/usage$/)
-const adminStats = () => page.get(/^\/admin\/usage\/stats$/)
+const platformCalls = () => page.get(/^\/gatex\/admin\/usage-records$/)
 const ownCalls = () => page.get(/^\/usage$/)
 const range = () => effectiveRange({ from: '', to: '' })
 
@@ -82,11 +81,12 @@ describe('调用明细: the scope switch per role', () => {
       ['全平台', '/usage/all']
     ])
     click($('[data-test=scope-all]'))
-    await waitFor(() => adminCalls().length === 1)
+    await waitFor(() => platformCalls().length === 1)
     expect(router.currentRoute.value.path).toBe('/usage/all')
     expect(recordCalls()).toHaveLength(0)
-    // 错误请求 belongs to the own list only
-    expect($('[data-test=page-tabs]')).toBeNull()
+    expect(adminCalls()).toHaveLength(0)
+    // 全平台 has its own 错误请求 (the ops error log)
+    expect($$('[data-test=page-tabs] [role=tab]').map((b) => b.textContent!.trim())).toEqual(['调用明细', '错误请求'])
   })
 
   it('a filter of one scope does not travel to another', async () => {
@@ -389,128 +389,3 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
   })
 })
 
-describe('调用明细 · 全平台 (upstream GET /admin/usage)', () => {
-  it('asks the admin list and its stats for the last seven days; the table adds 用户 and 上游账号', async () => {
-    await open('admin@gatex.dev', '/usage/all')
-    expect(adminCalls()).toHaveLength(1)
-    expect(adminCalls()[0].params).toMatchObject({ page: 1, page_size: 20, start_date: range().from, end_date: range().to, sort_by: 'created_at', sort_order: 'desc', exact_total: true })
-    for (const k of ['user_id', 'api_key_id', 'account_id', 'model', 'request_id', 'stream', 'billing_type']) expect(adminCalls()[0].params).not.toHaveProperty(k)
-    // 用户: the person and team behind the upstream row (resolved), not its `<team code>-<e-mail>` address
-    expect(headers().slice(0, 4)).toEqual(['时间', '用户', '上游账号', '模型'])
-    expect(tableRows()).toHaveLength(20)
-    expect(tableRows().every((r) => cellsOf(r)[1].includes('@gatex.dev') && /^(openai-main|anthropic-pool)$/.test(cellsOf(r)[2]))).toBe(true)
-    expect($$('[data-test=usage-who]')).toHaveLength(20)
-    expect($$('[data-test=usage-upstream-user]')).toHaveLength(0)
-    expect(tableRows().every((r) => !/^(rd|platform|mkt|root)-/.test(cellsOf(r)[1]))).toBe(true)
-    await waitFor(() => adminStats().length === 1 && $('[data-test=usage-stats]')!.textContent!.includes('平均耗时'))
-    expect(adminStats()[0].params).toMatchObject({ start_date: range().from, end_date: range().to })
-    expect(adminStats()[0].params).not.toHaveProperty('page')
-    expect(recordCalls()).toHaveLength(0)
-  })
-
-  it('every filter of a deep link reaches the list; the stats get the same ones', async () => {
-    await open('admin@gatex.dev', '/usage/all?user=1004&key=7&account=2&model=gpt-4o&stream=1&billing=0&range_from=2026-11-01&range_to=2026-11-30')
-    const want = { user_id: 1004, api_key_id: 7, account_id: 2, model: 'gpt-4o', stream: true, billing_type: 0, start_date: '2026-11-01', end_date: '2026-11-30' }
-    expect(adminCalls()[0].params).toMatchObject(want)
-    await waitFor(() => adminStats().length === 1)
-    expect(adminStats()[0].params).toMatchObject(want)
-  })
-
-  it('the stats endpoint has no request-id filter: with one set the strip says "not applicable"', async () => {
-    await open('admin@gatex.dev', '/usage/all?request=req_4_0001')
-    expect(adminCalls()[0].params).toMatchObject({ request_id: 'req_4_0001' })
-    await waitFor(() => !!$('[data-test=usage-stats-na]'))
-    expect(adminStats()).toHaveLength(0)
-    expect(tableRows()).toHaveLength(1)
-  })
-
-  it('user, key and account are looked up on the server; a picked user narrows the keys', async () => {
-    await open('admin@gatex.dev', '/usage/all')
-    const keyLookups = () => page.get(/^\/admin\/usage\/search-api-keys$/)
-    const userLookups = () => page.get(/^\/admin\/usage\/search-users$/)
-    await waitFor(() => keyLookups().length === 1 && page.get(/^\/admin\/accounts$/).length === 1)
-    expect(keyLookups()[0].params).not.toHaveProperty('user_id')
-    expect(userLookups()).toHaveLength(0) // nothing is searched until something is typed
-
-    click(document.getElementById(labelFor('上游用户')))
-    await waitFor(() => !!$('.select-search-input'))
-    setInput($<HTMLInputElement>('.select-search-input'), 'bob')
-    await waitFor(() => userLookups().length === 1)
-    expect(userLookups()[0].params).toMatchObject({ q: 'bob' })
-    await waitFor(() => $$('[role=option]').some((o) => o.textContent!.includes('platform-bob@gatex.dev')))
-    click($$('[role=option]').find((o) => o.textContent!.includes('platform-bob@gatex.dev')))
-    await waitFor(() => adminCalls().length === 2)
-    expect(adminCalls()[1].params).toMatchObject({ user_id: 1004 })
-    await waitFor(() => keyLookups().length === 2)
-    expect(keyLookups()[1].params).toMatchObject({ user_id: 1004 })
-    await waitFor(() => tableRows().length > 0 && tableRows().every((r) => cellsOf(r)[1].includes('bob@gatex.dev') && cellsOf(r)[1].startsWith('Bob')))
-    expect(document.getElementById(labelFor('上游用户'))!.textContent).toContain('platform-bob@gatex.dev')
-
-    await pickOption(labelFor('上游账号'), 'anthropic-pool')
-    await waitFor(() => adminCalls().length === 3)
-    expect(adminCalls()[2].params).toMatchObject({ user_id: 1004, account_id: 2 })
-    await waitFor(() => tableRows().length > 0 && tableRows().every((r) => cellsOf(r)[2] === 'anthropic-pool'))
-  })
-
-  it('the detail shows the account and the upstream model and endpoint (there is no single-record endpoint to refresh from)', async () => {
-    await open('admin@gatex.dev', '/usage/all')
-    const before = page.cap.calls.length
-    click($('[data-test=usage-detail]'))
-    await waitFor(() => !!$('[data-test=usage-detail-body]'))
-    await flushPromises()
-    const text = $('[data-test=usage-detail-body]')!.textContent!
-    expect(text).toMatch(/上游账号(openai-main|anthropic-pool)/)
-    expect(text).toContain('上游模型')
-    expect(text).toContain('上游入口/v1/responses')
-    expect(text).toMatch(/上游用户[a-z]+-[a-z]+@gatex\.dev/)
-    expect(page.cap.calls.slice(before)).toHaveLength(0)
-  })
-
-  it('the exact count is asked once per query: on its first page, not while paging, and again when a filter changes', async () => {
-    await open('admin@gatex.dev', '/usage/all')
-    expect(adminCalls()[0].params).toMatchObject({ page: 1, exact_total: true })
-    const total = () => $('[data-test=usage-table]')!.textContent!.replace(/\s+/g, ' ').match(/共 ([\d,]+) 条/)?.[1]
-    const first = total()
-    expect(Number(first!.replace(/,/g, ''))).toBeGreaterThan(40)
-
-    click(btn('2'))
-    await waitFor(() => adminCalls().length === 2)
-    expect(adminCalls()[1].params).toMatchObject({ page: 2, page_size: 20 })
-    expect(adminCalls()[1].params).not.toHaveProperty('exact_total')
-    click(btn('3'))
-    await waitFor(() => adminCalls().length === 3)
-    expect(adminCalls()[2].params).not.toHaveProperty('exact_total')
-    await waitFor(() => tableRows().length > 0)
-    expect(total()).toBe(first) // the pager keeps the total it was given on page 1
-
-    await pickOption(labelFor('上游账号'), 'anthropic-pool')
-    await waitFor(() => adminCalls().length === 4)
-    expect(adminCalls()[3].params).toMatchObject({ page: 1, account_id: 2, exact_total: true })
-    await waitFor(() => total() !== first)
-  })
-
-  it('a page other than the first with no total known for its query (a reload in the middle) asks for the count', async () => {
-    await open('admin@gatex.dev', '/usage/all?page=2')
-    expect(adminCalls()[0].params).toMatchObject({ page: 2, exact_total: true })
-    click(btn('3'))
-    await waitFor(() => adminCalls().length === 2)
-    expect(adminCalls()[1].params).not.toHaveProperty('exact_total')
-  })
-
-  it('the export asks for the count once and pages on without it', async () => {
-    await open('admin@gatex.dev', '/usage/all')
-    // The export's own walk over the source (collectUsageRows), with a small page so it needs several.
-    const filters = { range: { from: '', to: '' }, user: null, key: null, account: null, model: '', request: '', stream: '', billing: '' } as const
-    const before = adminCalls().length
-    const res = await collectUsageRows({ ...platformUsageSource(), maxPageSize: 50 }, { ...filters })
-    const calls = adminCalls().slice(before).map((c) => c.params)
-    expect(calls.length).toBeGreaterThan(2)
-    expect(calls.map((c) => c.exact_total)).toEqual([true, ...calls.slice(1).map(() => undefined)])
-    expect(calls.map((c) => c.page)).toEqual(calls.map((_c, i) => i + 1))
-    expect(calls.every((c) => c.page_size === 50)).toBe(true)
-    expect(new Set(res.rows.map((r) => r.id)).size).toBe(res.rows.length)
-    expect(res.partial).toBe(false)
-    // no request beyond the last page that holds rows
-    expect(calls.length).toBe(Math.ceil(res.rows.length / 50))
-  })
-})

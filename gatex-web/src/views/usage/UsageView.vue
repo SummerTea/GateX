@@ -19,7 +19,10 @@
 
     <!-- Keyed by scope: each list has its own filters and URL keys, so nothing carries over. -->
     <TeamUsagePanel v-if="scope === 'team'" key="team" />
-    <PlatformUsagePanel v-else-if="scope === 'all'" key="all" />
+    <template v-else-if="scope === 'all'">
+      <PlatformUsagePanel v-if="tab === 'calls'" key="all" />
+      <PlatformErrorsPanel v-else key="all-errors" />
+    </template>
     <template v-else>
       <UsageRecordsPanel v-if="tab === 'calls'" key="mine" :source="ownUsageSource" :fields="usageFields">
         <template #filters="{ list }">
@@ -40,6 +43,7 @@ import { Page, PageHeader, type PageTab } from '@/components/house'
 import { decodeEntities } from '@/components/house'
 import { useFeaturesStore } from '@/stores/features'
 import { useSessionStore } from '@/stores/session'
+import PlatformErrorsPanel from './PlatformErrorsPanel.vue'
 import PlatformUsagePanel from './PlatformUsagePanel.vue'
 import TeamUsagePanel from './TeamUsagePanel.vue'
 import UsageErrorsPanel from './UsageErrorsPanel.vue'
@@ -71,7 +75,8 @@ const scopes = computed(() => {
  * (allow_user_view_error_requests). While that is unknown the tab stays, and the panel's own 403 handling
  * says so. Without it there is one list and no tab strip.
  */
-const errorsOffered = computed(() => props.scope === 'mine' && features.userErrorView !== false)
+// 全平台 always has it: the failed requests of the ops error log (the platform administrator's own switch is the ops page's).
+const errorsOffered = computed(() => props.scope === 'all' || (props.scope === 'mine' && features.userErrorView !== false))
 const tabs = computed<PageTab[] | undefined>(() =>
   errorsOffered.value
     ? [

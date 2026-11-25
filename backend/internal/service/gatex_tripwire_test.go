@@ -444,6 +444,7 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/handler/auth_handler.go":            1,
 		"internal/handler/auth_oauth_pending_flow.go": 2,
 		"internal/handler/auth_wechat_oauth.go":       1,
+		"internal/service/gatex_settings.go":          1, // GateX-owned file: per-key settings writes for 系统设置 (refreshCachedSettings)
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {

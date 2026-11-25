@@ -31,7 +31,7 @@ func (c *countingOps) RefreshRuntimeSettings(context.Context) error {
 }
 
 // The migrations leave the OpenAI advanced scheduler on (upstream's 111 seeds
-// 'false'; gatex_0006 switches that seed once), and upstream parses it as on.
+// 'false'; gatex_0007 switches that seed once), and upstream parses it as on.
 func TestAdvancedSchedulerOnAfterMigrations(t *testing.T) {
 	e := newEnv(t, envOpts{})
 	v, ok := e.settingValue("openai_advanced_scheduler_enabled")
@@ -41,7 +41,7 @@ func TestAdvancedSchedulerOnAfterMigrations(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, all.OpenAIAdvancedSchedulerEnabled)
 	var applied bool
-	require.NoError(t, e.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = 'gatex_0006_sys_openai_scheduler_default.sql')`).Scan(&applied))
+	require.NoError(t, e.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = 'gatex_0007_sys_openai_scheduler_default.sql')`).Scan(&applied))
 	require.True(t, applied)
 }
 

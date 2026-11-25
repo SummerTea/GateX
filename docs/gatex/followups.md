@@ -290,3 +290,22 @@
 
 - 缓存命中率 = 缓存读取 /（输入 + 缓存创建 + 缓存读取），与仪表盘卡片一致。
 - `active-members` 的"本月"是对整月 `usage_logs` 的 `COUNT(DISTINCT user_id)`，较重，靠 Heavy 限流和 30 秒缓存。
+
+## 2026-11-26 上游控制台隐藏、系统设置、高级调度默认开启
+
+### 部署清单（追加）
+
+- **上游控制台默认关闭**：配置 `gatex.console`（环境变量 `GATEX_CONSOLE`），默认 `false`。关闭时 `/console` 和 `/console/*` 一律 404，原来转发进控制台的上游路径（`/admin/*`、`/payment/*`、`/setup` 等）交给 GateX 前端。新前端里不再有任何进控制台的入口。需要临时用控制台（例如误开了 `backend_mode_enabled` 要关掉）时设 `true` 并重启。没有打包 GateX 前端（降级模式）时控制台照常提供，不看这个开关。初始化向导是安装前单独起的服务，不受影响。
+- **高级调度默认开启**：迁移 `gatex_0007_sys_openai_scheduler_default.sql` 把 `openai_advanced_scheduler_enabled` 写成 `true`：键不存在时插入，值仍是 `false`（上游迁移 111 的种子值）时改掉，其他值不动。每个库只执行一次，之后管理员再改不会被覆盖。**副作用**：升级前有人特意存了 `false` 的库也会被改成 `true` 一次。GateX 还没有正式部署过，目前只影响开发库；首次正式部署之后这个迁移不能再改。调度器按 TTL 懒加载这个值，迁移在服务启动前跑完，不需要额外重启。
+- 迁移编号按分支预先分配（b-rate 0006、fe-sys 0007、fe-usage 0008、b-catalog 0009），合并时核对顺序。
+
+### 系统设置
+
+- 页面 `/platform/settings`（仅平台管理员），开关：模型广场 `model_plaza_enabled`、运维监控 `ops_monitoring_enabled`、成员查看错误请求 `allow_user_view_error_requests`。
+- 接口 `GET`/`PATCH /api/v1/gatex/admin/settings`：只接受这三个键的布尔值，只写请求里给出的键，不走上游整对象的 `PUT /admin/settings`。写入后刷新上游的设置缓存（`refreshCachedSettings`），改运维监控时立即刷新运维的运行时开关。审计动作 `gatex.settings.update`，另有 slog 记录前后值。
+- 没放进来的：`backend_mode_enabled`（打开会挡住所有成员，只在系统状态里只读显示）、`payment_enabled` 和 `risk_control_enabled`（对应页面只在控制台里）、注册类开关（GateX 没有自助注册）。
+
+### 对上游的改动清单（追加）
+
+- 放在上游包里的 GateX 自有文件：`backend/internal/service/gatex_settings.go`（按键读写设置并调用上游未导出的 `refreshCachedSettings`，带 `GATEX-HOOK` 标记，已登记到 `gatex_tripwire_test.go`）。上游改 `refreshCachedSettings` 的名字或签名时要跟着改。
+- 数据库：`gatex_0007` 写上游 `settings` 表的一行（见上）。

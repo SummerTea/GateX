@@ -4,10 +4,9 @@
       <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.flags.title') }}</h2>
       <div class="flex items-center gap-2">
         <GxButton :loading="flags.loading.value" data-test="flags-refresh" @click="flags.reload">{{ t('platform.system.refresh') }}</GxButton>
-        <a href="/console/admin/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="flags-console-link">
-          {{ t('platform.system.flags.openConsole') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
+        <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="flags-settings-link">
+          {{ t('models.openSettings') }}
+        </RouterLink>
       </div>
     </div>
     <div v-if="flags.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="flags-error">
@@ -27,13 +26,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { getAdminSettings } from '@/api/settings'
 import { GxButton, GxSkeleton, GxTag } from '@/components/base'
-import { GxIcon } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 
 /**
- * The upstream switches GateX depends on, read-only (GET /admin/settings; they are edited in the console).
+ * The upstream switches GateX depends on, read-only (GET /admin/settings). The first two are edited on 系统设置
+ * (/platform/settings); payment and backend mode have no GateX switch.
  * Tones: the model plaza off leaves the model catalog empty (warning); backend mode on blocks every
  * non-admin user, so team members cannot work (danger); the other two are plain information.
  */

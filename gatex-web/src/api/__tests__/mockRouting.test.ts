@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { getRoutingGroup, getSchedulerParams, listGroupAccounts, listRoutingGroups, updateAccountScheduling, updateRoutingGroup } from '../routing'
+import { getRoutingGroup, listGroupAccounts, listRoutingGroups, updateAccountScheduling, updateRoutingGroup } from '../routing'
 import { mockAccountRecord, patchMockAccount } from '../mock/accountsData'
 import { mockRoutingGroup } from '../mock/routingData'
 import { http } from '../http'
@@ -144,12 +144,5 @@ describe('the shared accounts mock serves what the routing page needs', () => {
     const [a] = (await http.get<{ items: Array<Record<string, unknown>> }>('/admin/accounts', { params: { search: 'openai-main' } })).data.items
     expect(JSON.stringify(a)).not.toContain('sk-mock')
     expect(a.credentials_status).toEqual({ has_api_key: true })
-  })
-
-  it('the settings carry the scheduler keys: the effective value wins over the configured one', async () => {
-    const p = await getSchedulerParams()
-    expect(p.flags).toEqual({ enabled: true, sticky_weighted_enabled: true, subscription_priority_enabled: false })
-    expect(p.numbers.lb_top_k).toBe('5')
-    expect(p.numbers.weight_queue).toBe('0.7')
   })
 })

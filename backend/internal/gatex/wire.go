@@ -81,10 +81,11 @@ func ProvideModule(
 		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys,
 		AuthCache: authCache, BillingCache: billingCache, Totp: totp, RefreshTokens: refreshTokens,
 		Dashboard: dashboard, RedeemCodes: redeemCodes, Quotas: quotas, QuotaCache: quotaCache,
-		Captcha:   &captchaAdapter{auth: authService, settings: settings},
-		JWTAuth:   gin.HandlerFunc(jwtAuth),
-		AdminAuth: gin.HandlerFunc(adminAuth),
-		AuditLog:  gin.HandlerFunc(auditLog),
+		Captcha:        &captchaAdapter{auth: authService, settings: settings},
+		SystemSettings: settings,
+		JWTAuth:        gin.HandlerFunc(jwtAuth),
+		AdminAuth:      gin.HandlerFunc(adminAuth),
+		AuditLog:       gin.HandlerFunc(auditLog),
 		LoginLimit: middleware.NewRateLimiter(rdb).LimitWithOptions("gatex-login", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
 		}),
@@ -117,6 +118,7 @@ func ProvideRouter(
 	compositeResolver *service.CompositeRouteResolver,
 	redisClient *redis.Client,
 ) (*gin.Engine, error) {
+	m.UseOpsRuntime(opsService)
 	r := server.ProvideRouter(cfg, handlers, jwtAuth, optionalJWTAuth, adminAuth, apiKeyAuth, auditLog, stepUpAuth,
 		apiKeyService, subscriptionService, opsService, settingService, compositeResolver, redisClient)
 	if err := m.RegisterRoutes(r); err != nil {

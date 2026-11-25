@@ -47,13 +47,18 @@ func gxApp() fstest.MapFS {
 	}
 }
 
-// gxEngine returns an engine whose NoRoute handler records whether the chain after the middleware ran.
+// gxEngine returns an engine (console enabled) whose NoRoute handler records whether the chain after the middleware ran.
 func gxEngine(t *testing.T, appFS fstest.MapFS, overrideRoot string, settings PublicSettingsProvider) (*gin.Engine, *bool) {
+	t.Helper()
+	return gxEngineConsole(t, appFS, overrideRoot, settings, true)
+}
+
+func gxEngineConsole(t *testing.T, appFS fstest.MapFS, overrideRoot string, settings PublicSettingsProvider, consoleEnabled bool) (*gin.Engine, *bool) {
 	t.Helper()
 	if settings == nil {
 		settings = &mockSettingsProvider{}
 	}
-	s, err := newGateXFrontendServer(gxConsoleFS(), appFS, settings, overrideRoot)
+	s, err := newGateXFrontendServer(gxConsoleFS(), appFS, settings, overrideRoot, consoleEnabled)
 	require.NoError(t, err)
 	reached := false
 	r := gin.New()
@@ -110,6 +115,46 @@ func TestGateXFrontend_Routing(t *testing.T) {
 	for _, p := range []string{"/setup/status", "/api/v1/anything", "/v1/messages"} {
 		assert.Equal(t, http.StatusTeapot, gxGet(r, p).Code, p)
 	}
+}
+
+func TestGateXFrontend_ConsoleOffByDefault(t *testing.T) {
+	r, reached := gxEngineConsole(t, gxApp(), t.TempDir(), nil, false)
+
+	for _, p := range []string{
+		"/console", "/console?q=1", "/console/", "/console/admin/settings", "/console/setup",
+		"/console/assets/app-1a2b3c4d.js", "/console/api/v1/x", "/console/setup/status",
+	} {
+		*reached = false
+		w := gxGet(r, p)
+		assert.Equal(t, http.StatusNotFound, w.Code, p)
+		assert.Empty(t, w.Header().Get("Location"), p)
+		assert.NotContains(t, w.Body.String(), "console</body>", p)
+		assert.False(t, *reached, p)
+	}
+	assert.Equal(t, http.StatusNotFound, gxDo(r, http.MethodPost, "/console/admin/settings").Code)
+
+	// The upstream-only routes are not forwarded into the closed console; the GateX app answers.
+	for _, p := range []string{"/admin/settings", "/payment/result?x=1", "/setup", "/auth/callback", "/model-plaza"} {
+		w := gxGet(r, p)
+		assert.Equal(t, http.StatusOK, w.Code, p)
+		assert.Empty(t, w.Header().Get("Location"), p)
+		assert.Contains(t, w.Body.String(), "gatex-app", p)
+	}
+
+	// The app, its assets and the API bypass are unaffected.
+	assert.Contains(t, gxGet(r, "/").Body.String(), "gatex-app")
+	assert.Equal(t, "guard()", gxGet(r, "/gatex/console-guard.js").Body.String())
+	for _, p := range []string{"/setup/status", "/api/v1/admin/settings", "/v1/messages"} {
+		assert.Equal(t, http.StatusTeapot, gxGet(r, p).Code, p)
+	}
+}
+
+func TestGateXFrontend_DegradedServesConsoleWhenOff(t *testing.T) {
+	r, _ := gxEngineConsole(t, fstest.MapFS{".keep": {}}, t.TempDir(), nil, false)
+	w := gxGet(r, "/")
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, "/console/", w.Header().Get("Location"))
+	assert.Equal(t, http.StatusOK, gxGet(r, "/console/admin").Code)
 }
 
 func TestGateXFrontend_ConsoleQueryRedirectEncoded(t *testing.T) {
@@ -172,7 +217,7 @@ func TestGateXFrontend_ConsoleBypassLookalikesServeIndex(t *testing.T) {
 }
 
 func TestGateXFrontend_RequestPathRestored(t *testing.T) {
-	s, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), &mockSettingsProvider{}, t.TempDir())
+	s, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), &mockSettingsProvider{}, t.TempDir(), true)
 	require.NoError(t, err)
 	var after string
 	r := gin.New()
@@ -181,7 +226,7 @@ func TestGateXFrontend_RequestPathRestored(t *testing.T) {
 	gxGet(r, "/console/admin/accounts")
 	assert.Equal(t, "/console/admin/accounts", after)
 
-	ps, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), gxPanicSettings{}, t.TempDir())
+	ps, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), gxPanicSettings{}, t.TempDir(), true)
 	require.NoError(t, err)
 	after = ""
 	pr := gin.New()
@@ -258,7 +303,7 @@ func TestGateXFrontend_Degraded(t *testing.T) {
 }
 
 func TestGateXFrontend_InvalidateCache(t *testing.T) {
-	s, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), &mockSettingsProvider{}, t.TempDir())
+	s, err := newGateXFrontendServer(gxConsoleFS(), gxApp(), &mockSettingsProvider{}, t.TempDir(), true)
 	require.NoError(t, err)
 	r := gin.New()
 	r.Use(s.Middleware())

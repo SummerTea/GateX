@@ -1,16 +1,5 @@
 <template>
-  <a
-    v-if="item.href"
-    :href="item.href"
-    :class="[base, idle, collapsed && rail]"
-    :title="collapsed ? label : undefined"
-    :aria-label="collapsed ? label : undefined"
-  >
-    <GxIcon :name="item.icon" size="16px" />
-    <span :class="['min-w-0 flex-1 truncate', collapsed && 'md:hidden']">{{ label }}</span>
-    <GxIcon name="externalLink" size="12px" :class="['shrink-0 text-icon', collapsed && 'md:hidden']" data-test="external-mark" />
-  </a>
-  <RouterLink v-else-if="item.to" v-slot="{ href, navigate, isActive }" :to="item.to" custom>
+  <RouterLink v-if="item.to" v-slot="{ href, navigate, isActive }" :to="item.to" custom>
     <a
       :href="href"
       :class="[base, isActive || extraActive ? 'bg-brand-50 text-brand-600' : idle, collapsed && rail]"
@@ -33,7 +22,7 @@ import type { MenuItem } from '@/navigation/menu'
 
 /**
  * A menu entry. Collapsed (the icon rail of a wide screen): the icon only, the name as the tooltip (title) and the
- * accessible name; the external-link mark is hidden.
+ * accessible name.
  */
 const props = defineProps<{ item: MenuItem; collapsed?: boolean }>()
 

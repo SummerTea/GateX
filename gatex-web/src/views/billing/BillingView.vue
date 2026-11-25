@@ -15,13 +15,6 @@
           </RouterLink>
         </nav>
       </template>
-      <!-- Redeem codes, payment orders, plans and promo codes stay in the console (subscriptions are assigned here). -->
-      <template v-if="session.isPlatformAdmin" #actions>
-        <a href="/console/admin/redeem" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="billing-console-link">
-          {{ t('billing.console') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
-      </template>
     </PageHeader>
 
     <!-- Keyed by scope: each list has its own filters and URL keys, so nothing carries over. -->
@@ -41,7 +34,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Page, PageHeader, type PageTab } from '@/components/house'
-import { GxIcon } from '@/components/icons'
 import { useSessionStore } from '@/stores/session'
 import BalanceOverview from './BalanceOverview.vue'
 import LeftoversPanel from './LeftoversPanel.vue'

@@ -60,7 +60,7 @@ describe('SystemView', () => {
     for (const i of items) expect(i.textContent).not.toContain('english')
   })
 
-  it('the upstream feature flags card is read-only: four switches from GET /admin/settings and a link to the console settings', async () => {
+  it('the upstream feature flags card is read-only: four switches from GET /admin/settings and a link to 系统设置', async () => {
     await mount(async () => setMockFlags({ model_plaza_enabled: false, ops_monitoring_enabled: true, payment_enabled: true, backend_mode_enabled: true }))
     await waitFor(() => !!$('[data-test=flags-list]'))
     expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
@@ -69,7 +69,8 @@ describe('SystemView', () => {
     expect(row('ops_monitoring')).toBe('运维监控已开启')
     expect(row('payment')).toBe('支付已开启')
     expect(row('backend_mode')).toBe('后端模式已开启')
-    expect(($('[data-test=flags-console-link]') as HTMLAnchorElement).getAttribute('href')).toBe('/console/admin/settings')
+    expect($('[data-test=flags-console-link]')).toBeNull()
+    expect(($('[data-test=flags-settings-link]') as HTMLAnchorElement).getAttribute('href')).toBe('/platform/settings')
     expect($('[data-test=flags-card] input, [data-test=flags-card] [role=switch]')).toBeNull() // nothing to toggle
     expect(cap.calls.filter((c) => c.method !== 'GET' && c.url.includes('settings'))).toHaveLength(0)
   })

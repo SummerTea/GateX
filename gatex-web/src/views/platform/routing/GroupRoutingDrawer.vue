@@ -11,10 +11,6 @@
         <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.modelRouting') }}</h4>
         <p v-if="!supportsRouting(group.platform)" class="text-body text-fg-muted" data-test="routing-unsupported">
           {{ group.platform === COMPOSITE_PLATFORM ? t('routing.drawer.compositeNote') : t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
-          <a v-if="group.platform === COMPOSITE_PLATFORM" href="/console/admin/groups" class="ml-1 inline-flex items-center gap-1 text-brand-500 hover:text-brand-600" data-test="composite-console-link">
-            {{ t('routing.console') }}
-            <GxIcon name="externalLink" size="12px" />
-          </a>
         </p>
         <template v-else>
           <div v-if="conflict" class="flex flex-wrap items-center justify-between gap-2 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="routing-conflict">

@@ -1,4 +1,8 @@
-/** Upstream settings GateX reads (read-only): the public settings and, for the platform administrator, the admin settings. */
+/**
+ * Upstream settings GateX reads: the public settings and, for the platform administrator, the admin settings.
+ * The few switches GateX edits go through its own per-key endpoint (系统设置), never through upstream's
+ * whole-object PUT /admin/settings.
+ */
 import { http } from './http'
 
 /** The part of upstream's PublicSettings (dto/settings.go) GateX uses; GET /settings/public needs no login. */
@@ -30,4 +34,19 @@ export interface AdminSettingsLite extends PublicSettingsLite {
  */
 export async function getAdminSettings(signal?: AbortSignal, opts: { passive?: boolean } = {}): Promise<AdminSettingsLite> {
   return (await http.get<AdminSettingsLite>('/admin/settings', { signal, skipComplianceRedirect: opts.passive === true })).data
+}
+
+/** The upstream switches 系统设置 edits (backend internal/gatex/syssettings), in page order. */
+export const SYSTEM_SWITCHES = ['model_plaza_enabled', 'ops_monitoring_enabled', 'allow_user_view_error_requests'] as const
+export type SystemSwitchKey = (typeof SYSTEM_SWITCHES)[number]
+export type SystemSwitches = Record<SystemSwitchKey, boolean>
+
+/** GET /gatex/admin/settings: every switch, as upstream parses it. */
+export async function getSystemSwitches(signal?: AbortSignal): Promise<SystemSwitches> {
+  return (await http.get<SystemSwitches>('/gatex/admin/settings', { signal })).data
+}
+
+/** PATCH /gatex/admin/settings: writes only the keys given; the answer is every switch after the write. */
+export async function setSystemSwitches(patch: Partial<SystemSwitches>): Promise<SystemSwitches> {
+  return (await http.patch<SystemSwitches>('/gatex/admin/settings', patch)).data
 }

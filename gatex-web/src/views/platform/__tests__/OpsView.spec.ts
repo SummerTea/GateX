@@ -67,8 +67,9 @@ describe('OpsView: the five panels and their requests', () => {
     ])
     expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/text-(danger|warning)-700/)?.[1])).toEqual(['danger', 'warning'])
     expect($$('[data-test=ops-alert]')).toHaveLength(20)
-    expect($('[data-test=ops-console-link]')!.getAttribute('href')).toBe('/console/admin/ops')
-    expect($('[data-test=ops-console-link]')!.textContent!.trim()).toBe('高级运维')
+    // the upstream console is hidden: no 高级运维 link
+    expect($('[data-test=ops-console-link]')).toBeNull()
+    expect($$('a').some((a) => a.getAttribute('href')?.startsWith('/console'))).toBe(false)
   })
 
   it('another window asks the three windowed panels again with it, not the alerts', async () => {
@@ -123,15 +124,15 @@ describe('OpsView: the five panels and their requests', () => {
 })
 
 describe('OpsView: ops monitoring is switched off', () => {
-  it('by the admin settings: the empty state with the console settings link, and no ops request', async () => {
+  it('by the admin settings: the empty state with the link to 系统设置, and no ops request', async () => {
     await mount(() => setMockFlags({ ops_monitoring_enabled: false }), false)
     await waitFor(() => !!$('[data-test=ops-disabled]'))
     await flushPromises()
     expect($('[data-test=ops-disabled]')!.textContent).toContain('运维监控未开启')
-    expect($('[data-test=ops-settings-link]')!.getAttribute('href')).toBe('/console/admin/settings')
+    expect($('[data-test=ops-disabled]')!.textContent).not.toContain('控制台')
+    expect($('[data-test=ops-settings-link]')!.getAttribute('href')).toBe('/platform/settings')
     expect(cap.where('GET', '/admin/ops/')).toHaveLength(0)
     expect($('[data-test=ops-range]')).toBeNull()
-    // the console's ops page redirects away while the switch is off
     expect($('[data-test=ops-console-link]')).toBeNull()
   })
 

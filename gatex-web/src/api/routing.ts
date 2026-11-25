@@ -124,35 +124,3 @@ export type SchedulingPatch = { priority: number } | { concurrency: number } | {
 export async function updateAccountScheduling(id: number, patch: SchedulingPatch): Promise<SchedulingAccount> {
   return pick((await http.put<RawAccount>(`/admin/accounts/${id}`, patch)).data)
 }
-
-/* ---- global scheduler parameters (read only) ---- */
-
-/** GET /admin/settings: the `openai_advanced_scheduler_*` keys (numbers arrive as strings). Never written from here. */
-export const SCHEDULER_FLAGS = ['enabled', 'sticky_weighted_enabled', 'subscription_priority_enabled'] as const
-export const SCHEDULER_NUMBERS = [
-  'lb_top_k',
-  'weight_priority',
-  'weight_load',
-  'weight_queue',
-  'weight_error_rate',
-  'weight_ttft',
-  'weight_reset',
-  'weight_quota_headroom',
-  'weight_upstream_cost',
-  'weight_previous_response',
-  'weight_session_sticky'
-] as const
-
-export interface SchedulerParams {
-  flags: Record<(typeof SCHEDULER_FLAGS)[number], boolean>
-  /** The value in effect (`..._effective_x`) when the server reports one, else the configured one; '' = not reported. */
-  numbers: Record<(typeof SCHEDULER_NUMBERS)[number], string>
-}
-
-export async function getSchedulerParams(signal?: AbortSignal): Promise<SchedulerParams> {
-  const s = (await http.get<Record<string, unknown>>('/admin/settings', { signal })).data
-  const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '')
-  const flags = Object.fromEntries(SCHEDULER_FLAGS.map((k) => [k, s[`openai_advanced_scheduler_${k}`] === true])) as SchedulerParams['flags']
-  const numbers = Object.fromEntries(SCHEDULER_NUMBERS.map((k) => [k, text(s[`openai_advanced_scheduler_effective_${k}`]) || text(s[`openai_advanced_scheduler_${k}`])])) as SchedulerParams['numbers']
-  return { flags, numbers }
-}

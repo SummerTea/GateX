@@ -75,7 +75,7 @@ describe('RoutingView: the group list', () => {
     expect(groupsGet()[0].params).not.toHaveProperty('search')
     expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['分组', '平台', '倍率', '类型', 'RPM 上限', '模型路由', '回退分组', '账号', '操作'])
     expect(names()).toEqual(['Claude 标准', 'OpenAI 标准', 'Gemini 实验', 'Claude 备用', 'Claude 订阅', 'Claude Code 专用', 'Claude Code 备用', '复合分组'])
-    // a composite group shows its rules (editing is the console's); a group without accounts shows 0, not a dash
+    // a composite group shows its rules (they are not edited here); a group without accounts shows 0, not a dash
     expect(cells(rowOf('复合分组'))[5]).toBe('已启用 · 2 条规则')
     expect(cells(rowOf('Claude 备用'))[7]).toBe('0')
     expect(cells(rowOf('OpenAI 标准')).slice(1, 8)).toEqual(['OpenAI', '×1.2', '标准', '600', '已启用 · 1 条规则', '-', '2'])
@@ -102,31 +102,14 @@ describe('RoutingView: the group list', () => {
     expect(router.currentRoute.value.query.platform).toBe('openai')
   })
 
-  it('the console link opens the groups page, where create / delete / the full form live', async () => {
+  it('no console link and no global scheduler card: the page reads no settings and writes none', async () => {
     await mount()
-    expect($('[data-test=routing-console-link]')!.getAttribute('href')).toBe('/console/admin/groups')
-    expect($('[data-test=routing-console-link]')!.textContent).toContain('在控制台中打开')
-  })
-
-  it('the global scheduler parameters are shown read only, with a link to where they change, and are never written', async () => {
-    await mount()
-    await waitFor(() => !!$('[data-test=scheduler-values]'))
-    expect($('[data-test=scheduler-enabled]')!.textContent).toBe('开')
-    expect($('[data-test=scheduler-subscription_priority_enabled]')!.textContent).toBe('关')
-    expect($('[data-test=scheduler-lb_top_k]')!.textContent).toBe('5') // the value in effect
-    expect($('[data-test=scheduler-weight_session_sticky]')!.textContent).toBe('1.2')
-    expect($('[data-test=scheduler-console-link]')!.getAttribute('href')).toBe('/console/admin/settings')
-    expect($$('[data-test=scheduler-card] input, [data-test=scheduler-card] button')).toHaveLength(0)
+    expect($('[data-test=routing-console-link]')).toBeNull()
+    expect($('[data-test=scheduler-card]')).toBeNull()
+    expect($$('a').some((a) => a.getAttribute('href')?.startsWith('/console'))).toBe(false)
+    expect(document.body.textContent).not.toContain('控制台')
+    expect(cap.where('GET', '/admin/settings')).toHaveLength(0)
     expect(cap.where('PUT', '/admin/settings')).toHaveLength(0)
-    expect(cap.where('POST', '/admin/settings')).toHaveLength(0)
-  })
-
-  it('a failed read of the global parameters is a retryable error of that card only', async () => {
-    await mount(() => setMockFault({ method: 'GET', path: '/admin/settings', status: 500, times: 1 }))
-    await waitFor(() => !!$('[data-test=scheduler-error]'))
-    expect(rows().length).toBeGreaterThan(0)
-    click($('[data-test=scheduler-error] button'))
-    await waitFor(() => !!$('[data-test=scheduler-values]'))
   })
 })
 
@@ -329,11 +312,12 @@ describe('RoutingView: rules and accounts of other platforms, edits by others', 
     expect(groupPuts()).toHaveLength(0)
   })
 
-  it('a composite group shows no editor, and the console link', async () => {
+  it('a composite group shows no editor and no console link', async () => {
     await mount()
     await openRouting('复合分组')
-    expect($('[data-test=routing-unsupported]')!.textContent).toContain('请在控制台编辑')
-    expect($('[data-test=composite-console-link]')!.getAttribute('href')).toBe('/console/admin/groups')
+    expect($('[data-test=routing-unsupported]')!.textContent).toContain('复合分组的模型路由不在此编辑。')
+    expect($('[data-test=routing-unsupported]')!.textContent).not.toContain('控制台')
+    expect($('[data-test=composite-console-link]')).toBeNull()
     expect($('[data-test=rule-add]')).toBeNull()
   })
 })

@@ -1,14 +1,12 @@
 <template>
   <Page>
-    <!-- The upstream switch is off: nothing is collected, and where to turn it on. No window, and no link to
-         the console's ops page either (the console sends that page away while the switch is off). -->
+    <!-- The upstream switch is off: nothing is collected, and where to turn it on (系统设置). -->
     <section v-if="disabled" class="rounded-lg border border-border bg-surface" data-test="ops-disabled">
       <GxEmptyState :title="t('ops.disabledTitle')" :description="t('ops.disabledDesc')">
         <template #action>
-          <a href="/console/admin/settings" class="inline-flex h-ctl items-center gap-1 rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="ops-settings-link">
+          <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="ops-settings-link">
             {{ t('models.openSettings') }}
-            <GxIcon name="externalLink" size="12px" />
-          </a>
+          </RouterLink>
         </template>
       </GxEmptyState>
     </section>
@@ -26,10 +24,6 @@
             <GxButton size="sm" :loading="refreshing" :aria-label="t('ops.refresh')" :title="t('ops.refresh')" data-test="ops-refresh" @click="refreshAll">
               <GxIcon name="refresh" />
             </GxButton>
-            <a href="/console/admin/ops" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="ops-console-link">
-              {{ t('ops.advanced') }}
-              <GxIcon name="externalLink" size="12px" />
-            </a>
           </div>
         </template>
         <template #live>
@@ -107,7 +101,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { errorKey, errorMessage } from '@/api/errors'
 import {
   getOpsErrorDistribution,
@@ -155,7 +149,7 @@ import type { RequestPreset } from './ops/requestPresets'
 
 /**
  * 运维监控 (platform administrator, read only) over upstream's ops endpoints. Alert rules, silences, e-mail,
- * runtime settings and system logs stay in the console.
+ * runtime settings and system logs have no GateX page (the upstream console is hidden).
  *
  * Filters (platform, group, window) reach every windowed read and the URL. Refresh: the realtime rate every
  * POLL_MS, the other panels every second tick; nothing is asked while the tab is hidden (usePolling). A

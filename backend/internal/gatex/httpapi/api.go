@@ -74,6 +74,9 @@ type Deps struct {
 	// RequestLogStats returns the request-log counters; ok is false while the
 	// feature is off. Optional.
 	RequestLogStats func() (stats reqlog.Stats, ok bool)
+	// SystemSettings backs GET/PATCH /admin/settings. Optional: without it the
+	// routes are not mounted.
+	SystemSettings SystemSettings
 }
 
 // API registers the GateX routes.
@@ -187,6 +190,10 @@ func (a *API) Register(r gin.IRouter) {
 	ad.POST("/pending/drain", a.drain)
 	ad.GET("/preflight", a.preflight)
 	ad.GET("/request-log/stats", a.requestLogStats)
+	if a.d.SystemSettings != nil {
+		ad.GET("/settings", a.getSystemSettings)
+		ad.PATCH("/settings", a.patchSystemSettings)
+	}
 	// Platform dashboard reads: percentile_cont over a range is heavy.
 	ad.GET("/dashboard/latency-summary", a.d.Heavy, a.dashboardLatency)
 	ad.GET("/dashboard/latency-trend", a.d.Heavy, a.dashboardLatencyTrend)

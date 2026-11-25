@@ -1,6 +1,5 @@
 /** Messages of the 路由策略 page (platform administrator): merged into the catalogue as `routing` by ./index.ts. */
 export default {
-  console: '在控制台中打开',
   keyword: '搜索',
   keywordPlaceholder: '分组名称',
   platform: '平台',
@@ -52,7 +51,7 @@ export default {
     ruleAccounts: '优先使用的账号',
     noAccounts: '该分组没有同平台的账号',
     notInGroup: '账号 #{id}（已不在该分组）',
-    compositeNote: '复合分组的模型路由请在控制台编辑。',
+    compositeNote: '复合分组的模型路由不在此编辑。',
     staleRule: '这条规则的账号都已不在该分组，不会生效',
     conflict: '规则已被他人修改，请重新载入后再改。',
     notEligible: '{name}（不参与该分组调度）',
@@ -71,7 +70,7 @@ export default {
     invalidLabel: '无效请求回退分组',
     none: '不设置',
     fallbackUnsupported: '只有 Anthropic 分组可以设置回退分组。',
-    fallbackInactive: '该分组没有开启「仅限 Claude Code」，回退分组不会生效。开启请到控制台。',
+    fallbackInactive: '该分组没有开启「仅限 Claude Code」，回退分组不会生效。',
     invalidUnsupportedPlatform: '只有 Anthropic、Antigravity 分组可以设置无效请求回退分组。',
     invalidUnsupportedSubscription: '订阅分组不能设置无效请求回退分组。',
     invalidBroken: '当前的无效请求回退分组已不符合要求，服务端会拒绝任何保存。先更换或清除它。',
@@ -104,28 +103,5 @@ export default {
     saveFailed: '保存{field}失败',
     invalidInteger: '请输入 {min} 到 {max} 的整数',
     invalidLoadFactor: '请输入 1 到 {max} 的整数，留空清除'
-  },
-
-  scheduler: {
-    title: 'OpenAI 调度器（全局）',
-    edit: '在控制台修改',
-    loadFailed: '读取全局参数失败',
-    on: '开',
-    off: '关',
-    notReported: '—',
-    flag: { enabled: '高级调度', sticky_weighted_enabled: '粘性加权', subscription_priority_enabled: '订阅优先' },
-    number: {
-      lb_top_k: '候选数 Top K',
-      weight_priority: '优先级权重',
-      weight_load: '负载权重',
-      weight_queue: '排队权重',
-      weight_error_rate: '错误率权重',
-      weight_ttft: 'TTFT 权重',
-      weight_reset: '重置时间权重',
-      weight_quota_headroom: '额度余量权重',
-      weight_upstream_cost: '上游成本权重',
-      weight_previous_response: '上一响应权重',
-      weight_session_sticky: '会话粘性权重'
-    }
   }
 }

@@ -275,7 +275,7 @@ func newEnv(t *testing.T, eo envOpts) *env {
 	e.deps = gatex.ModuleDeps{
 		Config: cfg, DB: svcDB, Redis: rdb, Users: e.upUsers, Admin: admin, Auth: auth, Settings: e.settings,
 		APIKeys: apiKeys, AuthCache: cache, BillingCache: cache, Totp: e.totp, RefreshTokens: refresh,
-		Dashboard: e.stats, RedeemCodes: redeem, Captcha: e.captcha,
+		Dashboard: e.stats, RedeemCodes: redeem, Captcha: e.captcha, SystemSettings: settingSvc,
 		Quotas: repository.NewUserPlatformQuotaServiceAdapter(repository.NewUserPlatformQuotaRepository(ent)), QuotaCache: cache,
 		JWTAuth: jwtAuth, AdminAuth: adminAuth, LoginLimit: loginLimit, Heavy: noop, Global: noop, BackendModeGuard: backendGuard,
 		AdminCompliance: servermiddleware.AdminComplianceGuard(settingSvc),

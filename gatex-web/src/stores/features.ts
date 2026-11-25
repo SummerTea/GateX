@@ -95,5 +95,10 @@ export const useFeaturesStore = defineStore('features', () => {
     await ensureAdmin(true)
   }
 
-  return { flags, loaded, userErrorView, serverTimezone, ensure, refreshAdmin }
+  /** Read both again after a switch was changed here (系统设置), so the menu and the pages follow at once. */
+  async function refreshAll(): Promise<void> {
+    await Promise.all([ensurePublic(true), ensureAdmin(true)])
+  }
+
+  return { flags, loaded, userErrorView, serverTimezone, ensure, refreshAdmin, refreshAll }
 })

@@ -28,7 +28,8 @@ async function open(email: string, index = 0, path = '/dashboard', setup?: () =>
   await flushPromises()
   // Resolves once the reads the sidebar started have been answered (it sends nothing by itself then).
   const answered = () => useFeaturesStore(pinia).ensure({ admin: email === 'admin@gatex.dev' })
-  return { router, cap, answered }
+  const features = () => useFeaturesStore(pinia)
+  return { router, cap, answered, features }
 }
 
 const labels = () => $$('nav a').map((a) => a.textContent!.trim())
@@ -58,22 +59,18 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect($$('[data-test=external-mark]')).toHaveLength(0)
   })
 
-  it('the platform admin: every console link carries the external mark, and none is a router link', async () => {
-    const { cap } = await open('admin@gatex.dev', 0)
-    await waitFor(() => labels().includes('支付') && labels().includes('运维监控')) // the flags arrive after the first render
-    expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队', '系统', '高级控制台'])
+  it('the platform admin: native pages only, no 高级控制台 section and no link into the console', async () => {
+    const { cap, answered } = await open('admin@gatex.dev', 0)
+    await answered()
+    await settled()
+    expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队', '系统'])
     expect(labels()).toEqual([
       '仪表盘', '运维监控', 'API 密钥',
       '模型目录', '模型供应商', '路由策略', '限流策略',
       '调用明细', '账单 & 充值',
       '团队管理',
-      '用户管理', '公告管理', '审计日志', '系统状态',
-      '系统设置', '代理', '渠道监控', '内容审核', '提示词审计', '兑换码', '支付', '插件', '渠道'
+      '用户管理', '公告管理', '审计日志', '系统状态', '系统设置'
     ])
-    const external = $$('nav a').filter((a) => a.querySelector('[data-test=external-mark]'))
-    expect(external).toHaveLength(labels().length - 14) // the 14 native pages are plain router links
-    expect(external.every((a) => a.getAttribute('href')!.startsWith('/console/'))).toBe(true)
-    // the exact console targets, each of them once
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
     expect(href('仪表盘')).toBe('/platform/dashboard')
     expect(href('运维监控')).toBe('/platform/ops')
@@ -84,37 +81,27 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(href('模型供应商')).toBe('/platform/providers')
     expect(href('路由策略')).toBe('/platform/routing')
     expect(href('限流策略')).toBe('/team/limits')
-    expect(href('系统设置')).toBe('/console/admin/settings')
-    expect(href('代理')).toBe('/console/admin/proxies')
-    expect(href('渠道监控')).toBe('/console/admin/channels/monitor')
-    expect(href('内容审核')).toBe('/console/admin/risk-control')
-    expect(href('提示词审计')).toBe('/console/admin/prompt-audit')
-    expect(href('兑换码')).toBe('/console/admin/redeem')
-    expect(href('支付')).toBe('/console/admin/orders')
-    expect(href('插件')).toBe('/console/admin/plugins')
-    expect(href('渠道')).toBe('/console/admin/channels')
     expect(href('用户管理')).toBe('/platform/users')
-    const hrefs = external.map((a) => a.getAttribute('href'))
-    expect(new Set(hrefs).size).toBe(hrefs.length)
-    expect(labels()).not.toContain('分组')
-    expect(labels()).not.toContain('上游用户')
+    expect(href('系统状态')).toBe('/platform/system')
+    expect(href('系统设置')).toBe('/platform/settings')
+    expect($$('nav a').some((a) => a.getAttribute('href')!.startsWith('/console'))).toBe(false)
+    expect($$('[data-test=external-mark]')).toHaveLength(0)
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
     expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
   })
 
-  it('the payment link is hidden while the upstream payment switch is off', async () => {
-    await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ payment_enabled: false }))
-    await waitFor(() => labels().length > 20)
-    await flushPromises()
-    expect(labels()).not.toContain('支付')
-    expect(labels()).toContain('兑换码')
+  it('the upstream switches add or remove no entry', async () => {
+    const { answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ payment_enabled: false, risk_control_enabled: false, model_plaza_enabled: false, ops_monitoring_enabled: false }))
+    await answered()
+    await settled()
+    expect(labels()).toHaveLength(15)
+    expect(labels()).toEqual(expect.arrayContaining(['运维监控', '模型目录', '系统设置']))
   })
 })
 
 describe('AppSidebar: 运维监控 is a native page, offered whatever ops_monitoring_enabled says', () => {
   it('off: the entry stays (the page says the switch is off) and leads to the native page', async () => {
     const { cap, answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ ops_monitoring_enabled: false }))
-    await waitFor(() => labels().includes('支付'))
     await answered()
     await settled()
     expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
@@ -155,12 +142,12 @@ describe('AppSidebar: 运维监控 is a native page, offered whatever ops_monito
 })
 
 describe('AppSidebar: a failed read of the public settings is retried, with a backoff', () => {
-  it('unknown counts as off; the next navigation after the backoff reads again and the links appear', async () => {
-    const { cap, router, answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFault({ method: 'GET', path: '/settings/public', status: 500, body: { code: 500, message: 'x' }, times: 1 }))
+  it('unknown counts as off; the next navigation after the backoff reads again and the flags arrive', async () => {
+    const { cap, router, answered, features } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFault({ method: 'GET', path: '/settings/public', status: 500, body: { code: 500, message: 'x' }, times: 1 }))
     await waitFor(() => labels().includes('运维监控'))
     await answered()
-    expect(labels()).not.toContain('支付')
-    expect(labels()).not.toContain('内容审核')
+    expect(features().flags.payment_enabled).toBe(false)
+    expect(features().flags.risk_control_enabled).toBe(false)
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
 
     // Navigations inside the backoff send nothing: no tight loop.
@@ -171,13 +158,13 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
     await router.push('/usage')
     await settled()
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
-    expect(labels()).not.toContain('支付')
+    expect(features().flags.payment_enabled).toBe(false)
 
     // After it, the next navigation reads again; this time the endpoint answers.
     now.mockImplementation(() => start + FEATURES_RETRY_BASE_MS + 1000)
     await router.push('/dashboard')
-    await waitFor(() => labels().includes('支付'))
-    expect(labels()).toContain('内容审核')
+    await waitFor(() => features().flags.payment_enabled === true)
+    expect(features().flags.risk_control_enabled).toBe(true)
     expect(cap.where('GET', '/settings/public')).toHaveLength(2)
 
     // Read: later navigations ask for neither settings again.

@@ -28,6 +28,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/syssettings"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -68,6 +69,10 @@ type ModuleDeps struct {
 	QuotaCache teamsvc.PlatformQuotaCache
 
 	Captcha httpapi.Captcha
+
+	// SystemSettings is upstream's setting service for the 系统设置 page
+	// (syssettings). Optional: nil leaves GET/PATCH /admin/settings unmounted.
+	SystemSettings syssettings.Store
 
 	// Upstream middleware and limiters used by the routes.
 	JWTAuth    gin.HandlerFunc
@@ -156,6 +161,9 @@ type Module struct {
 
 	// reqlog is the gateway request-body log; nil while the feature is off.
 	reqlog *reqlog.Service
+
+	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
+	sysSettings *syssettings.Service
 
 	// unavailable is set when the backfill found no usable admin: every GateX
 	// route then answers 503 while the rest of the server runs.
@@ -251,11 +259,16 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	default:
 		return nil, fmt.Errorf("gatex: unknown login captcha mode %q", string(o.LoginCaptcha))
 	}
+	var sys httpapi.SystemSettings
+	if d.SystemSettings != nil {
+		m.sysSettings = syssettings.New(d.SystemSettings)
+		sys = m.sysSettings
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
-		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats})
+		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}
@@ -450,6 +463,21 @@ func (m *Module) RegisterRoutes(r gin.IRouter) error {
 	}
 	m.api.Register(r)
 	return nil
+}
+
+// OpsRuntime is the part of upstream's *service.OpsService that keeps a
+// snapshot of ops_monitoring_enabled.
+type OpsRuntime interface {
+	RefreshRuntimeSettings(ctx context.Context) error
+}
+
+// UseOpsRuntime lets a 系统设置 write of ops_monitoring_enabled reload the ops
+// snapshot at once instead of on its 30s loop. A no-op without the settings page.
+func (m *Module) UseOpsRuntime(ops OpsRuntime) {
+	if m == nil || m.sysSettings == nil || ops == nil {
+		return
+	}
+	m.sysSettings.SetOpsRefresher(ops.RefreshRuntimeSettings)
 }
 
 // closeTimeout bounds Close.

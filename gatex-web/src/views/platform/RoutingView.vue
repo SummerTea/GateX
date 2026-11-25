@@ -1,13 +1,6 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <a href="/console/admin/groups" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="routing-console-link">
-          {{ t('routing.console') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
-      </template>
-    </PageHeader>
+    <PageHeader />
 
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('routing.keyword')">
@@ -67,8 +60,6 @@
 
     <PanelError v-if="groupsError" :message="`${t('routing.groupsLoadFailed')}：${groupsError}`" data-test="groups-error" @retry="loadAll" />
 
-    <SchedulerSettingsCard />
-
     <GroupRoutingDrawer :show="routingFor !== null" :group-id="routingFor" :groups="allGroups" @close="routingFor = null" @saved="onSaved" />
     <GroupAccountsDrawer :show="accountsFor !== null" :group="accountsFor" @close="closeAccounts" />
   </Page>
@@ -82,14 +73,12 @@ import { platformLabel, QUOTA_PLATFORMS } from '@/api/limits'
 import { listRoutingGroups, MAX_PAGE_SIZE, type RoutingGroup } from '@/api/routing'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, type Column } from '@/components/base'
 import { Page, PageHeader, QueryField, QueryFilter, TableEmpty } from '@/components/house'
-import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import GroupAccountsDrawer from './routing/GroupAccountsDrawer.vue'
 import GroupRoutingDrawer from './routing/GroupRoutingDrawer.vue'
 import { COMPOSITE_PLATFORM, supportsRouting } from './routing/routingRules'
-import SchedulerSettingsCard from './routing/SchedulerSettingsCard.vue'
 
 const { t } = useI18n()
 

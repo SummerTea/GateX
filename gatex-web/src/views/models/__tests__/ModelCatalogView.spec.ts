@@ -123,12 +123,10 @@ describe('ModelCatalogView: the groups, their models and what a call costs', () 
 })
 
 describe('ModelCatalogView: by role', () => {
-  it('the platform administrator gets the links to channel pricing and groups in the console; other roles get none', async () => {
+  it('no role gets a link into the console', async () => {
     await mount('admin@gatex.dev')
-    expect($$('[data-test=catalog-console-link]').map((a) => [a.textContent!.trim(), a.getAttribute('href')])).toEqual([
-      ['渠道定价', '/console/admin/channels'],
-      ['分组管理', '/console/admin/groups']
-    ])
+    expect($$('[data-test=catalog-console-link]')).toHaveLength(0)
+    expect($$('a[href^="/console"]')).toHaveLength(0)
     for (const email of ['alice@gatex.dev', 'bob@gatex.dev']) {
       cleanup()
       cap.stop()
@@ -140,12 +138,13 @@ describe('ModelCatalogView: by role', () => {
 })
 
 describe('ModelCatalogView: the model plaza is switched off', () => {
-  it('the platform administrator is told where to turn it on (console settings)', async () => {
+  it('the platform administrator is told where to turn it on (系统设置)', async () => {
     await mount('admin@gatex.dev', () => setMockFlags({ model_plaza_enabled: false }))
     const box = $('[data-test=catalog-disabled]')!
     expect(box.textContent).toContain('模型目录未开启')
     expect(box.textContent).toContain('系统设置')
-    expect($('[data-test=catalog-settings-link]')!.getAttribute('href')).toBe('/console/admin/settings')
+    expect(box.textContent).not.toContain('控制台')
+    expect($('[data-test=catalog-settings-link]')!.getAttribute('href')).toBe('/platform/settings')
     expect($('[data-test=catalog-search]')).toBeNull()
     // the endpoint would only answer 404: it is not asked
     expect(cap.where('GET', '/model-plaza')).toHaveLength(0)
@@ -177,13 +176,14 @@ describe('ModelCatalogView: the model plaza is switched off', () => {
 })
 
 describe('ModelCatalogView: empty and failed', () => {
-  it('no group at all: the member is told to ask for a grant, the administrator what to configure', async () => {
+  it('no group at all: the member is told to ask for a grant; the administrator is not sent to the console', async () => {
     await mount('bob@gatex.dev', () => setMockPlaza({ description: '', groups: [] }))
     expect($('[data-test=catalog-empty]')!.textContent).toContain('你所在的团队还没有可用分组')
     cleanup()
     cap.stop()
     await mount('admin@gatex.dev', () => setMockPlaza({ description: '', groups: [] }))
-    expect($('[data-test=catalog-empty]')!.textContent).toContain('把分组授权给团队')
+    expect($('[data-test=catalog-empty]')!.textContent).toContain('还没有可展示的分组。')
+    expect($('[data-test=catalog-empty]')!.textContent).not.toContain('控制台')
   })
 
   it('a failed read shows the error with a retry that loads the list', async () => {

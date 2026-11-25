@@ -96,7 +96,7 @@ describe('the sidebar collapses to an icon rail', () => {
     expect(toggle().classList.contains('max-md:hidden')).toBe(true)
   })
 
-  it('collapsed: the rail width on wide screens, names and group titles and external marks hidden, the logo row keeps the icon and the expand button', async () => {
+  it('collapsed: the rail width on wide screens, names and group titles hidden, the logo row keeps the icon and the expand button', async () => {
     await shell('admin@gatex.dev', 0)
     await waitFor(() => links().length > 8)
     click(toggle())
@@ -109,9 +109,6 @@ describe('the sidebar collapses to an icon rail', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect($$('aside nav > div > div').every((d) => d.classList.contains('md:hidden'))).toBe(true)
     expect($$('aside nav a span.truncate').every((s) => s.classList.contains('md:hidden'))).toBe(true)
-    const marks = $$('[data-test=external-mark]')
-    expect(marks.length).toBeGreaterThan(0)
-    expect(marks.every((m) => m.classList.contains('md:hidden'))).toBe(true)
     const logo = $('[data-test=sidebar-logo]')!
     expect(logo.querySelector('img')).not.toBeNull()
     expect(logo.querySelector('span.truncate')!.classList.contains('md:hidden')).toBe(true)

@@ -1,13 +1,9 @@
 <template>
   <Page>
-    <!-- 成员限额 is this page. Key quotas are shown with the team's keys; group RPM is set in the console's group form. -->
+    <!-- 成员限额 is this page. Key quotas are shown with the team's keys. -->
     <nav class="flex flex-wrap gap-1 border-b border-border" :aria-label="t('nav.limits')" data-test="limits-tabs">
       <span class="-mb-px border-b-2 border-brand-500 px-3 py-2 text-body text-brand-600" aria-current="page">{{ t('limits.tab.members') }}</span>
       <RouterLink to="/keys/team" class="-mb-px border-b-2 border-transparent px-3 py-2 text-body text-fg-muted transition-colors hover:text-fg" data-test="limits-tab-keys">{{ t('limits.tab.keys') }}</RouterLink>
-      <a v-if="session.isPlatformAdmin" href="/console/admin/groups" class="-mb-px inline-flex items-center gap-1 border-b-2 border-transparent px-3 py-2 text-body text-fg-muted transition-colors hover:text-fg" data-test="limits-tab-groups">
-        {{ t('limits.tab.groups') }}
-        <GxIcon name="externalLink" size="12px" />
-      </a>
     </nav>
 
     <PageHeader>
@@ -77,7 +73,6 @@ import { RouterLink } from 'vue-router'
 import { listTeamLimits, platformLabel, QUOTA_WINDOWS, type MemberLimits, type PlatformQuota } from '@/api/limits'
 import { GxButton, GxDataTable, GxPagination, GxTag, type Column } from '@/components/base'
 import { displayStatus, formatMoney, formatNumber, Page, PageHeader, TableEmpty, TeamPicker } from '@/components/house'
-import { GxIcon } from '@/components/icons'
 import { boolField, idField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
@@ -87,8 +82,7 @@ import LimitsDialog from './LimitsDialog.vue'
 /**
  * 限流策略 · 成员限额 (team administrators in their scope; the platform administrator at any team): how many
  * requests a member may run at once and per minute, and how much each platform may cost them per day, week
- * and month. The other two kinds of limit live elsewhere and are linked from the tabs: a key's quota and
- * windows are on the team keys list, a group's RPM is in the console's group form (platform administrator).
+ * and month. A key's quota and windows are on the team keys list, linked from the tabs.
  */
 const { t } = useI18n()
 const session = useSessionStore()

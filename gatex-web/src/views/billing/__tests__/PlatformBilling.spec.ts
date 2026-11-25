@@ -73,8 +73,8 @@ describe('账单 & 充值 · 全平台', () => {
     click($$('[data-test=page-tabs] [role=tab]')[0])
     await waitFor(() => !!$('[data-test=balance-overview]'))
     expect(page.router.currentRoute.value.query).toEqual({})
-    // subscriptions are assigned here now; what stays in the console is redeem codes, orders and plans
-    expect($('[data-test=billing-console-link]')!.getAttribute('href')).toBe('/console/admin/redeem')
+    // the upstream console is hidden: no link into it
+    expect($('[data-test=billing-console-link]')).toBeNull()
   })
 
   it('含下级 can be switched off (the URL says so); the team ledger drawer of the platform administrator names people with the resolver, not a member listing', async () => {

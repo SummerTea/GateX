@@ -2,10 +2,6 @@
   <Page>
     <PageHeader>
       <template #actions>
-        <a :href="CONSOLE_URL" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="providers-console-link">
-          {{ t('platform.providers.console') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
         <GxButton variant="primary" data-test="provider-create" @click="openCreate">
           <template #icon><GxIcon name="plus" /></template>
           {{ t('platform.providers.create') }}
@@ -116,7 +112,7 @@ import { GxIcon } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
-import { ACCOUNT_TYPES, CONSOLE_URL, PLATFORMS, platformName, STATUS_FILTERS, typeName } from './providers/labels'
+import { ACCOUNT_TYPES, PLATFORMS, platformName, STATUS_FILTERS, typeName } from './providers/labels'
 import ProviderFormDrawer from './providers/ProviderFormDrawer.vue'
 import ProviderTestDialog from './providers/ProviderTestDialog.vue'
 import { isFullForm } from './providers/providerForm'

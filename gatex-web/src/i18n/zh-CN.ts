@@ -64,7 +64,6 @@ export default {
     sectionBilling: '用量与计费',
     sectionTeam: '团队',
     sectionSystem: '系统',
-    sectionConsole: '高级控制台',
     teamMembers: '成员管理',
     teamTeams: '团队结构',
     teamManage: '团队管理',
@@ -75,15 +74,7 @@ export default {
     limits: '限流策略',
     billing: '账单 & 充值',
     platformAccounts: '模型供应商',
-    platformChannels: '渠道',
     platformSettings: '系统设置',
-    consoleProxies: '代理',
-    consoleMonitor: '渠道监控',
-    consoleRisk: '内容审核',
-    consolePromptAudit: '提示词审计',
-    consoleRedeem: '兑换码',
-    consolePayment: '支付',
-    consolePlugins: '插件',
     platformPeople: '用户管理',
     platformSystem: '系统状态',
     announcements: '公告管理',
@@ -96,11 +87,11 @@ export default {
     search: '搜索模型',
     count: '{models} 个模型，{groups} 个分组',
     disabledTitle: '模型目录未开启',
-    disabledAdmin: '在高级控制台的系统设置中开启“模型广场”后，这里会列出各分组的模型与价格。',
+    disabledAdmin: '在系统设置中开启“模型广场”后，这里会列出各分组的模型与价格。',
     disabledMember: '请联系平台管理员开启。',
     openSettings: '前往系统设置',
     emptyTitle: '暂无可用模型',
-    emptyAdmin: '还没有可展示的分组。请在高级控制台配置分组与渠道定价，并把分组授权给团队。',
+    emptyAdmin: '还没有可展示的分组。',
     emptyMember: '你所在的团队还没有可用分组，请联系管理员授权。',
     noMatch: '没有名称包含“{q}”的模型',
     rate: '倍率 ×{rate}',
@@ -114,8 +105,6 @@ export default {
     tokenTier: '{tier}：输入 {input} · 输出 {output}',
     time: '{start}–{end}（{tz}）×{rate}',
     timeWeekdays: '工作日 {start}–{end}（{tz}）×{rate}',
-    consolePricing: '渠道定价',
-    consoleGroups: '分组管理',
     col: { model: '模型', input: '输入 $/百万', output: '输出 $/百万', cacheWrite: '缓存写入 $/百万', cacheRead: '缓存读取 $/百万', official: '官方价 输入 / 输出' }
   },
   dash: {
@@ -269,9 +258,8 @@ export default {
     refresh: '刷新',
     updatedAt: '更新于 {time}',
     stale: '更新失败，显示的是 {time} 的数据',
-    advanced: '高级运维',
     disabledTitle: '运维监控未开启',
-    disabledDesc: '在高级控制台的系统设置中开启“运维监控”后，这里会显示吞吐、错误与延迟。',
+    disabledDesc: '在系统设置中开启“运维监控”后，这里会显示吞吐、错误与延迟。',
     details: '明细',
     health: {
       title: '健康',
@@ -521,7 +509,7 @@ export default {
       to: '至',
       forever: '长期',
       updatedAt: '更新时间',
-      targetedKept: '这条公告在高级控制台设置了投放条件；在此保存不会改动投放条件。',
+      targetedKept: '这条公告设置了投放条件；在此保存不会改动投放条件。',
       titleRequired: '请填写标题',
       contentRequired: '请填写内容',
       endsBeforeStarts: '结束时间须晚于开始时间',
@@ -794,7 +782,6 @@ export default {
   },
   platform: {
     providers: {
-      console: '在控制台中打开',
       create: '新建供应商',
       edit: '编辑',
       delete: '删除',
@@ -810,7 +797,7 @@ export default {
       deleteMessage: '删除后，「{name}」将从 {n} 个分组中移除，这些分组不再把请求调度到它，且无法恢复。',
       deleteMessageNoGroup: '「{name}」将被永久删除，无法恢复。',
       deleteAsk: '确定继续吗？',
-      deleteConsoleNote: '这类账号（OAuth 或多协议供应商等）删除后只能在控制台重新添加。',
+      deleteConsoleNote: '这类账号（OAuth 或多协议供应商等）删除后无法在此重新添加。',
       filter: { search: '名称', searchPlaceholder: '账号名称', platform: '平台', type: '类型', status: '状态', group: '分组' },
       col: { name: '名称', kind: '平台 / 类型', status: '状态', schedulable: '可调度', groups: '分组', priority: '优先级', concurrency: '并发', loadFactor: '负载系数', lastUsed: '最近使用' },
       platformName: {
@@ -871,7 +858,6 @@ export default {
         responsesMode: 'Responses 接口',
         responses: { auto: '自动', force_responses: '强制 Responses', force_chat_completions: '强制 Chat Completions' },
         credentials: '凭据',
-        editInConsole: '在控制台编辑',
         priority: '优先级',
         concurrency: '并发',
         loadFactor: '负载系数',
@@ -961,6 +947,16 @@ export default {
       disabled: '账号已停用',
       empty: '暂无账号'
     },
+    settings: {
+      features: '功能开关',
+      switch: {
+        model_plaza_enabled: '模型广场',
+        ops_monitoring_enabled: '运维监控',
+        allow_user_view_error_requests: '成员查看错误请求'
+      },
+      saved: '已保存',
+      saveFailed: '保存失败'
+    },
     system: {
       pending: '待同步队列',
       refresh: '刷新',
@@ -972,7 +968,6 @@ export default {
       drained: '已尝试 {attempted} 项：成功 {ok}，失败 {failed}，剩余 {remaining}',
       flags: {
         title: '上游功能开关',
-        openConsole: '在控制台中修改',
         on: '已开启',
         off: '已关闭',
         model_plaza: '模型广场',
@@ -1310,7 +1305,7 @@ export default {
     enabled: '密钥已启用，锁定已解除'
   },
   limits: {
-    tab: { members: '成员限额', keys: '密钥限额', groups: '分组限流' },
+    tab: { members: '成员限额', keys: '密钥限额' },
     concurrency: '并发数',
     rpm: '每分钟请求数',
     rpmHint: '0 表示不限',
@@ -1653,7 +1648,6 @@ export default {
       goUsers: '用户管理',
       goSystem: '系统状态'
     },
-    console: '兑换码与支付（控制台）',
     subs: {
       assign: '分配订阅',
       assignTeam: '按团队分配',
@@ -1681,7 +1675,7 @@ export default {
       notesTooLong: '备注最多 500 个字符',
       pickMember: '请选择成员',
       pickGroup: '请选择订阅分组',
-      groupNone: '没有可分配的订阅分组：先在控制台创建订阅类型的分组',
+      groupNone: '没有可分配的订阅分组',
       groupUnits: '日 {daily} · 周 {weekly} · 月 {monthly}',
       notGranted: '该团队未被授权此分组。订阅分组不受团队授权限制，这位成员仍可使用它。',
       grantsFailed: '无法确认该团队是否已获授权此分组',

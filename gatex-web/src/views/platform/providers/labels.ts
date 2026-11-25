@@ -1,8 +1,5 @@
 import { i18n } from '@/i18n'
 
-/** The console's account page (OAuth, import, proxies, TLS fingerprints, multi-protocol providers). */
-export const CONSOLE_URL = '/console/admin/accounts'
-
 /** The platforms of the upstream catalog (constants/platformCatalog.builtin.json), in the order the filter lists them. */
 export const PLATFORMS = ['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline'] as const
 

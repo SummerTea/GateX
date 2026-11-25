@@ -1,22 +1,12 @@
 <template>
   <Page>
-    <PageHeader v-if="session.isPlatformAdmin">
-      <template #actions>
-        <a v-for="l in consoleLinks" :key="l.href" :href="l.href" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="catalog-console-link">
-          {{ l.label }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
-      </template>
-    </PageHeader>
-
-    <!-- The upstream switch is off: nothing to list, and who can change that. -->
+    <!-- The upstream switch is off: nothing to list, and who can change that (系统设置). -->
     <section v-if="disabled" class="rounded-lg border border-border bg-surface" data-test="catalog-disabled">
       <GxEmptyState :title="t('models.disabledTitle')" :description="session.isPlatformAdmin ? t('models.disabledAdmin') : t('models.disabledMember')">
         <template v-if="session.isPlatformAdmin" #action>
-          <a href="/console/admin/settings" class="inline-flex h-ctl items-center gap-1 rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="catalog-settings-link">
+          <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="catalog-settings-link">
             {{ t('models.openSettings') }}
-            <GxIcon name="externalLink" size="12px" />
-          </a>
+          </RouterLink>
         </template>
       </GxEmptyState>
     </section>
@@ -73,10 +63,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { getModelPlaza, type PlazaGroup, type PlazaModel } from '@/api/modelPlaza'
 import { GxDataTable, GxEmptyState, GxSearchInput, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { MarkdownLite, Page, PageHeader, TableEmpty } from '@/components/house'
-import { GxIcon } from '@/components/icons'
+import { MarkdownLite, Page, TableEmpty } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
 import { useSessionStore } from '@/stores/session'
@@ -86,17 +76,12 @@ import { billingMode, effectiveRate, officialPerMillion, paidPerMillion, request
  * 模型目录 (every role, read only): the groups the caller may use, with their models and what a call costs.
  * It is upstream's model plaza: which groups a member sees is the server's decision (the groups granted to
  * the team). Prices are per million tokens and already carry the group's rate (the user's own rate when the
- * administrator set one); the provider's list price is next to them. Editing prices and groups is the
- * console's, linked for the platform administrator.
+ * administrator set one); the provider's list price is next to them. The page only reads: prices and
+ * groups are not edited in GateX.
  */
 const { t } = useI18n()
 const session = useSessionStore()
 const features = useFeaturesStore()
-
-const consoleLinks = computed(() => [
-  { href: '/console/admin/channels', label: t('models.consolePricing') },
-  { href: '/console/admin/groups', label: t('models.consoleGroups') }
-])
 
 const notEnabled = ref(false)
 const plaza = useAsyncResource(async (signal) => {

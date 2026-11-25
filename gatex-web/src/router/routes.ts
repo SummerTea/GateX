@@ -230,6 +230,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.platformSystem', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
+    path: '/platform/settings',
+    name: 'platform-settings',
+    component: () => import('@/views/platform/SettingsView.vue'),
+    meta: { titleKey: 'nav.platformSettings', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+  },
+  {
     // Reached through the 423 handler (http.ts); platform administrators only, never in the menu.
     path: '/platform/compliance',
     name: 'compliance',

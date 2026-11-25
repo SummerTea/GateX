@@ -248,7 +248,8 @@ describe('运维监控: the overview', () => {
     await waitFor(() => !!$('[data-test=ops-concurrency]') && !!$('[data-test=ops-switch-trend]') && !!$('[data-test=ops-throughput-trend]'))
     const card = $('[data-test=ops-overview]')!
     // header: the filters and the refresh live in the card
-    for (const id of ['ops-filters', 'ops-refresh', 'ops-updated', 'ops-console-link']) expect(card.querySelector(`[data-test=${id}]`)).not.toBeNull()
+    for (const id of ['ops-filters', 'ops-refresh', 'ops-updated']) expect(card.querySelector(`[data-test=${id}]`)).not.toBeNull()
+    expect(card.querySelector('[data-test=ops-console-link]')).toBeNull()
     // left: the health ring and the realtime rate with its line
     expect(card.querySelector('[data-test=ops-health]')).not.toBeNull()
     expect(card.querySelector('[data-test=ops-throughput]')).not.toBeNull()

@@ -8,7 +8,7 @@
  */
 import { mockSchedulerSettings } from './routingData'
 import { mockMembershipsOf, mockPersons } from './teamData'
-import { mockUserErrorViewAllowed } from './usageRecordsData'
+import { mockUserErrorViewAllowed, setMockUserErrorView } from './usageRecordsData'
 import { mockServerZone } from './zone'
 import type {
   ComplianceStatus,
@@ -67,6 +67,13 @@ export function setMockFlags(patch: Partial<ReturnType<typeof defaultFlags>>): v
 
 /** The switches as they are now (other mock modules answer by them). */
 export const mockFlags = (): Readonly<ReturnType<typeof defaultFlags>> => flags
+
+const SYSTEM_SWITCH_KEYS = ['model_plaza_enabled', 'ops_monitoring_enabled', 'allow_user_view_error_requests'] as const
+const systemSwitches = () => ({
+  model_plaza_enabled: flags.model_plaza_enabled,
+  ops_monitoring_enabled: flags.ops_monitoring_enabled,
+  allow_user_view_error_requests: mockUserErrorViewAllowed()
+})
 
 let lockBeforeRole = false
 let complianceVersion = MOCK_COMPLIANCE_VERSION
@@ -156,6 +163,25 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
     'GET /admin/settings': (c) => {
       admin(c)
       return { ...flags, site_name: 'GateX mock', ...mockSchedulerSettings() }
+    },
+    // 系统设置: the whitelisted switches, written one key at a time (httpapi/handlers_settings.go).
+    'GET /gatex/admin/settings': (c) => {
+      admin(c)
+      return systemSwitches()
+    },
+    'PATCH /gatex/admin/settings': (c, raw) => {
+      admin(c)
+      const body = (raw ?? {}) as Record<string, unknown>
+      const keys = Object.keys(body)
+      if (typeof raw !== 'object' || Array.isArray(raw) || keys.length === 0) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'no setting given')
+      for (const k of keys) {
+        if (!(SYSTEM_SWITCH_KEYS as readonly string[]).includes(k)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'unknown setting key')
+        if (typeof body[k] !== 'boolean') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'setting values must be true or false')
+      }
+      if ('model_plaza_enabled' in body) setMockFlags({ model_plaza_enabled: body.model_plaza_enabled as boolean })
+      if ('ops_monitoring_enabled' in body) setMockFlags({ ops_monitoring_enabled: body.ops_monitoring_enabled as boolean })
+      if ('allow_user_view_error_requests' in body) setMockUserErrorView(body.allow_user_view_error_requests as boolean)
+      return systemSwitches()
     },
     'GET /gatex/admin/users/:id/memberships': (c): MemberView[] => {
       admin(c)

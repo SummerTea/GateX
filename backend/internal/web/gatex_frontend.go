@@ -14,7 +14,18 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/spf13/viper"
 )
+
+// ConsoleEnabledKey switches the upstream console under /console/ on (config.yaml
+// gatex.console, env GATEX_CONSOLE). Default off: /console/* answers 404 and the
+// upstream-only routes are not forwarded there. Read once at startup from the
+// process-wide viper that config.Load populates.
+//
+// It only closes the entry: /api/v1/admin/* stays open to administrators (the
+// GateX pages use it), so this is not a security boundary. The first-run setup
+// wizard (ServeGateXSetupFrontend) is a separate server and is not affected.
+const ConsoleEnabledKey = "gatex.console"
 
 // consoleGuardTag is injected before </head> of the console index.html.
 const consoleGuardTag = `<script src="/gatex/console-guard.js"></script>`
@@ -24,10 +35,13 @@ var headCloseRe = regexp.MustCompile(`(?i)</head>`)
 //go:embed all:gatexdist
 var gatexFS embed.FS
 
-// GateXFrontendServer serves the GateX app at "/" and the upstream console under "/console/".
+// GateXFrontendServer serves the GateX app at "/" and, when enabled, the upstream console under "/console/".
 type GateXFrontendServer struct {
 	console *FrontendServer
 	app     *FrontendServer // nil in degraded mode (no gatexdist/index.html)
+	// consoleEnabled serves /console/*; off, it answers 404. Degraded mode serves
+	// the console regardless (it is then the only UI).
+	consoleEnabled bool
 }
 
 // NewGateXFrontendServer builds the dual-SPA server from the embedded dist and gatexdist trees.
@@ -40,15 +54,15 @@ func NewGateXFrontendServer(settingsProvider PublicSettingsProvider) (*GateXFron
 	if err != nil {
 		return nil, err
 	}
-	return newGateXFrontendServer(consoleFS, appFS, settingsProvider, filepath.Join("data", "public"))
+	return newGateXFrontendServer(consoleFS, appFS, settingsProvider, filepath.Join("data", "public"), viper.GetBool(ConsoleEnabledKey))
 }
 
-func newGateXFrontendServer(consoleFS, appFS fs.FS, settings PublicSettingsProvider, overrideRoot string) (*GateXFrontendServer, error) {
+func newGateXFrontendServer(consoleFS, appFS fs.FS, settings PublicSettingsProvider, overrideRoot string, consoleEnabled bool) (*GateXFrontendServer, error) {
 	console, err := newFrontendServerFromFS(consoleFS, settings, filepath.Join(overrideRoot, "console"), injectConsoleGuard)
 	if err != nil {
 		return nil, err
 	}
-	s := &GateXFrontendServer{console: console}
+	s := &GateXFrontendServer{console: console, consoleEnabled: consoleEnabled}
 	if _, err := fs.Stat(appFS, "index.html"); err != nil {
 		log.Printf("Warning: gatexdist/index.html not found, GateX app disabled; redirecting to /console/")
 		return s, nil
@@ -115,11 +129,17 @@ func (s *GateXFrontendServer) Middleware() gin.HandlerFunc {
 	if s.app != nil {
 		appHandler = s.app.Middleware()
 	}
+	consoleOn := s.consoleEnabled || s.app == nil
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
 		if shouldBypassEmbeddedFrontend(path) {
 			c.Next()
+			return
+		}
+
+		if !consoleOn && isConsolePath(path) {
+			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
 
@@ -149,7 +169,8 @@ func (s *GateXFrontendServer) Middleware() gin.HandlerFunc {
 			return
 		}
 
-		if m := c.Request.Method; m == http.MethodGet || m == http.MethodHead {
+		// With the console off, these upstream-only routes fall through to the GateX app.
+		if m := c.Request.Method; consoleOn && (m == http.MethodGet || m == http.MethodHead) {
 			if target, ok := consoleForwardTarget(path, c.Request.URL.RawQuery); ok {
 				c.Redirect(http.StatusFound, target)
 				c.Abort()

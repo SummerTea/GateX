@@ -111,7 +111,6 @@
       <section v-else-if="editing" class="space-y-2 border-t border-border pt-4" data-test="credentials-readonly">
         <span class="block text-body text-fg">{{ t('platform.providers.form.credentials') }}</span>
         <p v-if="baseUrlShown" class="break-all text-body text-fg-muted" data-test="readonly-base">{{ baseUrlShown }}</p>
-        <a class="inline-block text-body text-brand-500 hover:underline" :href="CONSOLE_URL" target="_blank" rel="noopener" data-test="console-edit">{{ t('platform.providers.form.editInConsole') }}</a>
       </section>
 
       <section class="space-y-4 border-t border-border pt-4">
@@ -180,7 +179,7 @@ import { errorMessage } from '@/api/errors'
 import type { GroupOption } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
-import { CONSOLE_URL, platformName, typeName } from './labels'
+import { platformName, typeName } from './labels'
 import {
   blankForm,
   COMMON_ERROR_CODES,

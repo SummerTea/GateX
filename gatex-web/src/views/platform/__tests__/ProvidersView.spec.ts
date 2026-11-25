@@ -85,7 +85,8 @@ describe('list (GET /admin/accounts)', () => {
     expect(lists()[0].params).not.toHaveProperty('platform')
     expect(names()).toEqual(['anthropic-broken', 'anthropic-pool', 'antigravity-main', 'claude-max-oauth', 'gemini-labs', 'kimi-coding', 'openai-limited', 'openai-main'])
     expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['名称', '平台 / 类型', '状态', '可调度', '分组', '优先级', '并发', '负载系数', '最近使用', '操作'])
-    expect($('[data-test=providers-console-link]')!.getAttribute('href')).toBe('/console/admin/accounts')
+    expect($('[data-test=providers-console-link]')).toBeNull()
+    expect($$('a').some((a) => a.getAttribute('href')?.startsWith('/console'))).toBe(false)
   })
 
   it('shows what each account is doing: error with its message, rate limit with its end, model limits, paused, normal', async () => {
@@ -244,8 +245,9 @@ describe('row actions', () => {
     click(await rowMenu('kimi-coding', '删除'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     expect($('.modal-content')!.textContent).not.toContain('个分组')
-    // An account the page cannot create can only be added again in the console, and the confirmation says so.
-    expect($('.modal-content')!.textContent).toContain('只能在控制台重新添加')
+    // An account the page cannot create cannot be added again here, and the confirmation says so (with no console to point to).
+    expect($('.modal-content')!.textContent).toContain('删除后无法在此重新添加')
+    expect($('.modal-content')!.textContent).not.toContain('控制台')
   })
 
   it('删除 of an account the page can create does not mention the console', async () => {
@@ -727,14 +729,14 @@ describe('edit of accounts the form cannot edit credentials of', () => {
   it.each([
     ['kimi-coding', 4],
     ['claude-max-oauth', 5]
-  ])('%s: the credentials are read only with a console link; only the scheduling fields are sent', async (name, id) => {
+  ])('%s: the credentials are read only (no console link); only the scheduling fields are sent', async (name, id) => {
     await mount()
     const before = mockAccountRecord(id)!
     await openEdit(name)
     expect($('[data-test=credentials-readonly]')).not.toBeNull()
     expect($('[data-test=credentials-section]')).toBeNull()
     expect($('#pf-key')).toBeNull()
-    expect($('[data-test=console-edit]')!.getAttribute('href')).toBe('/console/admin/accounts')
+    expect($('[data-test=console-edit]')).toBeNull()
     setInput($('#pf-priority'), '9')
     setInput($('#pf-name'), `${name}-2`)
     save()

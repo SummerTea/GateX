@@ -120,15 +120,17 @@ describe('LimitsView: list', () => {
     expect(rowOf('admin@gatex.dev').querySelector('[data-test=limit-edit]')).not.toBeNull()
   })
 
-  it('tabs: key quotas link to the team keys for every administrator; group RPM links to the console for the platform administrator only', async () => {
+  it('tabs: key quotas link to the team keys for every administrator; no tab leads into the console', async () => {
     await mount()
     expect($('[data-test=limits-tab-keys]')!.getAttribute('href')).toBe('/keys/team')
     expect($('[data-test=limits-tab-groups]')).toBeNull()
-    expect($$('a[href^="/console/"]')).toHaveLength(0)
+    expect($$('a[href^="/console"]')).toHaveLength(0)
     cleanup()
     cap.stop()
     await mount('/team/limits', 'admin@gatex.dev')
-    expect($('[data-test=limits-tab-groups]')!.getAttribute('href')).toBe('/console/admin/groups')
+    expect($('[data-test=limits-tab-keys]')!.getAttribute('href')).toBe('/keys/team')
+    expect($('[data-test=limits-tab-groups]')).toBeNull()
+    expect($$('a[href^="/console"]')).toHaveLength(0)
   })
 
   it('a failed read shows the error with a retry', async () => {

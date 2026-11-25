@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 // GatexTokenGuard decides whether user may obtain a login token. A non-nil
@@ -127,6 +130,104 @@ func (s *AuthService) GatexGuardUserID(ctx context.Context, id int64) error {
 		return ErrInvalidCredentials
 	}
 	return checkGatexTokenGuard(ctx, u, "")
+}
+
+// GatexRateLimiter enforces the GateX rate-limit policies (request and token
+// windows per member row and per API key) on the gateway.
+type GatexRateLimiter interface {
+	// Admit counts one request of the member row userID through key apiKeyID
+	// (0 = none). A non-nil error refuses the request and is returned to the
+	// caller unchanged; it must match ErrGatexRateLimited.
+	Admit(ctx context.Context, userID, apiKeyID int64) error
+	// AddTokens adds the tokens of a billed request.
+	AddTokens(ctx context.Context, userID, apiKeyID, tokens int64)
+}
+
+// GatexRateLimitMessagePrefix starts the message of every GateX rate-limit
+// refusal (lower case). The ops error log recognises it as a local business
+// limit, so these refusals never count as provider failures.
+const GatexRateLimitMessagePrefix = "rate limit policy exceeded"
+
+// ErrGatexRateLimited is the refusal of a GateX rate-limit policy (429). The
+// limiter returns copies carrying the exceeded rule in the message and
+// metadata["retry_after"] (seconds).
+var ErrGatexRateLimited = infraerrors.TooManyRequests("GATEX_RATE_LIMITED", GatexRateLimitMessagePrefix)
+
+type gatexRateLimiterBox struct{ l GatexRateLimiter }
+
+var gatexRateLimiter atomic.Pointer[gatexRateLimiterBox]
+
+// SetGatexRateLimiter installs the limiter once at startup (nil uninstalls).
+func SetGatexRateLimiter(l GatexRateLimiter) {
+	if l == nil {
+		gatexRateLimiter.Store(nil)
+		return
+	}
+	gatexRateLimiter.Store(&gatexRateLimiterBox{l: l})
+}
+
+// checkGatexRateLimit runs the limiter for one request (CheckBillingEligibility).
+func checkGatexRateLimit(ctx context.Context, user *User, apiKey *APIKey) error {
+	b := gatexRateLimiter.Load()
+	if b == nil || user == nil {
+		return nil
+	}
+	var keyID int64
+	if apiKey != nil {
+		keyID = apiKey.ID
+	}
+	return b.l.Admit(ctx, user.ID, keyID)
+}
+
+// GatexCheckRateLimitTurn runs the limiter for a later turn of an OpenAI
+// WebSocket session: the session's first turn went through
+// CheckBillingEligibility, the later ones only through the turn hooks.
+func GatexCheckRateLimitTurn(ctx context.Context, apiKey *APIKey) error {
+	b := gatexRateLimiter.Load()
+	if b == nil || apiKey == nil {
+		return nil
+	}
+	userID := apiKey.UserID
+	if apiKey.User != nil {
+		userID = apiKey.User.ID
+	}
+	return b.l.Admit(ctx, userID, apiKey.ID)
+}
+
+// addGatexRateTokens adds the tokens of a billed request: input + output +
+// cache creation + cache read (UsageLog.TotalTokens).
+func addGatexRateTokens(p *postUsageBillingParams, usageLog *UsageLog) {
+	b := gatexRateLimiter.Load()
+	if b == nil || p == nil || p.User == nil || usageLog == nil {
+		return
+	}
+	tokens := int64(usageLog.TotalTokens())
+	if tokens <= 0 {
+		return
+	}
+	var keyID int64
+	if p.APIKey != nil {
+		keyID = p.APIKey.ID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
+	defer cancel()
+	b.l.AddTokens(ctx, p.User.ID, keyID, tokens)
+}
+
+// GatexRateLimitRetryAfter reports whether err is a GateX rate-limit refusal
+// and the seconds until the exceeded window ends (at least 1).
+func GatexRateLimitRetryAfter(err error) (int, bool) {
+	if !errors.Is(err, ErrGatexRateLimited) {
+		return 0, false
+	}
+	retry := 1
+	var appErr *infraerrors.ApplicationError
+	if errors.As(err, &appErr) {
+		if n, perr := strconv.Atoi(appErr.Metadata["retry_after"]); perr == nil && n > 0 {
+			retry = n
+		}
+	}
+	return retry, true
 }
 
 // GatexGuardTargetUser is GatexGuardUserID for an optional id.

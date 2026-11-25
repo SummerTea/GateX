@@ -26,6 +26,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -120,7 +121,20 @@ type Options struct {
 	// RequestLog configures the gateway request-body log (off by default). A
 	// misconfiguration leaves it off; it never stops the server.
 	RequestLog reqlog.Config
+	// RateLimits tunes the policy snapshot refresh (zero value = defaults).
+	RateLimits RateLimitOptions
 	Logger     *slog.Logger
+}
+
+// RateLimitOptions are ratelimit.Options without the logger (the module's).
+type RateLimitOptions ratelimit.Options
+
+func (o RateLimitOptions) withLogger(l *slog.Logger) ratelimit.Options {
+	opt := ratelimit.Options(o)
+	if opt.Logger == nil {
+		opt.Logger = l
+	}
+	return opt
 }
 
 func (o *Options) defaults() {
@@ -170,6 +184,10 @@ type Module struct {
 
 	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
 	sysSettings *syssettings.Service
+
+	// RateLimits holds the rate-limit policies; installed as the gateway's
+	// limiter unless the server runs in simple mode.
+	RateLimits *ratelimit.Service
 
 	// unavailable is set when the backfill found no usable admin: every GateX
 	// route then answers 503 while the rest of the server runs.
@@ -244,7 +262,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 
 	m := &Module{cfg: d.Config, opt: o, log: o.Logger, deps: d, Store: st, Auth: auth, Team: team,
-		Usage: usage.New(st, d.Dashboard), done: make(chan struct{})}
+		Usage: usage.New(st, d.Dashboard), done: make(chan struct{}),
+		RateLimits: ratelimit.New(d.DB, d.Redis, o.RateLimits.withLogger(o.Logger))}
 	// Whether ops_error_logs can be trusted (the south-bound provider statistics).
 	m.Usage.SetOpsPolicy(usage.OpsPolicy{HardEnabled: d.Config.Ops.Enabled, CleanupEnabled: d.Config.Ops.Cleanup.Enabled,
 		RetentionDays: d.Config.Ops.Cleanup.ErrorLogRetentionDays})
@@ -275,7 +294,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 			return nil, fmt.Errorf("gatex: catalog: %w", err)
 		}
 	}
-	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
+	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
@@ -288,9 +307,10 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, err
 	}
 	m.logPreflight(ctx)
-	// The request log belongs to the gateway, not to the team system: it runs
-	// even when the team endpoints are unavailable.
+	// The request log and the rate limits belong to the gateway, not to the
+	// team system: they run even when the team endpoints are unavailable.
 	m.startRequestLog()
+	m.startRateLimits(ctx)
 
 	if m.unavailable.Load() != nil {
 		close(m.done)
@@ -512,6 +532,7 @@ func (m *Module) Stop(ctx context.Context) {
 			m.cancel()
 		}
 		m.stopRequestLog(ctx)
+		m.stopRateLimits(ctx)
 	})
 	select {
 	case <-m.done:
@@ -544,6 +565,24 @@ func (m *Module) startRequestLog() {
 	// The reader uses the writer's Elasticsearch client and settings.
 	m.setBodyAccess(svc, cfg.TeamAdminRead)
 	m.log.Info("gatex: request log enabled", "index_prefix", cfg.IndexPrefix, "team_admin_read", cfg.TeamAdminRead)
+}
+
+// startRateLimits loads the rate-limit policies and installs the gateway's
+// limiter. In simple mode upstream skips every billing-eligibility check (its
+// own RPM included) and so does GateX: the policies can still be managed but
+// are not enforced.
+func (m *Module) startRateLimits(ctx context.Context) {
+	m.RateLimits.Start(ctx)
+	if m.cfg.RunMode == config.RunModeSimple {
+		m.log.Warn("gatex: simple run mode: rate-limit policies are not enforced")
+		return
+	}
+	service.SetGatexRateLimiter(m.RateLimits)
+}
+
+func (m *Module) stopRateLimits(ctx context.Context) {
+	service.SetGatexRateLimiter(nil)
+	m.RateLimits.Stop(ctx)
 }
 
 // setBodyAccess tells the usage service how stored request bodies are read; a

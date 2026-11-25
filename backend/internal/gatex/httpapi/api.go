@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -38,12 +39,14 @@ type Captcha interface {
 
 // Deps are the collaborators of the API. Every field except AuditLog is required.
 type Deps struct {
-	Auth    *authsvc.Service
-	Team    *teamsvc.Service
-	Usage   *usage.Service
-	Store   ScopeStore
-	Users   NativeUsers
-	Captcha Captcha
+	Auth  *authsvc.Service
+	Team  *teamsvc.Service
+	Usage *usage.Service
+	// RateLimits manages the rate-limit policies (admin routes).
+	RateLimits *ratelimit.Service
+	Store      ScopeStore
+	Users      NativeUsers
+	Captcha    Captcha
 	// MathCaptcha is the built-in arithmetic login CAPTCHA. Optional: set (the
 	// math mode), every login must carry a solved challenge and Captcha is not
 	// asked for proofs; nil, login CAPTCHAs are Captcha's business.
@@ -99,7 +102,7 @@ type API struct {
 // New validates the dependencies.
 func New(d Deps) (*API, error) {
 	switch {
-	case d.Auth == nil, d.Team == nil, d.Usage == nil, d.Store == nil, d.Users == nil,
+	case d.Auth == nil, d.Team == nil, d.Usage == nil, d.RateLimits == nil, d.Store == nil, d.Users == nil,
 		d.Captcha == nil, d.Ready == nil, d.Preflight == nil,
 		d.JWTAuth == nil, d.AdminAuth == nil, d.LoginLimit == nil, d.Heavy == nil,
 		d.Global == nil, d.BackendModeGuard == nil, d.AdminCompliance == nil:
@@ -199,6 +202,16 @@ func (a *API) Register(r gin.IRouter) {
 		ad.PATCH("/settings", a.patchSystemSettings)
 	}
 	ad.GET("/usage-records", a.d.Heavy, a.adminUsageRecords)
+	// Rate-limit policies and their bindings to members and API keys.
+	ad.GET("/rate-policies", a.listRatePolicies)
+	ad.POST("/rate-policies", a.createRatePolicy)
+	ad.GET("/rate-policies/:id", a.getRatePolicy)
+	ad.PUT("/rate-policies/:id", a.updateRatePolicy)
+	ad.DELETE("/rate-policies/:id", a.deleteRatePolicy)
+	ad.GET("/rate-bindings", a.listRateBindings)
+	ad.PUT("/rate-bindings", a.putRateBinding)
+	ad.DELETE("/rate-bindings/:id", a.deleteRateBinding)
+	ad.GET("/rate-limits/effective", a.effectiveRateLimits)
 	// Platform dashboard reads: percentile_cont over a range is heavy.
 	ad.GET("/dashboard/latency-summary", a.d.Heavy, a.dashboardLatency)
 	ad.GET("/dashboard/latency-trend", a.d.Heavy, a.dashboardLatencyTrend)

@@ -3164,6 +3164,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if turn == 1 {
 					return nil
 				}
+				if err := service.GatexCheckRateLimitTurn(ctx, apiKey); err != nil { // GATEX-HOOK
+					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, service.GatexRateLimitMessagePrefix, err)
+				}
 				// 防御式清理：避免异常路径下旧槽位覆盖导致泄漏。
 				releaseTurnSlots()
 				// 非首轮 turn 需要重新抢占并发槽位，避免长连接空闲占槽。

@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -186,6 +187,14 @@ var errTable = []errEntry{
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
 	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
+
+	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)
+	{err: ratelimit.ErrInvalidPolicy, status: http.StatusBadRequest, reason: "GATEX_RATE_INVALID_POLICY", msg: "invalid rate-limit policy"},
+	{err: ratelimit.ErrNameTaken, status: http.StatusConflict, reason: "GATEX_RATE_POLICY_NAME_TAKEN", msg: "a policy with this name already exists"},
+	{err: ratelimit.ErrPolicyInUse, status: http.StatusConflict, reason: "GATEX_RATE_POLICY_IN_USE", msg: "the policy is still bound to members or keys; unbind them first"},
+	{err: ratelimit.ErrPolicyNotFound, status: http.StatusNotFound, reason: "GATEX_RATE_POLICY_NOT_FOUND", msg: "rate-limit policy not found"},
+	{err: ratelimit.ErrTargetNotFound, status: http.StatusNotFound, reason: "GATEX_RATE_TARGET_NOT_FOUND", msg: "the member or key does not exist"},
+	{err: ratelimit.ErrInvalidTarget, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "invalid binding target"},
 
 	// --- bootstrap
 	{err: bootstrap.ErrNoAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},

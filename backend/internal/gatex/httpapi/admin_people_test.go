@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -35,7 +36,7 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 	}
 	pass := func(c *gin.Context) { c.Next() }
 	api, err := New(Deps{
-		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{},
+		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{}, RateLimits: &ratelimit.Service{},
 		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{},
 		Ready:     func() error { return nil },
 		Preflight: func(context.Context) []WarningDTO { return nil },
@@ -57,6 +58,13 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 		{"GET", "/admin/users", "/admin/users"},
 		{"POST", "/admin/users", "/admin/users"},
 		{"DELETE", "/admin/users/7", "/admin/users/:id"},
+		{"GET", "/admin/rate-policies", "/admin/rate-policies"},
+		{"POST", "/admin/rate-policies", "/admin/rate-policies"},
+		{"PUT", "/admin/rate-policies/7", "/admin/rate-policies/:id"},
+		{"DELETE", "/admin/rate-policies/7", "/admin/rate-policies/:id"},
+		{"PUT", "/admin/rate-bindings", "/admin/rate-bindings"},
+		{"DELETE", "/admin/rate-bindings/7", "/admin/rate-bindings/:id"},
+		{"GET", "/admin/rate-limits/effective", "/admin/rate-limits/effective"},
 	} {
 		trail = nil
 		w := httptest.NewRecorder()
@@ -78,7 +86,7 @@ func TestTeamMutationsAreAudited(t *testing.T) {
 	}
 	pass := func(c *gin.Context) { c.Next() }
 	api, err := New(Deps{
-		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{},
+		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{}, RateLimits: &ratelimit.Service{},
 		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{},
 		Ready:     func() error { return nil },
 		Preflight: func(context.Context) []WarningDTO { return nil },

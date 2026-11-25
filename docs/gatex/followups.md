@@ -316,3 +316,36 @@
 
 - 放在上游包里的 GateX 自有文件：`backend/internal/service/gatex_settings.go`（按键写设置并调用上游未导出的 `refreshCachedSettings`，带 `GATEX-HOOK` 标记，已登记到 `gatex_tripwire_test.go`）。上游改 `refreshCachedSettings` 的名字或签名时要跟着改。
 - 数据库：`gatex_0007` 写上游 `settings` 表的一行（见上）。
+
+## 2026-11-26 限流策略（RPM/TPM）
+
+代码在 `backend/internal/gatex/ratelimit/`，迁移 `gatex_0006_rate_policies.sql`（表 `gatex_rate_policies`、`gatex_rate_bindings`），接口在 `/api/v1/gatex/admin/rate-policies`、`/rate-bindings`、`/rate-limits/effective`（仅平台管理员，走管理员审计链）。
+
+### 对上游的改动（都带 `GATEX-HOOK`，已登记在 `gatex_tripwire_test.go`）
+
+| 文件 | 用途 |
+|---|---|
+| `backend/internal/service/billing_cache_service.go` | `CheckBillingEligibility` 在上游 RPM 检查之前调限流器：计一次请求，并检查 Token 窗口是否已用完 |
+| `backend/internal/service/gateway_usage_billing.go`（2 处） | `applyUsageBilling` 计费落地后（统一计费仓储路径和旧兜底路径各一处）累加本次 Token；重复请求号不再累加 |
+| `backend/internal/handler/gateway_handler.go` | `billingErrorDetails`：拒绝按上游 RPM 的样子回 429 `rate_limit_exceeded`，`Retry-After` 取超限窗口的剩余秒数 |
+| `backend/internal/handler/openai_gateway_handler.go` | OpenAI WebSocket 会话的后续轮次（第 2 轮起）在 `BeforeTurn` 里过同一个限流器；首轮已由建连时的 `CheckBillingEligibility` 计过 |
+| `backend/internal/handler/ops_error_logger.go` | 运维错误日志把消息以 `rate limit policy exceeded` 开头的拒绝算作本地业务限流（与上游 RPM 一致），不算供应商失败 |
+
+钩子的定义在 `service/gatex_hook.go`（`GatexRateLimiter`、`SetGatexRateLimiter`、`ErrGatexRateLimited`）。
+
+### 语义
+
+- 绑定对象：成员（GateX 成员 id，执行时按其上游 user_id 计数）或 API Key（上游 key id）。一人多团队是多条成员行，各算各的。
+- 成员和 Key 同时生效，任一窗口超限即拒绝；被拒绝的请求不计数。
+- 默认策略：至多一条 `is_default`，只作用于没有绑定的成员行；Key 不回落到默认策略。绑定一个没有规则的策略等于豁免默认策略。没有团队默认（v1 不做）。
+- Token 数 = 输入 + 输出 + 缓存创建 + 缓存读取（`UsageLog.TotalTokens`，不含图片输出 Token），在计费落地后累加，所以越线的那一次放行，之后的请求被拒绝。
+- 固定窗口按 Unix 纪元对齐，用本机时钟（多实例只需 NTP 级同步）；86400 秒窗口在 UTC 0 点（北京时间 8 点）重置。
+- Redis 故障一律放行（每 30 秒最多一条告警日志）。Redis 不可用时每个受限请求要付 Redis 客户端的超时开销，与上游 RPM 相同。
+- 热路径不查库：策略和绑定在进程内快照里。本实例改动后立即重载；其他实例每 2 秒看一次 Redis 里的变更计数，另外每 60 秒无条件重载一次。
+- 简易模式（`run_mode: simple`）下上游跳过所有计费资格检查（包括它自己的 RPM），限流策略同样不执行，只能管理。
+
+### 已知缺口
+
+- 计数点是 `CheckBillingEligibility`：凡是走它的网关入口都覆盖（Claude messages、OpenAI chat/responses、Gemini、embeddings、图片、搜索、count_tokens 等），没走它的入口（异步图片任务、批量图片）不受限。count_tokens 也计一次请求（与上游 RPM 一致）。
+- Antigravity 超长提示回退到兜底分组时会再调一次 `CheckBillingEligibility`，这一次请求计两次（上游 RPM 同样）。
+- 计费失败（`Apply` 报错）的请求不累加 Token。

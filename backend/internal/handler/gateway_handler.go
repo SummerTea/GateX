@@ -2525,6 +2525,9 @@ func billingErrorDetails(err error) (status int, code, message string, retryAfte
 		}
 		return http.StatusServiceUnavailable, "billing_service_error", msg, 0
 	}
+	if retry, ok := service.GatexRateLimitRetryAfter(err); ok { // GATEX-HOOK
+		return http.StatusTooManyRequests, "rate_limit_exceeded", pkgerrors.Message(err), retry
+	}
 	if errors.Is(err, service.ErrAPIKeyRateLimit5hExceeded) {
 		msg := pkgerrors.Message(err)
 		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0

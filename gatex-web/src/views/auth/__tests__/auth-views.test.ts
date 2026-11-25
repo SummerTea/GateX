@@ -77,11 +77,12 @@ describe('LoginView', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
-  it('/console/ redirect: full page load for platform admins, dashboard for everyone else', async () => {
+  it('/console/ redirect: the hidden console is never a target; everyone lands on their dashboard', async () => {
     const assign = vi.spyOn(pageNav, 'assign').mockImplementation(() => {})
     const admin = await openLogin('?redirect=/console/admin/accounts')
     await submitLogin(admin.wrapper, 'admin@gatex.dev', 'gatex123')
-    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/console/admin/accounts'), opts)
+    await vi.waitFor(() => expect(admin.router.currentRoute.value.path).toBe('/platform/dashboard'), opts)
+    expect(assign).not.toHaveBeenCalled()
     admin.wrapper.unmount()
 
     localStorage.clear()

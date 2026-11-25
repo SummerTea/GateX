@@ -19,9 +19,9 @@ describe('where 仪表盘 opens: the widest view of the role', () => {
   })
 
   it('a redirect that is unusable falls back to the given landing page, else 我的', () => {
-    expect(resolveRedirect('//evil.example', false)).toBe('/dashboard')
-    expect(resolveRedirect(undefined, true, '/platform/dashboard')).toBe('/platform/dashboard')
-    expect(resolveRedirect('/keys', false, '/team/dashboard')).toBe('/keys')
+    expect(resolveRedirect('//evil.example')).toBe('/dashboard')
+    expect(resolveRedirect(undefined, '/platform/dashboard')).toBe('/platform/dashboard')
+    expect(resolveRedirect('/keys', '/team/dashboard')).toBe('/keys')
   })
 })
 

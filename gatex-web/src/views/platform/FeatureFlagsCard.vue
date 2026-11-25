@@ -5,7 +5,7 @@
       <div class="flex items-center gap-2">
         <GxButton :loading="flags.loading.value" data-test="flags-refresh" @click="flags.reload">{{ t('platform.system.refresh') }}</GxButton>
         <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="flags-settings-link">
-          {{ t('models.openSettings') }}
+          {{ t('platform.system.flags.openSettings') }}
         </RouterLink>
       </div>
     </div>

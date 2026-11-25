@@ -948,12 +948,12 @@ export default {
       empty: '暂无账号'
     },
     settings: {
-      features: '功能开关',
       switch: {
         model_plaza_enabled: '模型广场',
         ops_monitoring_enabled: '运维监控',
         allow_user_view_error_requests: '成员查看错误请求'
       },
+      lockedByConfig: '已被服务器配置关闭',
       saved: '已保存',
       saveFailed: '保存失败'
     },
@@ -973,7 +973,8 @@ export default {
         model_plaza: '模型广场',
         ops_monitoring: '运维监控',
         payment: '支付',
-        backend_mode: '后端模式'
+        backend_mode: '后端模式',
+        openSettings: '前往系统设置'
       },
       preflight: '启动自检',
       preflightOk: '全部检查通过',

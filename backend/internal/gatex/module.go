@@ -261,7 +261,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	var sys httpapi.SystemSettings
 	if d.SystemSettings != nil {
-		m.sysSettings = syssettings.New(d.SystemSettings)
+		m.sysSettings = syssettings.New(d.SystemSettings, !d.Config.Ops.Enabled)
 		sys = m.sysSettings
 	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,

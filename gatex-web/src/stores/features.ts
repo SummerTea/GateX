@@ -57,9 +57,7 @@ export const useFeaturesStore = defineStore('features', () => {
   const loaded = computed(() => pub.value !== null)
   /** Menu flags; a public flag that is not known yet counts as off. */
   const flags = computed<Partial<Record<MenuFlag, boolean>>>(() => ({
-    payment_enabled: pub.value?.payment_enabled === true,
     model_plaza_enabled: pub.value?.model_plaza_enabled === true,
-    risk_control_enabled: pub.value?.risk_control_enabled === true,
     ops_monitoring_enabled: opsMonitoring.value
   }))
   /** `allow_user_view_error_requests`; undefined while unknown (the endpoint's own 403 then decides). */

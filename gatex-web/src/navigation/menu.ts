@@ -4,10 +4,10 @@ import type { GxIconName } from '@/components/icons'
 import { DASHBOARD_HOME, MY_DASHBOARD } from './home'
 
 /**
- * Upstream feature flags a menu entry can depend on: GET /settings/public, and `ops_monitoring_enabled`
- * from GET /admin/settings (platform administrator only). The features store supplies them.
+ * Upstream feature flags a menu entry can depend on: `model_plaza_enabled` from GET /settings/public, and
+ * `ops_monitoring_enabled` from GET /admin/settings (platform administrator only). The features store supplies them.
  */
-export type MenuFlag = 'payment_enabled' | 'model_plaza_enabled' | 'risk_control_enabled' | 'ops_monitoring_enabled'
+export type MenuFlag = 'model_plaza_enabled' | 'ops_monitoring_enabled'
 
 export interface MenuItem {
   key: string

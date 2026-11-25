@@ -295,9 +295,16 @@
 
 ### 部署清单（追加）
 
-- **上游控制台默认关闭**：配置 `gatex.console`（环境变量 `GATEX_CONSOLE`），默认 `false`。关闭时 `/console` 和 `/console/*` 一律 404，原来转发进控制台的上游路径（`/admin/*`、`/payment/*`、`/setup` 等）交给 GateX 前端。新前端里不再有任何进控制台的入口。需要临时用控制台（例如误开了 `backend_mode_enabled` 要关掉）时设 `true` 并重启。没有打包 GateX 前端（降级模式）时控制台照常提供，不看这个开关。初始化向导是安装前单独起的服务，不受影响。
-- **高级调度默认开启**：迁移 `gatex_0007_sys_openai_scheduler_default.sql` 把 `openai_advanced_scheduler_enabled` 写成 `true`：键不存在时插入，值仍是 `false`（上游迁移 111 的种子值）时改掉，其他值不动。每个库只执行一次，之后管理员再改不会被覆盖。**副作用**：升级前有人特意存了 `false` 的库也会被改成 `true` 一次。GateX 还没有正式部署过，目前只影响开发库；首次正式部署之后这个迁移不能再改。调度器按 TTL 懒加载这个值，迁移在服务启动前跑完，不需要额外重启。
+- **上游控制台默认关闭**：配置 `gatex.console`（环境变量 `GATEX_CONSOLE`），默认 `false`。关闭时 `/console` 和 `/console/*` 一律 404（GET、HEAD、POST 都是；`/console%2Fadmin` 先解码再判断，同样 404；`//console/`、`/Console/` 不是控制台路径，由 GateX 前端处理），原来转发进控制台的上游路径（`/admin/*`、`/payment/*`、`/setup` 等）交给 GateX 前端。需要临时用控制台（例如误开了 `backend_mode_enabled` 要关掉）时设 `true` 并重启。**设成 `true` 也不会在 GateX 界面里出现任何控制台入口**（产品决定：全部隐藏），运维直接在地址栏输入 `/console/`。登录后的 `redirect` 参数指向 `/console…` 时一律不跟随，落到本角色的仪表盘。没有打包 GateX 前端（降级模式）时控制台照常提供，不看这个开关。初始化向导是安装前单独起的服务，不受影响。
+- **高级调度默认开启**：迁移 `gatex_0007_sys_openai_scheduler_default.sql` 把 `openai_advanced_scheduler_enabled` 写成 `true`：键不存在时插入，值仍是 `false`（上游迁移 111 的种子值）时改掉，其他值不动。每个库只执行一次，之后管理员再改不会被覆盖。调度器按 TTL 懒加载这个值，迁移在服务启动前跑完，不需要额外重启。
+- **发布说明（高级调度迁移）**：升级前有人特意存了 `false` 的库也会被改成 `true` 一次，没有办法区分"上游种子值"和"管理员选的关"。GateX 还没有正式部署过，目前只影响开发库。首次正式部署之后这个迁移文件不能再改；以后若要改默认值，另写新迁移。确实要保持关闭的库，升级后要再关一次：系统设置不提供这个开关，需要临时打开 `gatex.console` 在上游控制台关掉，或直接改 `settings` 表的这一行。
 - 迁移编号按分支预先分配（b-rate 0006、fe-sys 0007、fe-usage 0008、b-catalog 0009），合并时核对顺序。
+- **运维监控的硬开关**：配置 `ops.enabled=false` 时运维监控无论设置是什么都关闭。系统设置页把这个开关显示为关闭、不可操作（悬停提示"已被服务器配置关闭"）；接口在 `locked` 里列出它。通过接口仍可写入设置值，等配置重新打开后生效。
+
+### 已知限制（追加）
+
+- **上游生成的链接落到 GateX 前端**：控制台关闭后，上游发出的链接（重置密码邮件、邮箱验证、OAuth 回调、支付结果页等，路径如 `/auth/*`、`/payment/*`）不再进控制台，而是由 GateX 前端的兜底路由处理（显示 404 页或回到登录）。GateX 没有自助注册、没有 OAuth 登录、成员不能直接登录上游，这些链接在正常使用中不会产生，接受这个限制。若以后要开放其中某项，需要在 GateX 前端实现对应页面，或在控制台开启时使用。
+- **与上游整对象写入的竞争**：上游的 `PUT /admin/settings` 在客户端是"读整对象、改、写整对象"。控制台打开时，如果有人在控制台页面加载之后、保存之前在系统设置里改了开关，控制台保存会把旧值写回（后写者胜）。控制台默认关闭，不同时在两处改即可。
 
 ### 系统设置
 
@@ -307,5 +314,5 @@
 
 ### 对上游的改动清单（追加）
 
-- 放在上游包里的 GateX 自有文件：`backend/internal/service/gatex_settings.go`（按键读写设置并调用上游未导出的 `refreshCachedSettings`，带 `GATEX-HOOK` 标记，已登记到 `gatex_tripwire_test.go`）。上游改 `refreshCachedSettings` 的名字或签名时要跟着改。
+- 放在上游包里的 GateX 自有文件：`backend/internal/service/gatex_settings.go`（按键写设置并调用上游未导出的 `refreshCachedSettings`，带 `GATEX-HOOK` 标记，已登记到 `gatex_tripwire_test.go`）。上游改 `refreshCachedSettings` 的名字或签名时要跟着改。
 - 数据库：`gatex_0007` 写上游 `settings` 表的一行（见上）。

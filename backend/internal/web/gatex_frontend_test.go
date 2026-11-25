@@ -149,6 +149,32 @@ func TestGateXFrontend_ConsoleOffByDefault(t *testing.T) {
 	}
 }
 
+// Spellings of the console path that must not reach the closed console: an
+// encoded slash is decoded before the check (404), a doubled leading slash and
+// another letter case are not the console path at all (the GateX app answers,
+// never the console and never a redirect into it), and HEAD is closed like GET.
+func TestGateXFrontend_ConsoleOffPathVariants(t *testing.T) {
+	r, reached := gxEngineConsole(t, gxApp(), t.TempDir(), nil, false)
+
+	for _, p := range []string{"/console%2Fadmin", "/console%2Fadmin%2Fsettings", "/console/%2E%2E/admin"} {
+		*reached = false
+		w := gxGet(r, p)
+		assert.Equal(t, http.StatusNotFound, w.Code, p)
+		assert.False(t, *reached, p)
+	}
+	for _, p := range []string{"//console/", "//console/admin/settings", "/Console/", "/CONSOLE/admin"} {
+		w := gxGet(r, p)
+		assert.NotContains(t, w.Body.String(), "console</body>", p)
+		assert.NotContains(t, w.Header().Get("Location"), "/console", p)
+		assert.Contains(t, w.Body.String(), "gatex-app", p)
+	}
+	for _, p := range []string{"/console", "/console/", "/console/admin/settings"} {
+		w := gxDo(r, http.MethodHead, p)
+		assert.Equal(t, http.StatusNotFound, w.Code, p)
+		assert.Empty(t, w.Header().Get("Location"), p)
+	}
+}
+
 func TestGateXFrontend_DegradedServesConsoleWhenOff(t *testing.T) {
 	r, _ := gxEngineConsole(t, fstest.MapFS{".keep": {}}, t.TempDir(), nil, false)
 	w := gxGet(r, "/")

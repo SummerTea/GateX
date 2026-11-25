@@ -151,13 +151,13 @@ describe('423 ADMIN_COMPLIANCE_ACK_REQUIRED', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
-  it('a /console/ redirect is a full page load for the platform admin', async () => {
+  it('a /console/ redirect is not followed: the hidden console is never a target, the admin lands on the dashboard', async () => {
     const assign = vi.spyOn(pageNav, 'assign').mockImplementation(() => {})
-    await open('admin@gatex.dev', `/platform/compliance?redirect=${encodeURIComponent('/console/admin/accounts')}`, () => setMockComplianceRequired(true))
+    const { router } = await open('admin@gatex.dev', `/platform/compliance?redirect=${encodeURIComponent('/console/admin/accounts')}`, () => setMockComplianceRequired(true))
     await waitFor(() => !!accept())
     await typeAndAccept()
-    await waitFor(() => assign.mock.calls.length === 1)
-    expect(assign).toHaveBeenCalledWith('/console/admin/accounts')
+    await waitFor(() => router.currentRoute.value.path === '/platform/dashboard')
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('when nothing is required the page says so and only continues on click', async () => {

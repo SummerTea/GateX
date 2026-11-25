@@ -23,6 +23,14 @@ const AuditActionSettingsUpdate = "gatex.settings.update"
 type SystemSettings interface {
 	Get(ctx context.Context) (syssettings.Values, error)
 	Set(ctx context.Context, changes map[string]bool) (before, after syssettings.Values, err error)
+	// Locked lists the switches a server config overrides (shown disabled).
+	Locked() []string
+}
+
+// systemSettingsView is the answer of GET and PATCH /admin/settings.
+type systemSettingsView struct {
+	Values syssettings.Values `json:"values"`
+	Locked []string           `json:"locked"`
 }
 
 // getSystemSettings serves GET /admin/settings: every whitelisted switch.
@@ -32,13 +40,14 @@ func (a *API) getSystemSettings(c *gin.Context) {
 		fail(c, err, nil)
 		return
 	}
-	response.Success(c, v)
+	response.Success(c, systemSettingsView{Values: v, Locked: a.d.SystemSettings.Locked()})
 }
 
 // patchSystemSettings serves PATCH /admin/settings: a JSON object of
 // whitelisted keys to booleans. Only the keys given are written; the answer is
 // every switch after the write. The audit row comes from upstream's audit
-// middleware on the /admin group (body included); the changed keys are logged.
+// middleware on the /admin group (body included); the keys whose value the
+// request changed are logged.
 func (a *API) patchSystemSettings(c *gin.Context) {
 	var raw map[string]json.RawMessage
 	if !bindJSON(c, &raw) {
@@ -69,8 +78,8 @@ func (a *API) patchSystemSettings(c *gin.Context) {
 		return
 	}
 	changed := make([]string, 0, len(changes))
-	for key := range changes {
-		if before[key] != after[key] {
+	for key, v := range changes {
+		if before[key] != v {
 			changed = append(changed, key)
 		}
 	}
@@ -78,5 +87,5 @@ func (a *API) patchSystemSettings(c *gin.Context) {
 	subject, _ := middleware.GetAuthSubjectFromContext(c)
 	slog.Info("gatex: settings updated", "audit", true, "action", AuditActionSettingsUpdate,
 		"actor_user_id", subject.UserID, "requested", changes, "changed", changed, "request_id", requestID(c))
-	response.Success(c, after)
+	response.Success(c, systemSettingsView{Values: after, Locked: a.d.SystemSettings.Locked()})
 }

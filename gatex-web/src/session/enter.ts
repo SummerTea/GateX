@@ -1,6 +1,6 @@
 import type { Router } from 'vue-router'
 import { dashboardHome, MY_DASHBOARD } from '@/navigation/home'
-import { isAuthPagePath, isConsolePath, sanitizeRedirect } from '@/router/redirect'
+import { isAuthPagePath, sanitizeRedirect } from '@/router/redirect'
 import { useSessionStore } from '@/stores/session'
 
 /** Indirection so tests can observe full-page navigations. */
@@ -14,21 +14,19 @@ function queryRedirect(router: Router): unknown {
   return Array.isArray(r) ? r[0] : r
 }
 
-/** Sanitised redirect target, or `fallback` (the dashboard view of the person's role, see navigation/home.ts). */
-export function resolveRedirect(raw: unknown, isPlatformAdmin: boolean, fallback: string = MY_DASHBOARD): string {
-  const target = sanitizeRedirect(raw, isPlatformAdmin)
+/**
+ * Sanitised redirect target, or `fallback` (the dashboard view of the person's role, see navigation/home.ts).
+ * A target in the hidden upstream console counts as no target.
+ */
+export function resolveRedirect(raw: unknown, fallback: string = MY_DASHBOARD): string {
+  const target = sanitizeRedirect(raw)
   return target && !isAuthPagePath(target.split(/[?#]/)[0]) ? target : fallback
 }
 
 /** Navigate to a (sanitised) redirect target, or the dashboard of the role. */
 export async function goToRedirect(router: Router, raw: unknown): Promise<void> {
   const session = useSessionStore()
-  const target = resolveRedirect(raw, session.isPlatformAdmin, dashboardHome(session.roles))
-  if (isConsolePath(target.split(/[?#]/)[0])) {
-    pageNav.assign(target)
-    return
-  }
-  await router.replace(target)
+  await router.replace(resolveRedirect(raw, dashboardHome(session.roles)))
 }
 
 /**
@@ -45,7 +43,7 @@ export async function selectTeamAndEnter(
   const wasLive = session.hasMember
   await session.selectTeam(memberId, opts.totpCode)
   if (wasLive) {
-    pageNav.assign(resolveRedirect(opts.redirect, session.isPlatformAdmin, dashboardHome(session.roles)))
+    pageNav.assign(resolveRedirect(opts.redirect, dashboardHome(session.roles)))
     return
   }
   await goToRedirect(router, opts.redirect)

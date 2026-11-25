@@ -12,9 +12,10 @@ export function isAuthPagePath(path: string): boolean {
 /**
  * Open-redirect-safe `redirect` query handling. The value is normalised through `new URL` against
  * the page origin and must stay same-origin; the NORMALISED `pathname + search + hash` is returned
- * (or null). `/console` paths (classified on the normalised value) are for platform admins only.
+ * (or null). A `/console` path (classified on the normalised value) is refused for everyone: the upstream
+ * console is hidden (gatex.console off answers 404), so the app never sends anyone there.
  */
-export function sanitizeRedirect(raw: unknown, isPlatformAdmin: boolean): string | null {
+export function sanitizeRedirect(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw === '') return null
   if (raw[0] !== '/' || raw[1] === '/' || raw[1] === '\\') return null
   // eslint-disable-next-line no-control-regex
@@ -34,6 +35,6 @@ export function sanitizeRedirect(raw: unknown, isPlatformAdmin: boolean): string
     return null
   }
   if (/^[/\\]{2}/.test(decoded) || decoded.startsWith('/\\') || /^\/[/\\]/.test(decoded)) return null
-  if (isConsolePath(url.pathname) && !isPlatformAdmin) return null
+  if (isConsolePath(url.pathname) || isConsolePath(decoded)) return null
   return url.pathname + url.search + url.hash
 }

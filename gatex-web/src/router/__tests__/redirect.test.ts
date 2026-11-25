@@ -5,25 +5,23 @@ import { sanitizeRedirect } from '../redirect'
 
 describe('sanitizeRedirect', () => {
   it('accepts in-app paths and returns the normalised value', () => {
-    expect(sanitizeRedirect('/keys', false)).toBe('/keys')
-    expect(sanitizeRedirect('/team/members?x=1#h', false)).toBe('/team/members?x=1#h')
-    expect(sanitizeRedirect('/a/./b', false)).toBe('/a/b')
+    expect(sanitizeRedirect('/keys')).toBe('/keys')
+    expect(sanitizeRedirect('/team/members?x=1#h')).toBe('/team/members?x=1#h')
+    expect(sanitizeRedirect('/a/./b')).toBe('/a/b')
   })
 
-  it('accepts /console/ only for platform admins', () => {
-    expect(sanitizeRedirect('/console/admin/accounts', true)).toBe('/console/admin/accounts')
-    expect(sanitizeRedirect('/console/admin/accounts', false)).toBeNull()
-    expect(sanitizeRedirect('/console', false)).toBeNull()
-  })
-
-  it('classifies console vs app on the normalised value', () => {
-    expect(sanitizeRedirect('/a/../console/admin/users', false)).toBeNull()
-    expect(sanitizeRedirect('/a/../console/admin/users', true)).toBe('/console/admin/users')
-    expect(resolveRedirect('/a/../console/admin/users', false)).toBe('/dashboard')
+  it('refuses the hidden upstream console for everyone, however it is spelled', () => {
+    for (const v of ['/console', '/console/', '/console/admin/accounts', '/console?x=1', '/console%2Fadmin', '/a/../console/admin/users']) {
+      expect(sanitizeRedirect(v), v).toBeNull()
+    }
+    expect(resolveRedirect('/console/admin/accounts')).toBe('/dashboard')
+    expect(resolveRedirect('/a/../console/admin/users', '/platform/dashboard')).toBe('/platform/dashboard')
+    // not the console path: an app route that merely starts with the letters
+    expect(sanitizeRedirect('/consoles')).toBe('/consoles')
   })
 
   it('normalises traversal out of /console into a harmless in-app path', () => {
-    const r = sanitizeRedirect('/console/../../evil', false)
+    const r = sanitizeRedirect('/console/../../evil')
     expect(r).toBe('/evil')
     expect(r!.startsWith('/console')).toBe(false)
   })
@@ -43,20 +41,20 @@ describe('sanitizeRedirect', () => {
     '',
     '/a\\b'
   ])('rejects %j', (v) => {
-    expect(sanitizeRedirect(v, true)).toBeNull()
+    expect(sanitizeRedirect(v)).toBeNull()
   })
 
   it('rejects non-strings', () => {
-    expect(sanitizeRedirect(undefined, true)).toBeNull()
-    expect(sanitizeRedirect(['/keys'], true)).toBeNull()
-    expect(sanitizeRedirect(null, true)).toBeNull()
+    expect(sanitizeRedirect(undefined)).toBeNull()
+    expect(sanitizeRedirect(['/keys'])).toBeNull()
+    expect(sanitizeRedirect(null)).toBeNull()
   })
 
   it('resolveRedirect never lands on /login or /select-team', () => {
-    expect(resolveRedirect('/login?redirect=//evil.com', false)).toBe('/dashboard')
-    expect(resolveRedirect('/select-team?redirect=/keys', false)).toBe('/dashboard')
-    expect(resolveRedirect('/keys', false)).toBe('/keys')
-    expect(resolveRedirect(undefined, true)).toBe('/dashboard')
+    expect(resolveRedirect('/login?redirect=//evil.com')).toBe('/dashboard')
+    expect(resolveRedirect('/select-team?redirect=/keys')).toBe('/dashboard')
+    expect(resolveRedirect('/keys')).toBe('/keys')
+    expect(resolveRedirect(undefined)).toBe('/dashboard')
   })
 })
 

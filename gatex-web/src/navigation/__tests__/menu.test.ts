@@ -12,7 +12,7 @@ const sections = (roles: Role[]) => visibleMenu(menu, roles).map((s) => s.key)
 const flat = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => [i, ...(i.children ? flat(i.children) : [])])
 
 /** Every upstream switch on. */
-const ALL: Partial<Record<MenuFlag, boolean>> = { payment_enabled: true, model_plaza_enabled: true, risk_control_enabled: true, ops_monitoring_enabled: true }
+const ALL: Partial<Record<MenuFlag, boolean>> = { model_plaza_enabled: true, ops_monitoring_enabled: true }
 
 describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   it('a member sees exactly: 总览 (仪表盘, API 密钥), 模型服务 (模型目录) and 用量与计费 (调用明细, 账单 & 充值)', () => {
@@ -72,9 +72,9 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('an entry with a flag is shown only while the flag is on', () => {
-    const items: MenuItem[] = [{ key: 'x', labelKey: 'x', icon: 'cog', to: '/x', flag: 'payment_enabled' }]
+    const items: MenuItem[] = [{ key: 'x', labelKey: 'x', icon: 'cog', to: '/x', flag: 'model_plaza_enabled' }]
     expect(visibleMenu(items, ['platform_admin'])).toEqual([])
-    expect(visibleMenu(items, ['platform_admin'], { payment_enabled: true })).toHaveLength(1)
+    expect(visibleMenu(items, ['platform_admin'], { model_plaza_enabled: true })).toHaveLength(1)
   })
 
   it('仪表盘 is ONE entry for every role (no 工作台, no separate team or platform entry); it opens on the widest view of the role and stays highlighted on all of them and their drill-downs', () => {

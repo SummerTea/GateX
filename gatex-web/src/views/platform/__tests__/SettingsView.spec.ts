@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
+import type { AxiosResponse } from 'axios'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
+import { http } from '@/api/http'
 import { setMockFault } from '@/api/mock'
-import { mockFlags, setMockFlags } from '@/api/mock/adminData'
+import { mockFlags, setMockFlags, setMockLockedSwitches } from '@/api/mock/adminData'
 import { mockUserErrorViewAllowed } from '@/api/mock/usageRecordsData'
 import SettingsView from '../SettingsView.vue'
 import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -12,6 +14,7 @@ vi.setConfig({ testTimeout: 15000 })
 
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
+let held: number | null = null
 
 async function mount(setup?: () => Promise<void>) {
   cap = captureRequests()
@@ -30,15 +33,18 @@ beforeEach(() => {
   con = spyConsole()
 })
 afterEach(() => {
+  if (held !== null) http.interceptors.response.eject(held)
+  held = null
   cap?.stop()
   con.restore()
   cleanup()
 })
 
 describe('SettingsView (系统设置)', () => {
-  it('shows the three switches as the server has them, labelled, and reads nothing else', async () => {
+  it('shows the three switches as the server has them, labelled, with no card heading, and reads nothing else', async () => {
     await mount(async () => setMockFlags({ model_plaza_enabled: false }))
     expect($$('[data-test^=switch-]').map((r) => r.textContent!.trim())).toEqual(['模型广场', '运维监控', '成员查看错误请求'])
+    expect($('[data-test=settings-features] h2')).toBeNull()
     expect(on('model_plaza_enabled')).toBe(false)
     expect(on('ops_monitoring_enabled')).toBe(true)
     expect(on('allow_user_view_error_requests')).toBe(true)
@@ -68,6 +74,44 @@ describe('SettingsView (系统设置)', () => {
     expect(cap.where('PATCH', '/gatex/admin/settings')[1].body).toEqual({ allow_user_view_error_requests: false })
     expect(mockUserErrorViewAllowed()).toBe(false)
     expect(cap.where('PUT', '/admin/settings')).toHaveLength(0)
+  })
+
+  it('answers that arrive out of order do not turn the other switch back', async () => {
+    await mount()
+    // Hold the answer to the first write (运维监控) until the second (模型广场) has been answered.
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    held = http.interceptors.response.use(async (res: AxiosResponse) => {
+      if (res.config.method === 'patch' && String(res.config.data).includes('ops_monitoring_enabled')) await gate
+      return res
+    })
+    click(toggle('ops_monitoring_enabled'))
+    await waitFor(() => cap.where('PATCH', '/gatex/admin/settings').length === 1)
+    click(toggle('model_plaza_enabled'))
+    await waitFor(() => !on('model_plaza_enabled'))
+    expect(mockFlags().ops_monitoring_enabled).toBe(false)
+
+    // The late answer was taken before the second write: it still says 模型广场 is on.
+    release()
+    await waitFor(() => !on('ops_monitoring_enabled'))
+    await flushPromises()
+    expect(on('model_plaza_enabled')).toBe(false)
+    expect(mockFlags().model_plaza_enabled).toBe(false)
+  })
+
+  it('a switch the server config overrides is shown off and cannot be flipped', async () => {
+    await mount(async () => setMockLockedSwitches(['ops_monitoring_enabled']))
+    const row = $('[data-test=switch-ops_monitoring_enabled]')!
+    expect(row.getAttribute('data-locked')).toBe('true')
+    expect(row.getAttribute('title')).toBe('已被服务器配置关闭')
+    expect(on('ops_monitoring_enabled')).toBe(false)
+    expect(toggle('ops_monitoring_enabled').disabled).toBe(true)
+    click(toggle('ops_monitoring_enabled'))
+    await flushPromises()
+    expect(cap.where('PATCH', '/gatex/admin/settings')).toHaveLength(0)
+    // the others are untouched
+    expect($('[data-test=switch-model_plaza_enabled]')!.getAttribute('data-locked')).toBeNull()
+    expect(toggle('model_plaza_enabled').disabled).toBe(false)
   })
 
   it('a refused write leaves the switch as it was and says so', async () => {

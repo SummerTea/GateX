@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getPublicSettings, getSystemSwitches, setSystemSwitches } from '../settings'
-import { mockFlags } from '../mock/adminData'
+import { mockFlags, setMockLockedSwitches } from '../mock/adminData'
 import { http } from '../http'
 import { loginAs } from '@/views/keys/__tests__/helpers'
 
@@ -16,14 +16,16 @@ beforeEach(async () => {
 })
 
 describe('mock /gatex/admin/settings matches httpapi/handlers_settings.go', () => {
-  it('reads the three whitelisted switches', async () => {
-    expect(await getSystemSwitches()).toEqual({ model_plaza_enabled: true, ops_monitoring_enabled: true, allow_user_view_error_requests: true })
+  it('reads the three whitelisted switches and the ones the server config locks', async () => {
+    expect(await getSystemSwitches()).toEqual({ values: { model_plaza_enabled: true, ops_monitoring_enabled: true, allow_user_view_error_requests: true }, locked: [] })
+    setMockLockedSwitches(['ops_monitoring_enabled'])
+    expect((await getSystemSwitches()).locked).toEqual(['ops_monitoring_enabled'])
   })
 
   it('writes only the keys sent and answers the switches after the write; the public settings follow', async () => {
-    expect(await setSystemSwitches({ model_plaza_enabled: false })).toEqual({ model_plaza_enabled: false, ops_monitoring_enabled: true, allow_user_view_error_requests: true })
+    expect((await setSystemSwitches({ model_plaza_enabled: false })).values).toEqual({ model_plaza_enabled: false, ops_monitoring_enabled: true, allow_user_view_error_requests: true })
     expect(mockFlags().payment_enabled).toBe(true)
-    expect(await setSystemSwitches({ allow_user_view_error_requests: false })).toMatchObject({ model_plaza_enabled: false, allow_user_view_error_requests: false })
+    expect((await setSystemSwitches({ allow_user_view_error_requests: false })).values).toMatchObject({ model_plaza_enabled: false, allow_user_view_error_requests: false })
     expect(await getPublicSettings()).toMatchObject({ model_plaza_enabled: false, allow_user_view_error_requests: false })
   })
 

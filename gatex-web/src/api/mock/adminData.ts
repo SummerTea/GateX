@@ -69,10 +69,20 @@ export function setMockFlags(patch: Partial<ReturnType<typeof defaultFlags>>): v
 export const mockFlags = (): Readonly<ReturnType<typeof defaultFlags>> => flags
 
 const SYSTEM_SWITCH_KEYS = ['model_plaza_enabled', 'ops_monitoring_enabled', 'allow_user_view_error_requests'] as const
+let lockedSwitches: string[] = []
+
+/** Switches the (mock) server config overrides, as GET /gatex/admin/settings reports them in `locked`. */
+export function setMockLockedSwitches(keys: string[]): void {
+  lockedSwitches = keys
+}
+
 const systemSwitches = () => ({
-  model_plaza_enabled: flags.model_plaza_enabled,
-  ops_monitoring_enabled: flags.ops_monitoring_enabled,
-  allow_user_view_error_requests: mockUserErrorViewAllowed()
+  values: {
+    model_plaza_enabled: flags.model_plaza_enabled,
+    ops_monitoring_enabled: flags.ops_monitoring_enabled,
+    allow_user_view_error_requests: mockUserErrorViewAllowed()
+  },
+  locked: [...lockedSwitches]
 })
 
 let lockBeforeRole = false
@@ -113,6 +123,7 @@ export function resetAdminData(): void {
   lockBeforeRole = false
   complianceVersion = MOCK_COMPLIANCE_VERSION
   flags = defaultFlags()
+  lockedSwitches = []
 }
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string>

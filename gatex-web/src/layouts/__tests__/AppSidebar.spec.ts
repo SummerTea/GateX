@@ -91,7 +91,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
   })
 
   it('the upstream switches add or remove no entry', async () => {
-    const { answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ payment_enabled: false, risk_control_enabled: false, model_plaza_enabled: false, ops_monitoring_enabled: false }))
+    const { answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ model_plaza_enabled: false, ops_monitoring_enabled: false }))
     await answered()
     await settled()
     expect(labels()).toHaveLength(15)
@@ -146,8 +146,7 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
     const { cap, router, answered, features } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFault({ method: 'GET', path: '/settings/public', status: 500, body: { code: 500, message: 'x' }, times: 1 }))
     await waitFor(() => labels().includes('运维监控'))
     await answered()
-    expect(features().flags.payment_enabled).toBe(false)
-    expect(features().flags.risk_control_enabled).toBe(false)
+    expect(features().flags.model_plaza_enabled).toBe(false)
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
 
     // Navigations inside the backoff send nothing: no tight loop.
@@ -158,13 +157,12 @@ describe('AppSidebar: a failed read of the public settings is retried, with a ba
     await router.push('/usage')
     await settled()
     expect(cap.where('GET', '/settings/public')).toHaveLength(1)
-    expect(features().flags.payment_enabled).toBe(false)
+    expect(features().flags.model_plaza_enabled).toBe(false)
 
     // After it, the next navigation reads again; this time the endpoint answers.
     now.mockImplementation(() => start + FEATURES_RETRY_BASE_MS + 1000)
     await router.push('/dashboard')
-    await waitFor(() => features().flags.payment_enabled === true)
-    expect(features().flags.risk_control_enabled).toBe(true)
+    await waitFor(() => features().flags.model_plaza_enabled === true)
     expect(cap.where('GET', '/settings/public')).toHaveLength(2)
 
     // Read: later navigations ask for neither settings again.

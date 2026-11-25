@@ -54,13 +54,23 @@ func TestSystemSettingsEndpoints(t *testing.T) {
 	_, err := e.db.Exec(`INSERT INTO settings (key, value) VALUES ('site_name', 'Sentinel') ON CONFLICT (key) DO UPDATE SET value = 'Sentinel'`)
 	require.NoError(t, err)
 
+	type view struct {
+		Values map[string]bool `json:"values"`
+		Locked []string        `json:"locked"`
+	}
+	answer := func(r *reply) map[string]bool {
+		t.Helper()
+		require.Equal(t, 200, r.Status, r.raw)
+		var v view
+		r.into(t, &v)
+		// The test config leaves ops.enabled on: nothing is locked (an empty list, not null).
+		require.NotNil(t, v.Locked, r.raw)
+		require.Empty(t, v.Locked)
+		return v.Values
+	}
 	get := func() map[string]bool {
 		t.Helper()
-		r := e.do("GET", base+"/admin/settings", adm.jwt, nil)
-		require.Equal(t, 200, r.Status, r.raw)
-		var v map[string]bool
-		r.into(t, &v)
-		return v
+		return answer(e.do("GET", base+"/admin/settings", adm.jwt, nil))
 	}
 	initial := get()
 	require.Len(t, initial, 3)
@@ -69,10 +79,7 @@ func TestSystemSettingsEndpoints(t *testing.T) {
 	require.Contains(t, initial, "allow_user_view_error_requests")
 
 	// One key written; the answer is every switch; nothing else changes.
-	r := e.do("PATCH", base+"/admin/settings", adm.jwt, gin.H{"model_plaza_enabled": !initial["model_plaza_enabled"]})
-	require.Equal(t, 200, r.Status, r.raw)
-	var after map[string]bool
-	r.into(t, &after)
+	after := answer(e.do("PATCH", base+"/admin/settings", adm.jwt, gin.H{"model_plaza_enabled": !initial["model_plaza_enabled"]}))
 	require.Equal(t, !initial["model_plaza_enabled"], after["model_plaza_enabled"])
 	require.Equal(t, initial["ops_monitoring_enabled"], after["ops_monitoring_enabled"])
 	require.Equal(t, initial["allow_user_view_error_requests"], after["allow_user_view_error_requests"])
@@ -86,9 +93,7 @@ func TestSystemSettingsEndpoints(t *testing.T) {
 	require.Equal(t, after["model_plaza_enabled"], pub.ModelPlazaEnabled)
 
 	// Two keys at once; the ops snapshot is reloaded for ops_monitoring_enabled.
-	r = e.do("PATCH", base+"/admin/settings", adm.jwt, gin.H{"ops_monitoring_enabled": false, "allow_user_view_error_requests": true})
-	require.Equal(t, 200, r.Status, r.raw)
-	r.into(t, &after)
+	after = answer(e.do("PATCH", base+"/admin/settings", adm.jwt, gin.H{"ops_monitoring_enabled": false, "allow_user_view_error_requests": true}))
 	require.False(t, after["ops_monitoring_enabled"])
 	require.True(t, after["allow_user_view_error_requests"])
 	require.EqualValues(t, 1, ops.n.Load())

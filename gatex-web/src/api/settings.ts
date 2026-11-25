@@ -41,12 +41,19 @@ export const SYSTEM_SWITCHES = ['model_plaza_enabled', 'ops_monitoring_enabled',
 export type SystemSwitchKey = (typeof SYSTEM_SWITCHES)[number]
 export type SystemSwitches = Record<SystemSwitchKey, boolean>
 
+/** The answer of GET and PATCH /gatex/admin/settings (httpapi/handlers_settings.go systemSettingsView). */
+export interface SystemSwitchesView {
+  values: SystemSwitches
+  /** Switches a server config overrides (ops.enabled=false turns ops monitoring off whatever is stored). */
+  locked: SystemSwitchKey[]
+}
+
 /** GET /gatex/admin/settings: every switch, as upstream parses it. */
-export async function getSystemSwitches(signal?: AbortSignal): Promise<SystemSwitches> {
-  return (await http.get<SystemSwitches>('/gatex/admin/settings', { signal })).data
+export async function getSystemSwitches(signal?: AbortSignal): Promise<SystemSwitchesView> {
+  return (await http.get<SystemSwitchesView>('/gatex/admin/settings', { signal })).data
 }
 
 /** PATCH /gatex/admin/settings: writes only the keys given; the answer is every switch after the write. */
-export async function setSystemSwitches(patch: Partial<SystemSwitches>): Promise<SystemSwitches> {
-  return (await http.patch<SystemSwitches>('/gatex/admin/settings', patch)).data
+export async function setSystemSwitches(patch: Partial<SystemSwitches>): Promise<SystemSwitchesView> {
+  return (await http.patch<SystemSwitchesView>('/gatex/admin/settings', patch)).data
 }

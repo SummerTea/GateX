@@ -1,7 +1,14 @@
 // Package syssettings is the small set of upstream switches the GateX 系统设置
 // page edits now that the upstream console is hidden. Each write touches only
-// the keys it names (upstream's PUT /admin/settings rewrites the whole object),
-// and a value is read back the way upstream parses it (service.SystemSettings).
+// the keys it names, and a value is read back the way upstream parses it
+// (service.SystemSettings).
+//
+// Upstream's own PUT /admin/settings is a read-merge-write of the whole object
+// on the client side: a console page loaded before one of these writes and
+// saved after it stores the old value of the key again (last writer wins).
+// With the console hidden (gatex.console off) nothing sends that PUT; an
+// operator who turns the console on should not edit these switches in both
+// places at once.
 package syssettings
 
 import (
@@ -18,7 +25,9 @@ import (
 // Store is the part of upstream's *service.SettingService used here.
 type Store interface {
 	GetAllSettings(ctx context.Context) (*service.SystemSettings, error)
-	GatexSetSettingValues(ctx context.Context, updates map[string]string) error
+	// GatexSetSettingValues writes the keys and answers what it re-read to
+	// refresh the caches (nil when that read failed).
+	GatexSetSettingValues(ctx context.Context, updates map[string]string) (*service.SystemSettings, error)
 }
 
 // Switch is one whitelisted boolean setting.
@@ -60,13 +69,28 @@ var ErrEmpty = errors.New("syssettings: no setting given")
 // Service reads and writes the whitelisted switches.
 type Service struct {
 	store Store
+	// locked are the switches a server config overrides (ops.enabled=false turns
+	// ops monitoring off whatever the setting says). They are still stored when
+	// written; the page shows them disabled.
+	locked []string
 	// opsRefresh reloads the ops runtime snapshot (OpsService.RefreshRuntimeSettings);
 	// nil until set. Without it the snapshot converges on its own refresh loop.
 	opsRefresh atomic.Pointer[func(context.Context) error]
 }
 
-// New returns the service over upstream's setting service.
-func New(store Store) *Service { return &Service{store: store} }
+// New returns the service over upstream's setting service. opsHardOff is
+// config ops.enabled=false (upstream's hard switch).
+func New(store Store, opsHardOff bool) *Service {
+	s := &Service{store: store, locked: []string{}}
+	if opsHardOff {
+		s.locked = append(s.locked, service.SettingKeyOpsMonitoringEnabled)
+	}
+	return s
+}
+
+// Locked lists the switches the server config overrides, in page order (never
+// nil, so the JSON answer has an empty list).
+func (s *Service) Locked() []string { return append(make([]string, 0, len(s.locked)), s.locked...) }
 
 // SetOpsRefresher installs the ops runtime reload (nil removes it).
 func (s *Service) SetOpsRefresher(f func(context.Context) error) {
@@ -94,10 +118,12 @@ func valuesOf(all *service.SystemSettings) Values {
 	return out
 }
 
-// Set writes the given switches and nothing else, then reads every switch
-// back. before is the state just ahead of the write (for the audit line).
-// There is no read-modify-write of other keys: each key is set to the value
-// the caller gave, so concurrent writers cannot undo each other's other keys.
+// Set writes the given switches and nothing else. before is the state just
+// ahead of the write (for the audit line); after is every switch as stored
+// afterwards, taken from the read the write makes to refresh upstream's caches
+// (or, if that read failed, before with the written keys applied). Each key is
+// set to the value the caller gave, so concurrent writers of different keys
+// cannot undo each other.
 func (s *Service) Set(ctx context.Context, changes map[string]bool) (before, after Values, err error) {
 	if len(changes) == 0 {
 		return nil, nil, ErrEmpty
@@ -115,7 +141,8 @@ func (s *Service) Set(ctx context.Context, changes map[string]bool) (before, aft
 	if before, err = s.Get(ctx); err != nil {
 		return nil, nil, err
 	}
-	if err = s.store.GatexSetSettingValues(ctx, updates); err != nil {
+	stored, err := s.store.GatexSetSettingValues(ctx, updates)
+	if err != nil {
 		return nil, nil, err
 	}
 	if ops {
@@ -127,8 +154,15 @@ func (s *Service) Set(ctx context.Context, changes map[string]bool) (before, aft
 			}
 		}
 	}
-	if after, err = s.Get(ctx); err != nil {
-		return nil, nil, err
+	if stored != nil {
+		return before, valuesOf(stored), nil
+	}
+	after = make(Values, len(before))
+	for k, v := range before {
+		after[k] = v
+	}
+	for k, v := range changes {
+		after[k] = v
 	}
 	return before, after, nil
 }

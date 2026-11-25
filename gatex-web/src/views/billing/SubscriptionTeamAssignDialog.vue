@@ -54,7 +54,7 @@ import { errorMessage } from '@/api/errors'
 import { bulkAssignSubscriptions, type AdminGroup } from '@/api/subscriptions'
 import { getTeamGroups, listMembers } from '@/api/team'
 import type { MemberView, TeamListItem } from '@/api/types'
-import { GxButton, GxInput, GxModal, GxSelect, useToast } from '@/components/base'
+import { GxButton, GxInput, GxModal, GxSelect } from '@/components/base'
 import { TeamPicker } from '@/components/house'
 import { groupLimitsParts } from './subscriptionHelpers'
 
@@ -70,7 +70,6 @@ const props = defineProps<{ show: boolean; groups: AdminGroup[]; teams: TeamList
 /** `done` after a result: the page reads the list again (also when the dialog is closed with the X or Esc). */
 const emit = defineEmits<{ (e: 'close', dirty: boolean): void; (e: 'done'): void }>()
 const { t, te } = useI18n()
-const toast = useToast()
 
 interface Failure {
   id: number
@@ -215,8 +214,8 @@ async function submit(): Promise<void> {
         out.failures.push({ id, name: nameOf.get(id) ?? (m ? `#${m[1]}` : ''), message: failureText(raw), raw })
       }
     }
+    // The result dialog is the one place the counts are told (no toast beside it).
     result.value = out
-    if (out.failures.length === 0) toast.success(t('billing.subs.teamResult', { created: out.created, reused: out.reused, failed: 0 }))
   } catch (e) {
     // A call that failed as a whole: what the earlier calls did stands. With anything answered the result is
     // shown with how far the run got; with nothing answered the form stays, with the reason.

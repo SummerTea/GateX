@@ -1014,6 +1014,7 @@ export default {
     captchaUnsupported: '当前登录需要人机验证（{provider}），本页面暂不支持该验证方式，请联系管理员',
     lockedOut: '登录失败次数过多，该账号已被临时锁定，请稍后再试',
     retryIn: '{wait}后可重试',
+    captchaRateLimited: '验证码获取过于频繁，请 {wait}后重试',
     waitSec: '{s} 秒',
     waitMinSec: '{m} 分 {s} 秒',
     welcome: '欢迎回来',

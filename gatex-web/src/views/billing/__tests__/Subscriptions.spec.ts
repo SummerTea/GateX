@@ -477,6 +477,8 @@ describe('账单 & 充值 · 订阅', () => {
     expect(writes('/bulk-assign').map((c) => (c.body as { user_ids: number[] }).user_ids.length)).toEqual([100, 20])
     expect(text('[data-test=team-result-counts]')).toBe('新建 120 份，沿用 0 份，失败 0 份')
     expect($('[data-test=team-stopped]')).toBeNull()
+    // The counts are told once, in the result: no toast says them again.
+    expect(toasts()).toEqual([])
   })
 
   it('by team: a run that stops half way shows the result with how far it got and why (the form is gone, so the reason is in the result), and closing it with the X reads the list again', async () => {

@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col gap-4" data-test="subscriptions">
-    <!-- On a phone the filters take the width and the assign buttons go below them. -->
-    <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+    <!-- On a phone the filters take the width and the assign buttons go below them; on a wide screen they share the search button's bottom line. -->
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
       <QueryFilter class="w-full min-w-0 lg:flex-1" @search="list.search" @reset="list.reset()">
         <QueryField :label="t('billing.subs.member')">
           <template #default="{ id }">
@@ -19,7 +19,7 @@
           </template>
         </QueryField>
       </QueryFilter>
-      <div class="flex shrink-0 items-center gap-2 lg:pt-6">
+      <div class="flex shrink-0 items-center gap-2">
         <GxButton :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-team-open" @click="teamOpen = true">{{ t('billing.subs.assignTeam') }}</GxButton>
         <GxButton variant="primary" :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-open" @click="assignOpen = true">{{ t('billing.subs.assign') }}</GxButton>
       </div>

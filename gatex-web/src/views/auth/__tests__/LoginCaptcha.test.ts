@@ -81,7 +81,7 @@ describe('登录页: the arithmetic question', () => {
     expect(cap.where('GET', '/gatex/auth/login-options')).toHaveLength(1)
     expect(asked()).toHaveLength(1)
     expect(image(wrapper).attributes('src')).toMatch(/^data:image\//)
-    expect(wrapper.find('[data-test=captcha-field] label').text()).toBe('图形验证码')
+    expect(wrapper.find('[data-test=captcha-field] label').text()).toBe('图形验证码 *')
     expect(answerBox(wrapper).attributes('placeholder')).toBe('输入验证码')
     expect(wrapper.find('[data-test=login-title]').text()).toBe('欢迎回来')
     expect(logins()).toHaveLength(0)
@@ -220,15 +220,34 @@ describe('登录页: the arithmetic question', () => {
     wrapper.unmount()
   })
 
-  it('asking too often is told in words and a later click works', async () => {
+  it('asking too often says how long to wait, switches the refresh off, counts down and asks again by itself', async () => {
+    // Only the interval and the clock are fake: the mock answers on real timers.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const real = () => new Promise((r) => setTimeout(r, 40))
     const { wrapper } = await openLogin()
+    const before = asked().length
     setMockCaptchaRateLimited(1)
     await refresh(wrapper).trigger('click')
-    await vi.waitFor(() => expect(error(wrapper).text()).toBe('图形验证码刷新过于频繁，请稍后重试'), opts)
-    await refresh(wrapper).trigger('click')
-    await vi.waitFor(() => expect(image(wrapper).exists()).toBe(true), opts)
+    await real()
+    await flushPromises()
+    const note = () => wrapper.find('[data-test=captcha-rate-limited]')
+    expect(note().text()).toBe('验证码获取过于频繁，请 7 秒后重试')
+    expect(refresh(wrapper).attributes('disabled')).toBeDefined()
+    expect(error(wrapper).exists()).toBe(false)
+    vi.advanceTimersByTime(3000)
+    await flushPromises()
+    expect(note().text()).toBe('验证码获取过于频繁，请 4 秒后重试')
+    expect(refresh(wrapper).attributes('disabled')).toBeDefined()
+    vi.advanceTimersByTime(4000)
+    await real()
+    await flushPromises()
+    expect(note().exists()).toBe(false)
+    expect(image(wrapper).exists()).toBe(true)
+    expect(refresh(wrapper).attributes('disabled')).toBeUndefined()
+    expect(asked().length).toBe(before + 2)
     wrapper.unmount()
   })
+
 
   it('the answer the mock accepts can be set by a test', async () => {
     setMockCaptchaAnswer('42')

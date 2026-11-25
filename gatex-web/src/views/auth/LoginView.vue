@@ -53,18 +53,24 @@
       </GxInput>
 
       <div v-if="captchaVisible" class="space-y-1" data-test="captcha-field">
-        <label for="login-captcha" class="block text-body text-fg">{{ t('auth.captchaLabel') }}</label>
+        <label for="login-captcha" class="block text-body text-fg">
+          {{ t('auth.captchaLabel') }}
+          <span class="text-danger-500">*</span>
+        </label>
         <MathCaptchaInput
           id="login-captcha"
           v-model="mathCaptcha.answer.value"
           :image="mathCaptcha.question.value?.image ?? null"
           :loading="mathCaptcha.loading.value"
-          :refresh-disabled="loading"
+          :refresh-disabled="loading || refreshWait > 0"
           :error="captchaError"
           @refresh="void mathCaptcha.refresh()"
           @enter="void submit()"
         />
-        <p v-if="mathCaptcha.expired.value" class="text-caption text-warning-700" data-test="captcha-expired">{{ t('auth.captchaExpired') }}</p>
+        <p v-if="refreshWait > 0" class="text-caption text-warning-700" role="status" data-test="captcha-rate-limited">
+          {{ t('auth.captchaRateLimited', { wait: formatWait(refreshWait) }) }}
+        </p>
+        <p v-else-if="mathCaptcha.expired.value" class="text-caption text-warning-700" data-test="captcha-expired">{{ t('auth.captchaExpired') }}</p>
       </div>
 
       <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
@@ -118,7 +124,44 @@ const optionsFailed = ref(false)
 const captchaVisible = computed(() => options.value?.captcha.provider === 'math' && options.value.captcha.required)
 /** The last failure was about the question (wrong, expired, missing): its field is marked. */
 const captchaError = ref(false)
-const mathCaptcha = useLoginCaptcha((e) => (error.value = errorMessage(e, t('auth.captchaLoadFailed'))))
+const mathCaptcha = useLoginCaptcha(onCaptchaError)
+
+/** Seconds until the picture may be asked for again after a 429 (the per-IP limit on questions). */
+const refreshWait = ref(0)
+let refreshWaitTimer: ReturnType<typeof setInterval> | null = null
+let refreshWaitDeadline = 0
+
+function stopRefreshWait(): void {
+  if (refreshWaitTimer) clearInterval(refreshWaitTimer)
+  refreshWaitTimer = null
+  refreshWait.value = 0
+}
+
+function tickRefreshWait(): void {
+  const left = Math.ceil((refreshWaitDeadline - Date.now()) / 1000)
+  if (left > 0) {
+    refreshWait.value = left
+    return
+  }
+  stopRefreshWait()
+  // The wait is over and there is still no picture: ask again.
+  if (captchaVisible.value && !mathCaptcha.question.value) void mathCaptcha.refresh()
+}
+
+/** A 429 on asking for a picture with a wait: the refresh button is off and counts down; anything else is the error. */
+function onCaptchaError(e: unknown): void {
+  const err = e as ApiError
+  const seconds = err.status === 429 ? retrySeconds(err) : 0
+  if (seconds > 0) {
+    stopRefreshWait()
+    const s = Math.min(Math.ceil(seconds), MAX_COOLDOWN_SECONDS)
+    refreshWaitDeadline = Date.now() + s * 1000
+    refreshWait.value = s
+    refreshWaitTimer = setInterval(tickRefreshWait, 1000)
+    return
+  }
+  error.value = errorMessage(e, t('auth.captchaLoadFailed'))
+}
 
 async function loadOptions(): Promise<void> {
   optionsFailed.value = false
@@ -146,9 +189,10 @@ const cooldown = ref(0)
 let cooldownTimer: ReturnType<typeof setInterval> | null = null
 
 /** "45 秒", or "14 分 56 秒" once past a minute. */
-const waitLabel = computed(() =>
-  cooldown.value >= 60 ? t('auth.waitMinSec', { m: Math.floor(cooldown.value / 60), s: cooldown.value % 60 }) : t('auth.waitSec', { s: cooldown.value })
-)
+function formatWait(seconds: number): string {
+  return seconds >= 60 ? t('auth.waitMinSec', { m: Math.floor(seconds / 60), s: seconds % 60 }) : t('auth.waitSec', { s: seconds })
+}
+const waitLabel = computed(() => formatWait(cooldown.value))
 
 /** A server-sent wait is never shown (or enforced) for longer than this. */
 const MAX_COOLDOWN_SECONDS = 3600
@@ -191,7 +235,10 @@ function startCooldown(seconds: number, reason: string): void {
   cooldownTimer = setInterval(tickCooldown, 1000)
 }
 
-onBeforeUnmount(stopCooldown)
+onBeforeUnmount(() => {
+  stopCooldown()
+  stopRefreshWait()
+})
 
 onMounted(() => {
   if (session.isAuthenticated && session.hasMember) {

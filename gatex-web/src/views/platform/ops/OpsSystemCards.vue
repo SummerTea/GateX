@@ -1,36 +1,36 @@
 <template>
   <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6" data-test="ops-system">
-    <OpsCard title="CPU" data-test="ops-sys-cpu">
+    <OpsTile title="CPU" data-test="ops-sys-cpu">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', toneOf(cpuLevel, cpu)]" :data-level="cpuLevel" data-test="ops-cpu">{{ percent(cpu) }}</p>
       <p class="mt-1 text-caption text-fg-muted">{{ t('ops.sys.warn', { warn: 80, critical: 95 }) }}</p>
-    </OpsCard>
+    </OpsTile>
 
-    <OpsCard :title="t('ops.sys.memory')" data-test="ops-sys-memory">
+    <OpsTile :title="t('ops.sys.memory')" data-test="ops-sys-memory">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', toneOf(memLevel, mem)]" :data-level="memLevel" data-test="ops-memory">{{ percent(mem) }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-memory-size">{{ sm?.memory_used_mb == null || sm?.memory_total_mb == null ? '-' : `${size(sm.memory_used_mb)} / ${size(sm.memory_total_mb)}` }}</p>
-    </OpsCard>
+    </OpsTile>
 
-    <OpsCard :title="t('ops.sys.db')" data-test="ops-sys-db">
+    <OpsTile :title="t('ops.sys.db')" data-test="ops-sys-db">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', dbDown ? 'text-danger-500' : dbShare === null && sm?.db_ok !== true ? 'text-fg-muted' : tone(dbLevel)]" :data-level="dbDown ? 'critical' : dbLevel" data-test="ops-db">{{ dbLabel }}</p>
       <!-- Each part is kept whole (a label never parts from its figure); the line breaks between parts. -->
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-db-conns"><template v-for="(part, i) in dbParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
-    </OpsCard>
+    </OpsTile>
 
-    <OpsCard title="Redis" data-test="ops-sys-redis">
+    <OpsTile title="Redis" data-test="ops-sys-redis">
       <p :class="['text-[22px] font-semibold leading-7 tabular-nums', redisDown ? 'text-danger-500' : redisShare === null && sm?.redis_ok !== true ? 'text-fg-muted' : tone(redisLevel)]" :data-level="redisDown ? 'critical' : redisLevel" data-test="ops-redis">{{ redisLabel }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-redis-conns"><template v-for="(part, i) in redisParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
-    </OpsCard>
+    </OpsTile>
 
-    <OpsCard :title="t('ops.sys.goroutines')" data-test="ops-sys-goroutines">
+    <OpsTile :title="t('ops.sys.goroutines')" data-test="ops-sys-goroutines">
       <p :class="['text-[22px] font-semibold leading-7', toneOf(goroutineLevel, goroutines)]" :data-level="goroutineLevel" data-test="ops-goroutines">{{ goroutineText }}</p>
       <p class="mt-1 text-caption text-fg-muted">{{ t('ops.sys.current') }} <span class="font-mono" data-test="ops-goroutine-count">{{ orDash(sm?.goroutine_count) }}</span> · {{ t('ops.sys.warn', { warn: GOROUTINES_WARN, critical: GOROUTINES_CRITICAL }) }}<template v-if="typeof sm?.concurrency_queue_depth === 'number'"> · {{ t('ops.sys.queue') }} <span class="font-mono">{{ sm.concurrency_queue_depth }}</span></template></p>
-    </OpsCard>
+    </OpsTile>
 
-    <OpsCard :title="t('ops.sys.jobs')" data-test="ops-sys-jobs">
+    <OpsTile :title="t('ops.sys.jobs')" data-test="ops-sys-jobs">
       <template #action><GxButton v-if="jobs.length" size="sm" variant="link" data-test="ops-jobs-open" @click="jobsOpen = true">{{ t('ops.details') }}</GxButton></template>
       <p :class="['text-[22px] font-semibold leading-7', jobs.length === 0 ? 'text-fg' : failing > 0 ? 'text-warning-700' : 'text-success-700']" :data-level="jobs.length === 0 ? 'normal' : failing > 0 ? 'warning' : 'normal'" data-test="ops-jobs">{{ jobs.length === 0 ? t('ops.sys.noData') : failing > 0 ? t('ops.health.warning') : t('ops.sys.ok') }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-jobs-count">{{ t('ops.sys.jobsTotal', { total: jobs.length, warn: failing }) }}</p>
-    </OpsCard>
+    </OpsTile>
 
     <GxModal :show="jobsOpen" :title="t('ops.sys.jobs')" size="lg" @close="jobsOpen = false">
       <ul class="space-y-3" data-test="ops-jobs-list">
@@ -63,7 +63,7 @@ import type { OpsOverview } from '@/api/ops'
 import { GxButton, GxModal, GxTag } from '@/components/base'
 import { GOROUTINES_CRITICAL, GOROUTINES_WARN, jobFailing, usageLevel, type ThresholdLevel } from './diagnosis'
 import { orDash } from './loaded'
-import OpsCard from './OpsCard.vue'
+import OpsTile from './OpsTile.vue'
 
 /**
  * 系统指标: CPU, memory, the database and Redis pools, goroutines and the background jobs, as the last

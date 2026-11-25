@@ -2,10 +2,10 @@
   <!-- 错误趋势: the three counts, with their totals in the legend -->
   <OpsCard :title="t('ops.chart.errors')" :heading="heading" data-test="ops-error-trend">
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-error-trend">{{ stale }}</span></template>
-    <GxSkeleton v-if="!snapshot && !error" height="180px" />
+    <GxSkeleton v-if="!snapshot && !error" :height="`${height}px`" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-error-trend-error" @retry="emit('retry')" />
-    <p v-else-if="empty" class="flex h-[180px] items-center justify-center text-body text-fg-muted" data-test="ops-error-trend-empty">{{ t('ops.chart.emptyErrors') }}</p>
-    <LineChart v-else :series="series" :height="180" :aria-label="t('ops.chart.errors')" :format-value="formatNumber" />
+    <p v-else-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="ops-error-trend-empty">{{ t('ops.chart.emptyErrors') }}</p>
+    <LineChart v-else :series="series" :height="height" :aria-label="t('ops.chart.errors')" :format-value="formatNumber" />
   </OpsCard>
 </template>
 
@@ -32,8 +32,10 @@ const props = withDefaults(
     heading?: boolean
     /** The label of a bucket on the axis: the browser's wall clock unless the page says another. */
     label?: (iso: string, long: boolean) => string
+    /** The height of the chart in px. */
+    height?: number
   }>(),
-  { heading: false, label: bucketLabel }
+  { heading: false, label: bucketLabel, height: 180 }
 )
 const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()

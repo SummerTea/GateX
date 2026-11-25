@@ -1,21 +1,5 @@
 <template>
   <Page>
-    <PageHeader v-if="!disabled">
-      <template #scope>
-        <OpsFilterBar :filters="filters" :groups="groups" @update:filters="setFilters" />
-      </template>
-      <template #actions>
-        <span v-if="updatedAt" class="text-caption text-fg-muted tabular-nums max-sm:hidden" data-test="ops-updated">{{ t('ops.updatedAt', { time: updatedAt }) }}</span>
-        <GxButton size="sm" :loading="refreshing" :aria-label="t('ops.refresh')" :title="t('ops.refresh')" data-test="ops-refresh" @click="refreshAll">
-          <GxIcon name="refresh" />
-        </GxButton>
-        <a href="/console/admin/ops" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="ops-console-link">
-          {{ t('ops.advanced') }}
-          <GxIcon name="externalLink" size="12px" />
-        </a>
-      </template>
-    </PageHeader>
-
     <!-- The upstream switch is off: nothing is collected, and where to turn it on. No window, and no link to
          the console's ops page either (the console sends that page away while the switch is off). -->
     <section v-if="disabled" class="rounded-lg border border-border bg-surface" data-test="ops-disabled">
@@ -32,45 +16,51 @@
     <template v-else>
       <!-- The overview (health, diagnosis, the tiles) is the snapshot's: when its refresh fails what is shown is old, and says so. -->
       <p v-if="staleOf(snapshot, stale)" class="text-caption text-warning-700" data-test="ops-stale-overview">{{ staleOf(snapshot, stale) }}</p>
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <OpsHealthPanel :overview="overview" />
-        <OpsRealtimePanel
-          :realtime="realtime.data"
-          :window="realtimeWindow"
-          :windows="realtimeWindows"
-          :stale="staleOf(realtime, stale)"
-          :error="realtime.error"
-          @update:window="setRealtimeWindow"
-          @retry="loadRealtime"
-        />
-      </div>
 
-      <OpsMetricCards :overview="overview" :thresholds="thresholds.data">
-        <template #requests><GxButton size="sm" variant="link" data-test="ops-open-requests" @click="openRequests('all')">{{ t('ops.details') }}</GxButton></template>
-        <template #sla><GxButton size="sm" variant="link" data-test="ops-open-sla" @click="openRequests('error')">{{ t('ops.details') }}</GxButton></template>
-        <template #duration><GxButton size="sm" variant="link" data-test="ops-open-duration" @click="openRequests('duration')">{{ t('ops.details') }}</GxButton></template>
-        <template #ttft><GxButton size="sm" variant="link" data-test="ops-open-ttft" @click="openRequests('ttft')">{{ t('ops.details') }}</GxButton></template>
-        <template #errors><GxButton size="sm" variant="link" data-test="ops-open-errors" @click="openErrors('request')">{{ t('ops.details') }}</GxButton></template>
-        <template #upstream><GxButton size="sm" variant="link" data-test="ops-open-upstream" @click="openErrors('upstream')">{{ t('ops.details') }}</GxButton></template>
-      </OpsMetricCards>
+      <!-- One card holds what to look at first: health and the rate now, the six figures of the window, the system. -->
+      <OpsOverviewCard>
+        <template #header>
+          <OpsFilterBar :filters="filters" :groups="groups" @update:filters="setFilters" />
+          <div class="flex items-center gap-2">
+            <span v-if="updatedAt" class="text-caption text-fg-muted tabular-nums max-sm:hidden" data-test="ops-updated">{{ t('ops.updatedAt', { time: updatedAt }) }}</span>
+            <GxButton size="sm" :loading="refreshing" :aria-label="t('ops.refresh')" :title="t('ops.refresh')" data-test="ops-refresh" @click="refreshAll">
+              <GxIcon name="refresh" />
+            </GxButton>
+            <a href="/console/admin/ops" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="ops-console-link">
+              {{ t('ops.advanced') }}
+              <GxIcon name="externalLink" size="12px" />
+            </a>
+          </div>
+        </template>
+        <template #live>
+          <OpsHealthPanel :overview="overview" />
+          <OpsRealtimePanel
+            class="min-w-[220px]"
+            :realtime="realtime.data"
+            :window="realtimeWindow"
+            :windows="realtimeWindows"
+            :stale="staleOf(realtime, stale)"
+            :error="realtime.error"
+            :trend="qpsTrend"
+            @update:window="setRealtimeWindow"
+            @retry="loadRealtime"
+          />
+        </template>
+        <template #tiles>
+          <OpsMetricCards :overview="overview" :thresholds="thresholds.data">
+            <template #requests><GxButton size="sm" variant="link" data-test="ops-open-requests" @click="openRequests('all')">{{ t('ops.details') }}</GxButton></template>
+            <template #sla><GxButton size="sm" variant="link" data-test="ops-open-sla" @click="openRequests('error')">{{ t('ops.details') }}</GxButton></template>
+            <template #duration><GxButton size="sm" variant="link" data-test="ops-open-duration" @click="openRequests('duration')">{{ t('ops.details') }}</GxButton></template>
+            <template #ttft><GxButton size="sm" variant="link" data-test="ops-open-ttft" @click="openRequests('ttft')">{{ t('ops.details') }}</GxButton></template>
+            <template #errors><GxButton size="sm" variant="link" data-test="ops-open-errors" @click="openErrors('request')">{{ t('ops.details') }}</GxButton></template>
+            <template #upstream><GxButton size="sm" variant="link" data-test="ops-open-upstream" @click="openErrors('upstream')">{{ t('ops.details') }}</GxButton></template>
+          </OpsMetricCards>
+        </template>
+        <template #system><OpsSystemCards :overview="overview" /></template>
+      </OpsOverviewCard>
 
-      <OpsTrendCharts
-        :snapshot="snapshot.data"
-        :snapshot-error="snapshot.error"
-        :switch-trend="switchTrend.data"
-        :switch-loading="switchTrend.loading"
-        :switch-error="switchTrend.error"
-        :long-window="longWindow"
-        :stale-throughput="staleOf(snapshot, stale)"
-        :stale-errors="staleOf(snapshot, stale)"
-        :stale-switch="staleOf(switchTrend, stale)"
-        @select-platform="(p) => setFilters({ ...filters, platform: p, groupId: null })"
-        @select-group="(id) => setFilters({ ...filters, groupId: id })"
-        @retry-snapshot="loadSnapshot"
-        @retry-switch="loadSwitch"
-      />
-
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <!-- Second row (upstream's order): who is loaded, how often accounts switch, the throughput. -->
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" data-test="ops-trends">
         <!-- The panels that read on their own wait until the switch is known: a page that turns out to be off asks nothing. -->
         <OpsConcurrencyCard
           v-if="ready"
@@ -81,16 +71,28 @@
           @select-group="(id) => setFilters({ ...filters, groupId: id })"
           @refused="refused = true"
         />
+        <OpsSwitchTrendCard :trend="switchTrend.data" :loading="switchTrend.loading" :error="switchTrend.error" :stale="staleOf(switchTrend, stale)" :height="TREND_HEIGHT" @retry="loadSwitch" />
+        <OpsThroughputCard
+          class="md:col-span-2"
+          :snapshot="snapshot.data"
+          :error="snapshot.error"
+          :long-window="longWindow"
+          :stale="staleOf(snapshot, stale)"
+          :height="TREND_HEIGHT"
+          @select-platform="(p) => setFilters({ ...filters, platform: p, groupId: null })"
+          @select-group="(id) => setFilters({ ...filters, groupId: id })"
+          @retry="loadSnapshot"
+        />
+      </div>
 
-        <!-- 延迟分布 -->
+      <!-- Third row: how long, which errors, how many errors. -->
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="staleOf(latency, stale)" @retry="loadLatency" />
-
         <OpsErrorDistCard :dist="dist.data" :loading="dist.loading" :error="dist.error" :stale="staleOf(dist, stale)" @open="(codes) => openErrors('request', codes)" @retry="loadDist" />
+        <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="longWindow" :stale="staleOf(snapshot, stale)" @retry="loadSnapshot" />
       </div>
 
       <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" />
-
-      <OpsSystemCards :overview="overview" />
     </template>
 
     <template v-if="!disabled">
@@ -127,25 +129,28 @@ import {
 import { listAllGroups } from '@/api/team'
 import type { GroupOption } from '@/api/types'
 import { GxButton, GxEmptyState } from '@/components/base'
-import { Page, PageHeader } from '@/components/house'
+import { Page } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'
 import { useFeaturesStore } from '@/stores/features'
-import { loaded, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
+import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
 import OpsAlertEvents from './ops/OpsAlertEvents.vue'
 import OpsConcurrencyCard from './ops/OpsConcurrencyCard.vue'
 import OpsErrorDetailDrawer from './ops/OpsErrorDetailDrawer.vue'
 import OpsErrorDistCard from './ops/OpsErrorDistCard.vue'
 import OpsErrorList from './ops/OpsErrorList.vue'
+import OpsErrorTrendCard from './ops/OpsErrorTrendCard.vue'
 import OpsFilterBar from './ops/OpsFilterBar.vue'
 import OpsLatencyCard from './ops/OpsLatencyCard.vue'
 import OpsHealthPanel from './ops/OpsHealthPanel.vue'
 import OpsMetricCards from './ops/OpsMetricCards.vue'
+import OpsOverviewCard from './ops/OpsOverviewCard.vue'
 import OpsRealtimePanel from './ops/OpsRealtimePanel.vue'
 import OpsRequestList from './ops/OpsRequestList.vue'
+import OpsSwitchTrendCard from './ops/OpsSwitchTrendCard.vue'
 import OpsSystemCards from './ops/OpsSystemCards.vue'
-import OpsTrendCharts from './ops/OpsTrendCharts.vue'
+import OpsThroughputCard from './ops/OpsThroughputCard.vue'
 import type { RequestPreset } from './ops/requestPresets'
 
 /**
@@ -223,6 +228,10 @@ const dist = reactive(loaded<OpsErrorDistribution>())
 const thresholds = reactive(loaded<OpsMetricThresholds>())
 const groups = ref<GroupOption[]>([])
 const overview = computed(() => snapshot.data?.overview ?? null)
+/** The QPS of each bucket of the window: the line under the realtime figures. */
+const qpsTrend = computed(() => (snapshot.data?.throughput_trend?.points ?? []).map((p) => num(p.qps)))
+/** The height of the charts of the second row, so that they stand level with the list beside them. */
+const TREND_HEIGHT = 220
 
 /** The endpoints answered 404 OPS_DISABLED (the switch is off, whatever the settings read said). */
 const refused = ref(false)

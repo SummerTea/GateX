@@ -280,7 +280,8 @@ export default {
       idle: '待机',
       critical: '严重',
       warning: '警告',
-      info: '提示'
+      info: '提示',
+      diagnosis: '诊断'
     },
     throughput: '实时吞吐',
     realtimeWindow: '实时窗口',

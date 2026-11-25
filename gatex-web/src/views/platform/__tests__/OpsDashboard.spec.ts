@@ -217,8 +217,12 @@ describe('运维监控: the overview', () => {
     await mount()
     expect(text('[data-test=ops-health-score]')).toBe('92')
     expect(text('[data-test=ops-health-status]')).toBe('健康')
-    // the only rule that fires for the mock: first-token P99 above 500 ms
-    expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
+    // the only rule that fires for the mock: first-token P99 above 500 ms. It is behind the info mark, not a list on the page.
+    const tip = () => $('[data-test=ops-diagnosis]')!.closest('[role=tooltip]') as HTMLElement
+    expect(tip().style.display).toBe('none')
+    click($('[data-test=ops-diagnosis-open]'))
+    await waitFor(() => tip().style.display !== 'none')
+    expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告 首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
     expect(text('[data-test=ops-requests]')).toBe('1,200')
     expect(text('[data-test=ops-tokens]')).toBe('5,400,000')
     expect(text('[data-test=ops-avg-qps]')).toBe('1.1')
@@ -236,6 +240,34 @@ describe('运维监控: the overview', () => {
     expect(text('[data-test=ops-limited-count]')).toBe('1')
     expect(text('[data-test=ops-output-p50]')).toBe('61.3')
     expect(text('[data-test=ops-output-samples]')).toBe('样本 840')
+  })
+
+  it('the page reads like upstream\'s: one overview card (filters, health and rate, six figures, six system tiles), then the second and third rows', async () => {
+    await mount()
+    await waitFor(() => !!$('[data-test=ops-concurrency]') && !!$('[data-test=ops-switch-trend]') && !!$('[data-test=ops-throughput-trend]'))
+    const card = $('[data-test=ops-overview]')!
+    // header: the filters and the refresh live in the card
+    for (const id of ['ops-filters', 'ops-refresh', 'ops-updated', 'ops-console-link']) expect(card.querySelector(`[data-test=${id}]`)).not.toBeNull()
+    // left: the health ring and the realtime rate with its line
+    expect(card.querySelector('[data-test=ops-health]')).not.toBeNull()
+    expect(card.querySelector('[data-test=ops-throughput]')).not.toBeNull()
+    expect(card.querySelector('[data-test=ops-spark]')).not.toBeNull()
+    // right: the six figures in upstream's order, the output speed a line of the first-token tile
+    expect([...card.querySelectorAll('[data-test=ops-cards] > section')].map((s) => s.getAttribute('data-test'))).toEqual([
+      'ops-card-requests', 'ops-card-sla', 'ops-card-errors', 'ops-card-duration', 'ops-card-ttft', 'ops-card-upstream'
+    ])
+    expect($('[data-test=ops-card-ttft] [data-test=ops-card-output-tps]')).not.toBeNull()
+    // bottom: the six system tiles
+    expect([...card.querySelectorAll('[data-test=ops-system] > section')].map((s) => s.getAttribute('data-test'))).toEqual(['ops-sys-cpu', 'ops-sys-memory', 'ops-sys-db', 'ops-sys-redis', 'ops-sys-goroutines', 'ops-sys-jobs'])
+    // the diagnosis list is not on the page itself (it is in the tooltip behind the info mark)
+    expect(card.querySelector('[data-test=ops-diagnosis]')).toBeNull()
+    // second row: concurrency, account switches, throughput; third: latency, error distribution, error trend
+    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-dist', 'ops-error-trend']
+    const follows = ids.slice(1).map((id, i) => ($(`[data-test=${ids[i]}]`)!.compareDocumentPosition($(`[data-test=${id}]`)!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+    expect(follows).toEqual([true, true, true, true, true, true])
+    expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-concurrency]'))).toBe(true)
+    expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-switch-trend]'))).toBe(true)
+    expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-throughput-trend]'))).toBe(true)
   })
 
   it('the SLA and the rates colour against the thresholds the server holds: amber within 0.1 point above the minimum', async () => {

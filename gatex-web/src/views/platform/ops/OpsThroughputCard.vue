@@ -17,10 +17,10 @@
         <span class="tabular-nums text-fg-muted">{{ formatNumber(c.count) }}</span>
       </button>
     </div>
-    <GxSkeleton v-if="!snapshot && !error" height="180px" />
+    <GxSkeleton v-if="!snapshot && !error" :height="`${height}px`" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-snapshot-error" @retry="emit('retry')" />
-    <p v-else-if="empty" class="flex h-[180px] items-center justify-center text-body text-fg-muted" data-test="ops-throughput-empty">{{ t('ops.chart.emptyRequests') }}</p>
-    <LineChart v-else :series="series" area :height="180" :aria-label="t('ops.chart.throughput')" :format-value="rate" />
+    <p v-else-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="ops-throughput-empty">{{ t('ops.chart.emptyRequests') }}</p>
+    <LineChart v-else :series="series" area :height="height" :aria-label="t('ops.chart.throughput')" :format-value="rate" />
   </OpsCard>
 </template>
 
@@ -55,8 +55,10 @@ const props = withDefaults(
     heading?: boolean
     /** The label of a bucket on the axis: the browser's wall clock unless the page says another. */
     label?: (iso: string, long: boolean) => string
+    /** The height of the chart in px. */
+    height?: number
   }>(),
-  { pickable: true, title: undefined, heading: false, label: bucketLabel }
+  { pickable: true, title: undefined, heading: false, label: bucketLabel, height: 180 }
 )
 const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'selectGroup', id: number): void; (e: 'retry'): void }>()
 const { t } = useI18n()

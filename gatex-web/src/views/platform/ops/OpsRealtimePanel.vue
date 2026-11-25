@@ -1,36 +1,46 @@
 <template>
-  <OpsCard :title="t('ops.throughput')" data-test="ops-throughput">
-    <template #action>
+  <div class="flex min-w-0 flex-1 flex-col" data-test="ops-throughput">
+    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <h3 class="text-caption font-medium text-fg-muted">{{ t('ops.throughput') }}</h3>
       <span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-throughput">{{ stale }}</span>
-      <Segmented :model-value="window" :options="windowOptions" :label="t('ops.realtimeWindow')" data-test="ops-realtime-window" @update:model-value="(w) => emit('update:window', w)" />
-    </template>
+    </div>
+    <Segmented class="mt-1.5" :model-value="window" :options="windowOptions" :label="t('ops.realtimeWindow')" data-test="ops-realtime-window" @update:model-value="(w) => emit('update:window', w)" />
     <!-- A read that failed is told as that, never as "the monitor is off". -->
-    <PanelError v-if="error && !realtime" :message="error" data-test="ops-realtime-error" @retry="emit('retry')" />
-    <dl v-else class="grid grid-cols-3 gap-x-6 gap-y-3" data-test="ops-rates">
-      <div class="col-span-3 sm:col-span-1">
-        <dt class="text-caption text-fg-muted">{{ t('ops.current') }}</dt>
-        <dd class="space-y-0.5">
-          <p class="text-[22px] font-semibold leading-7 tabular-nums text-fg"><span data-test="ops-rate-qps">{{ show(qps?.current) }}</span> <span class="text-caption font-normal text-fg-muted">{{ t('ops.qps') }}</span></p>
-          <p class="text-emphasis tabular-nums text-fg"><span data-test="ops-rate-tps">{{ show(tps?.current) }}</span> <span class="text-caption font-normal text-fg-muted">{{ t('ops.tps') }}</span></p>
-        </dd>
+    <PanelError v-if="error && !realtime" class="mt-3" :message="error" data-test="ops-realtime-error" @retry="emit('retry')" />
+    <template v-else>
+      <dl class="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1" data-test="ops-rates">
+        <div class="flex items-baseline gap-1">
+          <dt class="sr-only">{{ t('ops.current') }}</dt>
+          <dd class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-qps">{{ show(qps?.current) }}</dd>
+          <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span>
+        </div>
+        <div class="flex items-baseline gap-1">
+          <dd class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-tps">{{ show(tps?.current) }}</dd>
+          <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span>
+        </div>
+      </dl>
+      <dl class="mt-2 grid grid-cols-2 gap-x-6 text-body tabular-nums text-fg">
+        <div>
+          <dt class="text-caption text-fg-muted">{{ t('ops.peak') }}</dt>
+          <dd><span data-test="ops-rate-qpsPeak">{{ show(peakOf(qps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></dd>
+          <dd><span data-test="ops-rate-tpsPeak">{{ show(peakOf(tps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></dd>
+        </div>
+        <div>
+          <dt class="text-caption text-fg-muted">{{ t('ops.average') }}</dt>
+          <dd><span data-test="ops-rate-qpsAvg">{{ show(qps?.avg) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></dd>
+          <dd><span data-test="ops-rate-tpsAvg">{{ show(tps?.avg) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></dd>
+        </div>
+      </dl>
+      <!-- The QPS of the page's window as a line: where the figure above sits in it. -->
+      <div v-if="spark" class="mt-3 min-h-[56px] flex-1">
+        <svg class="h-full min-h-[56px] w-full text-brand-500" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true" data-test="ops-spark">
+          <polygon :points="spark.area" class="fill-current opacity-10" />
+          <polyline :points="spark.line" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+        </svg>
       </div>
-      <div>
-        <dt class="text-caption text-fg-muted">{{ t('ops.peak') }}</dt>
-        <dd class="space-y-0.5 tabular-nums text-fg">
-          <p><span data-test="ops-rate-qpsPeak">{{ show(peakOf(qps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></p>
-          <p><span data-test="ops-rate-tpsPeak">{{ show(peakOf(tps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></p>
-        </dd>
-      </div>
-      <div>
-        <dt class="text-caption text-fg-muted">{{ t('ops.average') }}</dt>
-        <dd class="space-y-0.5 tabular-nums text-fg">
-          <p><span data-test="ops-rate-qpsAvg">{{ show(qps?.avg) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></p>
-          <p><span data-test="ops-rate-tpsAvg">{{ show(tps?.avg) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span></p>
-        </dd>
-      </div>
-    </dl>
+    </template>
     <p v-if="realtime && !realtime.enabled" class="mt-2 text-caption text-fg-muted" data-test="ops-realtime-off">{{ t('ops.realtimeOff') }}</p>
-  </OpsCard>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -40,7 +50,6 @@ import type { OpsRate, OpsRealtime, OpsRealtimeWindow } from '@/api/ops'
 import { formatNumber, Segmented } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { num } from './loaded'
-import OpsCard from './OpsCard.vue'
 
 /**
  * 实时吞吐: the current, peak and average QPS and TPS of a short window (1 / 5 / 30 minutes or an hour, never
@@ -55,6 +64,8 @@ const props = defineProps<{
   /** Of the realtime read only: the other panels have their own. */
   stale: string
   error: string
+  /** The QPS of the page's window (the snapshot's throughput buckets), for the line under the figures. */
+  trend?: number[]
 }>()
 const emit = defineEmits<{ (e: 'update:window', w: OpsRealtimeWindow): void; (e: 'retry'): void }>()
 const { t } = useI18n()
@@ -69,5 +80,13 @@ const show = (v: unknown): string => (props.realtime ? rate(num(v)) : '-')
  * (observed: current 7.9, peak 7.8). The peak is never shown lower than what is happening now.
  */
 const peakOf = (r: OpsRate | undefined): number | undefined => (props.realtime ? Math.max(num(r?.current), num(r?.peak)) : undefined)
+/** A line needs two points and some traffic: a flat zero line says nothing. */
+const spark = computed(() => {
+  const v = (props.trend ?? []).filter((x) => Number.isFinite(x))
+  const max = Math.max(0, ...v)
+  if (v.length < 2 || max <= 0) return null
+  const pts = v.map((y, i) => `${((i / (v.length - 1)) * 120).toFixed(1)},${(30 - (y / max) * 28).toFixed(1)}`)
+  return { line: pts.join(' '), area: `0,32 ${pts.join(' ')} 120,32` }
+})
 const windowOptions = computed(() => props.windows.map((w) => ({ value: w, label: w })))
 </script>

@@ -50,7 +50,7 @@ import { useI18n } from 'vue-i18n'
 import type { LatencySummary } from '@/api/dashboardAdmin'
 import { GxSkeleton, GxStatCard } from '@/components/base'
 import { formatCompact, formatNumber } from '@/components/house'
-import { DASH, latencyRows, msText, rateText, tokensPerSecond, type TokenTotals } from '../dashboardMetrics'
+import { DASH, latencyRows, msText, rateOfTpot, rateText, tpotText, type TokenTotals } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 import { iconOf } from './icon'
@@ -75,7 +75,7 @@ const sequence = computed(() => {
   return d?.isl === undefined ? `${DASH} / ${DASH}` : `${formatCompact(d.isl)} / ${formatCompact(d.osl ?? 0)}`
 })
 /** The average rate: 1000 / the average TPOT (the one the TTFT / TPOT card shows), so the two cards agree; a dash without a TPOT, `…` while it is read. */
-const averageRate = computed(() => (props.latency.data ? rateText(tokensPerSecond(props.latency.data.tpot.avg_ms)) : props.latency.error ? DASH : '…'))
+const averageRate = computed(() => (props.latency.data ? rateText(rateOfTpot(props.latency.data.tpot.avg_ms)) : props.latency.error ? DASH : '…'))
 const latencyRowsList = computed(() => (props.latency.data ? latencyRows(props.latency.data, { ttft: 'TTFT', tpot: 'TPOT', rate: 'Token/s', duration: t('dash.range.duration') }) : []))
-const latencyValue = computed(() => `${msText(props.latency.data?.ttft.avg_ms)} / ${msText(props.latency.data?.tpot.avg_ms)}`)
+const latencyValue = computed(() => `${msText(props.latency.data?.ttft.avg_ms)} / ${tpotText(props.latency.data?.tpot.avg_ms)}`)
 </script>

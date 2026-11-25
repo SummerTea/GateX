@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setServerZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
 import { bucketKeys, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
-import { latencyRows, rateRow, sumModels, tokensPerSecond, trendRows } from '../dashboardMetrics'
+import { latencyRows, rateOfTpot, rateRow, rateText, sumModels, tokensPerSecond, tpotShown, tpotText, trendRows } from '../dashboardMetrics'
 
 // The dashboards work in the server's zone whatever the browser's is: every case runs in several, whole-hour and
 // half-hour ones, west and east, and must come out the same on the wall clock.
@@ -151,6 +151,33 @@ describe('the figures', () => {
     expect(tokensPerSecond(null)).toBeNull()
     expect(tokensPerSecond(undefined)).toBeNull()
     expect(tokensPerSecond(Number.NaN)).toBeNull()
+  })
+
+  it('TPOT is written with one decimal below ten milliseconds and whole above; the rate is computed from what is written', () => {
+    expect(tpotShown(3.25)).toBe(3.3)
+    expect(tpotShown(25.4)).toBe(25)
+    expect(tpotShown(10.4)).toBe(10)
+    expect(tpotShown(0.04)).toBeNull()
+    expect(tpotShown(0)).toBeNull()
+    expect(tpotShown(null)).toBeNull()
+    expect(tpotText(3.25)).toBe('3.3ms')
+    expect(tpotText(25.4)).toBe('25ms')
+    expect(tpotText(11)).toBe('11ms')
+    expect(tpotText(9.96)).toBe('10.0ms')
+    expect(tpotText(0)).toBe('—')
+    expect(tpotText(null)).toBe('—')
+    // each displayed pair round-trips: 1000 / the TPOT as written is the rate as written
+    expect(rateText(rateOfTpot(25))).toBe('40.0')
+    expect(rateText(rateOfTpot(25.4))).toBe('40.0')
+    expect(rateText(rateOfTpot(3.25))).toBe('303')
+    expect(rateText(rateOfTpot(11))).toBe('90.9')
+    expect(rateText(rateOfTpot(9.96))).toBe('100')
+    expect(rateOfTpot(0)).toBeNull()
+    expect(rateOfTpot(null)).toBeNull()
+    for (const ms of [3.25, 3.31, 4.96, 7.04, 9.96, 10.4, 11, 25.4, 99.5, 250]) {
+      const shown = Number(tpotText(ms).replace('ms', ''))
+      expect(rateText(rateOfTpot(ms)), String(ms)).toBe(rateText(1000 / shown))
+    }
   })
 
   it('the Token/s row sits under TPOT and is 1000 / TPOT column by column; a null or 0 TPOT is a dash', () => {

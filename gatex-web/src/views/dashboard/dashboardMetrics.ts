@@ -154,12 +154,35 @@ export function tokensPerSecond(tpotMs: number | null | undefined): number | nul
   return typeof tpotMs === 'number' && Number.isFinite(tpotMs) && tpotMs > 0 ? 1000 / tpotMs : null
 }
 
-/** TTFT, TPOT, the rate (1000 / TPOT, column by column) and request time, one row each; a metric without a sample has no row. */
+/**
+ * The TPOT as it is written: one decimal below ten milliseconds, whole milliseconds from ten up. The one place the
+ * rounding is done: the rate beside a TPOT is computed from THIS value, so what is shown always reads back
+ * (3.25ms is written 3.3ms and gives 303 Token/s; 25.4ms is written 25ms and gives 40). Null while there is none.
+ */
+export function tpotShown(ms: number | null | undefined): number | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return null
+  const r = ms < 10 ? Math.round(ms * 10) / 10 : Math.round(ms)
+  return r > 0 ? r : null
+}
+
+/** `3.3ms`, `25ms`, `1.2s`; `—` without a TPOT. */
+export function tpotText(ms: number | null | undefined): string {
+  const r = tpotShown(ms)
+  if (r === null) return DASH
+  return (ms as number) < 10 ? `${r.toFixed(1)}ms` : msText(r)
+}
+
+/** The rate of a TPOT as written: 1000 / the rounded TPOT. */
+export const rateOfTpot = (ms: number | null | undefined): number | null => tokensPerSecond(tpotShown(ms))
+
+/** TTFT, TPOT, the rate (1000 / the TPOT as written, column by column) and request time, one row each; a metric without a sample has no row. */
 export function latencyRows(s: { ttft: LatencyStats; tpot: LatencyStats; duration: LatencyStats }, labels: { ttft: string; tpot: string; rate: string; duration: string }): PercentileRow[] {
-  const row = (key: 'ttft' | 'tpot' | 'duration', g: LatencyStats): PercentileRow[] =>
+  const row = (key: 'ttft' | 'duration', g: LatencyStats): PercentileRow[] =>
     g.sample_count > 0 ? [{ key, label: labels[key], cells: [msText(g.p50_ms), msText(g.p90_ms), msText(g.p95_ms)] }] : []
-  const rate: PercentileRow[] = s.tpot.sample_count > 0 ? [{ key: 'rate', label: labels.rate, cells: [rateText(tokensPerSecond(s.tpot.p50_ms)), rateText(tokensPerSecond(s.tpot.p90_ms)), rateText(tokensPerSecond(s.tpot.p95_ms))] }] : []
-  return [...row('ttft', s.ttft), ...row('tpot', s.tpot), ...rate, ...row('duration', s.duration)]
+  const t = s.tpot
+  const tpot: PercentileRow[] = t.sample_count > 0 ? [{ key: 'tpot', label: labels.tpot, cells: [tpotText(t.p50_ms), tpotText(t.p90_ms), tpotText(t.p95_ms)] }] : []
+  const rate: PercentileRow[] = t.sample_count > 0 ? [{ key: 'rate', label: labels.rate, cells: [rateText(rateOfTpot(t.p50_ms)), rateText(rateOfTpot(t.p90_ms)), rateText(rateOfTpot(t.p95_ms))] }] : []
+  return [...row('ttft', s.ttft), ...tpot, ...rate, ...row('duration', s.duration)]
 }
 
 /** The output rate row: P90 is the rate 90% of the requests reach (the percentiles run descending). */

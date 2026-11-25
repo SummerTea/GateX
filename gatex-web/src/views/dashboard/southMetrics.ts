@@ -1,5 +1,5 @@
 import type { BarBucket, ErrorsInfo, PercentileKey, ProviderStat } from '@/api/dashboardAdmin'
-import { DASH, msText, rateText } from './dashboardMetrics'
+import { DASH, msText, rateText, tpotText as tpotShownText } from './dashboardMetrics'
 
 /** The longest window the south-bound reads answer (the server refuses more with a 400). */
 export const SOUTH_MAX_DAYS = 31
@@ -56,10 +56,8 @@ export const barWidth = (share: number): number => Math.max(0, Math.min(100, sha
 /** The latency metrics of a row at the chosen percentile. */
 export const pick = (d: { p50: number | null; p75: number | null; p90: number | null; p95: number | null; p99: number | null }, k: PercentileKey): number | null => d[k]
 
-/** The time per output token is a few milliseconds: below ten it keeps a decimal (`3.2ms`), above it is as any time. */
-export function tpotMs(v: number | null | undefined): string {
-  return typeof v === 'number' && Number.isFinite(v) && v < 10 ? `${v.toFixed(1)}ms` : msText(v)
-}
+/** The time per output token as the range cards write it (`3.3ms`, `25ms`): the one helper of dashboardMetrics.ts. */
+export const tpotMs = tpotShownText
 
 export const ttftText = (p: ProviderStat, k: PercentileKey): string => msText(pick(p.ttft, k))
 export const tpotText = (p: ProviderStat, k: PercentileKey): string => tpotMs(pick(p.tpot, k))

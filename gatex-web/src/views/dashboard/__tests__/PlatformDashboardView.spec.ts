@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { getLatencySummary, getLatencyTrend, getModelStats, getUsersRanking } from '@/api/dashboardAdmin'
 import { setMockFault } from '@/api/mock'
-import { msText, rateText } from '../dashboardMetrics'
+import { rateOfTpot, rateText, tpotText } from '../dashboardMetrics'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -102,9 +102,12 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect($(`${card} [data-test=dash-sequence]`)!.parentElement).toBe($(`${card} [data-test=dash-rate-avg]`)!.parentElement)
     const summary = await getLatencySummary(WIN)
     expect(summary.tpot.avg_ms).toBeGreaterThan(0)
-    expect(text(`${card} [data-test=dash-rate-avg]`)).toBe(`${rateText(1000 / summary.tpot.avg_ms!)}Token/s`)
-    // the TTFT / TPOT card shows that same average TPOT as its second figure
-    expect(text('[data-test=dash-card-latency] .font-semibold')).toContain(msText(summary.tpot.avg_ms))
+    expect(text(`${card} [data-test=dash-rate-avg]`)).toBe(`${rateText(rateOfTpot(summary.tpot.avg_ms))}Token/s`)
+    // the TTFT / TPOT card shows that same average TPOT, rounded the same way, as its second figure
+    expect(text('[data-test=dash-card-latency] .font-semibold')).toContain(tpotText(summary.tpot.avg_ms))
+    // and the pair reads back: the rate shown is 1000 / the TPOT shown
+    const shown = Number(/\/ ([\d.]+)ms$/.exec(text('[data-test=dash-card-latency] .font-semibold'))![1])
+    expect(rateText(1000 / shown)).toBe(rateText(rateOfTpot(summary.tpot.avg_ms)))
   })
 
   it('the TTFT / TPOT card: a Token/s row under TPOT, 1000 / TPOT for P50, P90 and P95; the rate of the ISL / OSL card is of the same statistic', async () => {
@@ -115,8 +118,11 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     // header (blank, P50, P90, P95), then TTFT, TPOT, Token/s, 请求耗时 rows of four
     const rowOf = (label: string) => spans.slice(spans.indexOf(label), spans.indexOf(label) + 4)
     expect(spans.filter((x) => ['TTFT', 'TPOT', 'Token/s', '请求耗时'].includes(x))).toEqual(['TTFT', 'TPOT', 'Token/s', '请求耗时'])
-    expect(rowOf('TPOT')).toEqual(['TPOT', msText(summary.tpot.p50_ms), msText(summary.tpot.p90_ms), msText(summary.tpot.p95_ms)])
-    expect(rowOf('Token/s')).toEqual(['Token/s', rateText(1000 / summary.tpot.p50_ms!), rateText(1000 / summary.tpot.p90_ms!), rateText(1000 / summary.tpot.p95_ms!)])
+    expect(rowOf('TPOT')).toEqual(['TPOT', tpotText(summary.tpot.p50_ms), tpotText(summary.tpot.p90_ms), tpotText(summary.tpot.p95_ms)])
+    expect(rowOf('Token/s')).toEqual(['Token/s', rateText(rateOfTpot(summary.tpot.p50_ms)), rateText(rateOfTpot(summary.tpot.p90_ms)), rateText(rateOfTpot(summary.tpot.p95_ms))])
+    // every pair reads back as it is written: 1000 / the TPOT shown is the rate shown
+    const tpots = rowOf('TPOT').slice(1).map((s) => Number(s.replace('ms', '')))
+    expect(rowOf('Token/s').slice(1)).toEqual(tpots.map((v) => rateText(1000 / v)))
     expect(text('[data-test=dash-card-latency]')).not.toContain('P99')
   })
 

@@ -23,7 +23,7 @@
 - 侧栏分区 `gatex-web/src/navigation/menu.ts:109-125`；页面内另有约 13 处 `/console/` 链接（OpsView、RoutingView、SchedulerSettingsCard、GroupRoutingDrawer、ModelCatalogView、LimitsView、BillingView、FeatureFlagsCard、providers/labels.ts、ProviderFormDrawer）。用 `grep -rn "/console" gatex-web/src` 重新清点。
 - 封上游登录不影响控制台：`/console/` 的壳由 `backend/internal/web/gatex_frontend.go:136-149` 提供，令牌与 GateX 会话共用。
 - 服务端只能封壳，`/api/v1/admin/*` 封不了（GateX 原生页在用）。这是收口入口，不是安全边界。
-- 做法：配置 `gatex.console`（默认关）→ `/console/*` 返回 404（保留初始化向导 `/console/setup` 若仍需要）；`/gatex/team/context` 下发同一标记，前端统一隐藏。
+- 做法：配置 `gatex.console`（默认关）→ `/console/*` 返回 404。GateX 界面里不提供任何控制台入口，即使打开配置也不显示，运维需要时手输地址（负责人「全部藏起来」）。初始化向导是独立的安装服务，不受此配置影响。
 - 藏起来后没入口的：系统设置里的三个开关（模型广场、运维监控、成员看错误请求）、分组增删、渠道定价、兑换码、OAuth 账号。`PUT /admin/settings` 是整体写入，需要 GateX 按键写的小接口。
 
 ## 2. 系统管理（决定 2）

@@ -46,7 +46,7 @@
         />
 
         <div class="space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2" data-test="restriction">
             <span class="text-body text-fg">{{ t('platform.providers.form.restriction') }}</span>
             <Segmented v-model="form.mode" :label="t('platform.providers.form.restriction')" :options="modeOptions" />
           </div>
@@ -194,6 +194,7 @@ import {
   isFullForm,
   isOfficialGeminiBase,
   RESPONSES_MODES,
+  restrictionCounts,
   unbindsAllGroups,
   updateBody,
   validateForm,
@@ -244,9 +245,10 @@ const statusOptions = computed(() => {
   if (props.editing?.status === 'error') list.push('error')
   return list.map((s) => ({ value: s, label: t(`platform.providers.state.${s}`) }))
 })
+// How many entries each side holds, so the one not shown is not mistaken for empty.
 const modeOptions = computed(() => [
-  { value: 'whitelist' as const, label: t('platform.providers.form.modeWhitelist') },
-  { value: 'mapping' as const, label: t('platform.providers.form.modeMapping') }
+  { value: 'whitelist' as const, label: t('platform.providers.form.modeWhitelist'), count: restrictionCounts(form).whitelist },
+  { value: 'mapping' as const, label: t('platform.providers.form.modeMapping'), count: restrictionCounts(form).mapping }
 ])
 const tierOptions = computed(() => GEMINI_TIERS.map((x) => ({ value: x, label: t(`platform.providers.form.tier.${x}`) })))
 const responsesOptions = computed(() => RESPONSES_MODES.map((m) => ({ value: m, label: t(`platform.providers.form.responses.${m}`) })))

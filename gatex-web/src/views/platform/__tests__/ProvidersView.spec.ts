@@ -371,6 +371,55 @@ describe('edit: what the account holds that the form does not show survives', ()
     expect($('[data-test=form-platform]')!.textContent).toBe('OpenAI · API Key')
   })
 
+  describe('the model restriction toggle says how many entries each side holds', () => {
+    const tab = (v: 'whitelist' | 'mapping') => $<HTMLButtonElement>(`[data-test=restriction] [data-value=${v}]`)!
+    const count = (v: 'whitelist' | 'mapping') => tab(v).querySelector('[data-test=segmented-count]')?.textContent ?? null
+
+    it('an account with both kinds shows both counts, on the side that is not open too', async () => {
+      await mount()
+      await openEdit('openai-main') // whitelist: gpt-5; mapping: gpt-4o -> gpt-4o-2024-08-06
+      expect(tab('whitelist').getAttribute('aria-pressed')).toBe('true')
+      expect(count('whitelist')).toBe('1')
+      expect(count('mapping')).toBe('1')
+      expect(tab('whitelist').textContent).toBe('白名单1')
+      expect(tab('mapping').textContent).toBe('映射1')
+    })
+
+    it('a side with no entries has no number', async () => {
+      await mount()
+      await openEdit('anthropic-pool') // a whitelist entry only
+      expect(count('whitelist')).toBe('1')
+      expect(count('mapping')).toBeNull()
+      expect(tab('mapping').textContent).toBe('映射')
+      click($('[data-test=form-cancel]'))
+      await waitFor(() => !$('#pf-name'))
+      click($('[data-test=provider-create]'))
+      await waitFor(() => !!$('#pf-name'))
+      expect(count('whitelist')).toBeNull()
+      expect(count('mapping')).toBeNull()
+    })
+
+    it('the counts follow the entries as they are added and removed; an empty new mapping row does not count, an incomplete one does', async () => {
+      await mount()
+      await openEdit('openai-main')
+      setInput($('#pf-allowed'), 'gpt-5-mini')
+      click($('[data-test=allowed-add]'))
+      await waitFor(() => count('whitelist') === '2')
+      click($$('[data-test=allowed-list] button')[0])
+      await waitFor(() => count('whitelist') === '1')
+      click(tab('mapping'))
+      await waitFor(() => !!$('[data-test=mapping]'))
+      click($('[data-test=mapping-add]'))
+      await waitFor(() => $$('[data-test=mapping] input').length === 4)
+      expect(count('mapping')).toBe('1')
+      setInput($$('[data-test=mapping] input')[2] as HTMLInputElement, 'x') // only one side typed: incomplete, counts
+      await waitFor(() => count('mapping') === '2')
+      click($$('[data-test=mapping] button').find((b) => b.getAttribute('aria-label') === '移除这条映射')!)
+      await waitFor(() => count('mapping') === '1')
+      expect(count('whitelist')).toBe('1')
+    })
+  })
+
   it('a rename sends the name and nothing else; the credentials, extra and groups on the server are exactly as they were', async () => {
     await mount()
     const before = mockAccountRecord(1)!

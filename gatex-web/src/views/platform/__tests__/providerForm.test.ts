@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderAccount } from '@/api/accounts'
-import { blankForm, buildModelMapping, createBody, defaultGroupFor, formFromAccount, isFullForm, unbindsAllGroups, updateBody, validateForm } from '../providers/providerForm'
+import { blankForm, buildModelMapping, createBody, defaultGroupFor, formFromAccount, restrictionCounts, isFullForm, unbindsAllGroups, updateBody, validateForm } from '../providers/providerForm'
 import { hasClearable, modelLimits, runtimeOf } from '../providers/providerStatus'
 
 const account = (patch: Partial<ProviderAccount> = {}): ProviderAccount => ({
@@ -180,6 +180,14 @@ describe('createBody', () => {
 
   it('a blank base url is the platform default', () => {
     expect(createBody({ ...filled(), platform: 'gemini', baseUrl: ' ' }).credentials.base_url).toBe('https://generativelanguage.googleapis.com')
+  })
+})
+
+describe('restrictionCounts', () => {
+  it('counts the entries of each side; an incomplete mapping row counts, an untouched one does not', () => {
+    expect(restrictionCounts(blankForm())).toEqual({ whitelist: 0, mapping: 0 })
+    const f = { ...blankForm(), allowed: ['a', 'b'], mappings: [{ from: 'x', to: 'y' }, { from: 'p', to: '' }, { from: '', to: 'q' }, { from: ' ', to: '' }, { from: '', to: '' }] }
+    expect(restrictionCounts(f)).toEqual({ whitelist: 2, mapping: 3 })
   })
 })
 

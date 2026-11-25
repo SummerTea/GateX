@@ -380,6 +380,14 @@ export function updateBody(a: ProviderAccount, f: ProviderForm, full: boolean): 
   return body
 }
 
+/**
+ * Entries each side of the model restriction holds, as the form holds them: an incomplete mapping row counts, a
+ * row nothing was typed into does not.
+ */
+export function restrictionCounts(f: Pick<ProviderForm, 'allowed' | 'mappings'>): { whitelist: number; mapping: number } {
+  return { whitelist: f.allowed.length, mapping: f.mappings.filter((r) => r.from.trim() !== '' || r.to.trim() !== '').length }
+}
+
 /** The group a create with no group chosen ends up in: the server binds `<platform>-default` (service/admin_account.go:499-512). */
 export const defaultGroupFor = (groups: GroupOption[], platform: string): GroupOption | undefined => groups.find((g) => g.platform === platform && g.name === `${platform}-default`)
 

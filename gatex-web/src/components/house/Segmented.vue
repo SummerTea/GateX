@@ -14,7 +14,7 @@
         :data-value="o.value"
         @click="emit('update:modelValue', o.value)"
       >
-        {{ o.label }}
+        {{ o.label }}<span v-if="o.count" class="ml-1 tabular-nums text-fg-muted" data-test="segmented-count">{{ o.count }}</span>
       </button>
     </span>
     <!-- Why an option cannot be picked is said next to the switch, not in a tooltip. -->
@@ -29,7 +29,7 @@ import { computed } from 'vue'
  * A small either/or switch (a chart's metric or granularity, a view of a stored body). `label` names the
  * group for assistive technology. An option can be `disabled`; its `reason` is then shown as text.
  */
-const props = defineProps<{ modelValue: T; options: Array<{ value: T; label: string; disabled?: boolean; reason?: string }>; label: string }>()
+const props = defineProps<{ modelValue: T; options: Array<{ value: T; label: string; disabled?: boolean; reason?: string; count?: number }>; label: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: T): void }>()
 const blocked = computed(() => props.options.filter((o) => o.disabled && o.reason))
 </script>

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
@@ -166,6 +167,21 @@ var errTable = []errEntry{
 	{err: usage.ErrBodyNoDetail, status: http.StatusNotFound, reason: ReasonRequestLogNoDetail, msg: "this kind of request has no stored detail"},
 	{err: usage.ErrBodyNotRecorded, status: http.StatusNotFound, reason: ReasonRequestLogNotRecorded, msg: "no detail was recorded for this request"},
 	{err: usage.ErrBodyUnavailable, status: http.StatusServiceUnavailable, reason: ReasonRequestLogUnavailable, msg: "the request log store is unavailable; try again later", kind: kindRetryable},
+
+	// --- catalog
+	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
+	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
+	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code"},
+	{err: catalog.ErrCodeLocked, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_LOCKED", msg: "code and platform cannot change after the model was published"},
+	{err: catalog.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_MODEL_INVALID", msg: "invalid model field", kind: kindWithData},
+	{err: catalog.ErrSourceExists, status: http.StatusConflict, reason: "GATEX_MODEL_SOURCE_EXISTS", msg: "the account is already a source of this model"},
+	{err: catalog.ErrSourceNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_SOURCE_NOT_FOUND", msg: "source not found"},
+	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
+	{err: catalog.ErrAccountNotFound, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_FOUND", msg: "a source account does not exist"},
+	{err: catalog.ErrAccountUnsupported, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_UNSUPPORTED", msg: "only API key accounts can serve catalog models"},
+	{err: catalog.ErrPlatformMismatch, status: http.StatusBadRequest, reason: "GATEX_MODEL_PLATFORM_MISMATCH", msg: "a source account is on another platform than the model"},
+	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published can be deleted"},
+	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
 
 	// --- bootstrap
 	{err: bootstrap.ErrNoAdmin, status: http.StatusServiceUnavailable, reason: ReasonUnavailable, msg: "the team system is not available"},

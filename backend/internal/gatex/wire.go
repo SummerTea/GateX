@@ -81,6 +81,7 @@ func ProvideModule(
 		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys,
 		AuthCache: authCache, BillingCache: billingCache, Totp: totp, RefreshTokens: refreshTokens,
 		Dashboard: dashboard, RedeemCodes: redeemCodes, Quotas: quotas, QuotaCache: quotaCache,
+		Accounts:       admin,
 		Captcha:        &captchaAdapter{auth: authService, settings: settings},
 		SystemSettings: settings,
 		JWTAuth:        gin.HandlerFunc(jwtAuth),

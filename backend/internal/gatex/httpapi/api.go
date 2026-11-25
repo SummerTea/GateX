@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -77,6 +78,9 @@ type Deps struct {
 	// SystemSettings backs GET/PATCH /admin/settings. Optional: without it the
 	// routes are not mounted.
 	SystemSettings SystemSettings
+	// Catalog is the model catalog. Optional: without it the /admin/catalog
+	// routes are not mounted.
+	Catalog *catalog.Service
 }
 
 // API registers the GateX routes.
@@ -203,4 +207,5 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/active-members", a.d.Heavy, a.activeMembers)
 	ad.GET("/dashboard/error-days", a.d.Heavy, a.errorDays)
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
+	a.registerCatalog(ad)
 }

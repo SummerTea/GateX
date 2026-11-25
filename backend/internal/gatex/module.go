@@ -22,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
@@ -67,6 +68,9 @@ type ModuleDeps struct {
 	// handler makes them (service.UserPlatformQuotaRepository, service.BillingCache).
 	Quotas     teamsvc.PlatformQuotaStore
 	QuotaCache teamsvc.PlatformQuotaCache
+	// Accounts reads upstream accounts for the model catalog (service.AdminService).
+	// Optional: without it the catalog routes are not mounted.
+	Accounts catalog.Accounts
 
 	Captcha httpapi.Captcha
 
@@ -155,7 +159,9 @@ type Module struct {
 	Auth  *authsvc.Service
 	Team  *teamsvc.Service
 	Usage *usage.Service
-	api   *httpapi.API
+	// Catalog is the model catalog; nil without ModuleDeps.Accounts.
+	Catalog *catalog.Service
+	api     *httpapi.API
 	// loginCaptcha is the built-in login CAPTCHA; nil unless the mode is math.
 	loginCaptcha *logincaptcha.Service
 
@@ -264,11 +270,16 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		m.sysSettings = syssettings.New(d.SystemSettings, !d.Config.Ops.Enabled)
 		sys = m.sysSettings
 	}
+	if d.Accounts != nil {
+		if m.Catalog, err = catalog.New(d.DB, d.Accounts); err != nil {
+			return nil, fmt.Errorf("gatex: catalog: %w", err)
+		}
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
-		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys})
+		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys, Catalog: m.Catalog})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}

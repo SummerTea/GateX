@@ -1,0 +1,392 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+)
+
+// Model catalog management (slice S1), platform administrator only: the /admin
+// group's guards apply and its audit middleware records every write. Every
+// write carries the row_version it was based on (409 GATEX_MODEL_CHANGED when
+// another write came first).
+
+func (a *API) registerCatalog(ad gin.IRouter) {
+	if a.d.Catalog == nil {
+		return
+	}
+	g := ad.Group("/catalog")
+	g.GET("/models", a.listCatalogModels)
+	g.POST("/models", a.createCatalogModel)
+	g.GET("/models/:id", a.getCatalogModel)
+	g.PUT("/models/:id", a.updateCatalogModel)
+	g.DELETE("/models/:id", a.deleteCatalogModel)
+	g.POST("/models/:id/sources", a.addCatalogSource)
+	g.DELETE("/models/:id/sources/:account_id", a.removeCatalogSource)
+	g.POST("/models/:id/delist", a.setCatalogStatus(catalog.StatusDelisted))
+	g.POST("/models/:id/relist", a.setCatalogStatus(catalog.StatusPublished))
+	g.GET("/source-candidates", a.catalogCandidates)
+}
+
+/* ---------------- DTOs ---------------- */
+
+type catalogSourceDTO struct {
+	AccountID       int64  `json:"account_id"`
+	AccountName     string `json:"account_name"`
+	AccountPlatform string `json:"account_platform"`
+	AccountStatus   string `json:"account_status"`
+	UpstreamModel   string `json:"upstream_model"`
+	Enabled         bool   `json:"enabled"`
+	Health          string `json:"health"`
+}
+
+type catalogVersionDTO struct {
+	ID            int64              `json:"id"`
+	VersionNo     int                `json:"version_no"`
+	DisplayName   string             `json:"display_name"`
+	Vendor        string             `json:"vendor"`
+	ModelType     string             `json:"model_type"`
+	ContextWindow int                `json:"context_window"`
+	Description   string             `json:"description"`
+	BillingMode   string             `json:"billing_mode"`
+	Prices        catalog.Prices     `json:"prices"`
+	Frozen        bool               `json:"frozen"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+	Sources       []catalogSourceDTO `json:"sources"`
+}
+
+type catalogModelDTO struct {
+	ID               int64  `json:"id"`
+	Code             string `json:"code"`
+	Platform         string `json:"platform"`
+	Status           string `json:"status"`
+	Access           string `json:"access"`
+	RowVersion       int64  `json:"row_version"`
+	LastPublishError string `json:"last_publish_error"`
+	// CodeLocked: the model was published once; code and platform are fixed.
+	CodeLocked   bool      `json:"code_locked"`
+	PendingDraft bool      `json:"pending_draft"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type catalogListItemDTO struct {
+	catalogModelDTO
+	Version *catalogVersionDTO `json:"version"`
+}
+
+type catalogDetailDTO struct {
+	catalogModelDTO
+	Draft     *catalogVersionDTO `json:"draft"`
+	Published *catalogVersionDTO `json:"published"`
+}
+
+type catalogCandidateModelDTO struct {
+	Name     string `json:"name"`
+	Upstream string `json:"upstream"`
+}
+
+type catalogCandidateDTO struct {
+	AccountID   int64                      `json:"account_id"`
+	Name        string                     `json:"name"`
+	Platform    string                     `json:"platform"`
+	Status      string                     `json:"status"`
+	Schedulable bool                       `json:"schedulable"`
+	Health      string                     `json:"health"`
+	Models      []catalogCandidateModelDTO `json:"models"`
+}
+
+func toCatalogModel(m *catalog.Model) catalogModelDTO {
+	return catalogModelDTO{
+		ID:               m.ID,
+		Code:             m.Code,
+		Platform:         m.Platform,
+		Status:           m.Status,
+		Access:           m.Access,
+		RowVersion:       m.RowVersion,
+		LastPublishError: m.LastPublishError,
+		CodeLocked:       m.PublishedVersionID != nil,
+		PendingDraft:     m.DraftVersionID != nil && m.PublishedVersionID != nil && *m.DraftVersionID != *m.PublishedVersionID,
+		CreatedAt:        m.CreatedAt,
+		UpdatedAt:        m.UpdatedAt,
+	}
+}
+
+func toCatalogVersion(v *catalog.Version) *catalogVersionDTO {
+	if v == nil {
+		return nil
+	}
+	out := &catalogVersionDTO{ID: v.ID, VersionNo: v.No, DisplayName: v.DisplayName, Vendor: v.Vendor, ModelType: v.ModelType,
+		ContextWindow: v.ContextWindow, Description: v.Description, BillingMode: v.BillingMode, Prices: v.Prices,
+		Frozen: v.FrozenAt != nil, UpdatedAt: v.UpdatedAt, Sources: make([]catalogSourceDTO, 0, len(v.Sources))}
+	for _, s := range v.Sources {
+		out.Sources = append(out.Sources, catalogSourceDTO{AccountID: s.AccountID, AccountName: s.AccountName,
+			AccountPlatform: s.AccountPlatform, AccountStatus: s.AccountStatus, UpstreamModel: s.UpstreamModel,
+			Enabled: s.Enabled, Health: s.Health})
+	}
+	return out
+}
+
+func toCatalogDetail(d *catalog.Detail) catalogDetailDTO {
+	return catalogDetailDTO{catalogModelDTO: toCatalogModel(&d.Model), Draft: toCatalogVersion(d.Draft), Published: toCatalogVersion(d.Published)}
+}
+
+/* ---------------- requests ---------------- */
+
+type catalogVersionReq struct {
+	DisplayName   string         `json:"display_name"`
+	Vendor        string         `json:"vendor"`
+	ModelType     string         `json:"model_type"`
+	ContextWindow int            `json:"context_window"`
+	Description   string         `json:"description"`
+	BillingMode   string         `json:"billing_mode"`
+	Prices        catalog.Prices `json:"prices"`
+}
+
+func (r catalogVersionReq) input() catalog.VersionInput {
+	return catalog.VersionInput{DisplayName: r.DisplayName, Vendor: r.Vendor, ModelType: r.ModelType,
+		ContextWindow: r.ContextWindow, Description: r.Description, BillingMode: r.BillingMode, Prices: r.Prices}
+}
+
+type catalogSourceReq struct {
+	AccountID     int64  `json:"account_id"`
+	UpstreamModel string `json:"upstream_model"`
+	// Enabled defaults to true.
+	Enabled *bool `json:"enabled"`
+}
+
+func (r catalogSourceReq) input() catalog.SourceInput {
+	return catalog.SourceInput{AccountID: r.AccountID, UpstreamModel: r.UpstreamModel, Enabled: r.Enabled == nil || *r.Enabled}
+}
+
+func sourceInputs(rs []catalogSourceReq) []catalog.SourceInput {
+	out := make([]catalog.SourceInput, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, r.input())
+	}
+	return out
+}
+
+type catalogCreateReq struct {
+	Code     string `json:"code" binding:"required"`
+	Platform string `json:"platform" binding:"required"`
+	Access   string `json:"access"`
+	catalogVersionReq
+	Sources []catalogSourceReq `json:"sources"`
+}
+
+type catalogUpdateReq struct {
+	RowVersion int64  `json:"row_version" binding:"required,gt=0"`
+	Code       string `json:"code" binding:"required"`
+	Platform   string `json:"platform" binding:"required"`
+	Access     string `json:"access" binding:"required"`
+	catalogVersionReq
+	// Absent keeps the draft's sources; an array (possibly empty) replaces them.
+	Sources *[]catalogSourceReq `json:"sources"`
+}
+
+type catalogRowVersionReq struct {
+	RowVersion int64 `json:"row_version" binding:"required,gt=0"`
+}
+
+type catalogAddSourceReq struct {
+	RowVersion int64 `json:"row_version" binding:"required,gt=0"`
+	catalogSourceReq
+}
+
+/* ---------------- handlers ---------------- */
+
+// catalogFail renders a catalog error; an invalid field is named in data.field.
+func catalogFail(c *gin.Context, err error) {
+	var ie *catalog.InputError
+	if errors.As(err, &ie) {
+		fail(c, err, gin.H{"field": ie.Field, "reason": ie.Reason})
+		return
+	}
+	fail(c, err, nil)
+}
+
+func actorMemberID(c *gin.Context) int64 {
+	if d := scopeOf(c).Detail; d != nil {
+		return d.ID
+	}
+	return 0
+}
+
+// queryRowVersion reads the row_version query parameter of a DELETE.
+func queryRowVersion(c *gin.Context) (int64, bool) {
+	v, ok := parseID(c.Query("row_version"))
+	if !ok {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid row_version")
+	}
+	return v, ok
+}
+
+func (a *API) listCatalogModels(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	search, ok := queryText(c, "search", 100)
+	if !ok {
+		return
+	}
+	f := catalog.ListFilter{Search: search, Platform: strings.TrimSpace(c.Query("platform")), Status: strings.TrimSpace(c.Query("status"))}
+	items, total, err := a.d.Catalog.List(c.Request.Context(), f, catalog.Page{Limit: pg.Size, Offset: (pg.Page - 1) * pg.Size})
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	out := make([]catalogListItemDTO, 0, len(items))
+	for i := range items {
+		dto := catalogListItemDTO{catalogModelDTO: toCatalogModel(&items[i].Model), Version: toCatalogVersion(items[i].Version)}
+		out = append(out, dto)
+	}
+	response.Paginated(c, out, int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) getCatalogModel(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	d, err := a.d.Catalog.Get(c.Request.Context(), id)
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
+}
+
+func (a *API) createCatalogModel(c *gin.Context) {
+	var req catalogCreateReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	d, err := a.d.Catalog.Create(c.Request.Context(), actorMemberID(c), catalog.CreateInput{Code: req.Code, Platform: req.Platform,
+		Access: req.Access, Version: req.input(), Sources: sourceInputs(req.Sources)})
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Created(c, toCatalogDetail(d))
+}
+
+func (a *API) updateCatalogModel(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req catalogUpdateReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	in := catalog.UpdateInput{RowVersion: req.RowVersion, Code: req.Code, Platform: req.Platform, Access: req.Access, Version: req.input()}
+	if req.Sources != nil {
+		s := sourceInputs(*req.Sources)
+		in.Sources = &s
+	}
+	d, err := a.d.Catalog.Update(c.Request.Context(), actorMemberID(c), id, in)
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
+}
+
+func (a *API) deleteCatalogModel(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	rv, ok := queryRowVersion(c)
+	if !ok {
+		return
+	}
+	if err := a.d.Catalog.Delete(c.Request.Context(), id, rv); err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, gin.H{})
+}
+
+func (a *API) addCatalogSource(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req catalogAddSourceReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	d, err := a.d.Catalog.AddSource(c.Request.Context(), actorMemberID(c), id, req.RowVersion, req.input())
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
+}
+
+func (a *API) removeCatalogSource(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	accountID, ok := pathID(c, "account_id")
+	if !ok {
+		return
+	}
+	rv, ok := queryRowVersion(c)
+	if !ok {
+		return
+	}
+	d, err := a.d.Catalog.RemoveSource(c.Request.Context(), actorMemberID(c), id, rv, accountID)
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
+}
+
+func (a *API) setCatalogStatus(status string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := pathID(c, "id")
+		if !ok {
+			return
+		}
+		var req catalogRowVersionReq
+		if !bindJSON(c, &req) {
+			return
+		}
+		d, err := a.d.Catalog.SetStatus(c.Request.Context(), actorMemberID(c), id, req.RowVersion, status)
+		if err != nil {
+			catalogFail(c, err)
+			return
+		}
+		response.Success(c, toCatalogDetail(d))
+	}
+}
+
+func (a *API) catalogCandidates(c *gin.Context) {
+	cs, err := a.d.Catalog.Candidates(c.Request.Context(), strings.TrimSpace(c.Query("platform")))
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	out := make([]catalogCandidateDTO, 0, len(cs))
+	for _, x := range cs {
+		dto := catalogCandidateDTO{AccountID: x.AccountID, Name: x.Name, Platform: x.Platform, Status: x.Status,
+			Schedulable: x.Schedulable, Health: x.Health, Models: make([]catalogCandidateModelDTO, 0, len(x.Models))}
+		for _, m := range x.Models {
+			dto.Models = append(dto.Models, catalogCandidateModelDTO{Name: m.Name, Upstream: m.Upstream})
+		}
+		out = append(out, dto)
+	}
+	response.Success(c, out)
+}

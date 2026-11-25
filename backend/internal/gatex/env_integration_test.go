@@ -279,6 +279,9 @@ func newEnv(t *testing.T, eo envOpts) *env {
 		Quotas: repository.NewUserPlatformQuotaServiceAdapter(repository.NewUserPlatformQuotaRepository(ent)), QuotaCache: cache,
 		JWTAuth: jwtAuth, AdminAuth: adminAuth, LoginLimit: loginLimit, Heavy: noop, Global: noop, BackendModeGuard: backendGuard,
 		AdminCompliance: servermiddleware.AdminComplianceGuard(settingSvc),
+		// The model catalog reads accounts through upstream's admin service, as in production.
+		Accounts: service.NewAdminService(nil, nil, nil, repository.NewAdminAccountRepository(ent, svcDB, nil), nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, ent, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
 	}
 	e.module, err = gatex.New(context.Background(), e.deps, eo.opt)
 	require.NoError(t, err)

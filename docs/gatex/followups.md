@@ -264,3 +264,29 @@
 - 上游全平台用量和工作台页面还没接 `native-users/resolve`，仍显示合成邮箱。
 - 这次 `wire_gen.go` 是手工改的一行（给 `gatex.ProvideModule` 多传两个已有的依赖），原因见上文 `go generate` 的限制；下次能跑 wire 时重新生成核对一遍。
 - B10–B13 没跑 `golangci-lint`（开发机没装）。
+
+## 2026-11-25 南向供应商分布（model-providers、error-days、active-members）
+
+仅平台管理员，Heavy 限流，30 秒缓存。代码在 `backend/internal/gatex/usage/model_providers.go`、`error_days.go`、`active_members.go`。
+
+### 失败怎么数（成功率是近似值）
+
+- 成功率 = 已服务请求 /（已服务请求 + 失败尝试）。已服务请求来自 `usage_logs`，失败尝试只存在于 `ops_error_logs`（每个失败请求一行，另有"已恢复"行，状态码 < 400，类型 `upstream_error`），尝试明细在每行的 `upstream_errors`（带账号 id）。
+- 不计入失败尝试：`error_owner = 'client'` 的行（客户端自己的错：坏请求、无效密钥等）、业务限流行（额度、并发、计费）、`is_count_tokens` 的行、没有 `account_id` 的事件（选账号之前的失败不属于任何账号）。
+- 模型可用率的"最终失败"用同一规则：状态码 >= 400，不含业务限流，不含客户端自己的错（这比上游 SLA 少算客户端错）。
+- 已恢复但没有事件的行：只计入"已恢复"，不归到任何账号。
+- 每个请求的事件队列有上限，丢掉的更早尝试记在 `errors.dropped_attempts`，此时成功率偏高。账号重试也算尝试。
+- 错误日志按有效保留期清理：上游每次清理都会重新读 `settings.ops_advanced_settings.data_retention`，它覆盖配置（`ops.cleanup.*`）。本接口同样读它：`cleanup_enabled` 取设置值，天数取设置值（缺省 30，负数沿用配置）；天数为负表示不清理，窗口一律可用；0 天表示每次清空，窗口一律不可用。窗口早于保留期时 `errors.available=false`，原因 `before_retention`。
+- 监控开关只看当前值（配置 `ops.enabled` 和运行时设置 `ops_monitoring_enabled`）。**不检测窗口内曾经关过监控**：窗口中有一段时间关着监控，这段时间的失败没有记录，成功率和可用率会偏高。不做缺口检测，以后要做需要记录开关历史。
+- 模型匹配：`ops_error_logs.model` 与 `requested_model` 在所有写入点都相同（`handler/ops_error_logger.go`），都是客户端请求的模型；`usage_logs.model` 是转发结果的 `Model`，即客户端原始模型（`service/gateway_forward_as_*.go`、`gateway_usage_billing.go`）。所以 ops 行只按 `model` 匹配。若某条路径在记录前改写了模型名，那一路的失败会对不上。
+
+### 查询代价（没加索引）
+
+- 窗口上限 31 天（`GATEX_PROVIDERS_RANGE_TOO_LARGE`），因为每次对一个模型的整个窗口读一遍。`error-days` 仍是 93 天。
+- 列表和详情各只扫一遍 `usage_logs`（一个 `MATERIALIZED` CTE，之后的聚合共用它）、一遍 `ops_error_logs`。`usage_logs` 走 `idx_usage_logs_model_created_at`；`ops_error_logs` 走 `created_at` 索引，`model` 只是过滤条件，没有索引。
+- 读事务为只读、REPEATABLE READ：同一个答案里的多条查询看同一个快照。
+
+### 其他
+
+- 缓存命中率 = 缓存读取 /（输入 + 缓存创建 + 缓存读取），与仪表盘卡片一致。
+- `active-members` 的"本月"是对整月 `usage_logs` 的 `COUNT(DISTINCT user_id)`，较重，靠 Heavy 限流和 30 秒缓存。

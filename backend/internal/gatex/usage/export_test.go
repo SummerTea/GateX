@@ -38,6 +38,17 @@ func SetTimeoutsForTest(query, count time.Duration) func() {
 // error-log retention check.
 func (s *Service) SetNowForTest(now func() time.Time) { s.now = now }
 
+// WindowQueryForTest and OpsQueryForTest return the one-pass queries of the
+// provider endpoints (their arguments: start, end, model, then the account id
+// when accountArg > 0), for plan checks.
+func WindowQueryForTest(format string, accountArg int, detail bool) string {
+	return windowQuery(format, accountArg, detail)
+}
+
+func OpsQueryForTest(format string, accountArg int, withAvailability bool) string {
+	return opsQuery(format, accountArg, withAvailability)
+}
+
 // SetLateralMaxForTest changes the id count up to which the per-id query form is
 // used and returns a function that restores it.
 func SetLateralMaxForTest(n int) func() {

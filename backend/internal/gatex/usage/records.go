@@ -468,7 +468,8 @@ func (s *Service) onlyMember(ctx context.Context, ids []int64, memberID int64) (
 	return nil, nil
 }
 
-// readTx runs fn in a read-only transaction that is bounded twice: the server
+// readTx runs fn in a read-only REPEATABLE READ transaction (the several queries
+// of one answer see one snapshot) that is bounded twice: the server
 // cancels any statement after `limit` (SET LOCAL statement_timeout) and the
 // whole transaction shares one deadline of `limit`, however many chunks it
 // reads. Hitting either bound is ErrQueryTimeout; a request the caller itself
@@ -477,7 +478,7 @@ func (s *Service) readTx(ctx context.Context, limit time.Duration, fn func(ctx c
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	err := func() error {
-		tx, err := s.st.DB().BeginTx(tctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := s.st.DB().BeginTx(tctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
 			return err
 		}

@@ -87,6 +87,18 @@ VALUES ($1,'m-http','m-http',200,'upstream','upstream_error','provider',false,$2
 	require.Equal(t, "miss", k.call("GET", list+"&granularity=hour&timezone=Europe/Berlin", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/model-providers?"+win+"&model=m-other&granularity=hour", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 
+	// The drawer's cache key includes the account: another account is a miss of its own.
+	var acct2 int64
+	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type) VALUES ('prov-2','openai','apikey') RETURNING id`).Scan(&acct2))
+	detail2 := fmt.Sprintf("/admin/dashboard/model-providers/%d?%s&model=m-http", acct2, win)
+	require.Equal(t, "hit", k.call("GET", detail, k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "miss", k.call("GET", detail2, k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "hit", k.call("GET", detail2, k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	var d2 map[string]any
+	k.call("GET", detail2, k.adm, nil).into(t, &d2)
+	require.EqualValues(t, acct2, d2["provider"].(map[string]any)["account_id"])
+	require.EqualValues(t, 0, d2["provider"].(map[string]any)["requests"])
+
 	// Active members: the unit of upstream's active_users.
 	var am map[string]any
 	k.call("GET", active, k.adm, nil).into(t, &am)
@@ -110,6 +122,15 @@ VALUES ($1,'m-http','m-http',200,'upstream','upstream_error','provider',false,$2
 	}
 	big := k.call("GET", "/admin/dashboard/model-providers?start_time=2025-03-01&end_time=2025-03-20&model=m-http&granularity=hour", k.adm, nil)
 	require.Equal(t, []any{400, "GATEX_HOURLY_RANGE_TOO_LARGE"}, []any{big.Status, big.Reason}, big.raw)
+	// The provider endpoints take at most 31 days, with their own reason.
+	for _, p := range []string{
+		"/admin/dashboard/model-providers?start_time=2025-03-01&end_time=2025-04-05&model=m-http",
+		fmt.Sprintf("/admin/dashboard/model-providers/%d?start_time=2025-03-01&end_time=2025-04-05&model=m-http", acct),
+	} {
+		got := k.call("GET", p, k.adm, nil)
+		require.Equal(t, []any{400, "GATEX_PROVIDERS_RANGE_TOO_LARGE"}, []any{got.Status, got.Reason}, got.raw)
+	}
+	require.Equal(t, 200, k.call("GET", "/admin/dashboard/model-providers?start_time=2025-03-01&end_time=2025-04-01&model=m-http", k.adm, nil).Status, "31 days is allowed")
 	require.Equal(t, 404, k.call("GET", "/admin/dashboard/model-providers/"+strconv.Itoa(999999)+"?"+win+"&model=m-http", k.adm, nil).Status)
 	empty := k.call("GET", "/admin/dashboard/model-providers?"+win+"&model=nothing", k.adm, nil)
 	require.Equal(t, 200, empty.Status)

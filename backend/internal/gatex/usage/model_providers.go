@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -33,13 +34,40 @@ import (
 //     log retention. In those cases ErrorsInfo.Available is false and every rate
 //     is null: never a misleading 100%.
 //   - The model is the raw usage_logs.model column, the same basis as the model
-//     split and its drill-down; ops_error_logs rows are matched by model or
-//     requested_model.
+//     split and its drill-down. ops_error_logs.model is the model the client
+//     asked for (handler/ops_error_logger.go sets requested_model = model on
+//     every path), and usage_logs.model is the forward result's model, which is
+//     the client's original model too (service/gateway_forward_as_*.go
+//     "Model: originalModel", service/gateway_usage_billing.go:1354-1360), so the
+//     ops rows are matched on model alone.
+//
+// Rules of the failure counts (see also docs/gatex/followups.md):
+//   - Rows with error_owner = 'client' (a bad request, an invalid key...) are
+//     nobody's provider failure: neither their events nor the row count as failed
+//     attempts, and the row is not a final failure of the model's availability.
+//   - Business-limited rows (quota, concurrency, billing) are ignored, as in
+//     upstream's SLA.
+//   - A "recovered" row (status < 400) with no events is counted as recovered
+//     and attributes no attempt to any account.
+//   - Whether ops logging was off for a part of the window is not detectable:
+//     only the current switches and the effective cleanup retention are checked,
+//     so a window in which logging was off for a while shows rates that are too
+//     high.
 
 var (
 	// ErrModelRequired: the model filter is missing.
 	ErrModelRequired = errors.New("gatex usage: model is required")
+	// ErrProvidersRangeTooLarge: the provider endpoints read the model's whole
+	// window in one pass, so they take at most MaxProvidersRange.
+	ErrProvidersRangeTooLarge = errors.New("gatex usage: provider distribution range too large")
 )
+
+// MaxProvidersRange is the longest window of the provider endpoints.
+const MaxProvidersRange = 31 * 24 * time.Hour
+
+// defaultErrorLogRetentionDays is upstream's default of the runtime
+// data_retention.error_log_retention_days (service/ops_settings.go).
+const defaultErrorLogRetentionDays = 30
 
 // Reasons of ErrorsInfo.Reason.
 const (
@@ -56,7 +84,9 @@ type OpsPolicy struct {
 	// HardEnabled is config ops.enabled.
 	HardEnabled bool
 	// CleanupEnabled is ops.cleanup.enabled; RetentionDays is
-	// ops.cleanup.error_log_retention_days (0 = the cleanup empties the table).
+	// ops.cleanup.error_log_retention_days (0 = the cleanup empties the table,
+	// < 0 = no cleanup of the error log). The runtime setting
+	// ops_advanced_settings.data_retention overrides both (errorsInfo).
 	CleanupEnabled bool
 	RetentionDays  int
 }
@@ -118,7 +148,8 @@ type ProviderStat struct {
 	TotalTokens  int64 `json:"total_tokens"`
 	// TokenShare is this account's part of the model's tokens in the window, 0..1.
 	TokenShare float64 `json:"token_share"`
-	// CacheHitRate = cache read / prompt tokens, 0..1 (null without input).
+	// CacheHitRate = cache read / (input + cache creation + cache read), 0..1
+	// (null without input): the formula of the dashboard cards.
 	CacheHitRate *float64 `json:"cache_hit_rate"`
 	// ISL and OSL are the mean input (prompt) and output tokens per request.
 	ISL *float64 `json:"isl"`
@@ -140,8 +171,9 @@ type ProviderStat struct {
 type ErrorsInfo struct {
 	Available bool `json:"available"`
 	// Reason is "" when available, else ErrorsReasonOpsDisabled or ErrorsReasonBeforeRetention.
-	Reason        string `json:"reason"`
-	RetentionDays *int   `json:"retention_days"`
+	Reason string `json:"reason"`
+	// RetentionDays is the effective error log retention (null without a cleanup).
+	RetentionDays *int `json:"retention_days"`
 	// DroppedAttempts counts earlier attempts the per-request event queue had to
 	// discard in the window: the attempt success rates are then upper bounds.
 	DroppedAttempts int64 `json:"dropped_attempts"`
@@ -152,7 +184,8 @@ type ErrorsInfo struct {
 type Availability struct {
 	// Requests were served (usage_logs).
 	Requests int64 `json:"requests"`
-	// FinalFailed ended in an error (status >= 400, not business-limited).
+	// FinalFailed ended in an error (status >= 400, not business-limited, not
+	// caused by the client).
 	FinalFailed *int64 `json:"final_failed"`
 	// Recovered failed on some account and then succeeded on another or the same one.
 	Recovered *int64 `json:"recovered"`
@@ -215,41 +248,74 @@ func distCols(metric, order string) string {
 		"percentile_cont(" + percentileList + ") WITHIN GROUP (ORDER BY " + metric + " " + order + ") " + filter
 }
 
-// sampleSelect is the per-request relation: the metrics of every served request
-// of the model in the window (and one account when accountArg > 0).
-func sampleSelect(accountArg int, fmtLiteral string) string {
-	bucket := ""
-	if fmtLiteral != "" {
-		bucket = "TO_CHAR(ul.created_at, '" + fmtLiteral + "') AS bucket,\n"
-	}
-	where := ""
-	if accountArg > 0 {
-		where = fmt.Sprintf(" AND ul.account_id = $%d", accountArg)
-	}
-	return `SELECT ` + bucket + `ul.account_id, ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens, ul.cache_read_tokens,
+// sampleSelect is the per-request relation: every served request of the model in
+// the window, with the metrics of the sample. The provider endpoints read it once
+// (windowQuery) and derive everything from that single pass.
+func sampleSelect(format string) string {
+	return `SELECT TO_CHAR(ul.created_at, '` + format + `') AS bucket, ul.account_id,
+       ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens, ul.cache_read_tokens,
        ul.total_cost, ul.actual_cost, COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1) AS account_cost,
        ul.first_token_ms::float8 AS ttft, ul.duration_ms::float8 AS duration,
        CASE WHEN ` + latencySample + ` THEN (ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens END AS tpot,
-       CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps
+       CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps,
+       COALESCE(NULLIF(BTRIM(ul.upstream_model), ''), ul.model) AS um,
+       COALESCE(NULLIF(BTRIM(ul.model_mapping_chain), ''), '') AS chain
 FROM usage_logs ul
-WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3` + where
+WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3`
 }
 
-func providerQuery(accountArg int) string {
-	return `SELECT account_id, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-       COALESCE(SUM(cache_creation_tokens), 0), COALESCE(SUM(cache_read_tokens), 0),
-       COALESCE(SUM(total_cost), 0), COALESCE(SUM(actual_cost), 0), COALESCE(SUM(account_cost), 0),
-       ` + distCols("ttft", "ASC") + `,
-       ` + distCols("tpot", "ASC") + `,
-       ` + distCols("tps", "DESC") + `,
-       ` + distCols("duration", "ASC") + `
-FROM (` + sampleSelect(accountArg, "") + `) samples
-GROUP BY account_id
-ORDER BY SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) DESC, account_id ASC`
+const (
+	nullSums = "NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::float8, NULL::float8, NULL::float8"
+	nullDist = "NULL::bigint, NULL::float8, NULL::float8[]"
+)
+
+// windowQuery reads the model's window ONCE (one MATERIALIZED CTE over
+// usage_logs) and returns every aggregate as rows of one uniform layout:
+//
+//	kind, account_id, bucket, k2, n, input, output, cache_creation, cache_read,
+//	cost, actual_cost, account_cost, then ttft, tpot, rate, duration each as
+//	(count, avg, percentiles)
+//
+// Kinds: p provider totals, b bar bucket (n, ttft mean), u upstream model (k2, n);
+// detail only: c mapping chain (k2, n), t trend bucket (n, ttft, rate, duration),
+// m the model's total tokens over all accounts (n). In detail mode (accountArg > 0)
+// every kind but m is of that account only.
+func windowQuery(format string, accountArg int, detail bool) string {
+	where := ""
+	if accountArg > 0 {
+		where = fmt.Sprintf(" WHERE account_id = $%d", accountArg)
+	}
+	nulls4 := nullDist + ", " + nullDist + ", " + nullDist + ", " + nullDist
+	q := "WITH s AS MATERIALIZED (" + sampleSelect(format) + ")\n" +
+		`SELECT 'p', account_id, NULL::text, NULL::text, COUNT(*),
+  COALESCE(SUM(input_tokens),0)::bigint, COALESCE(SUM(output_tokens),0)::bigint, COALESCE(SUM(cache_creation_tokens),0)::bigint, COALESCE(SUM(cache_read_tokens),0)::bigint,
+  COALESCE(SUM(total_cost),0)::float8, COALESCE(SUM(actual_cost),0)::float8, COALESCE(SUM(account_cost),0)::float8,
+  ` + distCols("ttft", "ASC") + `, ` + distCols("tpot", "ASC") + `, ` + distCols("tps", "DESC") + `, ` + distCols("duration", "ASC") + `
+FROM s` + where + ` GROUP BY account_id
+UNION ALL
+SELECT 'b', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, NULL::bigint, AVG(ttft) FILTER (WHERE ttft > 0), NULL::float8[], ` +
+		nullDist + ", " + nullDist + ", " + nullDist + `
+FROM s` + where + ` GROUP BY account_id, bucket
+UNION ALL
+SELECT 'u', account_id, NULL::text, um, COUNT(*), ` + nullSums + ", " + nulls4 + `
+FROM s` + where + ` GROUP BY account_id, um`
+	if detail {
+		q += `
+UNION ALL
+(SELECT 'c', account_id, NULL::text, chain, COUNT(*), ` + nullSums + ", " + nulls4 + `
+FROM s` + where + ` GROUP BY account_id, chain ORDER BY COUNT(*) DESC, chain LIMIT 10)
+UNION ALL
+SELECT 't', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, ` + distCols("ttft", "ASC") + ", " + nullDist + ", " + distCols("tps", "DESC") + ", " + distCols("duration", "ASC") + `
+FROM s` + where + ` GROUP BY account_id, bucket
+UNION ALL
+SELECT 'm', NULL::bigint, NULL::text, NULL::text, COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0)::bigint, ` + nullSums + ", " + nulls4 + `
+FROM s`
+	}
+	return q
 }
 
-func scanDist(count int64, avg sql.NullFloat64, pct pq.Float64Array) Dist {
-	d := Dist{Samples: count}
+func scanDist(count sql.NullInt64, avg sql.NullFloat64, pct pq.Float64Array) Dist {
+	d := Dist{Samples: count.Int64}
 	if avg.Valid {
 		v := avg.Float64
 		d.Avg = &v
@@ -266,13 +332,149 @@ func scanDist(count int64, avg sql.NullFloat64, pct pq.Float64Array) Dist {
 }
 
 type distScan struct {
-	count int64
+	count sql.NullInt64
 	avg   sql.NullFloat64
 	pct   pq.Float64Array
 }
 
 func (d *distScan) dests() []any { return []any{&d.count, &d.avg, &d.pct} }
 func (d *distScan) dist() Dist   { return scanDist(d.count, d.avg, d.pct) }
+
+type barCell struct {
+	requests int64
+	ttft     *float64
+}
+
+type trendCell struct {
+	requests int64
+	ttft     pq.Float64Array
+	rate     pq.Float64Array
+	duration sql.NullFloat64
+}
+
+type upstreamCount struct {
+	model string
+	n     int64
+}
+
+// window is what the one pass over the model's served requests yields.
+type window struct {
+	providers []ProviderStat // most tokens first
+	bars      map[int64]map[string]barCell
+	upstream  map[int64][]upstreamCount
+	chains    []MappingChain
+	trend     map[string]trendCell
+	total     int64 // the model's tokens over all accounts
+}
+
+func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, format string, accountID int64) (*window, error) {
+	w := &window{bars: map[int64]map[string]barCell{}, upstream: map[int64][]upstreamCount{}, chains: []MappingChain{}, trend: map[string]trendCell{}}
+	args := []any{start, end, model}
+	arg := 0
+	if accountID > 0 {
+		args = append(args, accountID)
+		arg = len(args)
+	}
+	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
+		var kind string
+		var acct sql.NullInt64
+		var bucket, k2 sql.NullString
+		var n int64
+		var in, out, cc, cr sql.NullInt64
+		var cost, actual, acctCost sql.NullFloat64
+		var ttft, tpot, rate, dur distScan
+		dest := []any{&kind, &acct, &bucket, &k2, &n, &in, &out, &cc, &cr, &cost, &actual, &acctCost}
+		for _, d := range []*distScan{&ttft, &tpot, &rate, &dur} {
+			dest = append(dest, d.dests()...)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+		switch kind {
+		case "p":
+			p := ProviderStat{
+				AccountID: acct.Int64, Requests: n, InputTokens: in.Int64, OutputTokens: out.Int64,
+				CacheCreationTokens: cc.Int64, CacheReadTokens: cr.Int64,
+				Cost: cost.Float64, ActualCost: actual.Float64, AccountCost: acctCost.Float64,
+				TTFT: ttft.dist(), TPOT: tpot.dist(), Rate: rate.dist(), Duration: dur.dist(), Bar: []BarBucket{},
+			}
+			p.PromptTokens = p.InputTokens + p.CacheCreationTokens + p.CacheReadTokens
+			p.TotalTokens = p.PromptTokens + p.OutputTokens
+			if p.PromptTokens > 0 {
+				v := float64(p.CacheReadTokens) / float64(p.PromptTokens)
+				p.CacheHitRate = &v
+			}
+			if p.Requests > 0 {
+				isl, osl := float64(p.PromptTokens)/float64(p.Requests), float64(p.OutputTokens)/float64(p.Requests)
+				p.ISL, p.OSL = &isl, &osl
+			}
+			w.providers = append(w.providers, p)
+			if accountID == 0 {
+				w.total += p.TotalTokens
+			}
+		case "b":
+			if w.bars[acct.Int64] == nil {
+				w.bars[acct.Int64] = map[string]barCell{}
+			}
+			cell := barCell{requests: n}
+			if ttft.avg.Valid {
+				v := ttft.avg.Float64
+				cell.ttft = &v
+			}
+			w.bars[acct.Int64][bucket.String] = cell
+		case "u":
+			w.upstream[acct.Int64] = append(w.upstream[acct.Int64], upstreamCount{model: k2.String, n: n})
+		case "c":
+			w.chains = append(w.chains, MappingChain{Chain: k2.String, Requests: n})
+		case "t":
+			w.trend[bucket.String] = trendCell{requests: n, ttft: ttft.pct, rate: rate.pct, duration: dur.avg}
+		case "m":
+			w.total = n
+		}
+		return nil
+	}, windowQuery(format, arg, accountID > 0), args...)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(w.providers, func(i, j int) bool {
+		if w.providers[i].TotalTokens != w.providers[j].TotalTokens {
+			return w.providers[i].TotalTokens > w.providers[j].TotalTokens
+		}
+		return w.providers[i].AccountID < w.providers[j].AccountID
+	})
+	sort.SliceStable(w.chains, func(i, j int) bool {
+		if w.chains[i].Requests != w.chains[j].Requests {
+			return w.chains[i].Requests > w.chains[j].Requests
+		}
+		return w.chains[i].Chain < w.chains[j].Chain
+	})
+	return w, nil
+}
+
+// fillUpstream sets the most used upstream model of the provider (the smaller
+// name on a tie) and how many others it served.
+func (w *window) fillUpstream(p *ProviderStat) {
+	list := w.upstream[p.AccountID]
+	if len(list) == 0 {
+		return
+	}
+	best := 0
+	for i, u := range list {
+		if u.n > list[best].n || (u.n == list[best].n && u.model < list[best].model) {
+			best = i
+		}
+	}
+	p.UpstreamModel, p.UpstreamModelRequests, p.OtherUpstreamModels = list[best].model, list[best].n, len(list)-1
+}
+
+// fillBar gives the provider one cell per bucket key (zero where nothing was served).
+func (w *window) fillBar(p *ProviderStat, keys []string) {
+	p.Bar = make([]BarBucket, len(keys))
+	for j, k := range keys {
+		cell := w.bars[p.AccountID][k]
+		p.Bar[j] = BarBucket{Start: k, Requests: cell.requests, TTFTMs: cell.ttft}
+	}
+}
 
 // ModelProviders returns the providers of model over [start, end), most tokens
 // first, with the model-level availability and the TTFT bar of every provider.
@@ -283,7 +485,7 @@ func (s *Service) ModelProviders(ctx context.Context, start, end time.Time, mode
 	}
 	res := &ModelProvidersResult{Model: model, Granularity: granularity, Start: start, End: end, Providers: []ProviderStat{}}
 	err = s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
-		res.Providers = res.Providers[:0]
+		res.Availability = Availability{}
 		var err error
 		if res.Buckets, err = bucketKeys(ctx, tx, start, end, granularity); err != nil {
 			return err
@@ -291,18 +493,23 @@ func (s *Service) ModelProviders(ctx context.Context, start, end time.Time, mode
 		if res.Errors, err = s.errorsInfo(ctx, tx, start); err != nil {
 			return err
 		}
-		if err := s.loadProviders(ctx, tx, res, start, end, model, 0); err != nil {
+		w, err := loadWindow(ctx, tx, start, end, model, format, 0)
+		if err != nil {
 			return err
 		}
-		// Failed attempts first: an account that failed every attempt served
-		// nothing, and is exactly the row that must not be missing.
-		var errs *attemptErrors
+		res.Providers, res.TotalTokens = w.providers, w.total
+		if res.Providers == nil {
+			res.Providers = []ProviderStat{}
+		}
+		// Failed attempts: an account that failed every attempt served nothing,
+		// and is exactly the row that must not be missing.
+		var ops *opsWindow
 		if res.Errors.Available {
-			if errs, err = fetchErrors(ctx, tx, start, end, model, format, 0); err != nil {
+			if ops, err = loadOps(ctx, tx, start, end, model, format, 0, true); err != nil {
 				return err
 			}
-			res.Errors.DroppedAttempts = errs.dropped
-			for _, id := range errs.accountIDs() {
+			res.Errors.DroppedAttempts = ops.errs.dropped
+			for _, id := range ops.errs.accountIDs() {
 				if !hasProvider(res.Providers, id) {
 					res.Providers = append(res.Providers, ProviderStat{AccountID: id, Bar: []BarBucket{}})
 				}
@@ -311,16 +518,20 @@ func (s *Service) ModelProviders(ctx context.Context, start, end time.Time, mode
 		if err := loadAccounts(ctx, tx, res.Providers); err != nil {
 			return err
 		}
-		if err := loadUpstreamModels(ctx, tx, res.Providers, start, end, model); err != nil {
-			return err
+		for i := range res.Providers {
+			w.fillUpstream(&res.Providers[i])
+			w.fillBar(&res.Providers[i], res.Buckets)
+			res.Availability.Requests += res.Providers[i].Requests
 		}
-		if err := loadBars(ctx, tx, res.Providers, res.Buckets, start, end, model, format, 0); err != nil {
-			return err
+		if ops != nil {
+			ops.errs.apply(res.Providers)
+			res.Availability.FinalFailed, res.Availability.Recovered = &ops.finalFailed, &ops.recovered
+			if total := res.Availability.Requests + ops.finalFailed; total > 0 {
+				r := float64(res.Availability.Requests) / float64(total)
+				res.Availability.Rate = &r
+			}
 		}
-		if errs != nil {
-			errs.apply(res.Providers)
-		}
-		return s.loadAvailability(ctx, tx, res, start, end, model)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatex usage: model providers: %w", err)
@@ -346,49 +557,73 @@ func (s *Service) ProviderDetail(ctx context.Context, start, end time.Time, mode
 		if res.Errors, err = s.errorsInfo(ctx, tx, start); err != nil {
 			return err
 		}
-		// The model's token total (for the share) comes from all of its providers.
-		all := &ModelProvidersResult{}
-		if err := s.loadProviders(ctx, tx, all, start, end, model, 0); err != nil {
+		w, err := loadWindow(ctx, tx, start, end, model, format, accountID)
+		if err != nil {
 			return err
 		}
-		one := &ModelProvidersResult{}
-		if err := s.loadProviders(ctx, tx, one, start, end, model, accountID); err != nil {
+		one := []ProviderStat{{AccountID: accountID, Bar: []BarBucket{}}}
+		if len(w.providers) > 0 {
+			one = w.providers[:1]
+		}
+		if err := loadAccounts(ctx, tx, one); err != nil {
 			return err
 		}
-		if len(one.Providers) == 0 {
-			one.Providers = []ProviderStat{{AccountID: accountID}}
-		}
-		if err := loadAccounts(ctx, tx, one.Providers); err != nil {
-			return err
-		}
-		if one.Providers[0].Name == "" && !one.Providers[0].Deleted && one.Providers[0].Platform == "" {
+		if one[0].Name == "" && !one[0].Deleted && one[0].Platform == "" {
 			return domain.ErrNotFound
 		}
-		if err := loadUpstreamModels(ctx, tx, one.Providers, start, end, model); err != nil {
-			return err
-		}
-		if err := loadBars(ctx, tx, one.Providers, res.Buckets, start, end, model, format, accountID); err != nil {
-			return err
-		}
+		w.fillUpstream(&one[0])
+		w.fillBar(&one[0], res.Buckets)
 		if res.Errors.Available {
-			errs, err := fetchErrors(ctx, tx, start, end, model, format, accountID)
+			ops, err := loadOps(ctx, tx, start, end, model, format, accountID, false)
 			if err != nil {
 				return err
 			}
-			res.Errors.DroppedAttempts = errs.dropped
-			errs.apply(one.Providers)
+			res.Errors.DroppedAttempts = ops.errs.dropped
+			ops.errs.apply(one)
 		}
-		finishShares(one.Providers, all.TotalTokens)
-		res.Provider = one.Providers[0]
-		if err := loadMappingChains(ctx, tx, res, start, end, model, accountID); err != nil {
-			return err
+		finishShares(one, w.total)
+		res.Provider = one[0]
+		if w.chains != nil {
+			res.MappingChains = w.chains
 		}
-		return loadTrend(ctx, tx, res, start, end, model, format, accountID)
+		res.Trend = buildTrend(res.Buckets, res.Provider.Bar, w, res.Errors.Available)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatex usage: provider detail: %w", err)
 	}
 	return res, nil
+}
+
+// buildTrend lays the drawer trends out over the bucket keys. Errors per bucket
+// come from the provider's bar (already attributed).
+func buildTrend(keys []string, bar []BarBucket, w *window, errorsAvailable bool) []TrendPoint {
+	out := make([]TrendPoint, len(keys))
+	pick := func(a pq.Float64Array, i int) *float64 {
+		if i < len(a) {
+			v := a[i]
+			return &v
+		}
+		return nil
+	}
+	for j, k := range keys {
+		t := TrendPoint{Start: k}
+		if errorsAvailable && j < len(bar) {
+			t.Errors = bar[j].Errors
+		}
+		if c, ok := w.trend[k]; ok {
+			t.Requests = c.requests
+			// the percentile list is 0.5, 0.75, 0.9, 0.95, 0.99
+			t.TTFTP50, t.TTFTP90 = pick(c.ttft, 0), pick(c.ttft, 2)
+			t.RateP50, t.RateP90 = pick(c.rate, 0), pick(c.rate, 2)
+			if c.duration.Valid {
+				v := c.duration.Float64
+				t.DurationAvg = &v
+			}
+		}
+		out[j] = t
+	}
+	return out
 }
 
 func (s *Service) checkProviderQuery(start, end time.Time, model, granularity string) (string, string, error) {
@@ -398,6 +633,9 @@ func (s *Service) checkProviderQuery(start, end time.Time, model, granularity st
 	}
 	if err := checkRange(start, end); err != nil {
 		return "", "", err
+	}
+	if end.Sub(start) > MaxProvidersRange {
+		return "", "", ErrProvidersRangeTooLarge
 	}
 	format, ok := bucketFormat[granularity]
 	if !ok {
@@ -418,7 +656,7 @@ func bucketKeys(ctx context.Context, tx *sql.Tx, start, end time.Time, granulari
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		loc = time.UTC
+		return nil, fmt.Errorf("gatex usage: database time zone %q: %w", zone, err)
 	}
 	layout, step := "2006-01-02", func(t time.Time) time.Time { return t.AddDate(0, 0, 1) }
 	s := start.In(loc)
@@ -437,20 +675,68 @@ func bucketKeys(ctx context.Context, tx *sql.Tx, start, end time.Time, granulari
 	return keys, nil
 }
 
-// errorsInfo decides whether ops_error_logs can be trusted from start on.
+// effectiveCleanup is the error log cleanup that really runs. Upstream re-reads
+// settings.ops_advanced_settings.data_retention on every cleanup run and it wins
+// over the config (service/ops_cleanup_service.go:232-245): it is unmarshalled
+// onto defaults (cleanup_enabled = the config's, error_log_retention_days = 30),
+// cleanup_enabled replaces the config's, and the days replace the config's only
+// when >= 0. An unreadable value falls back to the config. days < 0 means the
+// error log is never cleaned (service/ops_cleanup_executor.go:57).
+func (s *Service) effectiveCleanup(ctx context.Context, tx *sql.Tx) (enabled bool, days int, err error) {
+	enabled, days = s.opsPolicy.CleanupEnabled, s.opsPolicy.RetentionDays
+	var raw sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'ops_advanced_settings'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return enabled, days, nil
+	}
+	if err != nil {
+		return enabled, days, err
+	}
+	var adv struct {
+		DataRetention struct {
+			CleanupEnabled             *bool   `json:"cleanup_enabled"`
+			CleanupSchedule            *string `json:"cleanup_schedule"`
+			ErrorLogRetentionDays      *int    `json:"error_log_retention_days"`
+			MinuteMetricsRetentionDays *int    `json:"minute_metrics_retention_days"`
+			HourlyMetricsRetentionDays *int    `json:"hourly_metrics_retention_days"`
+		} `json:"data_retention"`
+	}
+	if json.Unmarshal([]byte(raw.String), &adv) != nil {
+		return enabled, days, nil
+	}
+	dr := adv.DataRetention
+	if dr.CleanupEnabled != nil {
+		enabled = *dr.CleanupEnabled
+	}
+	runtimeDays := defaultErrorLogRetentionDays
+	if dr.ErrorLogRetentionDays != nil {
+		runtimeDays = *dr.ErrorLogRetentionDays
+	}
+	if runtimeDays >= 0 {
+		days = runtimeDays
+	}
+	return enabled, days, nil
+}
+
+// errorsInfo decides whether ops_error_logs can be trusted from start on: ops
+// logging is on now, and the effective cleanup has not removed rows of the window.
 func (s *Service) errorsInfo(ctx context.Context, tx *sql.Tx, start time.Time) (ErrorsInfo, error) {
 	info := ErrorsInfo{}
-	p := s.opsPolicy
-	if p.CleanupEnabled {
-		d := p.RetentionDays
+	cleanup, days, err := s.effectiveCleanup(ctx, tx)
+	if err != nil {
+		return info, err
+	}
+	cleans := cleanup && days >= 0
+	if cleans {
+		d := days
 		info.RetentionDays = &d
 	}
-	if !p.HardEnabled {
+	if !s.opsPolicy.HardEnabled {
 		info.Reason = ErrorsReasonOpsDisabled
 		return info, nil
 	}
 	var setting sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'ops_monitoring_enabled'`).Scan(&setting)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'ops_monitoring_enabled'`).Scan(&setting)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return info, err
 	}
@@ -459,50 +745,12 @@ func (s *Service) errorsInfo(ctx context.Context, tx *sql.Tx, start time.Time) (
 		info.Reason = ErrorsReasonOpsDisabled
 		return info, nil
 	}
-	if p.CleanupEnabled && (p.RetentionDays <= 0 || start.Before(s.now().Add(-time.Duration(p.RetentionDays)*24*time.Hour))) {
+	if cleans && (days == 0 || start.Before(s.now().Add(-time.Duration(days)*24*time.Hour))) {
 		info.Reason = ErrorsReasonBeforeRetention
 		return info, nil
 	}
 	info.Available = true
 	return info, nil
-}
-
-// loadProviders fills res.Providers (every provider, or only accountID when > 0)
-// with the served-request statistics, and res.TotalTokens.
-func (s *Service) loadProviders(ctx context.Context, tx *sql.Tx, res *ModelProvidersResult, start, end time.Time, model string, accountID int64) error {
-	args := []any{start, end, model}
-	arg := 0
-	if accountID > 0 {
-		args = append(args, accountID)
-		arg = len(args)
-	}
-	return eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var p ProviderStat
-		var ttft, tpot, rate, dur distScan
-		dest := []any{&p.AccountID, &p.Requests, &p.InputTokens, &p.OutputTokens, &p.CacheCreationTokens, &p.CacheReadTokens,
-			&p.Cost, &p.ActualCost, &p.AccountCost}
-		for _, d := range []*distScan{&ttft, &tpot, &rate, &dur} {
-			dest = append(dest, d.dests()...)
-		}
-		if err := rows.Scan(dest...); err != nil {
-			return err
-		}
-		p.TTFT, p.TPOT, p.Rate, p.Duration = ttft.dist(), tpot.dist(), rate.dist(), dur.dist()
-		p.PromptTokens = p.InputTokens + p.CacheCreationTokens + p.CacheReadTokens
-		p.TotalTokens = p.PromptTokens + p.OutputTokens
-		if p.PromptTokens > 0 {
-			v := float64(p.CacheReadTokens) / float64(p.PromptTokens)
-			p.CacheHitRate = &v
-		}
-		if p.Requests > 0 {
-			isl, osl := float64(p.PromptTokens)/float64(p.Requests), float64(p.OutputTokens)/float64(p.Requests)
-			p.ISL, p.OSL = &isl, &osl
-		}
-		p.Bar = []BarBucket{}
-		res.Providers = append(res.Providers, p)
-		res.TotalTokens += p.TotalTokens
-		return nil
-	}, providerQuery(arg), args...)
 }
 
 func hasProvider(ps []ProviderStat, id int64) bool {
@@ -552,80 +800,6 @@ func loadAccounts(ctx context.Context, tx *sql.Tx, ps []ProviderStat) error {
 	return nil
 }
 
-// loadUpstreamModels finds each account's most used upstream model.
-func loadUpstreamModels(ctx context.Context, tx *sql.Tx, ps []ProviderStat, start, end time.Time, model string) error {
-	ids := make([]int64, len(ps))
-	idx := map[int64]int{}
-	for i := range ps {
-		ids[i] = ps[i].AccountID
-		idx[ps[i].AccountID] = i
-	}
-	return eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var id, n int64
-		var um string
-		if err := rows.Scan(&id, &um, &n); err != nil {
-			return err
-		}
-		p := &ps[idx[id]]
-		if n > p.UpstreamModelRequests { // rows come most used first per account
-			if p.UpstreamModel != "" {
-				p.OtherUpstreamModels++
-			}
-			p.UpstreamModel, p.UpstreamModelRequests = um, n
-		} else {
-			p.OtherUpstreamModels++
-		}
-		return nil
-	}, `SELECT ul.account_id, COALESCE(NULLIF(BTRIM(ul.upstream_model), ''), ul.model) AS um, COUNT(*) AS n
-FROM usage_logs ul
-WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3 AND ul.account_id = ANY($4::bigint[])
-GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2`, start, end, model, pq.Array(ids))
-}
-
-// loadBars fills each provider's bar with every bucket of the window (zero
-// requests where nothing was served).
-func loadBars(ctx context.Context, tx *sql.Tx, ps []ProviderStat, keys []string, start, end time.Time, model, format string, accountID int64) error {
-	idx := map[int64]int{}
-	for i := range ps {
-		idx[ps[i].AccountID] = i
-		ps[i].Bar = make([]BarBucket, len(keys))
-		for j, k := range keys {
-			ps[i].Bar[j] = BarBucket{Start: k}
-		}
-	}
-	pos := map[string]int{}
-	for j, k := range keys {
-		pos[k] = j
-	}
-	args := []any{start, end, model}
-	arg := 0
-	if accountID > 0 {
-		args = append(args, accountID)
-		arg = len(args)
-	}
-	return eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var b string
-		var id, n int64
-		var ttft sql.NullFloat64
-		if err := rows.Scan(&b, &id, &n, &ttft); err != nil {
-			return err
-		}
-		i, ok := idx[id]
-		j, ok2 := pos[b]
-		if !ok || !ok2 {
-			return nil
-		}
-		cell := &ps[i].Bar[j]
-		cell.Requests = n
-		if ttft.Valid {
-			v := ttft.Float64
-			cell.TTFTMs = &v
-		}
-		return nil
-	}, `SELECT bucket, account_id, COUNT(*), AVG(ttft) FILTER (WHERE ttft > 0)
-FROM (`+sampleSelect(arg, format)+`) samples GROUP BY 1, 2`, args...)
-}
-
 // attemptErrors are the failed attempts of the window: per account and bucket
 // key, and how many earlier attempts the event queue dropped.
 type attemptErrors struct {
@@ -663,136 +837,82 @@ func (a *attemptErrors) apply(ps []ProviderStat) {
 	}
 }
 
-// fetchErrors reads the failed attempts of the model (of one account when
-// accountID > 0). Failed attempts are the events of ops_error_logs rows (the
-// final failures and the recovered failovers); a row with no events but an
-// account of its own and an upstream failure counts as one attempt.
-func fetchErrors(ctx context.Context, tx *sql.Tx, start, end time.Time, model, format string, accountID int64) (*attemptErrors, error) {
-	out := &attemptErrors{byAccount: map[int64]map[string]int64{}}
+// opsWindow is what the one pass over the model's ops_error_logs yields.
+type opsWindow struct {
+	errs        *attemptErrors
+	finalFailed int64
+	recovered   int64
+}
+
+// opsQuery reads the model's ops_error_logs rows ONCE (one MATERIALIZED CTE) and
+// returns rows (kind, account_id, bucket, n, dropped): kind e = failed attempts of
+// an account in a bucket (n, dropped earlier attempts), kind f = one row with the
+// final failures (n) and the recovered failovers (dropped column).
+//
+// Failed attempts are the events of the rows (the final failures and the
+// recovered failovers); a failed row with no events but an account of its own and
+// a provider owner counts as one attempt. Rows of the client's own making
+// (error_owner = 'client') and business-limited rows count for nothing.
+func opsQuery(format string, accountArg int, withAvailability bool) string {
+	acc := ""
+	if accountArg > 0 {
+		acc = fmt.Sprintf(" AND account_id = $%d", accountArg)
+	}
+	q := `WITH r AS MATERIALIZED (
+  SELECT e.created_at, e.status_code, e.error_type, COALESCE(e.error_owner, '') AS owner, e.is_business_limited, e.account_id, e.upstream_errors
+  FROM ops_error_logs e
+  WHERE e.created_at >= $1 AND e.created_at < $2 AND e.model = $3 AND NOT e.is_count_tokens
+), ev AS (
+  SELECT r.created_at, (x->>'account_id')::bigint AS account_id, COALESCE((x->>'dropped_earlier_attempts')::int, 0) AS dropped
+  FROM r
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.upstream_errors) = 'array' THEN r.upstream_errors ELSE '[]'::jsonb END) x
+  WHERE NOT r.is_business_limited AND r.owner <> 'client' AND x->>'account_id' IS NOT NULL
+  UNION ALL
+  SELECT r.created_at, r.account_id, 0
+  FROM r
+  WHERE NOT r.is_business_limited AND r.account_id > 0 AND COALESCE(r.status_code, 0) >= 400 AND r.owner = 'provider'
+    AND (jsonb_typeof(r.upstream_errors) IS DISTINCT FROM 'array' OR jsonb_array_length(r.upstream_errors) = 0)
+)
+SELECT 'e', account_id, TO_CHAR(created_at, '` + format + `'), COUNT(*), COALESCE(SUM(dropped), 0)::bigint
+FROM ev WHERE account_id > 0` + acc + ` GROUP BY account_id, 3`
+	if withAvailability {
+		q += `
+UNION ALL
+SELECT 'f', NULL::bigint, NULL::text,
+  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND NOT is_business_limited AND owner <> 'client'),
+  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) < 400 AND error_type = 'upstream_error')
+FROM r`
+	}
+	return q
+}
+
+func loadOps(ctx context.Context, tx *sql.Tx, start, end time.Time, model, format string, accountID int64, withAvailability bool) (*opsWindow, error) {
+	out := &opsWindow{errs: &attemptErrors{byAccount: map[int64]map[string]int64{}}}
 	args := []any{start, end, model}
-	accFilter := ""
+	arg := 0
 	if accountID > 0 {
 		args = append(args, accountID)
-		accFilter = fmt.Sprintf(" AND account_id = $%d", len(args))
+		arg = len(args)
 	}
 	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var id, n, dropped int64
-		var b string
-		if err := rows.Scan(&id, &b, &n, &dropped); err != nil {
+		var kind string
+		var id sql.NullInt64
+		var bucket sql.NullString
+		var n, extra int64
+		if err := rows.Scan(&kind, &id, &bucket, &n, &extra); err != nil {
 			return err
 		}
-		out.dropped += dropped
-		if out.byAccount[id] == nil {
-			out.byAccount[id] = map[string]int64{}
-		}
-		out.byAccount[id][b] += n
-		return nil
-	}, `WITH ev AS (
-  SELECT e.created_at, (x->>'account_id')::bigint AS account_id, COALESCE((x->>'dropped_earlier_attempts')::int, 0) AS dropped
-  FROM ops_error_logs e
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.upstream_errors) = 'array' THEN e.upstream_errors ELSE '[]'::jsonb END) x
-  WHERE e.created_at >= $1 AND e.created_at < $2 AND (e.model = $3 OR e.requested_model = $3) AND NOT e.is_count_tokens
-    AND NOT e.is_business_limited AND x->>'account_id' IS NOT NULL
-  UNION ALL
-  SELECT e.created_at, e.account_id, 0
-  FROM ops_error_logs e
-  WHERE e.created_at >= $1 AND e.created_at < $2 AND (e.model = $3 OR e.requested_model = $3) AND NOT e.is_count_tokens
-    AND NOT e.is_business_limited
-    AND e.account_id > 0 AND COALESCE(e.status_code, 0) >= 400 AND e.error_owner = 'provider'
-    AND (jsonb_typeof(e.upstream_errors) IS DISTINCT FROM 'array' OR jsonb_array_length(e.upstream_errors) = 0)
-)
-SELECT account_id, TO_CHAR(created_at, '`+format+`'), COUNT(*), COALESCE(SUM(dropped), 0)
-FROM ev WHERE account_id > 0`+accFilter+` GROUP BY 1, 2`, args...)
-	return out, err
-}
-
-// loadAvailability fills the model-level result after failover.
-func (s *Service) loadAvailability(ctx context.Context, tx *sql.Tx, res *ModelProvidersResult, start, end time.Time, model string) error {
-	for _, p := range res.Providers {
-		res.Availability.Requests += p.Requests
-	}
-	if !res.Errors.Available {
-		return nil
-	}
-	var failed, recovered int64
-	err := tx.QueryRowContext(ctx, `SELECT
-  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND NOT is_business_limited),
-  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) < 400 AND error_type = 'upstream_error')
-FROM ops_error_logs
-WHERE created_at >= $1 AND created_at < $2 AND (model = $3 OR requested_model = $3) AND NOT is_count_tokens`, start, end, model).Scan(&failed, &recovered)
-	if err != nil {
-		return err
-	}
-	res.Availability.FinalFailed, res.Availability.Recovered = &failed, &recovered
-	if total := res.Availability.Requests + failed; total > 0 {
-		r := float64(res.Availability.Requests) / float64(total)
-		res.Availability.Rate = &r
-	}
-	return nil
-}
-
-func loadMappingChains(ctx context.Context, tx *sql.Tx, res *ProviderDetailResult, start, end time.Time, model string, accountID int64) error {
-	return eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var c MappingChain
-		if err := rows.Scan(&c.Chain, &c.Requests); err != nil {
-			return err
-		}
-		res.MappingChains = append(res.MappingChains, c)
-		return nil
-	}, `SELECT COALESCE(NULLIF(BTRIM(ul.model_mapping_chain), ''), ''), COUNT(*)
-FROM usage_logs ul
-WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3 AND ul.account_id = $4
-GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`, start, end, model, accountID)
-}
-
-// loadTrend fills the drawer trends: one point per bucket of the window.
-func loadTrend(ctx context.Context, tx *sql.Tx, res *ProviderDetailResult, start, end time.Time, model, format string, accountID int64) error {
-	res.Trend = make([]TrendPoint, len(res.Buckets))
-	pos := map[string]int{}
-	for j, k := range res.Buckets {
-		res.Trend[j] = TrendPoint{Start: k}
-		pos[k] = j
-		if res.Errors.Available {
-			z := int64(0)
-			res.Trend[j].Errors = &z
-		}
-	}
-	// errors per bucket come from the provider's bar (already attributed)
-	for j, b := range res.Provider.Bar {
-		if res.Errors.Available && j < len(res.Trend) {
-			res.Trend[j].Errors = b.Errors
-		}
-	}
-	pair := "percentile_cont(ARRAY[0.5,0.9]) WITHIN GROUP (ORDER BY %s %s) FILTER (WHERE %s > 0)"
-	q := `SELECT bucket, COUNT(*), ` + fmt.Sprintf(pair, "ttft", "ASC", "ttft") + `, ` + fmt.Sprintf(pair, "tps", "DESC", "tps") + `,
-       AVG(duration) FILTER (WHERE duration > 0)
-FROM (` + sampleSelect(4, format) + `) samples GROUP BY 1`
-	return eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var b string
-		var n int64
-		var ttft, tps pq.Float64Array
-		var dur sql.NullFloat64
-		if err := rows.Scan(&b, &n, &ttft, &tps, &dur); err != nil {
-			return err
-		}
-		j, ok := pos[b]
-		if !ok {
-			return nil
-		}
-		t := &res.Trend[j]
-		t.Requests = n
-		pick := func(a pq.Float64Array, i int) *float64 {
-			if i < len(a) {
-				v := a[i]
-				return &v
+		switch kind {
+		case "e":
+			out.errs.dropped += extra
+			if out.errs.byAccount[id.Int64] == nil {
+				out.errs.byAccount[id.Int64] = map[string]int64{}
 			}
-			return nil
-		}
-		t.TTFTP50, t.TTFTP90, t.RateP50, t.RateP90 = pick(ttft, 0), pick(ttft, 1), pick(tps, 0), pick(tps, 1)
-		if dur.Valid {
-			v := dur.Float64
-			t.DurationAvg = &v
+			out.errs.byAccount[id.Int64][bucket.String] += n
+		case "f":
+			out.finalFailed, out.recovered = n, extra
 		}
 		return nil
-	}, q, start, end, model, accountID)
+	}, opsQuery(format, arg, withAvailability), args...)
+	return out, err
 }

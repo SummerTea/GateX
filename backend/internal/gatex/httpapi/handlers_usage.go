@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 // usageRange reads start / end: RFC 3339 instants or YYYY-MM-DD dates in the
@@ -146,6 +148,128 @@ func (a *API) usageRecords(c *gin.Context) {
 	}
 	sc := scopeOf(c)
 	res, err := a.d.Usage.Records(c.Request.Context(), sc.Actor.Scope(), sc.Platform, id, q)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, res)
+}
+
+// maxRangeBound caps a latency (ms) or token bound: anything larger matches
+// nothing a real row holds and only makes a bigger number.
+const maxRangeBound = int64(1) << 40
+
+// queryBound reads an optional non-negative integer bound; absent is nil.
+func queryBound(c *gin.Context, name string) (*int64, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, true
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 || v > maxRangeBound {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+name)
+		return nil, false
+	}
+	return &v, true
+}
+
+// platformRecordFilter reads the filters of GET /admin/usage-records.
+func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool) {
+	for name, dst := range map[string]*int64{"team_id": &f.TeamID, "user_id": &f.UserID, "api_key_id": &f.APIKeyID, "account_id": &f.AccountID, "group_id": &f.GroupID} {
+		if *dst, ok = queryID(c, name); !ok {
+			return f, false
+		}
+	}
+	if f.Subtree, ok = queryBool(c, "subtree"); !ok {
+		return f, false
+	}
+	if f.Model, ok = queryText(c, "model", 200); !ok {
+		return f, false
+	}
+	if f.RequestID, ok = queryText(c, "request_id", 255); !ok {
+		return f, false
+	}
+	if f.ClientIP, ok = queryText(c, "client_ip", 64); !ok {
+		return f, false
+	}
+	if f.ClientIP != "" && net.ParseIP(f.ClientIP) == nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid client_ip")
+		return f, false
+	}
+	if raw := strings.TrimSpace(c.Query("request_type")); raw != "" {
+		rt, err := service.ParseUsageRequestType(raw)
+		if err != nil {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid request_type")
+			return f, false
+		}
+		f.RequestType = &rt
+	}
+	if raw := c.Query("billing_type"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 8)
+		if err != nil || v < 0 {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid billing_type")
+			return f, false
+		}
+		bt := int8(v)
+		f.BillingType = &bt
+	}
+	if f.BillingMode, ok = queryText(c, "billing_mode", 32); !ok {
+		return f, false
+	}
+	if c.Query("upstream_model_mismatch") != "" {
+		v, ok := queryBool(c, "upstream_model_mismatch")
+		if !ok {
+			return f, false
+		}
+		f.UpstreamModelMismatch = &v
+	}
+	for name, dst := range map[string]**int64{
+		"duration_min": &f.DurationMin, "duration_max": &f.DurationMax,
+		"first_token_min": &f.FirstTokenMin, "first_token_max": &f.FirstTokenMax,
+		"tokens_min": &f.TokensMin, "tokens_max": &f.TokensMax,
+	} {
+		if *dst, ok = queryBound(c, name); !ok {
+			return f, false
+		}
+	}
+	return f, true
+}
+
+// adminUsageRecords is GET /admin/usage-records: every usage record of the
+// platform, keyset-paged like the team records (platform administrator only).
+func (a *API) adminUsageRecords(c *gin.Context) {
+	q := usage.PlatformRecordQuery{Cursor: c.Query("cursor")}
+	var ok bool
+	if q.WithTotal, ok = queryBool(c, "with_total"); !ok {
+		return
+	}
+	loc, ok := strictLocation(c)
+	if !ok {
+		return
+	}
+	if q.Start, q.End, ok = usageRange(c, true, loc); !ok {
+		return
+	}
+	if q.Filter, ok = platformRecordFilter(c); !ok {
+		return
+	}
+	switch c.Query("sort_order") {
+	case "", "desc":
+	case "asc":
+		q.Asc = true
+	default:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid sort_order")
+		return
+	}
+	if raw := c.Query("page_size"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid page_size")
+			return
+		}
+		q.PageSize = int(min(v, usage.MaxRecordPageSize))
+	}
+	res, err := a.d.Usage.PlatformRecords(c.Request.Context(), scopeOf(c).Actor.Scope(), q)
 	if err != nil {
 		fail(c, err, nil)
 		return

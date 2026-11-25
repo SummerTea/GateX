@@ -169,6 +169,12 @@ LEFT JOIN groups g ON g.id = r.group_id`
 
 // scanRecord scans recordCols, the key and group names and then `extra`.
 func scanRecord(rows *sql.Rows, r *Record, extra ...any) error {
+	return scanRecordView(rows, r, nil, extra...)
+}
+
+// scanRecordView scans recordCols, then `mid` (the view's own columns of r.*,
+// see recordView), the key and group names and then `extra`.
+func scanRecordView(rows *sql.Rows, r *Record, mid []any, extra ...any) error {
 	var (
 		tier, endpoint, mode, ip, ua     sql.NullString
 		group, dur, first                sql.NullInt64
@@ -181,7 +187,8 @@ func scanRecord(rows *sql.Rows, r *Record, extra ...any) error {
 	dst := append([]any{&r.ID, &r.nativeUserID, &r.APIKeyID, &r.RequestID, &r.CreatedAt, &r.Model,
 		&tier, &endpoint, &group, &in, &out, &cacheCreate, &cacheReads,
 		&r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost, &r.TotalCost, &r.ActualCost, &r.RateMultiplier,
-		&billing, &mode, &reqType, &stream, &ws, &dur, &first, &ip, &ua, &keyName, &groupName}, extra...)
+		&billing, &mode, &reqType, &stream, &ws, &dur, &first, &ip, &ua}, mid...)
+	dst = append(append(dst, &keyName, &groupName), extra...)
 	if err := rows.Scan(dst...); err != nil {
 		return err
 	}
@@ -329,6 +336,25 @@ const recordAlias = `r(id, user_id, api_key_id, request_id, created_at, model, s
 // a large share. It is a variable only so tests can run both forms.
 var lateralMaxIDs = 50
 
+// recordView is what a page selects: the team view is recordCols and nothing
+// else; the platform view (platform_records.go) adds the serving account and
+// the upstream model inside r.* and the account and upstream user names after
+// the key and group names.
+type recordView struct {
+	cols, alias, joins, tail string
+}
+
+var teamView = recordView{cols: recordCols, alias: recordAlias, joins: recordJoins}
+
+// The three access paths of a page (see pageQuery).
+type pageForm int
+
+const (
+	formAny     pageForm = iota // one scan over user_id = ANY($1)
+	formLateral                 // per id, merged
+	formAll                     // no id list: every user ($1 is NULL)
+)
+
 // pageQuery builds the query of one chunk of ids ($1): the first `limit`
 // matching rows after the cursor. cond and args come from RecordFilter.where.
 //
@@ -336,6 +362,18 @@ var lateralMaxIDs = 50
 // idx_usage_logs_user_created), merged and cut again. Otherwise one scan over
 // user_id = ANY($1) whose access path is the planner's choice.
 func pageQuery(cond string, args []any, cur *cursor, asc bool, limit int, lateral bool) (string, []any) {
+	form := formAny
+	if lateral {
+		form = formLateral
+	}
+	return viewPageQuery(teamView, cond, args, cur, asc, limit, form)
+}
+
+// viewPageQuery is pageQuery for any view and form. formAll reads no id list:
+// $1 is bound to NULL and only typed (`$1::bigint[] IS NULL`, folded away by
+// the planner, which plans the unnamed statement with its values), so the scan
+// is the created_at range itself, or an index of a selective filter.
+func viewPageQuery(v recordView, cond string, args []any, cur *cursor, asc bool, limit int, form pageForm) (string, []any) {
 	keyset, order, cmp := "", "DESC", "<"
 	if asc {
 		order, cmp = "ASC", ">"
@@ -349,21 +387,30 @@ func pageQuery(cond string, args []any, cur *cursor, asc bool, limit int, latera
 	n := `$` + strconv.Itoa(len(args))
 	top := `
   ORDER BY ul.created_at ` + order + `, ul.id ` + order + ` LIMIT ` + n
-	from := `FROM (
-  SELECT ` + recordCols + `
-  FROM usage_logs ul
-  WHERE ul.user_id = ANY($1::bigint[])` + cond + keyset + top + `
-) `
-	if lateral {
+	var from string
+	switch form {
+	case formLateral:
 		from = `FROM unnest($1::bigint[]) AS u(id)
 CROSS JOIN LATERAL (
-  SELECT ` + recordCols + `
+  SELECT ` + v.cols + `
   FROM usage_logs ul
   WHERE ul.user_id = u.id` + cond + keyset + top + `
 ) `
+	case formAll:
+		from = `FROM (
+  SELECT ` + v.cols + `
+  FROM usage_logs ul
+  WHERE $1::bigint[] IS NULL` + cond + keyset + top + `
+) `
+	default:
+		from = `FROM (
+  SELECT ` + v.cols + `
+  FROM usage_logs ul
+  WHERE ul.user_id = ANY($1::bigint[])` + cond + keyset + top + `
+) `
 	}
-	return `SELECT r.*, COALESCE(k.name, ''), COALESCE(g.name, '')
-` + from + recordAlias + recordJoins + `
+	return `SELECT r.*, COALESCE(k.name, ''), COALESCE(g.name, '')` + v.tail + `
+` + from + v.alias + v.joins + `
 ORDER BY r.created_at ` + order + `, r.id ` + order + ` LIMIT ` + n, args
 }
 
@@ -525,6 +572,16 @@ func queryRecords(ctx context.Context, tx *sql.Tx, extra func(r *Record) []any, 
 
 // attachMembers fills the membership fields of the rows (one query per page).
 func (s *Service) attachMembers(ctx context.Context, rows []Record) error {
+	ptrs := make([]*Record, len(rows))
+	for i := range rows {
+		ptrs[i] = &rows[i]
+	}
+	return s.attachMemberPtrs(ctx, ptrs)
+}
+
+// attachMemberPtrs is attachMembers over pointers; a row whose upstream user
+// is no member row keeps its zero membership fields.
+func (s *Service) attachMemberPtrs(ctx context.Context, rows []*Record) error {
 	seen := map[int64]struct{}{}
 	var ids []int64
 	for _, r := range rows {
@@ -532,6 +589,9 @@ func (s *Service) attachMembers(ctx context.Context, rows []Record) error {
 			seen[r.nativeUserID] = struct{}{}
 			ids = append(ids, r.nativeUserID)
 		}
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	ms, err := s.st.ListMembersByNativeUserIDsRaw(ctx, ids, store.ListOpts{})
 	if err != nil {

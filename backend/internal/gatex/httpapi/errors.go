@@ -163,6 +163,7 @@ var errTable = []errEntry{
 	{err: usage.ErrInvalidLimit, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "limit must be between 1 and 50"},
 	{err: usage.ErrQueryTimeout, status: http.StatusServiceUnavailable, reason: "GATEX_USAGE_QUERY_TIMEOUT", msg: "the query took too long; narrow the time range or the filters"},
 	{err: usage.ErrInvalidCursor, status: http.StatusBadRequest, reason: "GATEX_INVALID_CURSOR", msg: "invalid cursor"},
+	{err: usage.ErrInvalidFilter, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "invalid filter"},
 	{err: usage.ErrBodyDisabled, status: http.StatusNotFound, reason: ReasonRequestLogDisabled, msg: "the request log is not enabled"},
 	{err: usage.ErrBodyNoDetail, status: http.StatusNotFound, reason: ReasonRequestLogNoDetail, msg: "this kind of request has no stored detail"},
 	{err: usage.ErrBodyNotRecorded, status: http.StatusNotFound, reason: ReasonRequestLogNotRecorded, msg: "no detail was recorded for this request"},

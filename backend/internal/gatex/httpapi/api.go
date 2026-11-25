@@ -198,6 +198,7 @@ func (a *API) Register(r gin.IRouter) {
 		ad.GET("/settings", a.getSystemSettings)
 		ad.PATCH("/settings", a.patchSystemSettings)
 	}
+	ad.GET("/usage-records", a.d.Heavy, a.adminUsageRecords)
 	// Platform dashboard reads: percentile_cont over a range is heavy.
 	ad.GET("/dashboard/latency-summary", a.d.Heavy, a.dashboardLatency)
 	ad.GET("/dashboard/latency-trend", a.d.Heavy, a.dashboardLatencyTrend)

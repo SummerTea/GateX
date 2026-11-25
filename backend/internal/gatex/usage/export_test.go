@@ -26,6 +26,13 @@ func PageQueryForTest(f RecordFilter, start, end time.Time, limit int, lateral b
 	return pageQuery(cond, args, nil, false, limit, lateral)
 }
 
+// PlatformPageQueryForTest returns the first-page query of a platform listing
+// without a team or user filter (the formAll form), with its arguments.
+func PlatformPageQueryForTest(f PlatformRecordFilter, start, end time.Time, limit int) (string, []any) {
+	cond, args := f.where(start, end)
+	return viewPageQuery(platformView, cond, args, nil, false, limit, formAll)
+}
+
 // SetTimeoutsForTest changes the query and count deadlines and returns a
 // function that restores them.
 func SetTimeoutsForTest(query, count time.Duration) func() {

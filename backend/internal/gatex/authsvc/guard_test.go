@@ -108,17 +108,24 @@ func TestGuardBlockPlatformAdminOption(t *testing.T) {
 
 	// Without the option the genuine platform-admin row passes (as before).
 	require.NoError(t, authsvc.NewGuard(adminLk)(ctx, realAdmin))
-	// With it, that row gets the dedicated 403, and nothing else changes.
+	// With it, that row is denied with EXACTLY the error of a wrong password: no
+	// distinct answer that would tell a right password or an administrator.
 	block := authsvc.NewGuard(adminLk, authsvc.BlockPlatformAdmin())
 	err := block(ctx, realAdmin)
-	require.ErrorIs(t, err, authsvc.ErrUpstreamLoginDisabled)
-	require.Equal(t, 403, infraerrors.Code(err))
-	require.Equal(t, "GATEX_UPSTREAM_LOGIN_DISABLED", infraerrors.Reason(err))
+	require.ErrorIs(t, err, service.ErrInvalidCredentials)
+	require.Equal(t, infraerrors.Code(service.ErrInvalidCredentials), infraerrors.Code(err))
+	require.Equal(t, infraerrors.Reason(service.ErrInvalidCredentials), infraerrors.Reason(err))
+	require.Equal(t, infraerrors.FromError(service.ErrInvalidCredentials).Message, infraerrors.FromError(err).Message)
 	// A promoted member row (synthetic address) is still the plain "wrong password".
 	require.ErrorIs(t, block(ctx, synthAdmin), service.ErrInvalidCredentials)
-	// An unmapped row is upstream's business, with or without the option.
+	// An unmapped role=user row is upstream's business, with or without the option.
+	require.NoError(t, authsvc.NewGuard(unmapped)(ctx, plain))
 	require.NoError(t, authsvc.NewGuard(unmapped, authsvc.BlockPlatformAdmin())(ctx, plain))
-	require.NoError(t, authsvc.NewGuard(unmapped, authsvc.BlockPlatformAdmin())(ctx, realAdmin))
+	// An unmapped role=admin row is allowed without the option and denied with it
+	// (it could be created through the upstream admin user API and would sign in
+	// upstream with no GateX CAPTCHA).
+	require.NoError(t, authsvc.NewGuard(unmapped)(ctx, realAdmin))
+	require.ErrorIs(t, authsvc.NewGuard(unmapped, authsvc.BlockPlatformAdmin())(ctx, realAdmin), service.ErrInvalidCredentials)
 	// A lookup failure still denies as a wrong password, never as the 403.
 	boom := fakeLookup{memberErr: errors.New("db down")}
 	require.ErrorIs(t, authsvc.NewGuard(boom, authsvc.BlockPlatformAdmin())(ctx, realAdmin), service.ErrInvalidCredentials)

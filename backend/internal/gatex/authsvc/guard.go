@@ -78,15 +78,23 @@ func IsPlatformAdminRow(ctx context.Context, lk MemberLookup, native *service.Us
 //
 // Upstream login paths must never mint tokens for a team-member row: its email
 // is a guessable synthetic address and its password is unusable by design.
-// Rule: a row with no gatex_members record is allowed (legacy rows, unmapped
-// upstream admins); a row with one (any status, including removed or deleted)
+// Rule: a row with no gatex_members record is allowed (legacy rows; but see
+// BlockPlatformAdmin below for unmapped admins); a row with one (any status, including removed or deleted)
 // is allowed only if it is the genuine platform-admin row (IsPlatformAdminRow);
 // everything else, and any lookup failure, is denied with the same error as a
 // wrong password.
 //
-// With BlockPlatformAdmin the genuine platform-admin row is denied as well
-// (ErrUpstreamLoginDisabled, 403): GateX login is then the only way in. The
-// guard only sees LOGIN-style issues; GateX's own sessions are minted with a
+// With BlockPlatformAdmin two more kinds of row are denied: the genuine
+// platform-admin row, and any upstream row with role admin that has no member
+// record (one created or promoted through the upstream admin user API; GateX
+// does not know it and it would otherwise sign in upstream with no GateX
+// CAPTCHA). GateX login is then the only way in for administrators. Unmapped
+// role=user rows stay allowed. The denial is ALWAYS ErrInvalidCredentials, the
+// answer of a wrong password: a distinct error would tell, for a right password,
+// that the account exists and is an administrator, and would turn the upstream
+// login into a password oracle. The real reason is logged (user id only).
+//
+// The guard only sees LOGIN-style issues; GateX's own sessions are minted with a
 // session family (and so are their refreshes), which the upstream hook never
 // guards, so they keep working.
 func NewGuard(lk MemberLookup, opts ...GuardOption) service.GatexTokenGuard {
@@ -107,7 +115,11 @@ func NewGuard(lk MemberLookup, opts ...GuardOption) service.GatexTokenGuard {
 		case c == rowMember:
 			return ErrInvalidCredentials
 		case c == rowPlatformAdmin && cfg.blockPlatformAdmin:
-			return ErrUpstreamLoginDisabled
+			slog.Info("gatex token guard: upstream sign-in of the platform admin refused; sign in through GateX", "user_id", user.ID)
+			return ErrInvalidCredentials
+		case c == rowUnmapped && user.Role == service.RoleAdmin && cfg.blockPlatformAdmin:
+			slog.Warn("gatex token guard: upstream sign-in of an admin row GateX does not manage refused", "user_id", user.ID)
+			return ErrInvalidCredentials
 		}
 		return nil
 	}
@@ -119,7 +131,7 @@ type guardConfig struct{ blockPlatformAdmin bool }
 type GuardOption func(*guardConfig)
 
 // BlockPlatformAdmin also denies upstream's own sign-in to the genuine
-// platform-admin row.
+// platform-admin row and to unmapped role=admin rows (see NewGuard).
 func BlockPlatformAdmin() GuardOption {
 	return func(c *guardConfig) { c.blockPlatformAdmin = true }
 }

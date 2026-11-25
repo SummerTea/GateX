@@ -13,12 +13,13 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const upstreamLoginDisabled = "GATEX_UPSTREAM_LOGIN_DISABLED"
-
-func requireUpstreamLoginDisabled(t *testing.T, err error, what string) {
+// requireWrongPassword: a blocked sign-in answers exactly like a wrong password
+// (same type, status, reason and message), so it cannot be told apart.
+func requireWrongPassword(t *testing.T, err error, what string) {
 	t.Helper()
-	require.Error(t, err, what)
-	require.Equal(t, []any{403, upstreamLoginDisabled}, []any{infraerrors.Code(err), infraerrors.Reason(err)}, "%s: %v", what, err)
+	require.ErrorIs(t, err, service.ErrInvalidCredentials, what)
+	want, got := infraerrors.FromError(service.ErrInvalidCredentials), infraerrors.FromError(err)
+	require.Equal(t, []any{want.Code, want.Reason, want.Message}, []any{got.Code, got.Reason, got.Message}, what)
 }
 
 // gatexAdminSession signs the platform admin in through GateX the way the mode
@@ -56,21 +57,23 @@ func TestUpstreamLoginIsClosedForThePlatformAdmin(t *testing.T) {
 			require.Equal(t, service.RoleAdmin, admin.Role)
 
 			// Every upstream issuing path runs the token guard on the resolved user.
-			requireUpstreamLoginDisabled(t, service.CheckGatexTokenGuard(ctx, admin), "the login handlers (password, 2FA)")
+			requireWrongPassword(t, service.CheckGatexTokenGuard(ctx, admin), "the login handlers (password, 2FA)")
 			_, err = e.auth.GenerateTokenPair(ctx, admin, "")
-			requireUpstreamLoginDisabled(t, err, "GenerateTokenPair without a session family (password, OAuth, passkey)")
+			requireWrongPassword(t, err, "GenerateTokenPair without a session family (password, OAuth, passkey)")
 			_, err = e.auth.GenerateToken(ctx, admin)
-			requireUpstreamLoginDisabled(t, err, "GenerateToken (the access-token fallback, legacy login)")
-			requireUpstreamLoginDisabled(t, e.auth.GatexGuardUserID(ctx, admin.ID), "OAuth bind/pending flows by user id")
+			requireWrongPassword(t, err, "GenerateToken (the access-token fallback, legacy login)")
+			requireWrongPassword(t, e.auth.GatexGuardUserID(ctx, admin.ID), "OAuth bind/pending flows by user id")
 			target := admin.ID
-			requireUpstreamLoginDisabled(t, e.auth.GatexGuardTargetUser(ctx, &target), "OAuth pending sessions")
+			requireWrongPassword(t, e.auth.GatexGuardTargetUser(ctx, &target), "OAuth pending sessions")
 
-			// The password sign-in itself (upstream's /auth/login service call) is refused
-			// whatever the password; the error appears only after it was checked.
-			_, _, err = e.auth.Login(ctx, adminEmail, adminPW)
-			requireUpstreamLoginDisabled(t, err, "Login with the right password")
-			_, _, err = e.auth.Login(ctx, adminEmail, "wrong-password-1")
-			require.ErrorIs(t, err, service.ErrInvalidCredentials, "a wrong password is the usual error, not the 403")
+			// The password sign-in itself (upstream's /auth/login service call): the
+			// right password and a wrong one get the very same answer, so the upstream
+			// path is no password oracle for the administrator.
+			_, _, errRight := e.auth.Login(ctx, adminEmail, adminPW)
+			_, _, errWrong := e.auth.Login(ctx, adminEmail, "wrong-password-1")
+			requireWrongPassword(t, errRight, "Login with the right password")
+			requireWrongPassword(t, errWrong, "Login with a wrong password")
+			require.Equal(t, infraerrors.FromError(errWrong), infraerrors.FromError(errRight), "identical responses")
 
 			// GateX login still works, and so does what it mints.
 			s := gatexAdminSession(t, e, mode)
@@ -102,12 +105,34 @@ func TestUpstreamLoginGuardForOtherRows(t *testing.T) {
 	_, err = e.auth.GenerateTokenPair(ctx, row, "")
 	require.ErrorIs(t, err, service.ErrInvalidCredentials)
 
-	// A row GateX does not manage (no member record) is upstream's business, as before.
+	// A role=user row GateX does not manage (no member record) is upstream's business, as before.
 	var id int64
 	require.NoError(t, e.db.QueryRow(`INSERT INTO users (email, password_hash, role) VALUES ('legacy@upstream.test', 'x', 'user') RETURNING id`).Scan(&id))
 	legacy, err := e.users.GetByID(ctx, id)
 	require.NoError(t, err)
 	require.NoError(t, service.CheckGatexTokenGuard(ctx, legacy))
+	_, err = e.auth.GenerateTokenPair(ctx, legacy, "")
+	require.NoError(t, err)
+
+	// A role=admin row with no member record (made or promoted through the upstream
+	// admin user API) is not let in: it would sign in upstream without the GateX CAPTCHA.
+	var stray int64
+	require.NoError(t, e.db.QueryRow(`INSERT INTO users (email, password_hash, role) VALUES ('stray-admin@upstream.test', 'x', 'admin') RETURNING id`).Scan(&stray))
+	strayRow, err := e.users.GetByID(ctx, stray)
+	require.NoError(t, err)
+	requireWrongPassword(t, service.CheckGatexTokenGuard(ctx, strayRow), "unmapped admin row")
+	_, err = e.auth.GenerateTokenPair(ctx, strayRow, "")
+	requireWrongPassword(t, err, "unmapped admin row, token pair")
+	requireWrongPassword(t, e.auth.GatexGuardUserID(ctx, stray), "unmapped admin row, by id")
+	// A promotion of the legacy user does it too.
+	_, err = e.db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, id)
+	require.NoError(t, err)
+	promoted, err := e.users.GetByID(ctx, id)
+	require.NoError(t, err)
+	requireWrongPassword(t, service.CheckGatexTokenGuard(ctx, promoted), "promoted unmapped row")
+	// A session family (what GateX mints and what a refresh carries) exempts them: the guard only sees logins.
+	_, err = e.auth.GenerateTokenPair(ctx, strayRow, "0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
 
 	// A session family exempts GateX's own mint, whoever the row is (the platform admin too).
 	adminRow, err := e.users.GetByEmail(ctx, adminEmail)

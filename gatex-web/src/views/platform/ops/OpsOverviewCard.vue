@@ -3,9 +3,9 @@
     <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <slot name="header" />
     </header>
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(340px,4fr)_minmax(0,8fr)]">
       <!-- The health of the window and the rate right now: what to look at first. -->
-      <div class="flex min-w-0 flex-wrap items-stretch gap-x-8 gap-y-4 rounded-lg bg-canvas p-4">
+      <div class="flex min-w-0 flex-wrap items-stretch gap-x-5 gap-y-4 rounded-lg bg-canvas p-4">
         <slot name="live" />
       </div>
       <slot name="tiles" />

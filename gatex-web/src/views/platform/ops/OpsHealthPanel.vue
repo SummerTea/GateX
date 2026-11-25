@@ -12,23 +12,7 @@
       <!-- The diagnosis is behind the info mark: what the rules of the health card say, never a list on the page. -->
       <div class="flex items-center">
         <span :class="['text-body font-medium', tone]" data-test="ops-health-status">{{ statusText }}</span>
-        <GxTooltip v-if="items.length > 0" trigger="click" width-class="w-80" data-test="ops-diagnosis-info">
-          <template #trigger>
-            <button type="button" class="flex h-5 w-5 items-center justify-center rounded text-icon hover:text-brand-500" :aria-label="t('ops.health.diagnosis')" data-test="ops-diagnosis-open">
-              <GxIcon name="questionCircle" size="16px" />
-            </button>
-          </template>
-          <ul class="space-y-2 pr-4" data-test="ops-diagnosis">
-            <li v-for="(d, i) in items" :key="i" class="space-y-0.5" data-test="ops-diagnosis-item">
-              <p class="flex items-baseline gap-1.5 text-white">
-                <span class="shrink-0 rounded bg-white/15 px-1 text-caption font-medium">{{ t(`ops.health.${d.type}`) }}</span>
-                {{ t(`ops.diagnosis.${d.message}`, d.values ?? {}) }}
-              </p>
-              <p class="text-ink-300">{{ t(`ops.diagnosis.${d.impact}`) }}</p>
-              <p v-if="d.action" class="text-ink-300">{{ t(`ops.diagnosis.${d.action}`) }}</p>
-            </li>
-          </ul>
-        </GxTooltip>
+        <OpsDiagnosisPopover v-if="items.length > 0" :items="items" />
       </div>
     </template>
   </div>
@@ -38,13 +22,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsOverview } from '@/api/ops'
-import { GxSkeleton, GxTooltip } from '@/components/base'
-import { GxIcon } from '@/components/icons'
+import { GxSkeleton } from '@/components/base'
 import { diagnose, isIdle } from './diagnosis'
+import OpsDiagnosisPopover from './OpsDiagnosisPopover.vue'
 
 /**
  * 健康: the score of the window as a ring and its status; what the rules of upstream's health card say about
- * it (resources, latency, error rates, SLA; all pure functions of the overview) opens from the info mark.
+ * it (resources, latency, error rates, SLA; all pure functions of the overview) opens from the info mark
+ * (OpsDiagnosisPopover).
  */
 const props = defineProps<{ overview: OpsOverview | null }>()
 const { t } = useI18n()

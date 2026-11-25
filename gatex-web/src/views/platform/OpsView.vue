@@ -35,7 +35,7 @@
         <template #live>
           <OpsHealthPanel :overview="overview" />
           <OpsRealtimePanel
-            class="min-w-[220px]"
+            class="min-w-[170px]"
             :realtime="realtime.data"
             :window="realtimeWindow"
             :windows="realtimeWindows"
@@ -231,7 +231,7 @@ const overview = computed(() => snapshot.data?.overview ?? null)
 /** The QPS of each bucket of the window: the line under the realtime figures. */
 const qpsTrend = computed(() => (snapshot.data?.throughput_trend?.points ?? []).map((p) => num(p.qps)))
 /** The height of the charts of the second row, so that they stand level with the list beside them. */
-const TREND_HEIGHT = 220
+const TREND_HEIGHT = 160
 
 /** The endpoints answered 404 OPS_DISABLED (the switch is off, whatever the settings read said). */
 const refused = ref(false)

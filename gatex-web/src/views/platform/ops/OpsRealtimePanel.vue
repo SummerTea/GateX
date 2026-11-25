@@ -8,18 +8,18 @@
     <!-- A read that failed is told as that, never as "the monitor is off". -->
     <PanelError v-if="error && !realtime" class="mt-3" :message="error" data-test="ops-realtime-error" @retry="emit('retry')" />
     <template v-else>
-      <dl class="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1" data-test="ops-rates">
+      <!-- Every figure has its name (`dt`, hidden where the unit beside it says it already). -->
+      <dl class="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1" data-test="ops-rates">
         <div class="flex items-baseline gap-1">
-          <dt class="sr-only">{{ t('ops.current') }}</dt>
-          <dd class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-qps">{{ show(qps?.current) }}</dd>
-          <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span>
+          <dt class="sr-only">{{ t('ops.current') }} {{ t('ops.qps') }}</dt>
+          <dd class="flex items-baseline gap-1"><span class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-qps">{{ show(qps?.current) }}</span><span class="text-caption text-fg-muted" aria-hidden="true">{{ t('ops.qps') }}</span></dd>
         </div>
         <div class="flex items-baseline gap-1">
-          <dd class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-tps">{{ show(tps?.current) }}</dd>
-          <span class="text-caption text-fg-muted">{{ t('ops.tps') }}</span>
+          <dt class="sr-only">{{ t('ops.current') }} {{ t('ops.tps') }}</dt>
+          <dd class="flex items-baseline gap-1"><span class="text-[30px] font-semibold leading-9 tabular-nums text-fg" data-test="ops-rate-tps">{{ show(tps?.current) }}</span><span class="text-caption text-fg-muted" aria-hidden="true">{{ t('ops.tps') }}</span></dd>
         </div>
       </dl>
-      <dl class="mt-2 grid grid-cols-2 gap-x-6 text-body tabular-nums text-fg">
+      <dl class="mt-2 grid grid-cols-2 gap-x-5 text-body tabular-nums text-fg">
         <div>
           <dt class="text-caption text-fg-muted">{{ t('ops.peak') }}</dt>
           <dd><span data-test="ops-rate-qpsPeak">{{ show(peakOf(qps)) }}</span> <span class="text-caption text-fg-muted">{{ t('ops.qps') }}</span></dd>

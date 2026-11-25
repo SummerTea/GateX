@@ -218,11 +218,12 @@ describe('运维监控: the overview', () => {
     expect(text('[data-test=ops-health-score]')).toBe('92')
     expect(text('[data-test=ops-health-status]')).toBe('健康')
     // the only rule that fires for the mock: first-token P99 above 500 ms. It is behind the info mark, not a list on the page.
-    const tip = () => $('[data-test=ops-diagnosis]')!.closest('[role=tooltip]') as HTMLElement
-    expect(tip().style.display).toBe('none')
+    expect($('[data-test=ops-diagnosis]')).toBeNull()
+    expect($('[data-test=ops-diagnosis-open]')!.getAttribute('aria-expanded')).toBe('false')
     click($('[data-test=ops-diagnosis-open]'))
-    await waitFor(() => tip().style.display !== 'none')
-    expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告 首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
+    await waitFor(() => !!$('[data-test=ops-diagnosis]'))
+    expect($('[data-test=ops-diagnosis-open]')!.getAttribute('aria-expanded')).toBe('true')
+    expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
     expect(text('[data-test=ops-requests]')).toBe('1,200')
     expect(text('[data-test=ops-tokens]')).toBe('5,400,000')
     expect(text('[data-test=ops-avg-qps]')).toBe('1.1')
@@ -259,12 +260,16 @@ describe('运维监控: the overview', () => {
     expect($('[data-test=ops-card-ttft] [data-test=ops-card-output-tps]')).not.toBeNull()
     // bottom: the six system tiles
     expect([...card.querySelectorAll('[data-test=ops-system] > section')].map((s) => s.getAttribute('data-test'))).toEqual(['ops-sys-cpu', 'ops-sys-memory', 'ops-sys-db', 'ops-sys-redis', 'ops-sys-goroutines', 'ops-sys-jobs'])
-    // the diagnosis list is not on the page itself (it is in the tooltip behind the info mark)
-    expect(card.querySelector('[data-test=ops-diagnosis]')).toBeNull()
-    // second row: concurrency, account switches, throughput; third: latency, error distribution, error trend
-    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-dist', 'ops-error-trend']
+    // the diagnosis list is nowhere in the document until the info mark is opened
+    expect($('[data-test=ops-diagnosis]')).toBeNull()
+    // second row: concurrency, account switches, throughput; third: latency, error distribution, error trend; then the alert events
+    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-dist', 'ops-error-trend', 'ops-alerts']
+    await waitFor(() => ids.every((id) => !!$(`[data-test=${id}]`)))
     const follows = ids.slice(1).map((id, i) => ($(`[data-test=${ids[i]}]`)!.compareDocumentPosition($(`[data-test=${id}]`)!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
-    expect(follows).toEqual([true, true, true, true, true, true])
+    expect(follows).toEqual([true, true, true, true, true, true, true])
+    // the alert events are the fourth block of the page: after the card and the two rows
+    const blocks = [...$('[data-test=ops-overview]')!.parentElement!.children].map((c) => c.getAttribute('data-test') ?? ([...c.querySelectorAll('[data-test]')][0]?.getAttribute('data-test') ?? ''))
+    expect(blocks.filter((b) => ['ops-overview', 'ops-trends', 'ops-latency', 'ops-alerts'].includes(b))).toEqual(['ops-overview', 'ops-trends', 'ops-latency', 'ops-alerts'])
     expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-concurrency]'))).toBe(true)
     expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-switch-trend]'))).toBe(true)
     expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-throughput-trend]'))).toBe(true)
@@ -288,11 +293,12 @@ describe('运维监控: the overview', () => {
     await mount('/platform/ops', () => setMockMetricThresholds({}))
     // the tiles of the overview (the system tiles below have their own fixed gauges)
     expect($$('[data-test=ops-cards] [data-level]').length).toBe(3)
-    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'normal')).toBe(true)
+    // not "normal" (green): nothing was measured against anything
+    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'none' && !/success|warning|danger/.test(e.className))).toBe(true)
     cleanup()
     cap.stop()
     await mount('/platform/ops', () => setMockFault({ method: 'GET', path: '/admin/ops/settings/metric-thresholds', status: 500, body: { code: 500, message: 'x' } }))
-    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'normal')).toBe(true)
+    expect($$('[data-test=ops-cards] [data-level]').every((e) => e.getAttribute('data-level') === 'none')).toBe(true)
     expect($('[data-test=ops-sla]')!.textContent).toBe('99.583%')
   })
 })

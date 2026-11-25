@@ -1,5 +1,6 @@
 <template>
-  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3" data-test="ops-cards">
+  <!-- As many columns as the room allows, never fewer than 220px a tile and never more than three: at any width a figure has the room to be whole. -->
+  <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - 24px) / 3)), 1fr))" data-test="ops-cards">
     <OpsTile :title="t('ops.card.requests')" data-test="ops-card-requests">
       <template #action><slot name="requests" /></template>
       <GxSkeleton v-if="!overview" height="96px" />
@@ -19,7 +20,7 @@
         <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
           <div :class="['h-full', barClass(slaState)]" :style="{ width: `${Math.min(100, Math.max((slaPercent ?? 0) - 90, 0) * 10)}%` }"></div>
         </div>
-        <dl class="mt-3 text-body"><Row :label="t('ops.card.exceptions')" :value="formatNumber(Math.max(0, num(o.request_count_sla) - num(o.success_count)))" test="exceptions" :tone="exceptionsTone" /></dl>
+        <dl class="mt-3 text-body"><Row :label="t('ops.card.exceptions')" :value="formatNumber(Math.max(0, num(o.request_count_sla) - num(o.success_count)))" test="exceptions" /></dl>
       </template>
     </OpsTile>
 
@@ -45,14 +46,19 @@
       <template #action><slot name="ttft" /></template>
       <GxSkeleton v-if="!overview" height="96px" />
       <template v-else>
-        <Percentiles :p="o.ttft" test="ttft" :level="(v) => maxLevel(v, thresholds?.ttft_p99_ms_max)" />
+        <Percentiles :p="o.ttft" test="ttft" :level="ttftLevel" />
         <!-- The speed of one request's output (not the system's throughput) belongs with how fast a request starts to answer. -->
-        <p class="mt-2 text-body text-fg-muted" data-test="ops-card-output-tps" :title="outputTitle">
-          {{ t('ops.card.outputTps') }}
-          <span class="font-medium tabular-nums text-fg" data-test="ops-output-p50">{{ orDash(o.output_tps?.p50, 1) }}</span>
-          <span class="text-caption">tok/s · P50</span>
-          <span class="ml-1 text-caption" data-test="ops-output-samples">{{ o.output_tps ? t('ops.card.samples', { n: formatNumber(o.output_tps.sample_count) }) : t('ops.card.noSamples') }}</span>
-        </p>
+        <div class="mt-2 text-body text-fg-muted" data-test="ops-card-output-tps">
+          <p>
+            {{ t('ops.card.outputTps') }}
+            <span class="font-medium tabular-nums text-fg" data-test="ops-output-p50">{{ orDash(o.output_tps?.p50, 1) }}</span>
+            <span class="text-caption">tok/s · P50</span>
+          </p>
+          <p class="flex flex-wrap gap-x-2 text-caption tabular-nums" data-test="ops-output-spread">
+            <span v-for="k in OUTPUT_KEYS" :key="k.key" class="whitespace-nowrap">{{ k.label }} <span :data-test="`ops-output-${k.key}`">{{ orDash(o.output_tps?.[k.key], 1) }}</span></span>
+            <span class="whitespace-nowrap" data-test="ops-output-samples">{{ o.output_tps ? t('ops.card.samples', { n: formatNumber(o.output_tps.sample_count) }) : t('ops.card.noSamples') }}</span>
+          </p>
+        </div>
       </template>
     </OpsTile>
 
@@ -97,44 +103,51 @@ const o = computed<OpsOverview>(() => props.overview ?? { request_count_total: 0
 const slaPercent = computed<number | null>(() => (typeof o.value.sla === 'number' && num(o.value.request_count_sla) > 0 ? o.value.sla * 100 : null))
 const errorRate = computed<number | null>(() => (typeof o.value.error_rate === 'number' ? o.value.error_rate * 100 : null))
 const upstreamRate = computed<number | null>(() => (typeof o.value.upstream_error_rate === 'number' ? o.value.upstream_error_rate * 100 : null))
-const slaState = computed(() => slaLevel(slaPercent.value, props.thresholds))
-const errorState = computed(() => maxLevel(errorRate.value, props.thresholds?.request_error_rate_percent_max))
-const upstreamState = computed(() => maxLevel(upstreamRate.value, props.thresholds?.upstream_error_rate_percent_max))
-const exceptionsTone = computed(() => (Math.max(0, num(o.value.request_count_sla) - num(o.value.success_count)) > 0 ? 'text-danger-500' : ''))
+/**
+ * The state of a figure against its threshold. No figure, or no threshold held by the server for it, is `none`:
+ * plain text, never the green of "within the limit" (nothing was measured against anything).
+ */
+type TileLevel = ThresholdLevel | 'none'
+const known = (v: unknown, limit: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && typeof limit === 'number' && Number.isFinite(limit)
+const levelOf = (v: number | null | undefined, limit: number | null | undefined, level: ThresholdLevel): TileLevel => (known(v, limit) ? level : 'none')
+const slaState = computed<TileLevel>(() => levelOf(slaPercent.value, props.thresholds?.sla_percent_min, slaLevel(slaPercent.value, props.thresholds)))
+const errorState = computed<TileLevel>(() => levelOf(errorRate.value, props.thresholds?.request_error_rate_percent_max, maxLevel(errorRate.value, props.thresholds?.request_error_rate_percent_max)))
+const upstreamState = computed<TileLevel>(() => levelOf(upstreamRate.value, props.thresholds?.upstream_error_rate_percent_max, maxLevel(upstreamRate.value, props.thresholds?.upstream_error_rate_percent_max)))
+const ttftLevel = (v: number | null | undefined): TileLevel => levelOf(v, props.thresholds?.ttft_p99_ms_max, maxLevel(v, props.thresholds?.ttft_p99_ms_max))
 
-const toneClass = (l: ThresholdLevel): string => ({ normal: 'text-success-700', warning: 'text-warning-700', critical: 'text-danger-500' })[l]
-const barClass = (l: ThresholdLevel): string => ({ normal: 'bg-success-500', warning: 'bg-warning-500', critical: 'bg-danger-500' })[l]
+const toneClass = (l: TileLevel): string => ({ none: 'text-fg', normal: 'text-success-700', warning: 'text-warning-700', critical: 'text-danger-500' })[l]
+const barClass = (l: TileLevel): string => ({ none: 'bg-ink-400', normal: 'bg-success-500', warning: 'bg-warning-500', critical: 'bg-danger-500' })[l]
 
-/** The rest of the output speed, for the hover on its line. */
-const outputTitle = computed(() => {
-  const s = o.value.output_tps
-  return s ? `P5 ${orDash(s.p5, 1)} · P10 ${orDash(s.p10, 1)} · Avg ${orDash(s.avg, 1)}` : ''
-})
+const OUTPUT_KEYS = [
+  { key: 'p5', label: 'P5' },
+  { key: 'p10', label: 'P10' },
+  { key: 'avg', label: 'Avg' }
+] as const
 
 /** A label and its figure on one line. */
 const Row = defineComponent({
-  props: { label: { type: String, required: true }, value: { type: String, required: true }, test: { type: String, default: '' }, tone: { type: String, default: '' } },
+  props: { label: { type: String, required: true }, value: { type: String, required: true }, test: { type: String, default: '' } },
   setup: (p) => () =>
-    h('div', { class: 'flex items-baseline justify-between gap-3' }, [
-      h('dt', { class: 'text-fg-muted' }, p.label),
-      h('dd', { class: ['font-medium tabular-nums', p.tone || 'text-fg'], 'data-test': p.test ? `ops-${p.test}` : undefined }, p.value)
+    h('div', { class: 'flex flex-wrap items-baseline justify-between gap-x-3' }, [
+      h('dt', { class: 'min-w-0 text-fg-muted' }, p.label),
+      h('dd', { class: 'font-medium tabular-nums text-fg', 'data-test': p.test ? `ops-${p.test}` : undefined }, p.value)
     ])
 })
 
 /** P99 as the headline, the rest below; `level` colours a figure against its threshold. */
 const Percentiles = defineComponent({
-  props: { p: { type: Object as PropType<OpsPercentiles | undefined>, default: undefined }, test: { type: String, required: true }, level: { type: Function as PropType<(v: number | null | undefined) => ThresholdLevel>, default: undefined } },
+  props: { p: { type: Object as PropType<OpsPercentiles | undefined>, default: undefined }, test: { type: String, required: true }, level: { type: Function as PropType<(v: number | null | undefined) => TileLevel>, default: undefined } },
   setup: (p) => () => {
     const tone = (v: number | null | undefined) => (p.level ? toneClass(p.level(v)) : 'text-fg')
     const cell = (key: keyof OpsPercentiles, label: string) =>
-      h('div', { class: 'flex items-baseline gap-1' }, [
+      h('div', { class: 'flex min-w-0 flex-wrap items-baseline gap-x-1' }, [
         h('span', { class: 'text-fg-muted' }, `${label}:`),
         h('span', { class: ['font-medium tabular-nums', tone(p.p?.[key])], 'data-test': `ops-${p.test}-${label.toLowerCase()}` }, orDash(p.p?.[key])),
         h('span', { class: 'text-caption text-fg-muted' }, 'ms')
       ])
     return h('div', [
       h('p', { class: ['text-[32px] font-semibold leading-10 tabular-nums', tone(p.p?.p99_ms)] }, [h('span', { 'data-test': `ops-${p.test}-p99` }, orDash(p.p?.p99_ms)), h('span', { class: 'ml-1 text-caption font-normal text-fg-muted' }, 'ms · P99')]),
-      h('div', { class: 'mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-body' }, [cell('p95_ms', 'P95'), cell('p90_ms', 'P90'), cell('p50_ms', 'P50'), cell('avg_ms', 'Avg'), cell('max_ms', 'Max')])
+      h('div', { class: 'mt-2 grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-x-3 gap-y-1 text-body' }, [cell('p95_ms', 'P95'), cell('p90_ms', 'P90'), cell('p50_ms', 'P50'), cell('avg_ms', 'Avg'), cell('max_ms', 'Max')])
     ])
   }
 })

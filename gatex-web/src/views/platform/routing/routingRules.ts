@@ -64,8 +64,12 @@ export function rulesPayload(rules: RuleDraft[]): Record<string, number[]> {
 /** A rule set in one comparable form (patterns in any order, accounts in order). */
 export const canonicalRules = (m: Record<string, number[]> | null | undefined): string => JSON.stringify(Object.keys(m ?? {}).sort().map((k) => [k, (m ?? {})[k]]))
 
-/** The draft is the stored rule set: compared as typed, so a stored key with a space is not a change until it is touched. */
-export const sameRules = (rules: RuleDraft[], stored: RoutingGroup['model_routing']): boolean => canonicalRules(Object.fromEntries(rules.map((r) => [r.pattern, r.accountIds]))) === canonicalRules(stored)
+/**
+ * The draft is the stored rule set. Patterns are compared trimmed (the page sends them trimmed, so a space typed or
+ * left at an end is no change), and an unchanged set is never sent, so a stored key keeps its spaces.
+ */
+export const sameRules = (rules: RuleDraft[], stored: RoutingGroup['model_routing']): boolean =>
+  canonicalRules(Object.fromEntries(rules.map((r) => [r.pattern.trim(), r.accountIds]))) === canonicalRules(Object.fromEntries(Object.entries(stored ?? {}).map(([k, v]) => [k.trim(), v])))
 
 /* ---- fallback candidates ---- */
 

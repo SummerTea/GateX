@@ -79,12 +79,15 @@ describe('rules', () => {
     expect(rulesPayload([newRule(' x* ', [3, 1])])).toEqual({ 'x*': [3, 1] })
   })
 
-  it('a stored key is compared as it is stored; order of rules does not matter, order of accounts does', () => {
+  it('patterns are compared trimmed, so a space at an end is no change; order of rules does not matter, order of accounts does', () => {
     const stored = { ' a* ': [1], b: [2, 3] }
     expect(sameRules(rulesOf(stored), stored)).toBe(true)
+    expect(rulesOf(stored).map((r) => r.pattern)).toEqual([' a* ', 'b']) // the stored key itself is kept
     expect(sameRules([newRule('b', [2, 3]), newRule(' a* ', [1])], stored)).toBe(true)
+    expect(sameRules([newRule('b', [2, 3]), newRule('a*', [1])], stored)).toBe(true)
+    expect(sameRules([newRule('b ', [2, 3]), newRule(' a* ', [1])], stored)).toBe(true)
     expect(sameRules([newRule('b', [3, 2]), newRule(' a* ', [1])], stored)).toBe(false)
-    expect(sameRules([newRule('b', [2, 3]), newRule('a*', [1])], stored)).toBe(false)
+    expect(sameRules([newRule('c', [2, 3]), newRule(' a* ', [1])], stored)).toBe(false)
     expect(sameRules([], null)).toBe(true)
     expect(sameRules([], {})).toBe(true)
     expect(canonicalRules(null)).toBe(canonicalRules({}))

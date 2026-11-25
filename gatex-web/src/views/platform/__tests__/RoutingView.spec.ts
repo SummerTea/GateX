@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
+import { http } from '@/api/http'
 import { setMockFault } from '@/api/mock'
 import { mockRoutingAccount, mockRoutingGroup, patchMockRoutingAccount, patchMockRoutingGroup } from '@/api/mock/routingData'
 import RoutingView from '../RoutingView.vue'
@@ -284,6 +285,36 @@ describe('RoutingView: rules and accounts of other platforms, edits by others', 
     const before = all()
     await openRouting('Claude 标准')
     await waitFor(() => all() === before + 1)
+  })
+
+  it('a space typed at the end of a pattern is no change', async () => {
+    await mount()
+    await openRouting('OpenAI 标准')
+    setInput($('[data-test=rule-pattern]') as HTMLInputElement, 'gpt-5* ')
+    await flushPromises()
+    expect($('[data-test=routing-save-blocked]')!.textContent).toBe('没有改动')
+  })
+
+  it('a failed read of all the groups is said, with a retry, and the editor still opens', async () => {
+    await mount()
+    setMockFault({ method: 'GET', path: '/admin/groups', status: 500, times: 1 })
+    await openRouting('Claude 标准')
+    await waitFor(() => !!$('[data-test=groups-error]'))
+    click($('[data-test=groups-error] button'))
+    await waitFor(() => !$('[data-test=groups-error]'))
+  })
+
+  it('a failed read before saving is reported as that, not as a fallback refusal, and nothing is sent', async () => {
+    await mount()
+    await openRouting('Claude Code 专用')
+    click($('[data-test=routing-enabled]'))
+    await flushPromises()
+    setMockFault({ method: 'GET', path: '/admin/groups/:id', status: 500, times: 1 })
+    click($('[data-test=routing-save]'))
+    await waitFor(() => !!$('[data-test=routing-form-error]'))
+    expect($('[data-test=routing-form-error]')!.textContent).toContain('保存前读取分组失败')
+    expect($('[data-test=routing-form-error]')!.textContent).not.toContain('服务端拒绝')
+    expect(groupPuts()).toHaveLength(0)
   })
 
   it('a composite group shows no editor, and the console link', async () => {
@@ -587,6 +618,30 @@ describe('RoutingView: account scheduling', () => {
     expect(accountPuts().map((c) => [c.url.split('/').pop(), c.body])).toEqual(expect.arrayContaining([['1', { priority: 8 }], ['9', { priority: 9 }]]))
     expect(accountPuts()).toHaveLength(2)
     expect([mockRoutingAccount(1)!.priority, mockRoutingAccount(9)!.priority]).toEqual([8, 9])
+  })
+
+  it('two fields of the SAME row in flight: the slower answer, which carries an older picture of the other field, does not put it back', async () => {
+    await mount()
+    await openAccounts('OpenAI 标准')
+    // The server handles the priority first (its answer shows the OLD concurrency), but that answer is held back on
+    // the way and arrives after the answer to the concurrency edit, which shows both new values.
+    const hold = http.interceptors.response.use(async (res) => {
+      if (res.config.method === 'put' && String(res.config.data).includes('"priority"')) await new Promise((r) => setTimeout(r, 150))
+      return res
+    })
+    try {
+      await edit('openai-main', 'priority', '6')
+      await edit('openai-main', 'concurrency', '12')
+      await waitFor(() => idle('openai-main', 'priority') && idle('openai-main', 'concurrency') && accountPuts().length === 2)
+      await waitFor(() => shown('openai-main', 'priority') === '6' && shown('openai-main', 'concurrency') === '12')
+      await waitFor(() => toasts('success').length === 2) // both answers are in
+    } finally {
+      http.interceptors.response.eject(hold)
+    }
+    expect(accountPuts().map((c) => c.body)).toEqual([{ priority: 6 }, { concurrency: 12 }])
+    expect([mockRoutingAccount(1)!.priority, mockRoutingAccount(1)!.concurrency]).toEqual([6, 12])
+    await answered()
+    expect([shown('openai-main', 'priority'), shown('openai-main', 'concurrency')]).toEqual(['6', '12'])
   })
 
   it('the row takes everything the server answers, not only the edited field', async () => {

@@ -5,6 +5,7 @@ export default {
   keywordPlaceholder: '分组名称',
   platform: '平台',
   loadFailed: '读取分组失败',
+  groupsLoadFailed: '读取全部分组失败，回退分组的名称和候选可能不是最新的',
   col: {
     name: '分组',
     platform: '平台',
@@ -38,6 +39,7 @@ export default {
     saved: '已保存路由设置',
     nothingChanged: '没有改动',
     saveFailed: '保存失败',
+    checkFailed: '保存前读取分组失败，没有保存',
     serverRefused: '服务端拒绝了这次保存，没有给出原因。回退分组的校验失败时就是这样，请检查回退分组的设置。',
     modelRouting: '模型路由',
     routingEnabled: '启用模型路由',

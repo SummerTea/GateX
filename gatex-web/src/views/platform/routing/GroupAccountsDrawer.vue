@@ -147,13 +147,20 @@ watch(
 
 const FIELD_LABEL = { priority: 'priority', concurrency: 'concurrency', load_factor: 'loadFactor' } as const
 
+/** Per row: the number of the last request sent, so only its answer may speak for the row's state. */
+const sent = new Map<number, number>()
+
 async function saveField(row: SchedulingAccount, field: keyof typeof FIELD_LABEL, value: number): Promise<void> {
   const field_ = t(`routing.accountsDrawer.col.${FIELD_LABEL[field]}`)
+  const mine = (sent.get(row.id) ?? 0) + 1
+  sent.set(row.id, mine)
   try {
     const saved = await updateAccountScheduling(row.id, { [field]: value } as SchedulingPatch)
-    // The answer is the truth now: the row is what the server stored (a cleared load factor is null), state included.
+    // The answer is the truth for the field it changed (a cleared load factor is null). The rest of the row (state, the
+    // other numbers) is taken from the answer to the LAST request sent only: with two fields in flight, the answer
+    // that comes back first or last must not put the other field back to what it was.
     const at = rows.value.findIndex((r) => r.id === row.id)
-    if (at >= 0) rows.value[at] = saved
+    if (at >= 0) rows.value[at] = { ...(mine === sent.get(row.id) ? saved : rows.value[at]), [field]: saved[field] }
     toast.success(t('routing.accountsDrawer.saved', { field: field_ }))
   } catch (e) {
     toast.error(`${t('routing.accountsDrawer.saveFailed', { field: field_ })}：${errorMessage(e)}`)

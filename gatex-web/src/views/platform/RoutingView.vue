@@ -65,6 +65,8 @@
       <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />
     </div>
 
+    <PanelError v-if="groupsError" :message="`${t('routing.groupsLoadFailed')}：${groupsError}`" data-test="groups-error" @retry="loadAll" />
+
     <SchedulerSettingsCard />
 
     <GroupRoutingDrawer :show="routingFor !== null" :group-id="routingFor" :groups="allGroups" @close="routingFor = null" @saved="onSaved" />
@@ -75,6 +77,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorMessage } from '@/api/errors'
 import { platformLabel, QUOTA_PLATFORMS } from '@/api/limits'
 import { listRoutingGroups, MAX_PAGE_SIZE, type RoutingGroup } from '@/api/routing'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, type Column } from '@/components/base'
@@ -82,6 +85,7 @@ import { Page, PageHeader, QueryField, QueryFilter, TableEmpty } from '@/compone
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
+import PanelError from '@/views/dashboard/PanelError.vue'
 import GroupAccountsDrawer from './routing/GroupAccountsDrawer.vue'
 import GroupRoutingDrawer from './routing/GroupRoutingDrawer.vue'
 import { COMPOSITE_PLATFORM, supportsRouting } from './routing/routingRules'
@@ -119,11 +123,18 @@ const platformOptions = computed(() => [{ value: '', label: t('keys.filter.all')
 
 /** Every group, for the names of the fallbacks and the candidates in the editor (the list itself is paged). */
 const allGroups = ref<RoutingGroup[]>([])
+const groupsError = ref('')
+let allSeq = 0
+/** Only the latest request may write (answers can arrive out of order). A failed read is said, and the list read before stays. */
 async function loadAll(): Promise<void> {
+  const mine = ++allSeq
   try {
-    allGroups.value = (await listRoutingGroups({ page: 1, page_size: MAX_PAGE_SIZE })).items
-  } catch {
-    // the names fall back to #id and the editor offers no candidates; the list shows its own error
+    const items = (await listRoutingGroups({ page: 1, page_size: MAX_PAGE_SIZE })).items
+    if (mine !== allSeq) return
+    allGroups.value = items
+    groupsError.value = ''
+  } catch (e) {
+    if (mine === allSeq) groupsError.value = errorMessage(e, t('routing.groupsLoadFailed'))
   }
 }
 onMounted(() => void loadAll())

@@ -302,7 +302,14 @@ async function submit(): Promise<void> {
   try {
     // The rules are replaced as a whole: if somebody changed them since this drawer read them, nothing is sent.
     if ('model_routing' in patch || 'model_routing_enabled' in patch) {
-      const fresh = await getRoutingGroup(g.id)
+      let fresh: RoutingGroup
+      try {
+        fresh = await getRoutingGroup(g.id)
+      } catch (e) {
+        // A failed read is a failed read: nothing was sent, and it is not a fallback refusal.
+        formError.value = `${t('routing.drawer.checkFailed')}：${errorMessage(e)}`
+        return
+      }
       if (canonicalRules(fresh.model_routing) !== canonicalRules(g.model_routing) || fresh.model_routing_enabled !== g.model_routing_enabled) {
         conflict.value = true
         return

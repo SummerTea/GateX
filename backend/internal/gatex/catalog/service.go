@@ -90,11 +90,14 @@ func shownVersion(m *Model) *int64 {
 	return m.DraftVersionID
 }
 
-func pendingDraft(m *Model) bool {
+// PendingDraft reports a draft that differs from the published version. Writes
+// drop a draft whose content returns to the published one, so a separate
+// draft version always is a real difference.
+func PendingDraft(m *Model) bool {
 	return m.DraftVersionID != nil && m.PublishedVersionID != nil && *m.DraftVersionID != *m.PublishedVersionID
 }
 
-// List returns one page of live models, newest change first, and the total.
+// List returns one page of models, newest change first, and the total.
 func (s *Service) List(ctx context.Context, f ListFilter, pg Page) ([]ListItem, int, error) {
 	f.Search = strings.TrimSpace(f.Search)
 	if f.Platform != "" {
@@ -108,7 +111,7 @@ func (s *Service) List(ctx context.Context, f ListFilter, pg Page) ([]ListItem, 
 	if pg.Limit <= 0 {
 		pg.Limit = 20
 	}
-	where := `m.deleted_at IS NULL AND ($1 = '' OR m.platform = $1) AND ($2 = '' OR m.status = $2)
+	where := `($1 = '' OR m.platform = $1) AND ($2 = '' OR m.status = $2)
   AND ($3 = '' OR m.code ILIKE $3 ESCAPE '\' OR v.display_name ILIKE $3 ESCAPE '\' OR v.vendor ILIKE $3 ESCAPE '\')`
 	from := `gatex_models m LEFT JOIN gatex_model_versions v ON v.id = COALESCE(m.published_version_id, m.draft_version_id)`
 	like := ""
@@ -131,7 +134,7 @@ ORDER BY m.updated_at DESC, m.id DESC LIMIT $4 OFFSET $5`, f.Platform, f.Status,
 			_ = rows.Close()
 			return nil, 0, fmt.Errorf("gatex catalog: list scan: %w", err)
 		}
-		it.PendingDraft = pendingDraft(&it.Model)
+		it.PendingDraft = PendingDraft(&it.Model)
 		items = append(items, it)
 	}
 	if err := rows.Close(); err != nil {
@@ -146,7 +149,7 @@ ORDER BY m.updated_at DESC, m.id DESC LIMIT $4 OFFSET $5`, f.Platform, f.Status,
 			ids = append(ids, *v)
 		}
 	}
-	versions, err := s.loadVersions(ctx, s.db, ids)
+	versions, err := loadVersions(ctx, s.db, ids)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -161,10 +164,10 @@ ORDER BY m.updated_at DESC, m.id DESC LIMIT $4 OFFSET $5`, f.Platform, f.Status,
 	return items, total, nil
 }
 
-// Get returns a live model with its draft and published versions.
+// Get returns a model with its draft and published versions.
 func (s *Service) Get(ctx context.Context, id int64) (*Detail, error) {
 	var d Detail
-	err := scanModel(s.db.QueryRowContext(ctx, `SELECT `+modelCols+` FROM gatex_models m WHERE m.id = $1 AND m.deleted_at IS NULL`, id), &d.Model)
+	err := scanModel(s.db.QueryRowContext(ctx, `SELECT `+modelCols+` FROM gatex_models m WHERE m.id = $1`, id), &d.Model)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrModelNotFound
 	}
@@ -178,7 +181,7 @@ func (s *Service) Get(ctx context.Context, id int64) (*Detail, error) {
 	if d.PublishedVersionID != nil {
 		ids = append(ids, *d.PublishedVersionID)
 	}
-	versions, err := s.loadVersions(ctx, s.db, ids)
+	versions, err := loadVersions(ctx, s.db, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -200,8 +203,8 @@ type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// loadVersions reads versions and their sources by id.
-func (s *Service) loadVersions(ctx context.Context, q querier, ids []int64) (map[int64]*Version, error) {
+// loadVersions reads versions and their sources by id (without the account view).
+func loadVersions(ctx context.Context, q querier, ids []int64) (map[int64]*Version, error) {
 	out := make(map[int64]*Version, len(ids))
 	if len(ids) == 0 {
 		return out, nil
@@ -242,6 +245,18 @@ FROM gatex_model_sources WHERE version_id = ANY($1) ORDER BY version_id, id`, pq
 		}
 	}
 	return out, rows.Err()
+}
+
+func loadVersion(ctx context.Context, q querier, id int64) (*Version, error) {
+	vs, err := loadVersions(ctx, q, []int64{id})
+	if err != nil {
+		return nil, err
+	}
+	v := vs[id]
+	if v == nil {
+		return nil, fmt.Errorf("gatex catalog: version %d not found", id)
+	}
+	return v, nil
 }
 
 // decorate fills the account view and health of every source (one upstream read).
@@ -297,14 +312,14 @@ func HealthOf(a *service.Account) string {
 	return HealthHealthy
 }
 
-// Candidates lists the API key accounts (optionally of one platform) with the
-// concrete keys of their model mapping. Wildcard keys are left out: a source
-// names one model.
+// Candidates lists the API key accounts of one platform with the concrete keys
+// of their model mapping. Wildcard keys are left out: a source names one model.
 func (s *Service) Candidates(ctx context.Context, platform string) ([]Candidate, error) {
-	if platform != "" {
-		if err := validPlatform(platform); err != nil {
-			return nil, err
-		}
+	if platform == "" {
+		return nil, invalid("platform", "required")
+	}
+	if err := validPlatform(platform); err != nil {
+		return nil, err
 	}
 	accs, err := s.accounts.ListAccountsForSchedulerScoreFilter(ctx, platform, service.AccountTypeAPIKey, "", "", 0, "")
 	if err != nil {
@@ -313,18 +328,13 @@ func (s *Service) Candidates(ctx context.Context, platform string) ([]Candidate,
 	out := make([]Candidate, 0, len(accs))
 	for i := range accs {
 		a := &accs[i]
-		if a.IsShadow() || a.Type != service.AccountTypeAPIKey {
+		if a.IsShadow() || a.Type != service.AccountTypeAPIKey || a.Platform != platform {
 			continue
 		}
 		out = append(out, Candidate{AccountID: a.ID, Name: a.Name, Platform: a.Platform, Status: a.Status,
 			Schedulable: a.Schedulable, Health: HealthOf(a), Models: mappingModels(a.Credentials)})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Platform != out[j].Platform {
-			return out[i].Platform < out[j].Platform
-		}
-		return out[i].Name < out[j].Name
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
@@ -349,41 +359,65 @@ func mappingModels(creds map[string]any) []CandidateModel {
 	return out
 }
 
-/* ---------------- writes ---------------- */
+/* ---------------- source accounts ---------------- */
 
-// checkAccounts verifies that every source account exists, is an API key
-// account (not a shadow) and is on the model's platform.
-func (s *Service) checkAccounts(ctx context.Context, platform string, srcs []SourceInput) error {
-	if len(srcs) == 0 {
+// accountSet caches upstream accounts for one write. Writes read the accounts
+// they can know in advance before taking the model lock; check reads any it
+// still lacks (rare: a platform change that keeps the current sources).
+type accountSet struct {
+	src    Accounts
+	loaded map[int64]bool
+	byID   map[int64]*service.Account
+}
+
+func newAccountSet(src Accounts) *accountSet {
+	return &accountSet{src: src, loaded: map[int64]bool{}, byID: map[int64]*service.Account{}}
+}
+
+func (a *accountSet) load(ctx context.Context, srcs []SourceInput) error {
+	var ids []int64
+	for _, x := range srcs {
+		if !a.loaded[x.AccountID] {
+			a.loaded[x.AccountID] = true
+			ids = append(ids, x.AccountID)
+		}
+	}
+	if len(ids) == 0 {
 		return nil
 	}
-	ids := make([]int64, 0, len(srcs))
-	for _, x := range srcs {
-		ids = append(ids, x.AccountID)
-	}
-	accs, err := s.accounts.GetAccountsByIDs(ctx, ids)
+	accs, err := a.src.GetAccountsByIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("gatex catalog: read accounts: %w", err)
 	}
-	byID := make(map[int64]*service.Account, len(accs))
-	for _, a := range accs {
-		if a != nil {
-			byID[a.ID] = a
-		}
-	}
-	for _, x := range srcs {
-		a := byID[x.AccountID]
-		switch {
-		case a == nil:
-			return fmt.Errorf("%w: %d", ErrAccountNotFound, x.AccountID)
-		case a.Type != service.AccountTypeAPIKey || a.IsShadow():
-			return fmt.Errorf("%w: %d", ErrAccountUnsupported, x.AccountID)
-		case a.Platform != platform:
-			return fmt.Errorf("%w: account %d is %s", ErrPlatformMismatch, x.AccountID, a.Platform)
+	for _, acc := range accs {
+		if acc != nil {
+			a.byID[acc.ID] = acc
 		}
 	}
 	return nil
 }
+
+// check verifies that every source account exists, is an API key account (not
+// a shadow) and is on the model's platform; an error names the account.
+func (a *accountSet) check(ctx context.Context, platform string, srcs []SourceInput) error {
+	if err := a.load(ctx, srcs); err != nil {
+		return err
+	}
+	for _, x := range srcs {
+		acc := a.byID[x.AccountID]
+		switch {
+		case acc == nil:
+			return sourceErr(x.AccountID, ErrAccountNotFound)
+		case acc.Type != service.AccountTypeAPIKey || acc.IsShadow():
+			return sourceErr(x.AccountID, ErrAccountUnsupported)
+		case acc.Platform != platform:
+			return sourceErr(x.AccountID, ErrPlatformMismatch)
+		}
+	}
+	return nil
+}
+
+/* ---------------- writes ---------------- */
 
 // Create adds a draft model with its first version and returns it.
 func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInput) (*Detail, error) {
@@ -393,14 +427,14 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 		in.Access = AccessAll
 	}
 	in.Version.normalize()
-	if err := firstErr(validCode(in.Code), validPlatform(in.Platform), validAccess(in.Access), in.Version.validate()); err != nil {
+	if err := firstErr(validPlatform(in.Platform), validCode(in.Code, in.Platform), validAccess(in.Access), in.Version.validate()); err != nil {
 		return nil, err
 	}
 	srcs, err := normalizeSources(in.Sources)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkAccounts(ctx, in.Platform, srcs); err != nil {
+	if err := newAccountSet(s.accounts).check(ctx, in.Platform, srcs); err != nil {
 		return nil, err
 	}
 	var id int64
@@ -427,59 +461,99 @@ VALUES ($1, $2, $3, $4) RETURNING id`, in.Code, in.Platform, in.Access, nullable
 
 // Update replaces the draft (copying the newest version first when there is no
 // editable one). Code and platform may change only until the first publication.
+// Nothing is written (not even the row version) when nothing changes, and a
+// draft that ends up equal to the published version is dropped.
 func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in UpdateInput) (*Detail, error) {
 	in.Code = NormalizeCode(in.Code)
 	in.Platform = strings.TrimSpace(in.Platform)
 	in.Version.normalize()
-	if err := firstErr(validCode(in.Code), validPlatform(in.Platform), validAccess(in.Access), in.Version.validate()); err != nil {
+	if err := firstErr(validPlatform(in.Platform), validCode(in.Code, in.Platform), in.Version.validate()); err != nil {
 		return nil, err
 	}
+	accs := newAccountSet(s.accounts)
 	var replace []SourceInput
 	if in.Sources != nil {
 		var err error
 		if replace, err = normalizeSources(*in.Sources); err != nil {
 			return nil, err
 		}
+		if err := accs.load(ctx, replace); err != nil {
+			return nil, err
+		}
 	}
-	err := s.write(ctx, id, in.RowVersion, actorMemberID, func(tx *sql.Tx, m *Model) error {
-		if m.PublishedVersionID != nil && (in.Code != m.Code || in.Platform != m.Platform) {
-			return ErrCodeLocked
+	err := s.write(ctx, id, in.RowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
+		codeChanged := in.Code != m.Code || in.Platform != m.Platform
+		if m.PublishedVersionID != nil && codeChanged {
+			return false, ErrCodeLocked
 		}
-		vid, err := ensureDraft(ctx, tx, m, actorMemberID)
+		cur, err := currentDraft(ctx, tx, m)
 		if err != nil {
-			return err
+			return false, err
 		}
-		current, err := draftSources(ctx, tx, vid)
-		if err != nil {
-			return err
+		_, curSrcs := inputOf(cur)
+		want := curSrcs
+		if in.Sources != nil {
+			want = replace
+		}
+		contentChanged := !sameContent(cur, in.Version, want)
+		if !codeChanged && !contentChanged {
+			return false, nil
 		}
 		// Accounts already on the draft are checked again only when the platform
 		// changes: a source whose account vanished upstream must not block
 		// editing the rest of the draft (it shows as missing).
-		check := current
-		if in.Sources != nil {
-			check = replace
-		}
+		check := want
 		if in.Platform == m.Platform {
-			check = newSources(check, current)
+			check = newSources(want, curSrcs)
 		}
-		if err := s.checkAccounts(ctx, in.Platform, check); err != nil {
-			return err
+		if err := accs.check(ctx, in.Platform, check); err != nil {
+			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET code = $2, platform = $3, access = $4 WHERE id = $1`,
-			m.ID, in.Code, in.Platform, in.Access); err != nil {
-			return mapPG(err)
+		if codeChanged {
+			if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET code = $2, platform = $3 WHERE id = $1`,
+				m.ID, in.Code, in.Platform); err != nil {
+				return false, mapPG(err)
+			}
+		}
+		if !contentChanged {
+			return true, nil
+		}
+		vid, err := ensureDraft(ctx, tx, m, actorMemberID)
+		if err != nil {
+			return false, err
 		}
 		if err := updateVersion(ctx, tx, vid, in.Version); err != nil {
-			return err
+			return false, err
 		}
 		if in.Sources != nil {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM gatex_model_sources WHERE version_id = $1`, vid); err != nil {
-				return mapPG(err)
+				return false, mapPG(err)
 			}
-			return insertSources(ctx, tx, vid, replace)
+			if err := insertSources(ctx, tx, vid, replace); err != nil {
+				return false, err
+			}
 		}
-		return nil
+		return true, collapseDraft(ctx, tx, m)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
+// SetAccess sets who may use the model. It is the model's, not a version's:
+// it applies at once and creates no draft. Setting the current value writes
+// nothing.
+func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion int64, access string) (*Detail, error) {
+	if err := validAccess(access); err != nil {
+		return nil, err
+	}
+	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
+		if m.Access == access {
+			return false, nil
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE gatex_models SET access = $2 WHERE id = $1`, m.ID, access)
+		return true, mapPG(err)
 	})
 	if err != nil {
 		return nil, err
@@ -491,24 +565,34 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 func (s *Service) AddSource(ctx context.Context, actorMemberID, id, rowVersion int64, src SourceInput) (*Detail, error) {
 	src.UpstreamModel = strings.TrimSpace(src.UpstreamModel)
 	if err := validSource(src); err != nil {
+		if src.AccountID > 0 {
+			return nil, sourceErr(src.AccountID, err)
+		}
 		return nil, err
 	}
-	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) error {
-		if err := s.checkAccounts(ctx, m.Platform, []SourceInput{src}); err != nil {
-			return err
+	accs := newAccountSet(s.accounts)
+	if err := accs.load(ctx, []SourceInput{src}); err != nil {
+		return nil, err
+	}
+	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
+		if err := accs.check(ctx, m.Platform, []SourceInput{src}); err != nil {
+			return false, err
 		}
 		vid, err := ensureDraft(ctx, tx, m, actorMemberID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM gatex_model_sources WHERE version_id = $1`, vid).Scan(&n); err != nil {
-			return err
+			return false, err
 		}
 		if n >= MaxSources {
-			return ErrTooManySources
+			return false, ErrTooManySources
 		}
-		return insertSources(ctx, tx, vid, []SourceInput{src})
+		if err := insertSources(ctx, tx, vid, []SourceInput{src}); err != nil {
+			return false, err
+		}
+		return true, collapseDraft(ctx, tx, m)
 	})
 	if err != nil {
 		return nil, err
@@ -518,19 +602,19 @@ func (s *Service) AddSource(ctx context.Context, actorMemberID, id, rowVersion i
 
 // RemoveSource removes the draft's source on accountID.
 func (s *Service) RemoveSource(ctx context.Context, actorMemberID, id, rowVersion, accountID int64) (*Detail, error) {
-	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) error {
+	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		vid, err := ensureDraft(ctx, tx, m, actorMemberID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM gatex_model_sources WHERE version_id = $1 AND account_id = $2`, vid, accountID)
 		if err != nil {
-			return mapPG(err)
+			return false, mapPG(err)
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrSourceNotFound
+			return false, sourceErr(accountID, ErrSourceNotFound)
 		}
-		return nil
+		return true, collapseDraft(ctx, tx, m)
 	})
 	if err != nil {
 		return nil, err
@@ -541,15 +625,15 @@ func (s *Service) RemoveSource(ctx context.Context, actorMemberID, id, rowVersio
 // SetStatus delists a published model or relists a delisted one. It changes
 // the status only; the gateway follows in S2.
 func (s *Service) SetStatus(ctx context.Context, actorMemberID, id, rowVersion int64, status string) (*Detail, error) {
-	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) error {
+	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		switch {
 		case status == StatusDelisted && m.Status == StatusPublished,
 			status == StatusPublished && m.Status == StatusDelisted && m.PublishedVersionID != nil:
 		default:
-			return ErrInvalidTransition
+			return false, ErrInvalidTransition
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE gatex_models SET status = $2 WHERE id = $1`, m.ID, status)
-		return mapPG(err)
+		return true, mapPG(err)
 	})
 	if err != nil {
 		return nil, err
@@ -557,7 +641,8 @@ func (s *Service) SetStatus(ctx context.Context, actorMemberID, id, rowVersion i
 	return s.Get(ctx, id)
 }
 
-// Delete removes a model that was never published, with its versions and sources.
+// Delete removes a model that was never published, with its versions and
+// sources (a hard delete; a published model is delisted instead).
 func (s *Service) Delete(ctx context.Context, id, rowVersion int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		m, err := lockModel(ctx, tx, id, rowVersion)
@@ -572,15 +657,19 @@ func (s *Service) Delete(ctx context.Context, id, rowVersion int64) error {
 	})
 }
 
-// write runs fn on the locked model when rowVersion is current, then bumps the
-// row version and the update stamp.
-func (s *Service) write(ctx context.Context, id, rowVersion, actorMemberID int64, fn func(tx *sql.Tx, m *Model) error) error {
+// write runs fn on the locked model when rowVersion is current; when fn
+// changed something it bumps the row version and the update stamp.
+//
+// Lock order: the model row first, then its versions. Publication (S2) must
+// take the model row the same way before it freezes a version.
+func (s *Service) write(ctx context.Context, id, rowVersion, actorMemberID int64, fn func(tx *sql.Tx, m *Model) (bool, error)) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		m, err := lockModel(ctx, tx, id, rowVersion)
 		if err != nil {
 			return err
 		}
-		if err := fn(tx, m); err != nil {
+		changed, err := fn(tx, m)
+		if err != nil || !changed {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE gatex_models SET row_version = row_version + 1, updated_at = NOW(),
@@ -591,8 +680,7 @@ func (s *Service) write(ctx context.Context, id, rowVersion, actorMemberID int64
 
 func lockModel(ctx context.Context, tx *sql.Tx, id, rowVersion int64) (*Model, error) {
 	var m Model
-	err := scanModel(tx.QueryRowContext(ctx, `SELECT `+modelCols+` FROM gatex_models m
-WHERE m.id = $1 AND m.deleted_at IS NULL FOR UPDATE`, id), &m)
+	err := scanModel(tx.QueryRowContext(ctx, `SELECT `+modelCols+` FROM gatex_models m WHERE m.id = $1 FOR UPDATE`, id), &m)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrModelNotFound
 	}
@@ -603,6 +691,19 @@ WHERE m.id = $1 AND m.deleted_at IS NULL FOR UPDATE`, id), &m)
 		return nil, ErrStale
 	}
 	return &m, nil
+}
+
+// currentDraft is the content an edit starts from: the draft version (which is
+// the published one when there is no pending draft).
+func currentDraft(ctx context.Context, tx *sql.Tx, m *Model) (*Version, error) {
+	id := m.DraftVersionID
+	if id == nil {
+		id = m.PublishedVersionID
+	}
+	if id == nil {
+		return nil, fmt.Errorf("gatex catalog: model %d has no version", m.ID)
+	}
+	return loadVersion(ctx, tx, *id)
 }
 
 // ensureDraft returns the id of the editable draft version, creating it as a
@@ -643,21 +744,33 @@ SELECT $2, account_id, upstream_model, enabled FROM gatex_model_sources WHERE ve
 	return vid, nil
 }
 
-func draftSources(ctx context.Context, tx *sql.Tx, vid int64) ([]SourceInput, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT account_id, upstream_model, enabled FROM gatex_model_sources WHERE version_id = $1 ORDER BY id`, vid)
+// collapseDraft drops a separate, unfrozen draft whose content equals the
+// published version: the model points its draft back at the published one, so
+// it shows no pending change.
+func collapseDraft(ctx context.Context, tx *sql.Tx, m *Model) error {
+	if !PendingDraft(m) {
+		return nil
+	}
+	vs, err := loadVersions(ctx, tx, []int64{*m.DraftVersionID, *m.PublishedVersionID})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var out []SourceInput
-	for rows.Next() {
-		var x SourceInput
-		if err := rows.Scan(&x.AccountID, &x.UpstreamModel, &x.Enabled); err != nil {
-			return nil, err
-		}
-		out = append(out, x)
+	draft, pub := vs[*m.DraftVersionID], vs[*m.PublishedVersionID]
+	if draft == nil || pub == nil || draft.FrozenAt != nil {
+		return nil
 	}
-	return out, rows.Err()
+	in, srcs := inputOf(draft)
+	if !sameContent(pub, in, srcs) {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET draft_version_id = published_version_id WHERE id = $1`, m.ID); err != nil {
+		return mapPG(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM gatex_model_versions WHERE id = $1`, draft.ID); err != nil {
+		return mapPG(err)
+	}
+	m.DraftVersionID = m.PublishedVersionID
+	return nil
 }
 
 // newSources is the part of srcs whose account is not among current.
@@ -703,7 +816,10 @@ func insertSources(ctx context.Context, tx *sql.Tx, vid int64, srcs []SourceInpu
 	for _, x := range srcs {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO gatex_model_sources (version_id, account_id, upstream_model, enabled)
 VALUES ($1, $2, $3, $4)`, vid, x.AccountID, x.UpstreamModel, x.Enabled); err != nil {
-			return mapPG(err)
+			if err = mapPG(err); errors.Is(err, ErrSourceExists) {
+				return sourceErr(x.AccountID, err)
+			}
+			return err
 		}
 	}
 	return nil
@@ -731,12 +847,14 @@ func mapPG(err error) error {
 		return err
 	}
 	switch {
-	case pe.Code == "23505" && pe.Constraint == "gatex_models_code_live_uidx":
+	case pe.Code == "23505" && pe.Constraint == "gatex_models_code_key":
 		return fmt.Errorf("%w: %w", ErrCodeTaken, err)
 	case pe.Code == "23505" && pe.Constraint == "gatex_model_sources_version_id_account_id_key":
 		return fmt.Errorf("%w: %w", ErrSourceExists, err)
 	case pe.Code == "23001" && pe.Constraint == "gatex_models_code_locked":
 		return fmt.Errorf("%w: %w", ErrCodeLocked, err)
+	case pe.Code == "23001" && pe.Constraint == "gatex_model_version_frozen":
+		return fmt.Errorf("%w: %w", ErrVersionFrozen, err)
 	}
 	return err
 }

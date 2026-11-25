@@ -4,11 +4,13 @@ package catalog
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -17,21 +19,68 @@ import (
 func f(v float64) *float64 { return &v }
 
 func TestValidCode(t *testing.T) {
-	for _, ok := range []string{"gpt-4o", "claude-sonnet-5-5", "qwen/qwen3-coder", "glm-4.6", "deepseek:v3", "a"} {
-		require.NoError(t, validCode(ok), ok)
+	for _, ok := range []string{"gpt-4o", "claude-sonnet-5-5", "qwen/qwen3-coder", "glm-4.6", "a_b", "a"} {
+		require.NoError(t, validCode(ok, "openai"), ok)
 	}
-	for _, bad := range []string{"", "GPT-4o", "-x", "a b", "模型", strings.Repeat("a", 129), "x*"} {
-		require.ErrorIs(t, validCode(bad), ErrInvalidInput, bad)
+	// ':' is refused everywhere (Gemini's models/{model}:method); '/' only on gemini.
+	for _, bad := range []string{"", "GPT-4o", "-x", "a b", "模型", strings.Repeat("a", 129), "x*", "deepseek:v3"} {
+		require.ErrorIs(t, validCode(bad, "openai"), ErrInvalidInput, bad)
 	}
+	require.NoError(t, validCode("gemini-2.5-pro", "gemini"))
+	require.ErrorIs(t, validCode("google/gemini-2.5-pro", "gemini"), ErrInvalidInput)
+	require.NoError(t, validCode("google/gemini-2.5-pro", "openai"))
 	require.Equal(t, "gpt-4o", NormalizeCode("  GPT-4o "))
 }
 
 func TestValidPlatform(t *testing.T) {
-	require.NoError(t, validPlatform("openai"))
-	require.NoError(t, validPlatform("opencode_go"))
-	for _, bad := range []string{"", "composite", "OpenAI", "a", "x-y"} {
+	// Upstream's concrete platforms (domain.platformList), nothing else.
+	for _, ok := range []string{"openai", "anthropic", "gemini", "antigravity", "grok", "kimi", "zhipu", "deepseek", "minimax", "opencode_go", "typesafe", "command_code", "cline"} {
+		require.NoError(t, validPlatform(ok), ok)
+	}
+	for _, bad := range []string{"", "composite", "OpenAI", "a", "x-y", "kiro", "bogus_platform"} {
 		require.ErrorIs(t, validPlatform(bad), ErrInvalidInput, bad)
 	}
+}
+
+func TestParsePrices(t *testing.T) {
+	p, err := ParsePrices([]byte(`{"input_price":0.0000025,"output_price":null,"cache_read_price":1.25e-7}`))
+	require.NoError(t, err)
+	require.Equal(t, 0.0000025, *p.InputPrice)
+	require.Nil(t, p.OutputPrice)
+	require.Equal(t, 1.25e-7, *p.CacheReadPrice)
+	for _, empty := range []string{``, `null`, `{}`} {
+		p, err = ParsePrices([]byte(empty))
+		require.NoError(t, err, empty)
+		require.True(t, p.Equal(Prices{}))
+	}
+	// An unknown key is refused by name, not dropped.
+	for raw, field := range map[string]string{
+		`{"input_price":1e-6,"cache_write_1h_price":1e-6}`: "prices.cache_write_1h_price",
+		`{"input":1}`:              "prices.input",
+		`{"input_price":"1"}`:      "prices.input_price",
+		`[1]`:                      "prices",
+		`{"per_request_price":{}}`: "prices.per_request_price",
+	} {
+		_, err := ParsePrices([]byte(raw))
+		var ie *InputError
+		require.True(t, errors.As(err, &ie), raw)
+		require.Equal(t, field, ie.Field, raw)
+	}
+}
+
+func TestSameContent(t *testing.T) {
+	v := &Version{DisplayName: "GPT", ModelType: "chat", BillingMode: BillingToken, Prices: Prices{InputPrice: f(1e-6)},
+		Sources: []Source{{AccountID: 1, UpstreamModel: "a", Enabled: true}, {AccountID: 2, UpstreamModel: "b"}}}
+	in, srcs := inputOf(v)
+	require.True(t, sameContent(v, in, srcs))
+	// Source order does not matter.
+	require.True(t, sameContent(v, in, []SourceInput{srcs[1], srcs[0]}))
+	in2 := in
+	in2.Prices = Prices{InputPrice: f(2e-6)}
+	require.False(t, sameContent(v, in2, srcs))
+	require.False(t, sameContent(v, in, srcs[:1]))
+	require.False(t, sameContent(v, in, []SourceInput{srcs[0], {AccountID: 2, UpstreamModel: "b", Enabled: true}}))
+	require.False(t, sameContent(nil, in, srcs))
 }
 
 func TestValidPrices(t *testing.T) {
@@ -39,6 +88,7 @@ func TestValidPrices(t *testing.T) {
 	require.NoError(t, validPrices(BillingToken, Prices{InputPrice: f(3e-6), OutputPrice: f(15e-6), CacheWritePrice: f(3.75e-6), CacheReadPrice: f(0.3e-6)}))
 	require.NoError(t, validPrices(BillingPerRequest, Prices{PerRequestPrice: f(0.04)}))
 	require.NoError(t, validPrices(BillingImage, Prices{PerRequestPrice: f(0)}))
+	require.NoError(t, validPrices(BillingVideo, Prices{PerRequestPrice: f(0.5)}))
 
 	cases := []struct {
 		mode  string
@@ -53,7 +103,8 @@ func TestValidPrices(t *testing.T) {
 		{BillingToken, Prices{InputPrice: f(3)}, "prices.input_price"},
 		{BillingPerRequest, Prices{InputPrice: f(1e-6)}, "prices.input_price"},
 		{BillingPerRequest, Prices{PerRequestPrice: f(MaxRequestPrice + 1)}, "prices.per_request_price"},
-		{"video", Prices{}, "billing_mode"},
+		{BillingVideo, Prices{OutputPrice: f(1e-6)}, "prices.output_price"},
+		{"audio", Prices{}, "billing_mode"},
 	}
 	for _, c := range cases {
 		err := validPrices(c.mode, c.p)
@@ -95,10 +146,15 @@ func TestNormalizeSources(t *testing.T) {
 
 	_, err = normalizeSources([]SourceInput{{AccountID: 1, UpstreamModel: "a"}, {AccountID: 1, UpstreamModel: "b"}})
 	require.ErrorIs(t, err, ErrSourceExists)
+	var se *SourceError
+	require.ErrorAs(t, err, &se)
+	require.EqualValues(t, 1, se.AccountID)
 	_, err = normalizeSources([]SourceInput{{AccountID: 0, UpstreamModel: "a"}})
 	require.ErrorIs(t, err, ErrInvalidInput)
-	_, err = normalizeSources([]SourceInput{{AccountID: 1, UpstreamModel: "  "}})
+	_, err = normalizeSources([]SourceInput{{AccountID: 7, UpstreamModel: "  "}})
 	require.ErrorIs(t, err, ErrInvalidInput)
+	require.ErrorAs(t, err, &se)
+	require.EqualValues(t, 7, se.AccountID)
 	_, err = normalizeSources([]SourceInput{{AccountID: 1, UpstreamModel: "a b"}})
 	require.ErrorIs(t, err, ErrInvalidInput)
 	many := make([]SourceInput, MaxSources+1)
@@ -126,6 +182,19 @@ func TestHealthOf(t *testing.T) {
 	require.Equal(t, HealthUnschedulable, HealthOf(&service.Account{Status: "active", Schedulable: true, RateLimitResetAt: &future}))
 	require.Equal(t, HealthError, HealthOf(&service.Account{Status: "error", Schedulable: true}))
 	require.Equal(t, HealthDisabled, HealthOf(&service.Account{Status: "inactive", Schedulable: true}))
+}
+
+func TestMapPG(t *testing.T) {
+	pe := func(code, constraint string) error {
+		return fmt.Errorf("exec: %w", &pq.Error{Code: pq.ErrorCode(code), Constraint: constraint})
+	}
+	require.ErrorIs(t, mapPG(pe("23505", "gatex_models_code_key")), ErrCodeTaken)
+	require.ErrorIs(t, mapPG(pe("23505", "gatex_model_sources_version_id_account_id_key")), ErrSourceExists)
+	require.ErrorIs(t, mapPG(pe("23001", "gatex_models_code_locked")), ErrCodeLocked)
+	require.ErrorIs(t, mapPG(pe("23001", "gatex_model_version_frozen")), ErrVersionFrozen)
+	other := pe("23505", "something_else")
+	require.Equal(t, other, mapPG(other))
+	require.NoError(t, mapPG(nil))
 }
 
 func TestNewSources(t *testing.T) {

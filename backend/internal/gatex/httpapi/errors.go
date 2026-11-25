@@ -171,15 +171,18 @@ var errTable = []errEntry{
 	// --- catalog
 	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
-	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code"},
+	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code", kind: kindWithData},
 	{err: catalog.ErrCodeLocked, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_LOCKED", msg: "code and platform cannot change after the model was published"},
+	{err: catalog.ErrVersionFrozen, status: http.StatusConflict, reason: "GATEX_MODEL_VERSION_FROZEN", msg: "the version was published in the meantime; reload and try again"},
+	// Source errors carry data.account_id (the row they are about); checked
+	// before ErrInvalidInput, which an invalid source also wraps.
+	{err: catalog.ErrSourceExists, status: http.StatusConflict, reason: "GATEX_MODEL_SOURCE_EXISTS", msg: "the account is already a source of this model", kind: kindWithData},
+	{err: catalog.ErrSourceNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_SOURCE_NOT_FOUND", msg: "source not found", kind: kindWithData},
+	{err: catalog.ErrAccountNotFound, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_FOUND", msg: "a source account does not exist", kind: kindWithData},
+	{err: catalog.ErrAccountUnsupported, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_UNSUPPORTED", msg: "only API key accounts can serve catalog models", kind: kindWithData},
+	{err: catalog.ErrPlatformMismatch, status: http.StatusBadRequest, reason: "GATEX_MODEL_PLATFORM_MISMATCH", msg: "a source account is on another platform than the model", kind: kindWithData},
 	{err: catalog.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_MODEL_INVALID", msg: "invalid model field", kind: kindWithData},
-	{err: catalog.ErrSourceExists, status: http.StatusConflict, reason: "GATEX_MODEL_SOURCE_EXISTS", msg: "the account is already a source of this model"},
-	{err: catalog.ErrSourceNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_SOURCE_NOT_FOUND", msg: "source not found"},
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
-	{err: catalog.ErrAccountNotFound, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_FOUND", msg: "a source account does not exist"},
-	{err: catalog.ErrAccountUnsupported, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_UNSUPPORTED", msg: "only API key accounts can serve catalog models"},
-	{err: catalog.ErrPlatformMismatch, status: http.StatusBadRequest, reason: "GATEX_MODEL_PLATFORM_MISMATCH", msg: "a source account is on another platform than the model"},
 	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -31,7 +32,10 @@ func (a *API) registerCatalog(ad gin.IRouter) {
 	g.DELETE("/models/:id/sources/:account_id", a.removeCatalogSource)
 	g.POST("/models/:id/delist", a.setCatalogStatus(catalog.StatusDelisted))
 	g.POST("/models/:id/relist", a.setCatalogStatus(catalog.StatusPublished))
-	g.GET("/source-candidates", a.catalogCandidates)
+	g.POST("/models/:id/access", a.setCatalogAccess)
+	// Reads the platform's accounts with their credentials: rate-limited like
+	// the other heavy admin reads, and only one platform at a time.
+	g.GET("/source-candidates", a.d.Heavy, a.catalogCandidates)
 }
 
 /* ---------------- DTOs ---------------- */
@@ -112,7 +116,7 @@ func toCatalogModel(m *catalog.Model) catalogModelDTO {
 		RowVersion:       m.RowVersion,
 		LastPublishError: m.LastPublishError,
 		CodeLocked:       m.PublishedVersionID != nil,
-		PendingDraft:     m.DraftVersionID != nil && m.PublishedVersionID != nil && *m.DraftVersionID != *m.PublishedVersionID,
+		PendingDraft:     catalog.PendingDraft(m),
 		CreatedAt:        m.CreatedAt,
 		UpdatedAt:        m.UpdatedAt,
 	}
@@ -140,18 +144,23 @@ func toCatalogDetail(d *catalog.Detail) catalogDetailDTO {
 /* ---------------- requests ---------------- */
 
 type catalogVersionReq struct {
-	DisplayName   string         `json:"display_name"`
-	Vendor        string         `json:"vendor"`
-	ModelType     string         `json:"model_type"`
-	ContextWindow int            `json:"context_window"`
-	Description   string         `json:"description"`
-	BillingMode   string         `json:"billing_mode"`
-	Prices        catalog.Prices `json:"prices"`
+	DisplayName   string `json:"display_name"`
+	Vendor        string `json:"vendor"`
+	ModelType     string `json:"model_type"`
+	ContextWindow int    `json:"context_window"`
+	Description   string `json:"description"`
+	BillingMode   string `json:"billing_mode"`
+	// Prices is parsed by catalog.ParsePrices: an unknown key is a 400 naming it.
+	Prices json.RawMessage `json:"prices"`
 }
 
-func (r catalogVersionReq) input() catalog.VersionInput {
+func (r catalogVersionReq) input() (catalog.VersionInput, error) {
+	p, err := catalog.ParsePrices(r.Prices)
+	if err != nil {
+		return catalog.VersionInput{}, err
+	}
 	return catalog.VersionInput{DisplayName: r.DisplayName, Vendor: r.Vendor, ModelType: r.ModelType,
-		ContextWindow: r.ContextWindow, Description: r.Description, BillingMode: r.BillingMode, Prices: r.Prices}
+		ContextWindow: r.ContextWindow, Description: r.Description, BillingMode: r.BillingMode, Prices: p}, nil
 }
 
 type catalogSourceReq struct {
@@ -181,11 +190,12 @@ type catalogCreateReq struct {
 	Sources []catalogSourceReq `json:"sources"`
 }
 
+// catalogUpdateReq replaces the draft. Access is not part of it (POST
+// /models/:id/access): it is the model's and applies at once.
 type catalogUpdateReq struct {
 	RowVersion int64  `json:"row_version" binding:"required,gt=0"`
 	Code       string `json:"code" binding:"required"`
 	Platform   string `json:"platform" binding:"required"`
-	Access     string `json:"access" binding:"required"`
 	catalogVersionReq
 	// Absent keeps the draft's sources; an array (possibly empty) replaces them.
 	Sources *[]catalogSourceReq `json:"sources"`
@@ -195,6 +205,11 @@ type catalogRowVersionReq struct {
 	RowVersion int64 `json:"row_version" binding:"required,gt=0"`
 }
 
+type catalogAccessReq struct {
+	RowVersion int64  `json:"row_version" binding:"required,gt=0"`
+	Access     string `json:"access" binding:"required"`
+}
+
 type catalogAddSourceReq struct {
 	RowVersion int64 `json:"row_version" binding:"required,gt=0"`
 	catalogSourceReq
@@ -202,14 +217,22 @@ type catalogAddSourceReq struct {
 
 /* ---------------- handlers ---------------- */
 
-// catalogFail renders a catalog error; an invalid field is named in data.field.
+// catalogFail renders a catalog error. data.field names an invalid field (code
+// for a taken code), data.account_id the source an error is about.
 func catalogFail(c *gin.Context, err error) {
+	data := gin.H{}
 	var ie *catalog.InputError
 	if errors.As(err, &ie) {
-		fail(c, err, gin.H{"field": ie.Field, "reason": ie.Reason})
-		return
+		data["field"], data["reason"] = ie.Field, ie.Reason
 	}
-	fail(c, err, nil)
+	if errors.Is(err, catalog.ErrCodeTaken) {
+		data["field"] = "code"
+	}
+	var se *catalog.SourceError
+	if errors.As(err, &se) {
+		data["account_id"] = se.AccountID
+	}
+	fail(c, err, data)
 }
 
 func actorMemberID(c *gin.Context) int64 {
@@ -269,8 +292,13 @@ func (a *API) createCatalogModel(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	v, err := req.input()
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
 	d, err := a.d.Catalog.Create(c.Request.Context(), actorMemberID(c), catalog.CreateInput{Code: req.Code, Platform: req.Platform,
-		Access: req.Access, Version: req.input(), Sources: sourceInputs(req.Sources)})
+		Access: req.Access, Version: v, Sources: sourceInputs(req.Sources)})
 	if err != nil {
 		catalogFail(c, err)
 		return
@@ -287,7 +315,12 @@ func (a *API) updateCatalogModel(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	in := catalog.UpdateInput{RowVersion: req.RowVersion, Code: req.Code, Platform: req.Platform, Access: req.Access, Version: req.input()}
+	v, err := req.input()
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	in := catalog.UpdateInput{RowVersion: req.RowVersion, Code: req.Code, Platform: req.Platform, Version: v}
 	if req.Sources != nil {
 		s := sourceInputs(*req.Sources)
 		in.Sources = &s
@@ -371,6 +404,23 @@ func (a *API) setCatalogStatus(status string) gin.HandlerFunc {
 		}
 		response.Success(c, toCatalogDetail(d))
 	}
+}
+
+func (a *API) setCatalogAccess(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req catalogAccessReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	d, err := a.d.Catalog.SetAccess(c.Request.Context(), actorMemberID(c), id, req.RowVersion, strings.TrimSpace(req.Access))
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
 }
 
 func (a *API) catalogCandidates(c *gin.Context) {

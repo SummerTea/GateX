@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
@@ -21,8 +22,9 @@ func TestMain(m *testing.M) { os.Exit(testharness.Run(m)) }
 
 // fakeAccounts stands in for upstream's admin service.
 type fakeAccounts struct {
-	mu   sync.Mutex
-	byID map[int64]*service.Account
+	mu    sync.Mutex
+	byID  map[int64]*service.Account
+	reads int
 }
 
 func (f *fakeAccounts) put(a service.Account) {
@@ -40,6 +42,7 @@ func (f *fakeAccounts) drop(id int64) {
 func (f *fakeAccounts) GetAccountsByIDs(_ context.Context, ids []int64) ([]*service.Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.reads++
 	var out []*service.Account
 	for _, id := range ids {
 		if a := f.byID[id]; a != nil {
@@ -88,11 +91,12 @@ func newEnv(t *testing.T) *env {
 
 func f(v float64) *float64 { return &v }
 
+var baseVersion = catalog.VersionInput{DisplayName: "GPT-4o", Vendor: "OpenAI", ContextWindow: 128000,
+	Prices: catalog.Prices{InputPrice: f(2.5e-6), OutputPrice: f(10e-6)}}
+
 func (e *env) create(code string, srcs ...catalog.SourceInput) *catalog.Detail {
 	e.t.Helper()
-	d, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: code, Platform: "openai",
-		Version: catalog.VersionInput{DisplayName: "GPT-4o", Vendor: "OpenAI", ContextWindow: 128000,
-			Prices: catalog.Prices{InputPrice: f(2.5e-6), OutputPrice: f(10e-6)}}, Sources: srcs})
+	d, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: code, Platform: "openai", Version: baseVersion, Sources: srcs})
 	require.NoError(e.t, err)
 	return d
 }
@@ -113,8 +117,27 @@ func (e *env) get(id int64) *catalog.Detail {
 	return d
 }
 
+func (e *env) versions(id int64) int {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.db.QueryRow(`SELECT COUNT(*) FROM gatex_model_versions WHERE model_id = $1`, id).Scan(&n))
+	return n
+}
+
 func src(acc int64, model string) catalog.SourceInput {
 	return catalog.SourceInput{AccountID: acc, UpstreamModel: model, Enabled: true}
+}
+
+// same is an update that sends the draft back as it is.
+func same(d *catalog.Detail) catalog.UpdateInput {
+	v := d.Draft
+	srcs := make([]catalog.SourceInput, 0, len(v.Sources))
+	for _, s := range v.Sources {
+		srcs = append(srcs, catalog.SourceInput{AccountID: s.AccountID, UpstreamModel: s.UpstreamModel, Enabled: s.Enabled})
+	}
+	return catalog.UpdateInput{RowVersion: d.RowVersion, Code: d.Code, Platform: d.Platform, Sources: &srcs,
+		Version: catalog.VersionInput{DisplayName: v.DisplayName, Vendor: v.Vendor, ModelType: v.ModelType, ContextWindow: v.ContextWindow,
+			Description: v.Description, BillingMode: v.BillingMode, Prices: v.Prices}}
 }
 
 func TestCreateAndGet(t *testing.T) {
@@ -146,9 +169,21 @@ func TestCreateAndGet(t *testing.T) {
 
 	_, err = e.svc.Get(e.ctx, 999999)
 	require.ErrorIs(t, err, catalog.ErrModelNotFound)
+
+	// A price with every significant digit a float64 has survives the round trip.
+	p := 1.2345678901234567e-7
+	d2, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "precise", Platform: "openai", Version: catalog.VersionInput{Prices: catalog.Prices{InputPrice: &p}}})
+	require.NoError(t, err)
+	require.Equal(t, p, *d2.Draft.Prices.InputPrice)
+
+	// A video model is billed per request.
+	d3, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "sora-2", Platform: "openai", Version: catalog.VersionInput{ModelType: "video",
+		BillingMode: catalog.BillingVideo, Prices: catalog.Prices{PerRequestPrice: f(0.5)}}})
+	require.NoError(t, err)
+	require.Equal(t, catalog.BillingVideo, d3.Draft.BillingMode)
 }
 
-func TestCreateRejectsBadSources(t *testing.T) {
+func TestCreateRejectsBadInput(t *testing.T) {
 	e := newEnv(t)
 	cases := map[error]catalog.SourceInput{
 		catalog.ErrAccountNotFound:    src(404, "x"),
@@ -158,18 +193,37 @@ func TestCreateRejectsBadSources(t *testing.T) {
 	for want, s := range cases {
 		_, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "m1", Platform: "openai", Sources: []catalog.SourceInput{s}})
 		require.ErrorIs(t, err, want)
+		var se *catalog.SourceError
+		require.ErrorAs(t, err, &se, "the error names the source")
+		require.Equal(t, s.AccountID, se.AccountID)
 	}
 	_, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "m2", Platform: "anthropic", Sources: []catalog.SourceInput{src(4, "x")}})
 	require.ErrorIs(t, err, catalog.ErrAccountUnsupported) // OAuth
 	_, err = e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "m3", Platform: "openai", Sources: []catalog.SourceInput{src(1, "a"), src(1, "b")}})
 	require.ErrorIs(t, err, catalog.ErrSourceExists)
-	_, err = e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "m4", Platform: "composite"})
-	require.ErrorIs(t, err, catalog.ErrInvalidInput)
+	for _, bad := range []catalog.CreateInput{
+		{Code: "m4", Platform: "composite"},
+		{Code: "m5", Platform: "bogus"},
+		{Code: "deepseek:v3", Platform: "deepseek"},
+		{Code: "google/gemini-2.5-pro", Platform: "gemini"},
+	} {
+		_, err = e.svc.Create(e.ctx, 7, bad)
+		require.ErrorIs(t, err, catalog.ErrInvalidInput, bad.Code)
+	}
+	// The database refuses them too.
+	_, err = e.db.Exec(`INSERT INTO gatex_models (code, platform) VALUES ('a:b', 'openai')`)
+	requirePQ(t, err, "23514")
+	_, err = e.db.Exec(`INSERT INTO gatex_models (code, platform) VALUES ('a/b', 'gemini')`)
+	requirePQ(t, err, "23514")
 
 	// Nothing half-written.
 	var n int
 	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM gatex_models`).Scan(&n))
 	require.Zero(t, n)
+
+	// A vendor-style code is fine off gemini.
+	_, err = e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "qwen/qwen3-coder", Platform: "openai"})
+	require.NoError(t, err)
 }
 
 func TestUpdateDraftInPlaceAndStale(t *testing.T) {
@@ -177,35 +231,150 @@ func TestUpdateDraftInPlaceAndStale(t *testing.T) {
 	d := e.create("gpt-4o", src(1, "gpt-4o"))
 	vid := d.Draft.ID
 
-	up, err := e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Access: catalog.AccessGranted,
+	up, err := e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o-mini", Platform: "openai",
 		Version: catalog.VersionInput{DisplayName: "GPT-4o mini", BillingMode: catalog.BillingPerRequest, Prices: catalog.Prices{PerRequestPrice: f(0.01)}}})
 	require.NoError(t, err)
 	require.Equal(t, "gpt-4o-mini", up.Code)
-	require.Equal(t, catalog.AccessGranted, up.Access)
 	require.EqualValues(t, 2, up.RowVersion)
 	require.Equal(t, vid, up.Draft.ID, "an unpublished draft is edited in place")
 	require.Equal(t, catalog.BillingPerRequest, up.Draft.BillingMode)
 	require.Len(t, up.Draft.Sources, 1, "absent sources are kept")
 
 	// The old row version loses.
-	_, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Access: "all"})
+	_, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o-mini", Platform: "openai"})
 	require.ErrorIs(t, err, catalog.ErrStale)
 
 	// Replacing the sources; an empty array clears them.
-	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Access: "all",
+	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai",
 		Sources: &[]catalog.SourceInput{src(2, "gpt-4o-mini"), src(6, "gpt-4o-mini")}})
 	require.NoError(t, err)
 	require.Len(t, up.Draft.Sources, 2)
 	require.Equal(t, catalog.HealthUnschedulable, up.Draft.Sources[1].Health)
-	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Access: "all", Sources: &[]catalog.SourceInput{}})
+	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Sources: &[]catalog.SourceInput{}})
 	require.NoError(t, err)
 	require.Empty(t, up.Draft.Sources)
 
 	// Changing the platform re-checks the kept sources.
-	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Access: "all", Sources: &[]catalog.SourceInput{src(1, "x")}})
+	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "openai", Sources: &[]catalog.SourceInput{src(1, "x")}})
 	require.NoError(t, err)
-	_, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "anthropic", Access: "all"})
+	_, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o-mini", Platform: "anthropic"})
 	require.ErrorIs(t, err, catalog.ErrPlatformMismatch)
+}
+
+func TestUpdateReadsAccountsBeforeTheLock(t *testing.T) {
+	e := newEnv(t)
+	d := e.create("gpt-4o")
+	// A transaction holds the model row: the update waits for it, but has read
+	// its accounts already.
+	tx, err := e.db.Begin()
+	require.NoError(t, err)
+	_, err = tx.Exec(`SELECT id FROM gatex_models WHERE id = $1 FOR UPDATE`, d.ID)
+	require.NoError(t, err)
+	e.acc.mu.Lock()
+	before := e.acc.reads
+	e.acc.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		in := same(d)
+		*in.Sources = append(*in.Sources, src(1, "gpt-4o"))
+		_, err := e.svc.Update(e.ctx, 8, d.ID, in)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		e.acc.mu.Lock()
+		defer e.acc.mu.Unlock()
+		return e.acc.reads > before
+	}, 5*time.Second, 10*time.Millisecond, "accounts are read without waiting for the lock")
+	select {
+	case err := <-done:
+		t.Fatalf("the update did not wait for the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, <-done)
+}
+
+func TestNoOpSaveWritesNothing(t *testing.T) {
+	e := newEnv(t)
+	d := e.create("gpt-4o", src(1, "gpt-4o"), src(2, "gpt-4o"))
+
+	// A draft saved unchanged: no new row version.
+	up, err := e.svc.Update(e.ctx, 8, d.ID, same(d))
+	require.NoError(t, err)
+	require.Equal(t, d.RowVersion, up.RowVersion)
+	// Source order does not count as a change.
+	in := same(d)
+	(*in.Sources)[0], (*in.Sources)[1] = (*in.Sources)[1], (*in.Sources)[0]
+	up, err = e.svc.Update(e.ctx, 8, d.ID, in)
+	require.NoError(t, err)
+	require.Equal(t, d.RowVersion, up.RowVersion)
+
+	// Published: saving it unchanged creates no draft and no 待发布.
+	e.publish(d.ID)
+	d = e.get(d.ID)
+	up, err = e.svc.Update(e.ctx, 8, d.ID, same(d))
+	require.NoError(t, err)
+	require.Equal(t, d.RowVersion, up.RowVersion)
+	require.Equal(t, d.Published.ID, up.Draft.ID)
+	require.False(t, catalog.PendingDraft(&up.Model))
+	require.Equal(t, 1, e.versions(d.ID))
+
+	// An edit makes a draft; editing it back to the published content drops it.
+	in = same(d)
+	in.Version.DisplayName = "GPT-4o (beta)"
+	up, err = e.svc.Update(e.ctx, 8, d.ID, in)
+	require.NoError(t, err)
+	require.True(t, catalog.PendingDraft(&up.Model))
+	require.Equal(t, 2, e.versions(d.ID))
+	back := same(d)
+	back.RowVersion = up.RowVersion
+	up, err = e.svc.Update(e.ctx, 8, d.ID, back)
+	require.NoError(t, err)
+	require.False(t, catalog.PendingDraft(&up.Model), "back to the published content: nothing pending")
+	require.Equal(t, 1, e.versions(d.ID))
+	items, _, err := e.svc.List(e.ctx, catalog.ListFilter{}, catalog.Page{Limit: 10})
+	require.NoError(t, err)
+	require.False(t, items[0].PendingDraft)
+
+	// The same through the source calls: add, then remove again.
+	up, err = e.svc.AddSource(e.ctx, 8, d.ID, up.RowVersion, src(6, "gpt-4o"))
+	require.NoError(t, err)
+	require.True(t, catalog.PendingDraft(&up.Model))
+	up, err = e.svc.RemoveSource(e.ctx, 8, d.ID, up.RowVersion, 6)
+	require.NoError(t, err)
+	require.False(t, catalog.PendingDraft(&up.Model))
+	require.Equal(t, 1, e.versions(d.ID))
+}
+
+func TestAccessIsTheModelsAndImmediate(t *testing.T) {
+	e := newEnv(t)
+	d := e.create("gpt-4o", src(1, "gpt-4o"))
+	e.publish(d.ID)
+	d = e.get(d.ID)
+
+	up, err := e.svc.SetAccess(e.ctx, 8, d.ID, d.RowVersion, catalog.AccessGranted)
+	require.NoError(t, err)
+	require.Equal(t, catalog.AccessGranted, up.Access)
+	require.Equal(t, d.RowVersion+1, up.RowVersion)
+	require.False(t, catalog.PendingDraft(&up.Model), "no draft for an access change")
+	require.Equal(t, 1, e.versions(d.ID))
+	require.Equal(t, d.Published.ID, up.Published.ID)
+
+	// The same value again writes nothing; a stale or unknown value is refused.
+	again, err := e.svc.SetAccess(e.ctx, 8, d.ID, up.RowVersion, catalog.AccessGranted)
+	require.NoError(t, err)
+	require.Equal(t, up.RowVersion, again.RowVersion)
+	_, err = e.svc.SetAccess(e.ctx, 8, d.ID, d.RowVersion, catalog.AccessAll)
+	require.ErrorIs(t, err, catalog.ErrStale)
+	_, err = e.svc.SetAccess(e.ctx, 8, d.ID, up.RowVersion, "some")
+	require.ErrorIs(t, err, catalog.ErrInvalidInput)
+
+	// A draft edit does not touch access.
+	in := same(up)
+	in.Version.Vendor = "OpenAI Inc."
+	up, err = e.svc.Update(e.ctx, 8, d.ID, in)
+	require.NoError(t, err)
+	require.Equal(t, catalog.AccessGranted, up.Access)
 }
 
 func TestVanishedAccountDoesNotBlockEdits(t *testing.T) {
@@ -215,13 +384,14 @@ func TestVanishedAccountDoesNotBlockEdits(t *testing.T) {
 	d = e.get(d.ID)
 	require.Equal(t, catalog.HealthMissing, d.Draft.Sources[1].Health)
 	require.Empty(t, d.Draft.Sources[1].AccountName)
-	up, err := e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o", Platform: "openai", Access: "all",
+	up, err := e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o", Platform: "openai",
 		Version: catalog.VersionInput{DisplayName: "renamed"}})
 	require.NoError(t, err)
 	require.Equal(t, "renamed", up.Draft.DisplayName)
 	// Sending the list back unchanged is fine too; adding the vanished account anew is not.
-	s := []catalog.SourceInput{src(1, "gpt-4o"), src(2, "gpt-4o")}
-	up, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: up.RowVersion, Code: "gpt-4o", Platform: "openai", Access: "all", Sources: &s})
+	in := same(up)
+	in.Version.Vendor = "x"
+	up, err = e.svc.Update(e.ctx, 8, d.ID, in)
 	require.NoError(t, err)
 	up, err = e.svc.RemoveSource(e.ctx, 8, d.ID, up.RowVersion, 2)
 	require.NoError(t, err)
@@ -237,6 +407,9 @@ func TestAddRemoveSource(t *testing.T) {
 	require.Len(t, d.Draft.Sources, 1)
 	_, err = e.svc.AddSource(e.ctx, 8, d.ID, d.RowVersion, src(1, "gpt-5"))
 	require.ErrorIs(t, err, catalog.ErrSourceExists)
+	var se *catalog.SourceError
+	require.ErrorAs(t, err, &se)
+	require.EqualValues(t, 1, se.AccountID)
 	_, err = e.svc.AddSource(e.ctx, 8, d.ID, d.RowVersion-1, src(2, "gpt-5"))
 	require.ErrorIs(t, err, catalog.ErrStale)
 	_, err = e.svc.AddSource(e.ctx, 8, d.ID, d.RowVersion, src(3, "gpt-5"))
@@ -279,14 +452,17 @@ func TestCopyOnWriteAfterPublication(t *testing.T) {
 	require.Equal(t, pub.ID, d.Published.ID)
 
 	// A second edit stays on version 2.
-	d2, err := e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o", Platform: "openai", Access: "all",
-		Version: catalog.VersionInput{DisplayName: "GPT-4o (new)"}})
+	in := same(d)
+	in.Version.DisplayName = "GPT-4o (new)"
+	d2, err := e.svc.Update(e.ctx, 8, d.ID, in)
 	require.NoError(t, err)
 	require.Equal(t, d.Draft.ID, d2.Draft.ID)
 	require.Equal(t, "GPT-4o", d2.Published.DisplayName)
 
 	// The code and platform are fixed now.
-	_, err = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d2.RowVersion, Code: "gpt-4o-2", Platform: "openai", Access: "all"})
+	in = same(d2)
+	in.Code = "gpt-4o-2"
+	_, err = e.svc.Update(e.ctx, 8, d.ID, in)
 	require.ErrorIs(t, err, catalog.ErrCodeLocked)
 	_, err = e.db.Exec(`UPDATE gatex_models SET code = 'gpt-4o-3' WHERE id = $1`, d.ID)
 	requirePQ(t, err, "23001")
@@ -297,6 +473,73 @@ func TestCopyOnWriteAfterPublication(t *testing.T) {
 	require.Equal(t, 1, total)
 	require.True(t, items[0].PendingDraft)
 	require.Equal(t, pub.ID, items[0].Version.ID)
+}
+
+func TestPublishedPointerMustBeFrozen(t *testing.T) {
+	e := newEnv(t)
+	d := e.create("gpt-4o")
+	// Pointing published_version_id at an unfrozen draft is refused.
+	_, err := e.db.Exec(`UPDATE gatex_models SET published_version_id = draft_version_id, status = 'published' WHERE id = $1`, d.ID)
+	requirePQ(t, err, "23001")
+	var pe *pq.Error
+	require.ErrorAs(t, err, &pe)
+	require.Equal(t, "gatex_models_published_unfrozen", pe.Constraint)
+
+	// Frozen first, then the pointer: accepted.
+	e.publish(d.ID)
+	d = e.get(d.ID)
+	require.NotNil(t, d.Published)
+
+	// Moving the pointer to a newer, unfrozen draft is refused as well.
+	in := same(d)
+	in.Version.DisplayName = "v2"
+	d, err = e.svc.Update(e.ctx, 8, d.ID, in)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`UPDATE gatex_models SET published_version_id = draft_version_id WHERE id = $1`, d.ID)
+	requirePQ(t, err, "23001")
+	// Other updates of the row are not affected by the check.
+	_, err = e.db.Exec(`UPDATE gatex_models SET status = 'delisted' WHERE id = $1`, d.ID)
+	require.NoError(t, err)
+}
+
+// TestFreezeBlocksAConcurrentSourceInsert: a source insert that runs while a
+// freeze of its version is in flight waits for it and is then refused (the
+// trigger reads the version FOR SHARE). Best effort: it shows the insert
+// waits; without the lock it would go through at once.
+func TestFreezeBlocksAConcurrentSourceInsert(t *testing.T) {
+	e := newEnv(t)
+	d := e.create("gpt-4o")
+	vid := d.Draft.ID
+
+	freeze, err := e.db.Begin()
+	require.NoError(t, err)
+	_, err = freeze.Exec(`UPDATE gatex_model_versions SET frozen_at = NOW() WHERE id = $1`, vid)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.db.Exec(`INSERT INTO gatex_model_sources (version_id, account_id, upstream_model) VALUES ($1, 1, 'gpt-4o')`, vid)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the insert did not wait for the freeze: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, freeze.Commit())
+	select {
+	case err := <-done:
+		requirePQ(t, err, "23001")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the insert is still waiting after the freeze committed")
+	}
+	var n int
+	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM gatex_model_sources WHERE version_id = $1`, vid).Scan(&n))
+	require.Zero(t, n)
+
+	// A frozen version cannot be unfrozen either.
+	_, err = e.db.Exec(`UPDATE gatex_model_versions SET frozen_at = NULL WHERE id = $1`, vid)
+	requirePQ(t, err, "23001")
 }
 
 func TestStatusAndDelete(t *testing.T) {
@@ -360,12 +603,36 @@ func TestListFilters(t *testing.T) {
 	require.Equal(t, 0, count(catalog.ListFilter{Search: "%"}))
 	_, _, err = e.svc.List(e.ctx, catalog.ListFilter{Status: "gone"}, catalog.Page{})
 	require.ErrorIs(t, err, catalog.ErrInvalidInput)
+	_, _, err = e.svc.List(e.ctx, catalog.ListFilter{Platform: "bogus"}, catalog.Page{})
+	require.ErrorIs(t, err, catalog.ErrInvalidInput)
 
 	items, _, err := e.svc.List(e.ctx, catalog.ListFilter{}, catalog.Page{Limit: 10})
 	require.NoError(t, err)
 	require.Equal(t, "gpt-4o", items[0].Code, "newest change first")
 	require.Len(t, items[0].Version.Sources, 1)
 	require.Equal(t, catalog.HealthHealthy, items[0].Version.Sources[0].Health)
+}
+
+func TestSearchEscapesLikeMetacharacters(t *testing.T) {
+	e := newEnv(t)
+	for code, name := range map[string]string{"a_b": "plain", "axb": "plain", "fast": "100% fast", "slow": "1000 slow", "back": `C:\x`} {
+		_, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: code, Platform: "openai", Version: catalog.VersionInput{DisplayName: name}})
+		require.NoError(t, err)
+	}
+	codes := func(search string) []string {
+		items, _, err := e.svc.List(e.ctx, catalog.ListFilter{Search: search}, catalog.Page{Limit: 20})
+		require.NoError(t, err)
+		out := []string{}
+		for _, it := range items {
+			out = append(out, it.Code)
+		}
+		return out
+	}
+	// '_' and '%' are literal, not wildcards.
+	require.Equal(t, []string{"a_b"}, codes("a_b"))
+	require.Equal(t, []string{"fast"}, codes("100%"))
+	require.Empty(t, codes("_x_"))
+	require.Equal(t, []string{"back"}, codes(`:\`))
 }
 
 func TestCandidates(t *testing.T) {
@@ -381,9 +648,12 @@ func TestCandidates(t *testing.T) {
 	require.Equal(t, []catalog.CandidateModel{{Name: "gpt-4o", Upstream: "gpt-4o-2024-08-06"}, {Name: "gpt-5", Upstream: "gpt-5"}}, cs[1].Models)
 	require.Equal(t, catalog.HealthError, cs[0].Health)
 
-	all, err := e.svc.Candidates(e.ctx, "")
+	cs, err = e.svc.Candidates(e.ctx, "anthropic")
 	require.NoError(t, err)
-	require.Len(t, all, 4) // + anthropic-pool; OAuth and shadow left out
+	require.Len(t, cs, 1) // OAuth left out
+	// One platform at a time.
+	_, err = e.svc.Candidates(e.ctx, "")
+	require.ErrorIs(t, err, catalog.ErrInvalidInput)
 	_, err = e.svc.Candidates(e.ctx, "Bad")
 	require.ErrorIs(t, err, catalog.ErrInvalidInput)
 }
@@ -397,7 +667,7 @@ func TestConcurrentWritersOneWins(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o", Platform: "openai", Access: "all",
+			_, errs[i] = e.svc.Update(e.ctx, 8, d.ID, catalog.UpdateInput{RowVersion: d.RowVersion, Code: "gpt-4o", Platform: "openai",
 				Version: catalog.VersionInput{DisplayName: "writer"}})
 		}(i)
 	}

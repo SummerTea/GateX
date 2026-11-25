@@ -9,19 +9,27 @@
 //
 // A version is edited in place until it is frozen; a write that needs a draft
 // while the draft is frozen or absent first copies the newest version (copy on
-// write), so a published snapshot never changes. Every write names the
-// model's row_version it was based on and fails with ErrStale when another
-// write came first.
+// write), so a published snapshot never changes. A save that changes nothing
+// writes nothing, and a draft edited back to the published content is dropped,
+// so "pending" always means a real difference. Access is a property of the
+// model and applies at once (SetAccess). Every write names the model's
+// row_version it was based on and fails with ErrStale when another write came
+// first.
 package catalog
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 // Model statuses.
@@ -38,11 +46,14 @@ const (
 	AccessGranted = "granted"
 )
 
-// Billing modes (upstream service.BillingMode values).
+// Billing modes (upstream service.BillingMode values). Per-request, image and
+// video billing all take per_request_price, as upstream's channel pricing does
+// (service/channel_service.go checkBillingModeRequirements).
 const (
 	BillingToken      = "token"
 	BillingPerRequest = "per_request"
 	BillingImage      = "image"
+	BillingVideo      = "video"
 )
 
 // Model types.
@@ -99,6 +110,9 @@ var (
 	ErrNotDeletable = errors.New("gatex catalog: only a never-published draft can be deleted")
 	// ErrInvalidTransition: the status change is not allowed from the current status.
 	ErrInvalidTransition = errors.New("gatex catalog: invalid status change")
+	// ErrVersionFrozen: the write reached a frozen version (a publication came
+	// in between; the database refused it).
+	ErrVersionFrozen = errors.New("gatex catalog: the version is frozen")
 )
 
 // InputError names the invalid field; it wraps ErrInvalidInput.
@@ -115,6 +129,22 @@ func (e *InputError) Unwrap() error { return ErrInvalidInput }
 
 func invalid(field, reason string) error { return &InputError{Field: field, Reason: reason} }
 
+// SourceError names the source (by account) a source error is about; it wraps
+// the cause (ErrAccountNotFound, ErrAccountUnsupported, ErrPlatformMismatch,
+// ErrSourceExists or an InputError).
+type SourceError struct {
+	AccountID int64
+	Err       error
+}
+
+func (e *SourceError) Error() string {
+	return fmt.Sprintf("%v (account %d)", e.Err, e.AccountID)
+}
+
+func (e *SourceError) Unwrap() error { return e.Err }
+
+func sourceErr(accountID int64, err error) error { return &SourceError{AccountID: accountID, Err: err} }
+
 // Prices of one version. Keys and units are those of upstream's channel model
 // pricing (service/channel.go:90-113, model_pricing_resolver.go: InputPrice ->
 // InputPricePerToken): token prices in USD per token, PerRequestPrice in USD per
@@ -125,6 +155,69 @@ type Prices struct {
 	CacheWritePrice *float64 `json:"cache_write_price,omitempty"`
 	CacheReadPrice  *float64 `json:"cache_read_price,omitempty"`
 	PerRequestPrice *float64 `json:"per_request_price,omitempty"`
+}
+
+// priceKeys are the keys Prices knows; anything else in a request is refused.
+var priceKeys = map[string]bool{"input_price": true, "output_price": true, "cache_write_price": true,
+	"cache_read_price": true, "per_request_price": true}
+
+// ParsePrices reads a request's prices object: absent or null = none set,
+// unknown keys and non-numbers are an InputError naming the key.
+func ParsePrices(raw json.RawMessage) (Prices, error) {
+	var p Prices
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return p, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return p, invalid("prices", "must be an object of numbers")
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !priceKeys[k] {
+			return p, invalid("prices."+k, "unknown price")
+		}
+		v := bytes.TrimSpace(m[k])
+		if bytes.Equal(v, []byte("null")) {
+			continue
+		}
+		var f float64
+		if err := json.Unmarshal(v, &f); err != nil {
+			return p, invalid("prices."+k, "must be a number")
+		}
+		switch k {
+		case "input_price":
+			p.InputPrice = &f
+		case "output_price":
+			p.OutputPrice = &f
+		case "cache_write_price":
+			p.CacheWritePrice = &f
+		case "cache_read_price":
+			p.CacheReadPrice = &f
+		case "per_request_price":
+			p.PerRequestPrice = &f
+		}
+	}
+	return p, nil
+}
+
+func samePrice(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// Equal reports whether two price sets are the same.
+func (p Prices) Equal(o Prices) bool {
+	return samePrice(p.InputPrice, o.InputPrice) && samePrice(p.OutputPrice, o.OutputPrice) &&
+		samePrice(p.CacheWritePrice, o.CacheWritePrice) && samePrice(p.CacheReadPrice, o.CacheReadPrice) &&
+		samePrice(p.PerRequestPrice, o.PerRequestPrice)
 }
 
 // Model is one catalog entry.
@@ -230,13 +323,52 @@ type CreateInput struct {
 }
 
 // UpdateInput replaces the draft. Sources nil keeps the draft's sources.
+// Access is not part of it: it is the model's, set by SetAccess.
 type UpdateInput struct {
 	RowVersion int64
 	Code       string
 	Platform   string
-	Access     string
 	Version    VersionInput
 	Sources    *[]SourceInput
+}
+
+// sameContent reports whether a version already holds this content and these
+// sources (sources compared as a set by account).
+func sameContent(v *Version, in VersionInput, srcs []SourceInput) bool {
+	if v == nil || v.DisplayName != in.DisplayName || v.Vendor != in.Vendor || v.ModelType != in.ModelType ||
+		v.ContextWindow != in.ContextWindow || v.Description != in.Description || v.BillingMode != in.BillingMode ||
+		!v.Prices.Equal(in.Prices) {
+		return false
+	}
+	return sameSources(v.Sources, srcs)
+}
+
+func sameSources(have []Source, want []SourceInput) bool {
+	if len(have) != len(want) {
+		return false
+	}
+	by := make(map[int64]Source, len(have))
+	for _, s := range have {
+		by[s.AccountID] = s
+	}
+	for _, w := range want {
+		h, ok := by[w.AccountID]
+		if !ok || h.UpstreamModel != w.UpstreamModel || h.Enabled != w.Enabled {
+			return false
+		}
+	}
+	return true
+}
+
+// inputOf is a version's content as an input (the shape sameContent compares).
+func inputOf(v *Version) (VersionInput, []SourceInput) {
+	in := VersionInput{DisplayName: v.DisplayName, Vendor: v.Vendor, ModelType: v.ModelType, ContextWindow: v.ContextWindow,
+		Description: v.Description, BillingMode: v.BillingMode, Prices: v.Prices}
+	srcs := make([]SourceInput, 0, len(v.Sources))
+	for _, s := range v.Sources {
+		srcs = append(srcs, SourceInput{AccountID: s.AccountID, UpstreamModel: s.UpstreamModel, Enabled: s.Enabled})
+	}
+	return in, srcs
 }
 
 // Candidate is an API key account that can serve catalog models: its model
@@ -257,23 +389,30 @@ type CandidateModel struct {
 	Upstream string
 }
 
-var (
-	codeRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
-	platformRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
-)
+// codeRe: no ':' (Gemini paths use it to separate the model from the method,
+// models/{model}:generateContent).
+var codeRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,127}$`)
 
 // NormalizeCode lower-cases and trims a model code.
 func NormalizeCode(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
-func validCode(code string) error {
+// validCode checks a code for its platform: '/' is allowed (vendor-style codes
+// such as qwen/qwen3) except on gemini, whose v1beta/models/{model} paths would
+// not route it.
+func validCode(code, platform string) error {
 	if !codeRe.MatchString(code) {
-		return invalid("code", "lower-case letters, digits and . _ : / - only, at most 128 characters")
+		return invalid("code", "lower-case letters, digits and . _ / - only, at most 128 characters")
+	}
+	if platform == domain.PlatformGemini && strings.Contains(code, "/") {
+		return invalid("code", "no / on gemini")
 	}
 	return nil
 }
 
+// validPlatform accepts upstream's concrete platforms (domain.platformList);
+// composite is a routing construct, not a platform a model is served on.
 func validPlatform(p string) error {
-	if !platformRe.MatchString(p) || p == "composite" {
+	if !domain.IsConcretePlatform(p) {
 		return invalid("platform", "unknown platform")
 	}
 	return nil
@@ -322,30 +461,33 @@ func (v *VersionInput) validate() error {
 }
 
 // validPrices checks the prices against the billing mode: token mode takes the
-// four token prices, per_request and image take the per-request price only.
-// Drafts may leave prices unset; completeness is checked at publication.
+// four token prices, per_request, image and video take the per-request price
+// only. Drafts may leave prices unset; completeness is checked at publication.
 func validPrices(mode string, p Prices) error {
-	token := map[string]*float64{"input_price": p.InputPrice, "output_price": p.OutputPrice,
-		"cache_write_price": p.CacheWritePrice, "cache_read_price": p.CacheReadPrice}
+	token := []struct {
+		key string
+		v   *float64
+	}{{"input_price", p.InputPrice}, {"output_price", p.OutputPrice},
+		{"cache_write_price", p.CacheWritePrice}, {"cache_read_price", p.CacheReadPrice}}
 	switch mode {
 	case BillingToken:
 		if p.PerRequestPrice != nil {
 			return invalid("prices.per_request_price", "not used in token billing")
 		}
-		for k, v := range token {
-			if err := validPrice("prices."+k, v, MaxTokenPrice); err != nil {
+		for _, t := range token {
+			if err := validPrice("prices."+t.key, t.v, MaxTokenPrice); err != nil {
 				return err
 			}
 		}
-	case BillingPerRequest, BillingImage:
-		for k, v := range token {
-			if v != nil {
-				return invalid("prices."+k, "not used in per-request billing")
+	case BillingPerRequest, BillingImage, BillingVideo:
+		for _, t := range token {
+			if t.v != nil {
+				return invalid("prices."+t.key, "not used in per-request billing")
 			}
 		}
 		return validPrice("prices.per_request_price", p.PerRequestPrice, MaxRequestPrice)
 	default:
-		return invalid("billing_mode", "must be token, per_request or image")
+		return invalid("billing_mode", "must be token, per_request, image or video")
 	}
 	return nil
 }
@@ -371,10 +513,13 @@ func normalizeSources(in []SourceInput) ([]SourceInput, error) {
 	for _, s := range in {
 		s.UpstreamModel = strings.TrimSpace(s.UpstreamModel)
 		if err := validSource(s); err != nil {
+			if s.AccountID > 0 {
+				return nil, sourceErr(s.AccountID, err)
+			}
 			return nil, err
 		}
 		if seen[s.AccountID] {
-			return nil, ErrSourceExists
+			return nil, sourceErr(s.AccountID, ErrSourceExists)
 		}
 		seen[s.AccountID] = true
 		out = append(out, s)

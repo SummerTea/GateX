@@ -12,7 +12,8 @@ export const catalogApiErrors = {
   GATEX_MODEL_ACCOUNT_UNSUPPORTED: '只有 API Key 账号可以作为来源',
   GATEX_MODEL_PLATFORM_MISMATCH: '来源账号的平台与模型不一致',
   GATEX_MODEL_NOT_DELETABLE: '只有从未发布过的草稿可以删除',
-  GATEX_MODEL_INVALID_STATE: '当前状态下不能这样操作'
+  GATEX_MODEL_INVALID_STATE: '当前状态下不能这样操作',
+  GATEX_MODEL_VERSION_FROZEN: '这个版本刚被发布，请刷新后重试'
 }
 
 /** Messages of the 模型目录 management page (platform administrator): merged into the catalogue as `catalogAdmin` by ./index.ts. */
@@ -24,20 +25,31 @@ export default {
   relist: '重新上架',
   empty: '目录里还没有模型',
   filter: { search: '搜索', searchPlaceholder: '模型编码、名称或厂商', platform: '平台', status: '状态' },
-  col: { model: '模型', platform: '平台', price: '价格', sources: '来源', status: '状态', updated: '更新时间', actions: '操作' },
+  // The column carries the unit of token prices once; a per-request row says its own unit.
+  col: { model: '模型', platform: '平台', price: '价格（$ / 百万 Token）', sources: '来源', status: '状态', updated: '更新时间', actions: '操作' },
   status: { draft: '草稿', published: '已上架', delisted: '已下架' },
   pending: '待发布',
-  price: { token: '${input} / ${output}', perMTok: '每百万 Token', request: '${price}', perRequest: '每次', none: '未定价' },
+  price: { token: '${input} / ${output}', request: '${price} / 次', none: '未定价' },
   sourcesTitle: '{healthy} / {total} 可用',
   noSources: '无',
   sourceOff: '未启用',
   health: { healthy: '正常', unschedulable: '暂停调度', error: '异常', disabled: '已停用', missing: '账号已删除' },
   modelType: { chat: '对话', embedding: '向量', rerank: '重排', image: '图像', audio: '音频', video: '视频' },
-  access: { all: '全员可用', granted: '仅授权成员' },
-  billing: { token: '按 Token', per_request: '按次', image: '按图片' },
+  access: { all: '所有人', granted: '仅授权成员' },
+  // Access is the model's and applies at once (not part of the draft).
+  setAccess: { granted: '设为仅授权成员', all: '设为所有人可用' },
+  accessMessage: {
+    granted: '「{code}」将只对已授权的成员开放，立即生效。确定继续吗？',
+    all: '「{code}」将对所有人开放，立即生效。确定继续吗？'
+  },
+  billing: { token: '按 Token', per_request: '按次', image: '按图片', video: '按视频' },
   deleteMessage: '草稿「{code}」将被永久删除。确定继续吗？',
   delistMessage: '「{code}」将标记为已下架。确定继续吗？',
-  toast: { created: '已创建', saved: '已保存', deleted: '已删除', delisted: '已下架', relisted: '已重新上架', stale: '模型刚被修改过，已载入最新内容' },
+  toast: { created: '已创建', saved: '已保存', deleted: '已删除', delisted: '已下架', relisted: '已重新上架', access: '可用范围已更新', stale: '模型刚被修改过，已载入最新内容' },
+  conflict: {
+    message: '这个模型刚被别人修改过。你的修改还在，再次保存将以你的内容为准。',
+    useLatest: '改用最新内容'
+  },
   form: {
     createTitle: '新建模型',
     editTitle: '编辑 {code}',
@@ -49,16 +61,14 @@ export default {
     modelType: '类型',
     contextWindow: '上下文窗口',
     description: '描述',
-    access: '可用范围',
     billing: '计费方式',
-    prices: '价格',
+    // The section header carries the unit once, for the billing mode chosen.
+    prices: { token: '价格（$ / 百万 Token）', request: '价格（$ / 次）' },
     input_price: '输入',
     output_price: '输出',
     cache_write_price: '缓存写入',
     cache_read_price: '缓存读取',
     per_request_price: '单次价格',
-    unitMTok: '$ / 百万 Token',
-    unitRequest: '$ / 次',
     sources: '来源',
     addSource: '添加来源',
     account: '账号',
@@ -72,7 +82,12 @@ export default {
   },
   error: {
     codeRequired: '请输入模型编码',
-    codeInvalid: '只能用小写字母、数字和 . _ : / -，以字母或数字开头，最多 128 个字符',
+    codeInvalid: '只能用小写字母、数字和 . _ / -，以字母或数字开头，最多 128 个字符',
+    codeSlashGemini: 'Gemini 平台的模型编码不能含 /',
+    codeTaken: '这个模型编码已被使用',
+    accountNotFound: '账号不存在',
+    accountUnsupported: '只有 API Key 账号可以作为来源',
+    platformMismatch: '账号的平台与模型不一致',
     platformRequired: '请选择平台',
     tooLong100: '最多 100 个字符',
     tooLong64: '最多 64 个字符',

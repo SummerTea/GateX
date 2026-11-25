@@ -1,10 +1,13 @@
 /**
  * Mock of the model catalog management API (backend/internal/gatex/httpapi/handlers_catalog.go, catalog/service.go),
  * platform administrator only. Faithful where it bites: every write checks `row_version` (409
- * GATEX_MODEL_CHANGED), a published version is never edited (the edit becomes the next draft version), code and
- * platform are fixed once published, sources must be API key accounts of the model's platform, prices are per
- * token. Source health comes from the accounts mock (the 模型供应商 page's data).
+ * GATEX_MODEL_CHANGED), a published version is never edited (the edit becomes the next draft version), a save that
+ * changes nothing writes nothing and a draft edited back to the published content is dropped, access is the model's
+ * (its own call, no draft), code and platform are fixed once published, sources must be API key accounts of the
+ * model's platform (errors name the account), prices are per token and unknown price keys are refused. Source
+ * health comes from the accounts mock (the 模型供应商 page's data).
  */
+import { PLATFORMS } from '@/views/platform/providers/labels'
 import type { CatalogCandidate, CatalogDetail, CatalogListItem, CatalogPrices, CatalogSource, CatalogVersion, SourceHealth } from '../catalog'
 import { mockAccountsSnapshot } from './accountsData'
 import { MockReply } from './teamData'
@@ -123,9 +126,27 @@ export function bumpMockCatalogModel(id: number): void {
   if (m) m.row_version++
 }
 
-const CODE_RE = /^[a-z0-9][a-z0-9._:/-]{0,127}$/
+const CODE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/
 const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'audio', 'video']
+const BILLING_MODES = ['token', 'per_request', 'image', 'video']
 const TOKEN_KEYS = ['input_price', 'output_price', 'cache_write_price', 'cache_read_price'] as const
+const PRICE_KEYS: readonly string[] = [...TOKEN_KEYS, 'per_request_price']
+
+type Content = Omit<StoredVersion, 'id' | 'version_no' | 'frozen' | 'updated_at'>
+
+/** catalog.sameContent: the version fields, prices and sources (a set by account). */
+function sameContent(a: Content, b: Content): boolean {
+  const fields = ['display_name', 'vendor', 'model_type', 'context_window', 'description', 'billing_mode'] as const
+  if (fields.some((k) => a[k] !== b[k])) return false
+  if (PRICE_KEYS.some((k) => (a.prices as Record<string, unknown>)[k] !== (b.prices as Record<string, unknown>)[k])) return false
+  if (a.sources.length !== b.sources.length) return false
+  return a.sources.every((s) => b.sources.some((x) => x.account_id === s.account_id && x.upstream_model === s.upstream_model && x.enabled === s.enabled))
+}
+
+/** catalog.collapseDraft: a separate draft equal to the published version is dropped. */
+function collapse(m: StoredModel): void {
+  if (m.draft && m.published && m.draft !== m.published && !m.draft.frozen && sameContent(m.draft, m.published)) m.draft = m.published
+}
 
 const future = (v: string | null): boolean => !!v && Date.parse(v) > Date.now()
 
@@ -191,20 +212,27 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     m.updated_at = new Date().toISOString()
   }
 
+  /** Source errors name the account (data.account_id), as catalog.SourceError does. */
   function checkSources(platform: string, list: StoredSource[], skip: Set<number> = new Set()): void {
+    if (list.length > 50) ctx.fail(400, 'GATEX_MODEL_TOO_MANY_SOURCES', 'a model has at most 50 sources')
     const seen = new Set<number>()
     for (const s of list) {
+      const id = { account_id: s.account_id }
       if (!(s.account_id > 0)) invalid('sources.account_id', 'required')
-      if (!s.upstream_model || /\s/.test(s.upstream_model)) invalid('sources.upstream_model', 'required, no spaces')
-      if (seen.has(s.account_id)) ctx.fail(409, 'GATEX_MODEL_SOURCE_EXISTS', 'the account is already a source of this model')
+      if (!s.upstream_model || /\s/.test(s.upstream_model) || s.upstream_model.length > 200) {
+        ctx.fail(400, 'GATEX_MODEL_INVALID', 'invalid model field', { field: 'sources.upstream_model', reason: 'required, at most 200 characters, no spaces', ...id })
+      }
+      if (seen.has(s.account_id)) ctx.fail(409, 'GATEX_MODEL_SOURCE_EXISTS', 'the account is already a source of this model', id)
       seen.add(s.account_id)
-      if (skip.has(s.account_id)) continue
-      const a = accounts().find((x) => x.id === s.account_id)
-      if (!a) ctx.fail(400, 'GATEX_MODEL_ACCOUNT_NOT_FOUND', 'a source account does not exist')
-      else if (a.type !== 'apikey') ctx.fail(400, 'GATEX_MODEL_ACCOUNT_UNSUPPORTED', 'only API key accounts can serve catalog models')
-      else if (a.platform !== platform) ctx.fail(400, 'GATEX_MODEL_PLATFORM_MISMATCH', 'a source account is on another platform than the model')
     }
-    if (list.length > 50) ctx.fail(400, 'GATEX_MODEL_TOO_MANY_SOURCES', 'a model has at most 50 sources')
+    for (const s of list) {
+      if (skip.has(s.account_id)) continue
+      const id = { account_id: s.account_id }
+      const a = accounts().find((x) => x.id === s.account_id)
+      if (!a) ctx.fail(400, 'GATEX_MODEL_ACCOUNT_NOT_FOUND', 'a source account does not exist', id)
+      else if (a.type !== 'apikey') ctx.fail(400, 'GATEX_MODEL_ACCOUNT_UNSUPPORTED', 'only API key accounts can serve catalog models', id)
+      else if (a.platform !== platform) ctx.fail(400, 'GATEX_MODEL_PLATFORM_MISMATCH', 'a source account is on another platform than the model', id)
+    }
   }
 
   function readSources(raw: unknown): StoredSource[] {
@@ -215,20 +243,26 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     })
   }
 
-  function readVersion(b: Record<string, unknown>): Omit<StoredVersion, 'id' | 'version_no' | 'frozen' | 'updated_at' | 'sources'> {
+  function readVersion(b: Record<string, unknown>): Omit<Content, 'sources'> {
     const billing = String(b.billing_mode || 'token') as StoredVersion['billing_mode']
     const type = String(b.model_type || 'chat') as StoredVersion['model_type']
-    if (!['token', 'per_request', 'image'].includes(billing)) invalid('billing_mode', 'must be token, per_request or image')
     if (!MODEL_TYPES.includes(type)) invalid('model_type', 'unknown model type')
     const raw = isObject(b.prices) ? b.prices : {}
+    // catalog.ParsePrices: an unknown key is refused by name, not dropped.
+    for (const k of Object.keys(raw).sort()) if (!PRICE_KEYS.includes(k)) invalid(`prices.${k}`, 'unknown price')
     const prices: CatalogPrices = {}
     for (const k of [...TOKEN_KEYS, 'per_request_price'] as const) {
       if (raw[k] === undefined || raw[k] === null) continue
-      const v = Number(raw[k])
+      if (typeof raw[k] !== 'number') invalid(`prices.${k}`, 'must be a number')
+      prices[k] = raw[k] as number
+    }
+    if (!BILLING_MODES.includes(billing)) invalid('billing_mode', 'must be token, per_request, image or video')
+    for (const k of [...TOKEN_KEYS, 'per_request_price'] as const) {
+      const v = prices[k]
+      if (v === undefined) continue
       const isToken = k !== 'per_request_price'
       if (isToken !== (billing === 'token')) invalid(`prices.${k}`, billing === 'token' ? 'not used in token billing' : 'not used in per-request billing')
       if (!Number.isFinite(v) || v < 0 || v > (isToken ? 0.001 : 1000)) invalid(`prices.${k}`, 'out of range')
-      prices[k] = v
     }
     const cw = Number(b.context_window ?? 0)
     if (!Number.isInteger(cw) || cw < 0 || cw > 100_000_000) invalid('context_window', 'out of range')
@@ -243,17 +277,24 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     }
   }
 
-  function readHead(b: Record<string, unknown>): { code: string; platform: string; access: StoredModel['access'] } {
-    const code = String(b.code ?? '').trim().toLowerCase()
-    const platform = String(b.platform ?? '').trim()
-    const access = (String(b.access || 'all') as StoredModel['access'])
-    if (!CODE_RE.test(code)) invalid('code', 'lower-case letters, digits and . _ : / - only, at most 128 characters')
-    if (!/^[a-z][a-z0-9_]{1,31}$/.test(platform) || platform === 'composite') invalid('platform', 'unknown platform')
+  function readAccess(v: unknown): StoredModel['access'] {
+    const access = String(v || 'all') as StoredModel['access']
     if (access !== 'all' && access !== 'granted') invalid('access', 'must be all or granted')
-    return { code, platform, access }
+    return access
   }
 
-  const codeTaken = (code: string, except = 0) => models.some((x) => x.code === code && x.id !== except)
+  function readHead(b: Record<string, unknown>): { code: string; platform: string } {
+    const code = String(b.code ?? '').trim().toLowerCase()
+    const platform = String(b.platform ?? '').trim()
+    if (!(PLATFORMS as readonly string[]).includes(platform)) invalid('platform', 'unknown platform')
+    if (!CODE_RE.test(code)) invalid('code', 'lower-case letters, digits and . _ / - only, at most 128 characters')
+    if (platform === 'gemini' && code.includes('/')) invalid('code', 'no / on gemini')
+    return { code, platform }
+  }
+
+  const codeTaken = (code: string, except = 0) => {
+    if (models.some((x) => x.code === code && x.id !== except)) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code', { field: 'code' })
+  }
 
   /** The editable draft: in place when not published yet, else a copy of the newest version. */
   function ensureDraft(m: StoredModel): StoredVersion {
@@ -291,32 +332,54 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       guard(c)
       const b = isObject(body) ? body : {}
       const head = readHead(b)
+      const access = readAccess(b.access)
       const v = readVersion(b)
       const sources = readSources(b.sources)
       checkSources(head.platform, sources)
-      if (codeTaken(head.code)) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code')
+      codeTaken(head.code)
       const now = new Date().toISOString()
       const draft: StoredVersion = { ...v, id: ++versionSeq, version_no: 1, frozen: false, updated_at: now, sources }
-      const m: StoredModel = { id: ++nextId, ...head, status: 'draft', row_version: 1, last_publish_error: '', draft, published: null, created_at: now, updated_at: now }
+      const m: StoredModel = { id: ++nextId, ...head, access, status: 'draft', row_version: 1, last_publish_error: '', draft, published: null, created_at: now, updated_at: now }
       models.push(m)
       return new MockReply(201, { code: 0, message: 'success', data: detail(m) })
     },
+    // Access is not part of the draft (POST .../access); a body that carries it is not refused, it is ignored.
     'PUT /gatex/admin/catalog/models/:id': (c, body) => {
       guard(c)
       const m = modelOf(c)
       const b = isObject(body) ? body : {}
-      checkRowVersion(m, b.row_version)
       const head = readHead(b)
       const v = readVersion(b)
-      if (m.published && (head.code !== m.code || head.platform !== m.platform)) ctx.fail(409, 'GATEX_MODEL_CODE_LOCKED', 'code and platform cannot change after the model was published')
-      if (codeTaken(head.code, m.id)) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code')
-      const current = (m.draft ?? m.published)!.sources
-      const next = b.sources === undefined ? current : readSources(b.sources)
+      const next = b.sources === undefined ? null : readSources(b.sources)
+      if (next) checkSources(head.platform, next, new Set(next.map((s) => s.account_id)))
+      checkRowVersion(m, b.row_version)
+      const codeChanged = head.code !== m.code || head.platform !== m.platform
+      if (m.published && codeChanged) ctx.fail(409, 'GATEX_MODEL_CODE_LOCKED', 'code and platform cannot change after the model was published')
+      if (codeChanged) codeTaken(head.code, m.id)
+      const cur = (m.draft ?? m.published)!
+      const want: Content = { ...v, sources: next ?? cur.sources }
+      const contentChanged = !sameContent(cur, want)
+      // A save that changes nothing writes nothing (not even the row version).
+      if (!codeChanged && !contentChanged) return detail(m)
       // Accounts already on the draft are re-checked only when the platform changes (a vanished one shows as missing).
-      checkSources(head.platform, next, head.platform === m.platform ? new Set(current.map((s) => s.account_id)) : new Set())
-      const d = ensureDraft(m)
-      Object.assign(d, v, { sources: JSON.parse(JSON.stringify(next)), updated_at: new Date().toISOString() })
+      checkSources(head.platform, want.sources, head.platform === m.platform ? new Set(cur.sources.map((s) => s.account_id)) : new Set())
+      if (contentChanged) {
+        const d = ensureDraft(m)
+        Object.assign(d, v, { sources: JSON.parse(JSON.stringify(want.sources)), updated_at: new Date().toISOString() })
+        collapse(m)
+      }
       Object.assign(m, head)
+      touch(m)
+      return detail(m)
+    },
+    'POST /gatex/admin/catalog/models/:id/access': (c, body) => {
+      guard(c)
+      const m = modelOf(c)
+      const b = isObject(body) ? body : {}
+      const access = readAccess(b.access)
+      checkRowVersion(m, b.row_version)
+      if (m.access === access) return detail(m)
+      m.access = access
       touch(m)
       return detail(m)
     },
@@ -335,9 +398,10 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       checkRowVersion(m, b.row_version)
       const [s] = readSources([b])
       checkSources(m.platform, [s])
-      const d = ensureDraft(m)
-      if (d.sources.some((x) => x.account_id === s.account_id)) ctx.fail(409, 'GATEX_MODEL_SOURCE_EXISTS', 'the account is already a source of this model')
-      d.sources.push(s)
+      const current = (m.draft ?? m.published)!
+      if (current.sources.some((x) => x.account_id === s.account_id)) ctx.fail(409, 'GATEX_MODEL_SOURCE_EXISTS', 'the account is already a source of this model', { account_id: s.account_id })
+      ensureDraft(m).sources.push(s)
+      collapse(m)
       touch(m)
       return detail(m)
     },
@@ -347,9 +411,10 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       checkRowVersion(m, q(c).row_version)
       const accountId = Number(/\/sources\/(\d+)/.exec(String(c.url))?.[1])
       const current = (m.draft ?? m.published)!
-      if (!current.sources.some((x) => x.account_id === accountId)) ctx.fail(404, 'GATEX_MODEL_SOURCE_NOT_FOUND', 'source not found')
+      if (!current.sources.some((x) => x.account_id === accountId)) ctx.fail(404, 'GATEX_MODEL_SOURCE_NOT_FOUND', 'source not found', { account_id: accountId })
       const d = ensureDraft(m)
       d.sources = d.sources.filter((x) => x.account_id !== accountId)
+      collapse(m)
       touch(m)
       return detail(m)
     },
@@ -373,9 +438,12 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     },
     'GET /gatex/admin/catalog/source-candidates': (c): CatalogCandidate[] => {
       guard(c)
+      // One platform at a time (the server reads that platform's accounts only).
       const platform = String(q(c).platform ?? '')
+      if (!platform) invalid('platform', 'required')
+      if (!(PLATFORMS as readonly string[]).includes(platform)) invalid('platform', 'unknown platform')
       return accounts()
-        .filter((a) => a.type === 'apikey' && (!platform || a.platform === platform))
+        .filter((a) => a.type === 'apikey' && a.platform === platform)
         .map((a) => {
           const mapping = isObject(a.credentials.model_mapping) ? a.credentials.model_mapping : {}
           const models = Object.entries(mapping)
@@ -384,7 +452,7 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
             .sort((x, y) => x.name.localeCompare(y.name))
           return { account_id: a.id, name: a.name, platform: a.platform, status: a.status, schedulable: a.schedulable, health: healthOf(a.id), models }
         })
-        .sort((x, y) => x.platform.localeCompare(y.platform) || x.name.localeCompare(y.name))
+        .sort((x, y) => x.name.localeCompare(y.name))
     }
   }
 }

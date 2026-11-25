@@ -39,14 +39,8 @@
           </template>
           <template #cell-price="{ row }">
             <span class="whitespace-nowrap tabular-nums" data-test="row-price">
-              <template v-if="priceOf(row).kind === 'token'">
-                {{ t('catalogAdmin.price.token', { input: priceOf(row).input, output: priceOf(row).output }) }}
-                <span class="text-caption text-fg-muted">{{ t('catalogAdmin.price.perMTok') }}</span>
-              </template>
-              <template v-else-if="priceOf(row).kind === 'request'">
-                {{ t('catalogAdmin.price.request', { price: priceOf(row).request }) }}
-                <span class="text-caption text-fg-muted">{{ t('catalogAdmin.price.perRequest') }}</span>
-              </template>
+              <template v-if="priceOf(row).kind === 'token'">{{ t('catalogAdmin.price.token', { input: priceOf(row).input, output: priceOf(row).output }) }}</template>
+              <template v-else-if="priceOf(row).kind === 'request'">{{ t('catalogAdmin.price.request', { price: priceOf(row).request }) }}</template>
               <span v-else class="text-fg-muted">{{ t('catalogAdmin.price.none') }}</span>
             </span>
           </template>
@@ -61,6 +55,7 @@
             <div class="flex items-center gap-1.5" data-test="row-status">
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
               <GxTag v-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
+              <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>
           </template>
           <template #cell-updated="{ row }">
@@ -84,7 +79,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { deleteCatalogModel, listCatalogModels, setCatalogListed, type CatalogListItem, type CatalogSource, type CatalogStatus } from '@/api/catalog'
+import { deleteCatalogModel, listCatalogModels, setCatalogAccess, setCatalogListed, type CatalogAccess, type CatalogListItem, type CatalogSource, type CatalogStatus } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
@@ -152,8 +147,12 @@ function statusBadge(s: CatalogStatus): string {
   return s === 'published' ? 'success' : s === 'delisted' ? 'inactive' : 'neutral'
 }
 
+/** Access is the model's, applied at once (not a draft change): its own action, confirmed. */
 function menuItems(row: CatalogListItem): RowMenuItem[] {
-  const items: RowMenuItem[] = []
+  const next: CatalogAccess = row.access === 'granted' ? 'all' : 'granted'
+  const items: RowMenuItem[] = [
+    { key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: t(`catalogAdmin.accessMessage.${next}`, { code: row.code }) } }
+  ]
   if (row.status === 'published') items.push({ key: 'delist', label: t('catalogAdmin.delist'), confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
   if (row.status === 'delisted') items.push({ key: 'relist', label: t('catalogAdmin.relist'), confirm: false })
   if (row.status === 'draft' && !row.code_locked) {
@@ -183,6 +182,10 @@ async function onAction(key: string, row: CatalogListItem): Promise<void> {
     } else if (key === 'delist' || key === 'relist') {
       await setCatalogListed(row.id, row.row_version, key === 'relist')
       toast.success(t(key === 'relist' ? 'catalogAdmin.toast.relisted' : 'catalogAdmin.toast.delisted'))
+      await list.reload()
+    } else if (key === 'access-all' || key === 'access-granted') {
+      await setCatalogAccess(row.id, row.row_version, key === 'access-all' ? 'all' : 'granted')
+      toast.success(t('catalogAdmin.toast.access'))
       await list.reload()
     } else if (key === 'delete') {
       await deleteCatalogModel(row.id, row.row_version)

@@ -6,6 +6,7 @@
  * - Prices use upstream's channel pricing units: token prices in USD per token, `per_request_price` in USD per
  *   request. The page shows token prices per million tokens (see views/platform/catalog/catalogForm.ts).
  * - Nothing is published here (slice S2); delist / relist only change the status.
+ * - Error data: `field` names an invalid field (`code` for a taken code), `account_id` the source an error is about.
  */
 import { http } from './http'
 import type { PaginatedResponse } from './types'
@@ -14,7 +15,9 @@ const C = '/gatex/admin/catalog'
 
 export type CatalogStatus = 'draft' | 'published' | 'delisted'
 export type CatalogAccess = 'all' | 'granted'
-export type BillingMode = 'token' | 'per_request' | 'image'
+/** Upstream's billing modes; per_request, image and video all take `per_request_price`. */
+export const BILLING_MODES = ['token', 'per_request', 'image', 'video'] as const
+export type BillingMode = (typeof BILLING_MODES)[number]
 export type SourceHealth = 'healthy' | 'unschedulable' | 'error' | 'disabled' | 'missing'
 
 export const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'audio', 'video'] as const
@@ -120,15 +123,16 @@ export interface VersionBody {
 export interface CreateCatalogBody extends VersionBody {
   code: string
   platform: string
-  access: CatalogAccess
+  /** Absent = 'all' (the page leaves it out; access is changed with setCatalogAccess). */
+  access?: CatalogAccess
   sources: SourceBody[]
 }
 
+/** The draft. Access is not part of it: it is the model's, set by setCatalogAccess and applied at once. */
 export interface UpdateCatalogBody extends VersionBody {
   row_version: number
   code: string
   platform: string
-  access: CatalogAccess
   /** Absent keeps the draft's sources; an array replaces them. */
   sources?: SourceBody[]
 }
@@ -168,6 +172,12 @@ export async function setCatalogListed(id: number, rowVersion: number, listed: b
   return (await http.post<CatalogDetail>(`${C}/models/${id}/${listed ? 'relist' : 'delist'}`, { row_version: rowVersion })).data
 }
 
-export async function listSourceCandidates(platform?: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
-  return (await http.get<CatalogCandidate[]>(`${C}/source-candidates`, { params: clean({ platform }), signal })).data
+/** Who may use the model; applies at once (no draft, nothing to publish). */
+export async function setCatalogAccess(id: number, rowVersion: number, access: CatalogAccess): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models/${id}/access`, { row_version: rowVersion, access })).data
+}
+
+/** The API key accounts of one platform (required) that can serve a model, with their model mapping. */
+export async function listSourceCandidates(platform: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
+  return (await http.get<CatalogCandidate[]>(`${C}/source-candidates`, { params: { platform }, signal })).data
 }

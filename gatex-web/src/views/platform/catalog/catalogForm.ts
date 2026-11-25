@@ -1,10 +1,10 @@
 /**
  * The draft form of the 模型目录 drawer: what the admin types (token prices per million tokens, as upstream's
  * channel page shows them) and what the server stores (per token, service/channel.go). Pure functions, no UI.
+ *
+ * Access is not here: it is the model's, not the draft's (a row action, applied at once).
  */
-import type { BillingMode, CatalogAccess, CatalogDetail, CatalogPrices, CatalogVersion, CreateCatalogBody, ModelType, SourceBody, UpdateCatalogBody } from '@/api/catalog'
-
-export const MTOK = 1_000_000
+import type { BillingMode, CatalogCandidate, CatalogDetail, CatalogPrices, CatalogVersion, CreateCatalogBody, ModelType, SourceBody, UpdateCatalogBody } from '@/api/catalog'
 
 /** Token price keys, in the order the form shows them. */
 export const TOKEN_PRICE_KEYS = ['input_price', 'output_price', 'cache_write_price', 'cache_read_price'] as const
@@ -14,7 +14,8 @@ export type TokenPriceKey = (typeof TOKEN_PRICE_KEYS)[number]
 export const MAX_MTOK_PRICE = 1000
 export const MAX_REQUEST_PRICE = 1000
 
-export const CODE_RE = /^[a-z0-9][a-z0-9._:/-]{0,127}$/
+/** catalog.codeRe: no ':' (Gemini's models/{model}:method); '/' is refused on gemini only (validCode). */
+export const CODE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/
 
 export interface SourceRow {
   account_id: number
@@ -25,7 +26,6 @@ export interface SourceRow {
 export interface CatalogForm {
   code: string
   platform: string
-  access: CatalogAccess
   display_name: string
   vendor: string
   model_type: ModelType
@@ -43,7 +43,6 @@ export function blankForm(platform = 'openai'): CatalogForm {
   return {
     code: '',
     platform,
-    access: 'all',
     display_name: '',
     vendor: '',
     model_type: 'chat',
@@ -56,17 +55,45 @@ export function blankForm(platform = 'openai'): CatalogForm {
   }
 }
 
-/** Per token -> per million tokens, without float noise (2.5e-6 -> "2.5"). */
-export function perTokenToMTok(v: number | undefined): string {
-  if (v === undefined || v === null) return ''
-  return String(Number((v * MTOK).toPrecision(12)))
+/**
+ * Moves the decimal point of a decimal string by `by` places, as text: no binary arithmetic, so nothing is
+ * rounded. ("2.5e-6", 6) -> "2.5"; ("1.25", -6) -> "0.00000125".
+ */
+function shiftText(s: string, by: number): string {
+  const [m, e = '0'] = s.toLowerCase().split('e')
+  const dot = m.indexOf('.')
+  let digits = m.replace('.', '')
+  let point = (dot < 0 ? m.length : dot) + Number(e) + by
+  while (digits.length > 1 && digits[0] === '0') {
+    digits = digits.slice(1)
+    point--
+  }
+  if (/^0*$/.test(digits)) return '0'
+  let out: string
+  if (point <= 0) out = `0.${'0'.repeat(-point)}${digits}`
+  else if (point >= digits.length) out = digits + '0'.repeat(point - digits.length)
+  else out = `${digits.slice(0, point)}.${digits.slice(point)}`
+  return out.includes('.') ? out.replace(/0+$/, '').replace(/\.$/, '') : out
 }
 
-/** Per million tokens -> per token; "" -> undefined. */
+/**
+ * Per token -> per million tokens (2.5e-6 -> "2.5"). String(v) is the shortest decimal that reads back as v; it is
+ * shifted as text, so the page shows exactly that decimal, all 17 significant digits if it has them (multiplying
+ * by 1e6 adds float noise; rounding to 12 digits would rewrite the price).
+ */
+export function perTokenToMTok(v: number | undefined): string {
+  if (v === undefined || v === null) return ''
+  return shiftText(String(v), 6)
+}
+
+/**
+ * Per million tokens, as typed -> per token; "" -> undefined. The typed decimal is shifted as text and read once,
+ * so an unchanged field sends back exactly the price it was opened with.
+ */
 export function mTokToPerToken(s: string): number | undefined {
   const t = s.trim()
   if (t === '') return undefined
-  return Number((Number(t) / MTOK).toPrecision(12))
+  return Number(shiftText(t, -6))
 }
 
 /** The draft the drawer edits: the draft version, else the published one (the server copies it on save). */
@@ -78,7 +105,6 @@ export function formFromDetail(d: CatalogDetail): CatalogForm {
   const v = editedVersion(d)
   const f = blankForm(d.platform)
   f.code = d.code
-  f.access = d.access
   if (!v) return f
   f.display_name = v.display_name
   f.vendor = v.vendor
@@ -100,6 +126,7 @@ export function validateForm(f: CatalogForm): FormErrors {
   const code = f.code.trim().toLowerCase()
   if (!code) e.code = 'codeRequired'
   else if (!CODE_RE.test(code)) e.code = 'codeInvalid'
+  else if (f.platform === 'gemini' && code.includes('/')) e.code = 'codeSlashGemini'
   if (!f.platform) e.platform = 'platformRequired'
   if (f.display_name.trim().length > 100) e.display_name = 'tooLong100'
   if (f.vendor.trim().length > 64) e.vendor = 'tooLong64'
@@ -123,6 +150,7 @@ export function validateForm(f: CatalogForm): FormErrors {
   return e
 }
 
+/** A plain non-negative decimal (stored prices are shown as plain decimals too, never with an exponent). */
 function validPrice(s: string, max: number): boolean {
   const t = s.trim()
   if (t === '') return true
@@ -160,13 +188,14 @@ function versionOf(f: CatalogForm) {
   }
 }
 
+/** A new model is open to everybody (the server's default); access is changed on the list. */
 export function createBody(f: CatalogForm): CreateCatalogBody {
-  return { code: f.code.trim().toLowerCase(), platform: f.platform, access: f.access, ...versionOf(f), sources: sourcesOf(f) }
+  return { code: f.code.trim().toLowerCase(), platform: f.platform, ...versionOf(f), sources: sourcesOf(f) }
 }
 
 /** The whole draft, sources included (the drawer edits them as one). */
 export function updateBody(f: CatalogForm, rowVersion: number): UpdateCatalogBody {
-  return { row_version: rowVersion, code: f.code.trim().toLowerCase(), platform: f.platform, access: f.access, ...versionOf(f), sources: sourcesOf(f) }
+  return { row_version: rowVersion, code: f.code.trim().toLowerCase(), platform: f.platform, ...versionOf(f), sources: sourcesOf(f) }
 }
 
 /** Unsaved changes: the form differs from what it was opened with. */
@@ -174,7 +203,7 @@ export function isDirty(f: CatalogForm, initial: CatalogForm): boolean {
   return JSON.stringify(f) !== JSON.stringify(initial)
 }
 
-/** "$2.5 / $10" per million tokens, or "$0.04 / 次"-style per request (the caller formats the unit). */
+/** "$2.5 / $10" per million tokens, or a per-request price (the caller formats the unit). */
 export function priceSummary(v: CatalogVersion | null): { kind: 'token' | 'request' | 'none'; input?: string; output?: string; request?: string } {
   if (!v) return { kind: 'none' }
   if (v.billing_mode === 'token') {
@@ -183,4 +212,32 @@ export function priceSummary(v: CatalogVersion | null): { kind: 'token' | 'reque
   }
   if (v.prices.per_request_price === undefined) return { kind: 'none' }
   return { kind: 'request', request: String(v.prices.per_request_price) }
+}
+
+/**
+ * The upstream models an account offers, one option per upstream model: mapping keys that send the same upstream
+ * model are one option ("gpt-4o, gpt-4o-latest → gpt-4o-2024-08-06").
+ */
+export function upstreamOptions(c: CatalogCandidate | undefined): Array<{ value: string; label: string }> {
+  const byUpstream = new Map<string, string[]>()
+  for (const m of c?.models ?? []) {
+    const names = byUpstream.get(m.upstream) ?? []
+    if (m.name !== m.upstream) names.push(m.name)
+    byUpstream.set(m.upstream, names)
+  }
+  return [...byUpstream.entries()].map(([upstream, names]) => ({ value: upstream, label: names.length ? `${names.join(', ')} → ${upstream}` : upstream }))
+}
+
+/**
+ * The upstream model a new source starts with: what the account maps the model code to; else the code itself when
+ * the account sends it as is; else the account's only upstream model; else the code (the admin picks or types).
+ */
+export function defaultUpstream(c: CatalogCandidate | undefined, code: string): string {
+  const models = c?.models ?? []
+  const byKey = models.find((m) => m.name === code)
+  if (byKey) return byKey.upstream
+  if (code && models.some((m) => m.upstream === code)) return code
+  const upstreams = [...new Set(models.map((m) => m.upstream))]
+  if (upstreams.length === 1) return upstreams[0]
+  return code
 }

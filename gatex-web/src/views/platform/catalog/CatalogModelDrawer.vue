@@ -9,6 +9,11 @@
     </div>
 
     <form v-else id="catalog-form" class="space-y-5 p-4" novalidate autocomplete="off" @submit.prevent="submit">
+      <div v-if="conflict" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="cf-conflict">
+        <span>{{ t('catalogAdmin.conflict.message') }}</span>
+        <GxButton size="sm" data-test="cf-use-latest" @click="useLatest">{{ t('catalogAdmin.conflict.useLatest') }}</GxButton>
+      </div>
+
       <section class="space-y-4">
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <GxInput id="cf-code" v-model="form.code" :label="t('catalogAdmin.form.code')" :placeholder="t('catalogAdmin.form.codePlaceholder')" :error="msg('code')" :disabled="locked" required maxlength="128" autocomplete="off" data-test="cf-code" />
@@ -25,25 +30,17 @@
           <GxInput id="cf-context" v-model="form.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('context_window')" inputmode="numeric" placeholder="128000" autocomplete="off" />
         </div>
         <GxTextArea id="cf-desc" v-model="form.description" :label="t('catalogAdmin.form.description')" rows="2" />
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-body text-fg">{{ t('catalogAdmin.form.access') }}</span>
-          <Segmented v-model="form.access" :label="t('catalogAdmin.form.access')" :options="accessOptions" />
-        </div>
       </section>
 
       <section class="space-y-3 border-t border-border pt-4" data-test="cf-prices">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-body font-medium text-fg">{{ t('catalogAdmin.form.prices') }}</span>
+          <span class="text-body font-medium text-fg" data-test="cf-prices-title">{{ t(form.billing_mode === 'token' ? 'catalogAdmin.form.prices.token' : 'catalogAdmin.form.prices.request') }}</span>
           <Segmented v-model="form.billing_mode" :label="t('catalogAdmin.form.billing')" :options="billingOptions" />
         </div>
         <div v-if="form.billing_mode === 'token'" class="grid grid-cols-2 gap-3">
-          <GxInput v-for="k in TOKEN_PRICE_KEYS" :id="`cf-${k}`" :key="k" v-model="form.token[k]" :label="t(`catalogAdmin.form.${k}`)" :error="msg(k)" inputmode="decimal" placeholder="0" autocomplete="off" :data-test="`cf-${k}`">
-            <template #suffix><span class="text-caption text-fg-muted">{{ t('catalogAdmin.form.unitMTok') }}</span></template>
-          </GxInput>
+          <GxInput v-for="k in TOKEN_PRICE_KEYS" :id="`cf-${k}`" :key="k" v-model="form.token[k]" :label="t(`catalogAdmin.form.${k}`)" :error="msg(k)" inputmode="decimal" placeholder="0" autocomplete="off" :data-test="`cf-${k}`" />
         </div>
-        <GxInput v-else id="cf-per-request" v-model="form.per_request" :label="t('catalogAdmin.form.per_request_price')" :error="msg('per_request_price')" inputmode="decimal" placeholder="0" autocomplete="off" data-test="cf-per-request">
-          <template #suffix><span class="text-caption text-fg-muted">{{ t('catalogAdmin.form.unitRequest') }}</span></template>
-        </GxInput>
+        <GxInput v-else id="cf-per-request" v-model="form.per_request" :label="t('catalogAdmin.form.per_request_price')" :error="msg('per_request_price')" inputmode="decimal" placeholder="0" autocomplete="off" data-test="cf-per-request" />
       </section>
 
       <section class="space-y-3 border-t border-border pt-4" data-test="cf-sources">
@@ -68,7 +65,7 @@
                 creatable
                 @update:model-value="(v) => (s.upstream_model = String(v ?? ''))"
               />
-              <p v-if="msg(`source.${i}`)" class="text-caption text-danger-500">{{ msg(`source.${i}`) }}</p>
+              <p v-if="msg(`source.${i}`)" class="text-caption text-danger-500" data-test="cf-source-error">{{ msg(`source.${i}`) }}</p>
             </div>
             <GxToggle v-model="s.enabled" class="mt-0.5" :aria-label="t('catalogAdmin.form.enabled')" />
             <button type="button" class="px-1 text-fg-muted hover:text-fg" :aria-label="t('catalogAdmin.form.removeSource', { name: accountLabel(s.account_id) })" data-test="cf-source-remove" @click="form.sources.splice(i, 1)">×</button>
@@ -79,7 +76,7 @@
           v-if="!candidates.error.value"
           :model-value="null"
           :options="addOptions"
-          :placeholder="addOptions.length ? t('catalogAdmin.form.addSource') : t('catalogAdmin.form.noCandidates', { platform: platformName(form.platform) })"
+          :placeholder="candidates.data.value?.length === 0 ? t('catalogAdmin.form.noCandidates', { platform: platformName(form.platform) }) : t('catalogAdmin.form.addSource')"
           :disabled="addOptions.length === 0"
           :aria-label="t('catalogAdmin.form.addSource')"
           searchable
@@ -111,12 +108,12 @@
 import axios from 'axios'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
+import { BILLING_MODES, createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { PLATFORMS, platformName } from '../providers/labels'
-import { blankForm, createBody, editedVersion, formFromDetail, isDirty, TOKEN_PRICE_KEYS, updateBody, validateForm, type CatalogForm, type FormErrors } from './catalogForm'
+import { blankForm, createBody, defaultUpstream, editedVersion, formFromDetail, isDirty, TOKEN_PRICE_KEYS, updateBody, upstreamOptions, validateForm, type CatalogForm, type FormErrors } from './catalogForm'
 
 /** Create a draft model, or edit the draft of one (a published model's edit becomes its next draft). */
 const props = defineProps<{ show: boolean; editingId: number | null }>()
@@ -133,9 +130,11 @@ const loadError = ref('')
 const submitting = ref(false)
 const errors = ref<FormErrors>({})
 const confirmDiscard = ref(false)
+/** Someone else saved while this form was open: `detail` holds their version, the form still holds ours. */
+const conflict = ref(false)
 let loadSeq = 0
 
-/** The API-key accounts that can be sources: read when the drawer opens, not with the page. */
+/** The API key accounts of the form's platform that can be sources: read when the drawer opens or the platform changes. */
 const candidates = {
   data: ref<CatalogCandidate[] | null>(null),
   error: ref<string | null>(null),
@@ -144,13 +143,20 @@ const candidates = {
 let candidateSeq = 0
 let candidateAbort: AbortController | null = null
 
-async function loadCandidates(): Promise<void> {
-  const seq = ++candidateSeq
+function stopCandidates(): void {
+  candidateSeq++
   candidateAbort?.abort()
+}
+
+async function loadCandidates(): Promise<void> {
+  stopCandidates()
+  const seq = candidateSeq
+  const platform = form.platform
   candidateAbort = new AbortController()
   candidates.error.value = null
+  candidates.data.value = null
   try {
-    const res = await listSourceCandidates(undefined, candidateAbort.signal)
+    const res = await listSourceCandidates(platform, candidateAbort.signal)
     if (seq === candidateSeq) candidates.data.value = res
   } catch (e) {
     if (seq !== candidateSeq || axios.isCancel(e) || (e as { code?: string } | null)?.code === 'ERR_CANCELED') return
@@ -158,10 +164,7 @@ async function loadCandidates(): Promise<void> {
   }
 }
 
-onBeforeUnmount(() => {
-  candidateSeq++
-  candidateAbort?.abort()
-})
+onBeforeUnmount(stopCandidates)
 
 const locked = computed(() => !!detail.value?.code_locked)
 const platformOptions = computed(() => {
@@ -170,26 +173,24 @@ const platformOptions = computed(() => {
   return list.map((p) => ({ value: p, label: platformName(p) }))
 })
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
-const accessOptions = computed(() => (['all', 'granted'] as const).map((a) => ({ value: a, label: t(`catalogAdmin.access.${a}`) })))
-const billingOptions = computed(() => (['token', 'per_request', 'image'] as const).map((b) => ({ value: b, label: t(`catalogAdmin.billing.${b}`) })))
+const billingOptions = computed(() => BILLING_MODES.map((b) => ({ value: b, label: t(`catalogAdmin.billing.${b}`) })))
 
-const platformCandidates = computed(() => (candidates.data.value ?? []).filter((c) => c.platform === form.platform))
+const candidateOf = (accountId: number) => candidates.data.value?.find((x) => x.account_id === accountId)
 const addOptions = computed(() =>
-  platformCandidates.value.filter((c) => !form.sources.some((s) => s.account_id === c.account_id)).map((c) => ({ value: c.account_id, label: c.name }))
+  (candidates.data.value ?? []).filter((c) => !form.sources.some((s) => s.account_id === c.account_id)).map((c) => ({ value: c.account_id, label: c.name }))
 )
 
 /** What the server last said about a source's account; candidates are fresher for accounts still listed. */
 const knownSources = computed(() => new Map((detail.value ? editedVersion(detail.value)?.sources ?? [] : []).map((s) => [s.account_id, s])))
 
 function healthOf(accountId: number): SourceHealth {
-  const c = candidates.data.value?.find((x) => x.account_id === accountId)
+  const c = candidateOf(accountId)
   if (c) return c.health
   return knownSources.value.get(accountId)?.health ?? 'missing'
 }
 
 function accountLabel(accountId: number): string {
-  const c = candidates.data.value?.find((x) => x.account_id === accountId)
-  const name = c?.name || knownSources.value.get(accountId)?.account_name
+  const name = candidateOf(accountId)?.name || knownSources.value.get(accountId)?.account_name
   return name || t('catalogAdmin.form.accountMissing', { id: accountId })
 }
 
@@ -197,29 +198,24 @@ function healthDot(h: SourceHealth): string {
   return { healthy: 'bg-success-500', unschedulable: 'bg-warning-500', disabled: 'bg-warning-500', error: 'bg-danger-500', missing: 'bg-ink-400' }[h]
 }
 
-/** The account's mapping keys (shown with their upstream target), plus the current value when typed by hand. */
+/** One option per upstream model the account sends, plus the current value when typed by hand. */
 function modelOptions(accountId: number, current: string) {
-  const models = candidates.data.value?.find((x) => x.account_id === accountId)?.models ?? []
-  const opts = models.map((m) => ({ value: m.upstream, label: m.name === m.upstream ? m.name : `${m.name} → ${m.upstream}` }))
+  const opts = upstreamOptions(candidateOf(accountId))
   if (current && !opts.some((o) => o.value === current)) opts.unshift({ value: current, label: current })
   return opts
 }
 
 function addSource(accountId: number): void {
   if (!accountId || form.sources.some((s) => s.account_id === accountId)) return
-  const c = platformCandidates.value.find((x) => x.account_id === accountId)
-  // What the account maps the model code to; else the code itself (or the account's only model).
-  const code = form.code.trim().toLowerCase()
-  const hit = c?.models.find((m) => m.name === code)
-  const only = c?.models.length === 1 ? c.models[0].upstream : ''
-  form.sources.push({ account_id: accountId, upstream_model: hit?.upstream || code || only, enabled: true })
+  form.sources.push({ account_id: accountId, upstream_model: defaultUpstream(candidateOf(accountId), form.code.trim().toLowerCase()), enabled: true })
 }
 
+/** Sources are accounts of the model's platform: a new platform starts without them and lists its own accounts. */
 function onPlatform(p: string): void {
   if (p === form.platform) return
   form.platform = p
-  // Sources must be on the model's platform.
-  form.sources = form.sources.filter((s) => candidates.data.value?.find((c) => c.account_id === s.account_id)?.platform === p)
+  form.sources = []
+  void loadCandidates()
 }
 
 const msg = (field: string): string | undefined => {
@@ -232,6 +228,7 @@ function reset(next: CatalogForm): void {
   initial = JSON.parse(JSON.stringify(next)) as CatalogForm
   errors.value = {}
   confirmDiscard.value = false
+  conflict.value = false
 }
 
 async function loadDetail(): Promise<void> {
@@ -242,8 +239,10 @@ async function loadDetail(): Promise<void> {
   try {
     const d = await getCatalogModel(props.editingId)
     if (seq !== loadSeq) return
+    const platformChanged = d.platform !== form.platform
     detail.value = d
     reset(formFromDetail(d))
+    if (platformChanged || !candidates.data.value) void loadCandidates()
   } catch (e) {
     if (seq === loadSeq) loadError.value = errorMessage(e)
   } finally {
@@ -256,18 +255,20 @@ watch(
   (open) => {
     if (!open) {
       loadSeq++
-      candidateSeq++
-      candidateAbort?.abort()
+      stopCandidates()
       return
     }
-    void candidates.reload()
-    if (props.editingId) void loadDetail()
-    else {
+    if (props.editingId) {
+      form.platform = ''
+      candidates.data.value = null
+      void loadDetail()
+    } else {
       loadSeq++
       loading.value = false
       loadError.value = ''
       detail.value = null
       reset(blankForm())
+      void loadCandidates()
     }
   },
   { immediate: true }
@@ -281,6 +282,48 @@ watch(
   }
 )
 
+/** Server errors that belong to a field or a source row: shown there, not as a toast. */
+const SOURCE_ERRORS: Record<string, string> = {
+  GATEX_MODEL_ACCOUNT_NOT_FOUND: 'accountNotFound',
+  GATEX_MODEL_ACCOUNT_UNSUPPORTED: 'accountUnsupported',
+  GATEX_MODEL_PLATFORM_MISMATCH: 'platformMismatch',
+  GATEX_MODEL_SOURCE_EXISTS: 'sourceDuplicate',
+  GATEX_MODEL_INVALID: 'upstreamInvalid'
+}
+
+function fieldError(e: unknown): FormErrors | null {
+  const reason = errorKey(e)
+  const data = (e as { data?: { field?: string; account_id?: number } }).data ?? {}
+  if (reason === 'GATEX_MODEL_CODE_TAKEN') return { code: 'codeTaken' }
+  if (data.account_id && reason && SOURCE_ERRORS[reason]) {
+    const i = form.sources.findIndex((s) => s.account_id === data.account_id)
+    if (i >= 0) return { [`source.${i}`]: SOURCE_ERRORS[reason] }
+  }
+  if (reason === 'GATEX_MODEL_INVALID' && data.field === 'code') return { code: 'codeInvalid' }
+  if (reason === 'GATEX_MODEL_INVALID' && data.field?.startsWith('prices.')) {
+    const k = data.field.slice('prices.'.length)
+    return { [form.billing_mode === 'token' ? k : 'per_request_price']: 'priceInvalid' }
+  }
+  return null
+}
+
+/** The other writer's version is in `detail` now; the form keeps ours, and the next save is based on theirs. */
+async function loadConflict(): Promise<void> {
+  if (!detail.value) return
+  try {
+    detail.value = await getCatalogModel(detail.value.id)
+  } catch (e) {
+    toast.error(errorMessage(e))
+    return
+  }
+  conflict.value = true
+}
+
+/** Drop our changes for what the other writer saved. */
+function useLatest(): void {
+  if (detail.value) reset(formFromDetail(detail.value))
+}
+
 async function submit(): Promise<void> {
   if (submitting.value) return
   errors.value = validateForm(form)
@@ -289,18 +332,16 @@ async function submit(): Promise<void> {
   try {
     const saved = detail.value ? await updateCatalogModel(detail.value.id, updateBody(form, detail.value.row_version)) : await createCatalogModel(createBody(form))
     toast.success(t(detail.value ? 'catalogAdmin.toast.saved' : 'catalogAdmin.toast.created'))
+    conflict.value = false
     emit('saved', saved)
   } catch (e) {
-    if (errorKey(e) === 'GATEX_MODEL_CHANGED') {
-      // Someone else saved first: show what is there now.
-      toast.error(t('catalogAdmin.toast.stale'))
-      await loadDetail()
+    if (errorKey(e) === 'GATEX_MODEL_CHANGED' || errorKey(e) === 'GATEX_MODEL_VERSION_FROZEN') {
+      await loadConflict()
       return
     }
-    // The server names a price it refused; other fields are checked here first and land in the toast.
-    const field = (e as { data?: { field?: string } }).data?.field
-    if (field?.startsWith('prices.')) errors.value = { ...errors.value, [field.slice('prices.'.length)]: 'priceInvalid' }
-    toast.error(errorMessage(e))
+    const fe = fieldError(e)
+    if (fe) errors.value = { ...errors.value, ...fe }
+    else toast.error(errorMessage(e))
   } finally {
     submitting.value = false
   }

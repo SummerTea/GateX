@@ -1,6 +1,6 @@
 <template>
   <!-- 错误趋势: the three counts, with their totals in the legend -->
-  <OpsCard :title="t('ops.chart.errors')" data-test="ops-error-trend">
+  <OpsCard :title="t('ops.chart.errors')" :heading="heading" data-test="ops-error-trend">
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-error-trend">{{ stale }}</span></template>
     <GxSkeleton v-if="!snapshot && !error" height="180px" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-error-trend-error" @retry="emit('retry')" />
@@ -22,7 +22,19 @@ import { bucketLabel } from './opsFilters'
 import OpsCard from './OpsCard.vue'
 
 /** 错误趋势: the errors on their SLA basis (requests that count, upstream without 429/529, business-limited). */
-const props = defineProps<{ snapshot: OpsSnapshot | null; error: string; longWindow: boolean; stale: string }>()
+const props = withDefaults(
+  defineProps<{
+    snapshot: OpsSnapshot | null
+    error: string
+    longWindow: boolean
+    stale: string
+    /** The title is a panel's heading (the dashboard's), not a tile's. */
+    heading?: boolean
+    /** The label of a bucket on the axis: the browser's wall clock unless the page says another. */
+    label?: (iso: string, long: boolean) => string
+  }>(),
+  { heading: false, label: bucketLabel }
+)
 const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()
 
@@ -32,7 +44,7 @@ const empty = computed(() => points.value.reduce((s, p) => s + num(p.error_count
 const series = computed<ChartSeries[]>(() => {
   const pts = points.value
   const one = (key: string, text: string, pick: (p: (typeof pts)[number]) => number, extra: Partial<ChartSeries> = {}): ChartSeries => {
-    const rows = pts.map((p) => ({ label: bucketLabel(p.bucket_start, props.longWindow), value: num(pick(p)) }))
+    const rows = pts.map((p) => ({ label: props.label(p.bucket_start, props.longWindow), value: num(pick(p)) }))
     return { key, label: `${text} ${formatNumber(rows.reduce((s, p) => s + p.value, 0))}`, points: rows, ...extra }
   }
   return [

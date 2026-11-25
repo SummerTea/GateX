@@ -10,7 +10,7 @@
           <span class="h-2 w-2 rounded-full" :class="SERIES_CLASSES[colourOf(code, i)].bg" />{{ code === 'other' ? t('ops.errorCategory.other') : code }}
         </span>
       </div>
-      <div class="flex h-[140px] items-end gap-1" role="img" :aria-label="t('ops.errorDist')">
+      <div class="flex h-[140px] items-end gap-1" role="img" :aria-label="summary" data-test="dash-error-chart">
         <div v-for="col in split.columns" :key="col.day" class="flex h-full min-w-0 flex-1 flex-col-reverse" :title="titleOf(col)" data-test="dash-error-day">
           <div class="flex flex-col-reverse overflow-hidden rounded-t" :style="{ height: `${(col.total / peak) * 100}%` }">
             <span v-for="(p, i) in col.parts" :key="p.code" :class="SERIES_CLASSES[colourOf(p.code, i)].bg" :style="{ height: `${col.total ? (p.count / col.total) * 100 : 0}%` }" />
@@ -46,5 +46,8 @@ const peak = computed(() => Math.max(1, ...split.value.columns.map((c) => c.tota
 const every = computed(() => Math.max(1, Math.ceil(split.value.columns.length / 8)))
 /** `other` is the grey of the palette; a status code its place in the legend. */
 const colourOf = (code: string, i: number): number => (code === 'other' ? 8 : i)
-const titleOf = (col: ErrorDayColumn): string => [col.day, ...col.parts.filter((p) => p.count > 0).map((p) => `${p.code === 'other' ? t('ops.errorCategory.other') : p.code}: ${formatNumber(p.count)}`)].join('\n')
+const linesOf = (col: ErrorDayColumn): string[] => [col.day, ...col.parts.filter((p) => p.count > 0).map((p) => `${p.code === 'other' ? t('ops.errorCategory.other') : p.code}: ${formatNumber(p.count)}`)]
+const titleOf = (col: ErrorDayColumn): string => linesOf(col).join('\n')
+/** What the columns say, for a reader that does not see them: the title, then each day with errors and its codes. */
+const summary = computed(() => [t('ops.errorDist'), ...split.value.columns.filter((c) => c.total > 0).map((c) => linesOf(c).join(' '))].join('; '))
 </script>

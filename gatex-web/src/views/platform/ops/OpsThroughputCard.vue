@@ -1,6 +1,6 @@
 <template>
   <!-- 吞吐趋势: requests per second on the left, thousands of tokens per second on the right -->
-  <OpsCard :title="title ?? t('ops.chart.throughput')" data-test="ops-throughput-trend">
+  <OpsCard :title="title ?? t('ops.chart.throughput')" :heading="heading" data-test="ops-throughput-trend">
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-throughput-trend">{{ stale }}</span></template>
     <!-- Click a group (or, without groups, a platform) to make it the page's filter. -->
     <div v-if="pickable && chips.length && !empty" class="mb-3 flex flex-wrap gap-2" data-test="ops-chips">
@@ -51,8 +51,12 @@ const props = withDefaults(
     pickable?: boolean
     /** The dashboard calls it 实时吞吐. */
     title?: string
+    /** The title is a panel's heading (the dashboard's), not a tile's. */
+    heading?: boolean
+    /** The label of a bucket on the axis: the browser's wall clock unless the page says another. */
+    label?: (iso: string, long: boolean) => string
   }>(),
-  { pickable: true, title: undefined }
+  { pickable: true, title: undefined, heading: false, label: bucketLabel }
 )
 const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'selectGroup', id: number): void; (e: 'retry'): void }>()
 const { t } = useI18n()
@@ -62,7 +66,7 @@ const rate = (v: number): string => (v >= 100 ? formatNumber(v) : String(Number(
 const trend = computed(() => props.snapshot?.throughput_trend)
 const series = computed<ChartSeries[]>(() => {
   const pts = trend.value?.points ?? []
-  const label = (p: { bucket_start: string }) => bucketLabel(p.bucket_start, props.longWindow)
+  const label = (p: { bucket_start: string }) => props.label(p.bucket_start, props.longWindow)
   return [
     { key: 'qps', label: t('ops.qps'), points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
     { key: 'tps', label: t('ops.tpsK'), axis: 'right', colour: 1, formatValue: (n) => n.toFixed(1), points: pts.map((p) => ({ label: label(p), value: num(p.tps) / 1000 })) }

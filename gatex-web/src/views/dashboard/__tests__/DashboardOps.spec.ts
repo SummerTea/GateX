@@ -5,11 +5,16 @@ import { setMockFault } from '@/api/mock'
 import { setMockFlags } from '@/api/mock/adminData'
 import { getZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
-import { errorsByDay, opsWindow, windowDays } from '../dashboardOps'
+import { setMockServerTimezone } from '@/api/mock/zone'
+import { mockFireAlert } from '@/api/mock/platformData'
+import { useFeaturesStore } from '@/stores/features'
+import { setServerZone } from '@/utils/serverZone'
+import { browserZone, dayText, offsetAt } from '@/utils/zoned'
+import { errorsByDay, opsWindow, windowDays, zonedBucketLabel } from '../dashboardOps'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
-import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -40,6 +45,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   setMockFlags({ ops_monitoring_enabled: true })
+  setMockServerTimezone(null)
+  setServerZone(null)
   cap?.stop()
   con.restore()
   cleanup()
@@ -130,24 +137,92 @@ describe('仪表盘 · 运维面板: the window', () => {
     expect(Date.parse(String(ops('alert-events')[0].params.start_time))).toBe(Date.parse(String(q.start_time)))
   })
 
-  it('refresh with a fixed window reads the panels again; the granularity and the model do not', async () => {
+  it('the granularity and the model do not read the panels again; a refresh of a fixed window does', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
+    const counts = () => OPS_READS.map((n) => ops(n).length)
+    expect(counts()).toEqual([1, 1, 1, 1])
+    // the granularity: the trends of the dashboard are read again, the ops panels are not
+    click($('[data-test=dash-granularity] [data-value=day]'))
+    await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/latency-trend').length === 2)
+    await flushPromises()
+    expect(counts()).toEqual([1, 1, 1, 1])
+    // the model: the summary and the ranking are read again, the ops panels are not
+    const before = cap.where('GET', '/gatex/admin/dashboard/users-ranking').length
+    await pickOption('dash-model', $$('[data-test=dash-model-link]')[0].textContent!.trim())
+    await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/users-ranking').length === before + 1)
+    await flushPromises()
+    expect(counts()).toEqual([1, 1, 1, 1])
+    // the refresh
+    click($('[data-test=dash-refresh]'))
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    await flushPromises()
+    expect(counts()).toEqual([2, 2, 2, 2])
+  })
+
+  it('a rolling window refreshed moves to now and reads the panels again, once each', async () => {
+    await mount()
+    const first = ops('dashboard/snapshot-v2')[0].params
+    await new Promise((r) => setTimeout(r, 20))
     click($('[data-test=dash-refresh]'))
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
     await flushPromises()
     for (const name of OPS_READS) expect(ops(name), name).toHaveLength(2)
+    const second = ops('dashboard/snapshot-v2')[1].params
+    // (a rolling window is cut to the minute: it moves by whole minutes, never back)
+    expect(Date.parse(String(second.end_time))).toBeGreaterThanOrEqual(Date.parse(String(first.end_time)))
+    expect(Math.abs(Date.now() - Date.parse(String(second.end_time)))).toBeLessThan(60_000)
+    expect(Date.parse(String(second.end_time)) - Date.parse(String(second.start_time))).toBe(DAY)
+  })
+
+  it('a quick change of window: the answer of the first is dropped, the second one is what shows', async () => {
+    cap = captureRequests()
+    // the window of the page: 06:00 to 06:00 (its first bucket is labelled 11-20 06:00); its snapshot is slow
+    await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, '/platform/dashboard?start=2026-11-20T06:00&end=2026-11-21T06:00&granularity=hour', async () => {
+      setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', delayMs: 600, times: 1 })
+    })
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 1)
+    await pickOption('dash-preset', '昨天')
+    await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
+    await ready()
+    await new Promise((r) => setTimeout(r, 700))
+    await flushPromises()
+    const first = () => $('[data-test=ops-throughput-trend] [data-test=chart-hover]')!.getAttribute('title')!
+    expect(first()).toMatch(/\d\d-\d\d 00:00/)
+    expect(first()).not.toContain('11-20 06:00')
+    // the second read is asked for yesterday, whatever the first was
+    expect(Date.parse(String(ops('dashboard/snapshot-v2')[1].params.end_time)) - Date.parse(String(ops('dashboard/snapshot-v2')[1].params.start_time))).toBe(DAY)
   })
 
   it('opsWindow and windowDays: a window and the days it touches (server zone)', () => {
     const zone = getZone()
     const at = (d: number, h = 0) => new Date(wallToMs(2026, 11, d, h, 0, zone))
-    expect(opsWindow({ start: at(20), end: at(21) }).clamped).toBe(false)
-    expect(opsWindow({ start: at(1), end: at(21) }).clamped).toBe(false)
+    const whole = opsWindow({ start: at(1), end: at(21) })
+    expect(whole.start.getTime()).toBe(at(1).getTime())
     expect(windowDays({ start: at(20), end: at(21) })).toEqual(['2026-11-20'])
     expect(windowDays({ start: at(20, 12), end: at(22, 6) })).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
     const long = opsWindow({ start: new Date(wallToMs(2026, 9, 1, 0, 0, zone)), end: at(21) })
-    expect(long.clamped).toBe(true)
+    expect(long.end.getTime()).toBe(at(21).getTime())
     expect(long.end.getTime() - long.start.getTime()).toBe(30 * DAY)
+  })
+
+  it('windowDays does not lose or double a day where midnight does not exist (clocks set forward at midnight)', () => {
+    setServerZone('America/Sao_Paulo')
+    // 2018-11-04: São Paulo went from 23:59:59 to 01:00 (there was no midnight)
+    const at = (d: number, h: number) => new Date(wallToMs(2018, 11, d, h, 0, 'America/Sao_Paulo'))
+    expect(windowDays({ start: at(3, 12), end: at(5, 12) })).toEqual(['2018-11-03', '2018-11-04', '2018-11-05'])
+    expect(windowDays({ start: at(4, 12), end: at(5, 12) })).toEqual(['2018-11-04', '2018-11-05'])
+  })
+
+  it('in a zone that is not the browser\'s the days, the labels and the alert times are the server\'s', () => {
+    setServerZone('Asia/Shanghai')
+    const at = (d: number, h: number, mi = 0) => new Date(wallToMs(2026, 11, d, h, mi, 'Asia/Shanghai'))
+    // 23:00 to 01:00 on the wall of Shanghai: two days there, one in UTC
+    expect(windowDays({ start: at(20, 23), end: at(21, 1) })).toEqual(['2026-11-20', '2026-11-21'])
+    const row = { id: 1, created_at: '2026-11-20T16:30:00Z', status_code: 502 } as never
+    const { columns } = errorsByDay([row], ['2026-11-20', '2026-11-21'])
+    expect(columns.map((c) => c.total)).toEqual([0, 1])
+    expect(zonedBucketLabel('2026-11-20T16:30:00Z', false)).toBe('00:30')
+    expect(zonedBucketLabel('2026-11-20T16:30:00Z', true)).toBe('11-21 00:30')
   })
 
   it('errorsByDay: the five most frequent codes by name, the rest together, other days empty', () => {
@@ -250,5 +325,71 @@ describe('仪表盘 · 运维面板: the platform tab only', () => {
     expect($('[data-test=dash-ops]')).toBeNull()
     expect($('[data-test=ops-latency]')).toBeNull()
     expect(cap.calls.some((c) => c.url.includes('/admin/ops/'))).toBe(false)
+  })
+})
+
+// The server is in a zone that is NOT the browser's.
+const SERVER = ['Asia/Kolkata', 'Asia/Kathmandu'].find((z) => offsetAt(Date.now(), z) !== offsetAt(Date.now(), browserZone()))!
+
+describe('仪表盘 · 运维面板: the server\'s zone', () => {
+  it('the window, the axis labels and the alert times are the server\'s wall clock, not the browser\'s', async () => {
+    await mount('/platform/dashboard?start=2026-11-21T00:00&end=2026-11-22T00:00&granularity=hour', () => {
+      setMockServerTimezone(SERVER)
+      mockFireAlert({ title: 'zone alert', fired_at: new Date(wallToMs(2026, 11, 21, 9, 30, SERVER)).toISOString() })
+    })
+    const p = ops('dashboard/snapshot-v2')[0].params
+    expect(p.start_time).toBe(new Date(wallToMs(2026, 11, 21, 0, 0, SERVER)).toISOString())
+    // the mock spreads its buckets over the window asked: the first one is the window's start
+    expect($('[data-test=ops-throughput-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^11-21 00:00/)
+    expect($('[data-test=ops-error-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^11-21 00:00/)
+    const row = $$('[data-test=dash-alert]').find((r) => r.textContent!.includes('zone alert'))!
+    expect(row.querySelector('td')!.textContent).toContain('2026-11-21 09:30')
+  })
+
+  it('the day columns are the days of the server', async () => {
+    await mount('/platform/dashboard', () => setMockServerTimezone(SERVER))
+    const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title')!.split('\n')[0])
+    expect(titles).toContain(dayText(Date.now() - 3 * 60_000, SERVER))
+  })
+
+  it('the chart says its numbers to a reader that does not see it', async () => {
+    await mount()
+    const label = $('[data-test=dash-error-chart]')!.getAttribute('aria-label')!
+    expect(label).toContain('错误分布')
+    expect(label).toMatch(/\d{4}-\d{2}-\d{2} 502: \d/)
+  })
+})
+
+describe('仪表盘 · 运维面板: while the page is open', () => {
+  it('the switch turned on: the block appears and reads (it does not stay a skeleton)', async () => {
+    await mount('/platform/dashboard', () => setMockFlags({ ops_monitoring_enabled: false }))
+    expect($('[data-test=dash-ops]')).toBeNull()
+    setMockFlags({ ops_monitoring_enabled: true })
+    await useFeaturesStore().refreshAdmin()
+    await waitFor(() => $$('[data-test=dash-alert]').length > 0 && !!$('[data-test=dash-error-days]'))
+    for (const name of OPS_READS) expect(ops(name), name).toHaveLength(1)
+  })
+
+  it('refused by the endpoints, then turned on: the block comes back and reads', async () => {
+    await mount('/platform/dashboard', () => {
+      for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/request-errors', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
+      setMockFlags({ ops_monitoring_enabled: false })
+    })
+    // (flag off from the start: nothing was asked at all)
+    expect($('[data-test=dash-ops]')).toBeNull()
+    setMockFlags({ ops_monitoring_enabled: true })
+    await useFeaturesStore().refreshAdmin()
+    await waitFor(() => !!$('[data-test=dash-ops]'))
+  })
+
+  it('gone before the settings answered: nothing is read afterwards', async () => {
+    cap = captureRequests()
+    const r = await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, '/platform/dashboard', async () => {
+      setMockFault({ method: 'GET', path: '/admin/settings', delayMs: 400, times: 1 })
+    })
+    await waitFor(() => cap.where('GET', '/admin/settings').length >= 1)
+    r.w.unmount()
+    await new Promise((res) => setTimeout(res, 700))
+    for (const name of OPS_READS) expect(ops(name), name).toHaveLength(0)
   })
 })

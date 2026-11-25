@@ -424,6 +424,15 @@ function pointsOf(c: Req): number {
   return POINTS[String(q(c).time_range)] ?? 60
 }
 
+/** The start of bucket `i` of `count`: spread over an explicit start and end when there are, else the last `count` minutes. */
+function bucketAt(c: Req, count: number): (i: number) => string {
+  const { start_time, end_time } = q(c)
+  const start = Date.parse(String(start_time))
+  const end = Date.parse(String(end_time))
+  if (start_time && end_time && end > start) return (i) => new Date(start + (i * (end - start)) / count).toISOString()
+  return (i) => ago(count - i)
+}
+
 /** A platform or a group in the filter shows a share of the traffic (so a test can see the filter reach the numbers). */
 const scaleOf = (c: Req): number => (q(c).platform ? 0.5 : 1) * (q(c).group_id ? 0.4 : 1)
 
@@ -557,8 +566,8 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       ops(c)
       const k = scaleOf(c)
       const count = pointsOf(c)
-      const at = (i: number) => ago(count - i)
-      const n = (v: number) => Math.round(v * k)
+      const at = bucketAt(c, count)
+      const n =(v: number) => Math.round(v * k)
       return {
         generated_at: ago(0),
         overview: {
@@ -623,7 +632,7 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
     'GET /admin/ops/dashboard/throughput-trend': (c) => {
       ops(c)
       const count = pointsOf(c)
-      return throughputTrend(c, count, (i) => ago(count - i))
+      return throughputTrend(c, count, bucketAt(c, count))
     },
     'GET /admin/ops/settings/metric-thresholds': (c) => {
       ops(c)

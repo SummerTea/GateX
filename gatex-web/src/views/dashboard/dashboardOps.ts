@@ -12,11 +12,20 @@ export const OPS_MAX_DAYS = 30
  * The window of the ops panels: the dashboard's own, as instants (the ops reads take ISO, not the server's wall
  * clock). A window longer than the ops reads allow keeps its END and loses its beginning: the last 30 days.
  */
-export function opsWindow(r: Pick<DashRange, 'start' | 'end'>): { start: Date; end: Date; clamped: boolean } {
-  const end = r.end
-  const earliest = new Date(end.getTime() - OPS_MAX_DAYS * DAY)
-  const clamped = r.start.getTime() < earliest.getTime()
-  return { start: clamped ? earliest : r.start, end, clamped }
+export function opsWindow(r: Pick<DashRange, 'start' | 'end'>): { start: Date; end: Date } {
+  const earliest = new Date(r.end.getTime() - OPS_MAX_DAYS * DAY)
+  return { start: r.start.getTime() < earliest.getTime() ? earliest : r.start, end: r.end }
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** The label of a bucket on the x axis on the SERVER's wall clock: the time of day, with the date for a window longer than a day. */
+export function zonedBucketLabel(iso: string, long: boolean): string {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return String(iso ?? '')
+  const w = wallOf(ms, getZone())
+  const time = `${pad(w.h)}:${pad(w.mi)}`
+  return long ? `${pad(w.mo)}-${pad(w.d)} ${time}` : time
 }
 
 /** What a windowed ops read is asked with. */
@@ -54,8 +63,11 @@ export function windowDays(r: Pick<DashRange, 'start' | 'end'>): string[] {
     out.push(day)
     if (day >= last) break
     const wall = wallOf(at, zone)
-    // The start of the next day, whatever the length of this one.
-    at = wallToMs(wall.y, wall.mo, wall.d + 1, 0, 0, zone)
+    // The start of the next day, whatever the length of this one. A midnight that does not exist (clocks set
+    // forward at midnight) lands in the day before: step from noon then, which always is in the next day.
+    let next = wallToMs(wall.y, wall.mo, wall.d + 1, 0, 0, zone)
+    if (dayText(next, zone) <= day) next = wallToMs(wall.y, wall.mo, wall.d + 1, 12, 0, zone)
+    at = next
   }
   return out
 }

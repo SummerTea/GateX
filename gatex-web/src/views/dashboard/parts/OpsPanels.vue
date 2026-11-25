@@ -1,8 +1,8 @@
 <template>
   <div v-if="!disabled" class="space-y-4" data-test="dash-ops">
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <OpsThroughputCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" @retry="loadSnapshot" />
-      <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" @retry="loadSnapshot" />
+      <OpsThroughputCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
+      <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
     </div>
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="''" @retry="loadLatency" />
@@ -22,7 +22,7 @@ import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import OpsErrorTrendCard from '@/views/platform/ops/OpsErrorTrendCard.vue'
 import OpsLatencyCard from '@/views/platform/ops/OpsLatencyCard.vue'
 import OpsThroughputCard from '@/views/platform/ops/OpsThroughputCard.vue'
-import { alertRows, longWindow, opsAlertsQuery, opsErrorsQuery, opsQuery, windowDays, type AlertRow } from '../dashboardOps'
+import { alertRows, longWindow, opsAlertsQuery, opsErrorsQuery, opsQuery, windowDays, zonedBucketLabel, type AlertRow } from '../dashboardOps'
 import type { DashRange } from '../dashboardRange'
 import { runPanel, type PanelView } from '../panel'
 import DashAlertEvents from './DashAlertEvents.vue'
@@ -82,13 +82,29 @@ function loadAll(): void {
   void loadErrors()
   void loadAlerts()
 }
+/** False once the block is gone: a read that was still waiting for the settings starts nothing then. */
+let alive = true
 onMounted(async () => {
   await features.ensure({ admin: true })
+  if (!alive) return
   ready.value = true
   loadAll()
 })
 watch(() => [props.range, props.refreshToken], loadAll)
-onBeforeUnmount(() => ([snapshot, latency, errors, alerts] as Array<Loaded<unknown>>).forEach((p) => p.controller?.abort()))
+// The switch is turned on while the page is open (the settings were read again): what said "off" is no more, and the panels read.
+watch(
+  () => features.flags.ops_monitoring_enabled,
+  (now, was) => {
+    if (now !== false && was === false) refused.value = false
+  }
+)
+watch(disabled, (off) => {
+  if (!off) loadAll()
+})
+onBeforeUnmount(() => {
+  alive = false
+  ;([snapshot, latency, errors, alerts] as Array<Loaded<unknown>>).forEach((p) => p.controller?.abort())
+})
 
 const long = computed(() => longWindow(props.range))
 const days = computed(() => windowDays(props.range))

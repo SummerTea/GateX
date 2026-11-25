@@ -10,8 +10,7 @@
  * - A 409 mixed channel warning is NOT the usual envelope: `{error:'mixed_channel_warning', message}`.
  */
 import { getAuthToken } from '@/session/storage'
-import { http } from './http'
-import { refreshAuthTokens } from './tokenRefresh'
+import { currentEpoch, http, noteComplianceRequired, recoverAccessToken } from './http'
 import type { PaginatedResponse } from './types'
 import { getAPIBaseURL } from './url'
 
@@ -71,8 +70,6 @@ export interface ListAccountsParams {
   /** A group id, or `ungrouped`. */
   group?: string
   search?: string
-  /** `1`: the compact item (no `groups` objects, `group_ids` kept). */
-  lite?: string
   sort_by?: string
   sort_order?: 'asc' | 'desc'
 }
@@ -190,6 +187,8 @@ async function refusal(res: Response): Promise<{ status: number; message: string
   let message = ''
   try {
     const body = (await res.json()) as { message?: unknown }
+    // The same 423 hook an axios request reaches: the platform administrator must confirm the compliance statement.
+    noteComplianceRequired(res.status, body)
     if (typeof body.message === 'string') message = body.message
   } catch {
     /* not JSON */
@@ -203,11 +202,13 @@ async function refusal(res: Response): Promise<{ status: number; message: string
  * events (`test_complete.success`, `error`): the HTTP status is 200 either way.
  */
 export async function streamAccountTest(id: number, body: AccountTestRequest, onEvent: (e: AccountTestEvent) => void, signal?: AbortSignal): Promise<void> {
+  const epoch = currentEpoch()
   let token = getAuthToken()
   let res = await postTest(id, body, token, signal)
   if (res.status === 401) {
-    // The same recovery http.ts gives every other request: refresh once, send again once.
-    token = (await refreshAuthTokens({ failedAccessToken: token })).access_token
+    // The recovery http.ts gives every other request (identity epoch, silent session recovery, session lost),
+    // then one replay: never with another team's token after a switch.
+    token = await recoverAccessToken(epoch, token)
     res = await postTest(id, body, token, signal)
   }
   if (!res.ok) throw await refusal(res)

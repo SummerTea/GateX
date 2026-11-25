@@ -44,7 +44,7 @@ describe('team page role gating', () => {
     expect(resolveAccess(meta('billing-all'), '/x', state('platform_admin', 'team_admin'))).toBe(true)
   })
 
-  it.each(['platform-dashboard', 'platform-ops', 'platform-announcements', 'platform-audit'])('%s: the platform administrator only (a typed address is refused too)', (name) => {
+  it.each(['platform-dashboard', 'platform-ops', 'platform-announcements', 'platform-audit', 'platform-providers'])('%s: the platform administrator only (a typed address is refused too)', (name) => {
     expect(resolveAccess(meta(name), '/x', state('team_member'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('team_admin'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('platform_admin', 'team_admin'))).toBe(true)
@@ -90,7 +90,8 @@ describe('team page role gating', () => {
       ['platform-dashboard', 'PlatformDashboardView'],
       ['platform-ops', 'OpsView'],
       ['platform-announcements', 'AnnouncementsView'],
-      ['platform-audit', 'AuditLogView']
+      ['platform-audit', 'AuditLogView'],
+      ['platform-providers', 'ProvidersView']
     ] as const) {
       const route = routes.find((r) => r.name === name)!
       const mod = await (route.component as () => Promise<{ default: { __name?: string } }>)()

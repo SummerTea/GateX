@@ -34,8 +34,18 @@ const SENSITIVE = [
   'service_account_json', 'service_account', 'private_key'
 ]
 
-/** Extra keys the server keeps on its own when an update replaces `extra` (probe results, rate-limit state). */
-const MANAGED_EXTRA = ['openai_responses_supported', 'model_rate_limits']
+/**
+ * Extra keys the server copies from the stored account into an update that replaces `extra`
+ * (service/admin_account.go:698-716): quota usage and the keys of the dedicated services. Everything else not
+ * sent (model_rate_limits, openai_responses_supported, ...) is gone after the update.
+ */
+const MANAGED_EXTRA = [
+  'quota_used', 'quota_daily_used', 'quota_daily_start', 'quota_weekly_used', 'quota_weekly_start',
+  'grok_billing_snapshot', 'grok_observed_models', 'upstream_model_metadata',
+  'upstream_billing_probe_enabled', 'upstream_billing_rate_sync_enabled', 'upstream_billing_probe',
+  'ollama_cloud_usage_session', 'ollama_cloud_usage_auto_refresh', 'ollama_cloud_usage_snapshot',
+  'codex_auto_reset_credit_state', 'opencode_go_usage_auto_refresh', 'opencode_go_usage_snapshot'
+]
 
 interface StoredAccount {
   id: number
@@ -111,7 +121,22 @@ function seed(): StoredAccount[] {
 let accounts: StoredAccount[] = seed()
 let nextId = 100
 
+/** Groups a test added (see addMockDefaultGroup); removed again by the reset so no other mock sees them. */
+const addedGroups: number[] = []
+
+/**
+ * Test hook: an active group named `<platform>-default`, the one a create with no groups binds. The seed has none
+ * (like the walk environment), so a test that needs it adds it. Returns its id.
+ */
+export function addMockDefaultGroup(platform: string): number {
+  const id = 900 + addedGroups.length
+  GROUPS.push({ id, name: `${platform}-default`, description: '', platform, rate_multiplier: 1, is_exclusive: false, status: 'active', subscription_type: 'standard' } as (typeof GROUPS)[number])
+  addedGroups.push(id)
+  return id
+}
+
 export function resetAccountsData(): void {
+  for (const id of addedGroups.splice(0)) GROUPS.splice(GROUPS.findIndex((g) => g.id === id), 1)
   accounts = seed()
   nextId = 100
   testPlans.clear()
@@ -145,7 +170,8 @@ function redact(a: StoredAccount) {
   return {
     ...JSON.parse(JSON.stringify(a)),
     credentials,
-    credentials_status: status,
+    // omitempty: an account with nothing secret has no credentials_status at all.
+    ...(Object.keys(status).length > 0 ? { credentials_status: status } : {}),
     current_concurrency: a.id % 3,
     groups,
     group_ids: [...a.group_ids]
@@ -202,9 +228,12 @@ function mixedChannel(platform: string, groupIds: number[], selfId: number): str
   return null
 }
 
-/** The default group of a platform (what a create without `group_ids` binds). */
+/**
+ * What a create with no groups (`group_ids` absent OR `[]`) binds: the active group named `<platform>-default`,
+ * if there is one (service/admin_account.go:499-512); nothing otherwise.
+ */
 const defaultGroupOf = (platform: string): number[] => {
-  const g = GROUPS.find((x) => x.platform === platform)
+  const g = GROUPS.find((x) => x.platform === platform && x.name === `${platform}-default` && x.status === 'active')
   return g ? [g.id] : []
 }
 
@@ -281,7 +310,8 @@ export function accountsRoutes(ctx: AccountsCtx): Record<string, Handler> {
       if (typeof b.platform !== 'string' || !b.platform) ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: platform is required')
       if (!['oauth', 'setup-token', 'apikey', 'upstream', 'bedrock', 'service_account'].includes(String(b.type))) ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: invalid type')
       if (!isObject(b.credentials)) ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: credentials is required')
-      const groupIds = b.group_ids === undefined || b.group_ids === null ? defaultGroupOf(b.platform) : groupsExist(b.group_ids)
+      let groupIds = b.group_ids === undefined || b.group_ids === null ? [] : groupsExist(b.group_ids)
+      if (groupIds.length === 0) groupIds = defaultGroupOf(b.platform)
       const warning = b.confirm_mixed_channel_risk === true ? null : mixedChannel(b.platform, groupIds, 0)
       if (warning) return mixed(warning)
       const a: StoredAccount = {
@@ -418,7 +448,8 @@ export function mockAccountTestFetch(ctx: AccountsCtx, config: Req, id: number, 
   const b = isObject(body) ? body : {}
   testCalls.push({ id, body: b, authorization: String((config.headers as Record<string, unknown>).Authorization ?? '') })
   const plan = testPlans.get(id) ?? testPlans.get('*') ?? {}
-  if (!a) return json(404, { code: 404, message: 'Account not found', reason: 'ACCOUNT_NOT_FOUND' })
+  // The real service reports a missing account inside the stream: 200 and an `error` event.
+  if (!a) return new Response(sse({ type: 'error', error: 'Account not found' }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
   if (plan.refuse) return json(plan.refuse, { code: plan.refuse, message: 'refused', reason: 'MOCK_REFUSED' })
 
   const model = typeof b.model_id === 'string' && b.model_id ? b.model_id : models(a)[0].id

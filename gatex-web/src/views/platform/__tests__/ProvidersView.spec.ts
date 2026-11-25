@@ -4,7 +4,7 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { createAccount } from '@/api/accounts'
 import { setMockFault } from '@/api/mock'
-import { mockAccountRecord, mockAccountTestCalls, patchMockAccount, setMockAccountTest } from '@/api/mock/accountsData'
+import { addMockDefaultGroup, mockAccountRecord, mockAccountTestCalls, patchMockAccount, setMockAccountTest } from '@/api/mock/accountsData'
 import ProvidersView from '../ProvidersView.vue'
 import { $, $$, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -32,6 +32,15 @@ async function mount(url = '/platform/providers', setup?: () => Promise<void>) {
   return r
 }
 
+/** A page whose server has an active `<platform>-default` group; returns its id. */
+async function mountWithDefaultGroup(platform: string): Promise<number> {
+  let id = 0
+  await mount('/platform/providers', async () => {
+    id = addMockDefaultGroup(platform)
+  })
+  return id
+}
+
 /** The row's own menu entry (更多). */
 const rowMenu = (name: string, label: string) => menuItem(rowOf(name).querySelector('[data-test=row-more]')!, label)
 
@@ -57,10 +66,15 @@ beforeEach(() => {
 afterEach(() => {
   cap?.stop()
   // No key, stored or typed, ever reaches the page.
-  expect(document.body.innerHTML).not.toMatch(/secret-0000|sk-typed-new-key|sk-created-key/)
-  expect(con.leaked()).toBe(false)
+  const html = document.body.innerHTML
+  const leak = /secret-0000|sk-typed-new-key|sk-created-key/.exec(html)
+  const where = leak && html.slice(Math.max(0, leak.index - 100), leak.index + 40)
+  const leaked = con.leaked()
   con.restore()
+  // Cleaned up before anything is asserted: a failed assertion must not leave a page behind for the next test.
   cleanup()
+  expect(where).toBeNull()
+  expect(leaked).toBe(false)
 })
 
 describe('list (GET /admin/accounts)', () => {
@@ -230,6 +244,15 @@ describe('row actions', () => {
     click(await rowMenu('kimi-coding', '删除'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     expect($('.modal-content')!.textContent).not.toContain('个分组')
+    // An account the page cannot create can only be added again in the console, and the confirmation says so.
+    expect($('.modal-content')!.textContent).toContain('只能在控制台重新添加')
+  })
+
+  it('删除 of an account the page can create does not mention the console', async () => {
+    await mount()
+    click(await rowMenu('openai-main', '删除'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).not.toContain('控制台')
   })
 })
 
@@ -482,11 +505,53 @@ describe('edit: what the account holds that the form does not show survives', ()
     await mount('/platform/providers', async () => patchMockAccount(2, { credentials: { base_url: 'https://api.anthropic.com' } }))
     await openEdit('anthropic-pool')
     expect($<HTMLInputElement>('#pf-key')!.placeholder).toBe('')
+    // A rename sends no credentials, so the missing key does not block it.
+    setInput($('#pf-name'), 'anthropic-pool-2')
+    save()
+    await saved()
+    expect(puts(2)[0].body).toEqual({ name: 'anthropic-pool-2' })
+    await waitFor(() => names().includes('anthropic-pool-2'))
+    await openEdit('anthropic-pool-2')
+    // Changing the address sends the credentials: now a key is needed.
+    setInput($('#pf-base'), 'https://proxy.example.com')
     save()
     await waitFor(() => $$('.drawer-panel p.text-danger-500').length > 0)
     expect($$('.drawer-panel p.text-danger-500').map((p) => p.textContent)).toEqual(['请输入 API Key'])
-    expect(puts(2)).toHaveLength(0)
+    expect(puts(2)).toHaveLength(1)
     expect(document.activeElement).toBe($('#pf-key'))
+  })
+
+  it('stored values the form would refuse (priority 0, an empty code list on) do not block a rename', async () => {
+    await mount('/platform/providers', async () => {
+      patchMockAccount(1, { priority: 0, credentials: { ...mockAccountRecord(1)!.credentials, custom_error_codes_enabled: true, custom_error_codes: [] } })
+    })
+    await openEdit('openai-main')
+    setInput($('#pf-name'), 'openai-main-3')
+    save()
+    await saved()
+    expect(puts(1)[0].body).toEqual({ name: 'openai-main-3' })
+    expect(mockAccountRecord(1)).toMatchObject({ name: 'openai-main-3', priority: 0 })
+  })
+
+  it('a load factor above 10000 is refused', async () => {
+    await mount()
+    await openEdit('openai-main')
+    setInput($('#pf-load'), '10001')
+    save()
+    await waitFor(() => $$('.drawer-panel p.text-danger-500').some((p) => p.textContent === '负载系数需为 1 到 10000 的整数，或留空'))
+    expect(puts(1)).toHaveLength(0)
+  })
+
+  it('the mixed-channel confirmation explains it in Chinese and keeps the server\'s words as a detail', async () => {
+    await mount()
+    await openEdit('anthropic-pool')
+    setMockFault({ method: 'PUT', path: '/admin/accounts/:id', status: 409, body: { error: 'mixed_channel_warning', message: "mixed_channel_warning: Group 'Claude 标准' contains both Anthropic and Antigravity accounts." }, times: 1 })
+    setInput($('#pf-name'), 'x')
+    save()
+    await waitFor(() => !!dialogButton('混合渠道风险', '确定'))
+    const dialog = $$('.modal-content').find((d) => d.textContent!.includes('混合渠道风险'))!
+    expect(dialog.textContent).toContain('混用渠道可能导致 thinking 块签名校验出问题')
+    expect(dialog.querySelector('[data-test=ask-detail]')!.textContent).toBe("Group 'Claude 标准' contains both Anthropic and Antigravity accounts.")
   })
 
   it('groups: unchanged sends none; emptying them asks first and says all groups are unbound', async () => {
@@ -649,18 +714,79 @@ describe('create', () => {
     expect(val('pf-key')).toBe('')
   })
 
-  it('no group chosen: asks first, then sends group_ids: [] (not the server\'s default group)', async () => {
+  it('no group chosen and no <platform>-default group: says it joins none, not in the danger style, then sends group_ids: []', async () => {
     await mount()
     await openCreate()
     setInput($('#pf-name'), 'ungrouped-one')
     setInput($('#pf-key'), 'sk-created-key')
     save()
     await waitFor(() => !!dialogButton('未选择分组', '确定'))
+    expect($$('.modal-content').find((d) => d.textContent!.includes('未选择分组'))!.textContent).toContain('不会加入任何分组')
+    expect(dialogButton('未选择分组', '确定')!.className).not.toContain('bg-danger')
     expect(posts()).toHaveLength(0)
     click(dialogButton('未选择分组', '确定'))
     await saved()
     expect(posts()[0].body).toMatchObject({ platform: 'anthropic', group_ids: [] })
     expect(mockAccountRecord(100)!.group_ids).toEqual([])
+    expect(cap.calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
+  })
+
+  it('no group chosen but the platform has a <platform>-default group: the confirmation names it (the server binds it), and nothing is unbound afterwards', async () => {
+    const dflt = await mountWithDefaultGroup('openai')
+    await openCreate()
+    setInput($('#pf-name'), 'to-default')
+    setInput($('#pf-key'), 'sk-created-key')
+    await pickOption('pf-platform', 'OpenAI')
+    save()
+    await waitFor(() => !!dialogButton('将加入默认分组', '确定'))
+    const dialog = $$('.modal-content').find((d) => d.textContent!.includes('将加入默认分组'))!
+    expect(dialog.textContent).toContain('「openai-default」')
+    expect(dialogButton('将加入默认分组', '确定')!.className).not.toContain('bg-danger')
+    expect(posts()).toHaveLength(0)
+    click(dialogButton('将加入默认分组', '确定'))
+    await saved()
+    expect(posts()[0].body).toMatchObject({ platform: 'openai', group_ids: [] })
+    expect(mockAccountRecord(100)!.group_ids).toEqual([dflt])
+    // No unbind follows the create: the account stays in the group the server chose.
+    expect(cap.calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
+    await waitFor(() => rowOf('to-default').querySelector('[data-test=row-groups]')?.textContent?.includes('openai-default') === true)
+  })
+
+  it('a Gemini key on the official address asks for the AI Studio tier (free by default) and sends it as tier_id', async () => {
+    await mount()
+    await openCreate()
+    await pickOption('pf-platform', 'Gemini')
+    expect($('#pf-tier')!.textContent).toContain('免费版')
+    setInput($('#pf-name'), 'gem')
+    setInput($('#pf-key'), 'sk-created-key')
+    await pickOption('pf-tier', '付费版')
+    click($('[data-group="3"]'))
+    save()
+    await saved()
+    expect((posts()[0].body as { credentials: Record<string, unknown> }).credentials.tier_id).toBe('aistudio_paid')
+    // Another address: no tier to choose.
+    await openCreate()
+    await pickOption('pf-platform', 'Gemini')
+    setInput($('#pf-base'), 'https://proxy.example.com')
+    await waitFor(() => !$('#pf-tier'))
+  })
+
+  it('the group_ids of a create stay what the user chose when nothing is chosen (see the confirmation above)', async () => {
+    await mount()
+    await openCreate()
+    setInput($('#pf-name'), 'x')
+    setInput($('#pf-key'), 'sk-created-key')
+    save()
+    await waitFor(() => !!dialogButton('未选择分组', '取消'))
+    click(dialogButton('未选择分组', '取消'))
+    await waitFor(() => !dialogButton('未选择分组', '取消'))
+    expect(posts()).toHaveLength(0)
+    // The form is still open with what was typed; discarding it takes the typed key off the page.
+    click($('[data-test=form-cancel]'))
+    await waitFor(() => !!dialogButton('放弃未保存的修改？', '放弃修改'))
+    click(dialogButton('放弃未保存的修改？', '放弃修改'))
+    await waitFor(() => !$('#pf-name'))
+    expect(document.body.innerHTML).not.toContain('sk-created-key')
   })
 
   it('validates what it shows and sends nothing while it is wrong', async () => {

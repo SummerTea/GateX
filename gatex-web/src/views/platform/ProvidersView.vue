@@ -119,6 +119,7 @@ import { useListPage } from '@/composables/useListPage'
 import { ACCOUNT_TYPES, CONSOLE_URL, PLATFORMS, platformName, STATUS_FILTERS, typeName } from './providers/labels'
 import ProviderFormDrawer from './providers/ProviderFormDrawer.vue'
 import ProviderTestDialog from './providers/ProviderTestDialog.vue'
+import { isFullForm } from './providers/providerForm'
 import { badgeOf, hasClearable, modelLimits, runtimeOf } from './providers/providerStatus'
 
 const { t } = useI18n()
@@ -206,7 +207,11 @@ function menuItems(row: ProviderAccount): RowMenuItem[] {
       key: 'delete',
       label: t('platform.providers.delete'),
       danger: true,
-      confirm: { title: t('platform.providers.delete'), message: n > 0 ? t('platform.providers.deleteMessage', { name: row.name, n }) : t('platform.providers.deleteMessageNoGroup', { name: row.name }) }
+      confirm: {
+        title: t('platform.providers.delete'),
+        // An account the form cannot create can only be added again in the console.
+        message: [n > 0 ? t('platform.providers.deleteMessage', { name: row.name, n }) : t('platform.providers.deleteMessageNoGroup', { name: row.name }), isFullForm(row) ? '' : t('platform.providers.deleteConsoleNote'), t('platform.providers.deleteAsk')].filter(Boolean).join('')
+      }
     }
   ]
 }

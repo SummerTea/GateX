@@ -30,6 +30,10 @@
 
       <section v-if="full" class="space-y-4 border-t border-border pt-4" data-test="credentials-section">
         <GxInput id="pf-base" v-model="form.baseUrl" :label="t('platform.providers.form.baseUrl')" :placeholder="defaultBase" :error="msg('baseUrl')" autocomplete="off" />
+        <div v-if="!editing && form.platform === 'gemini' && isOfficialGeminiBase(form.baseUrl)">
+          <label for="pf-tier" class="mb-1 block text-body text-fg">{{ t('platform.providers.form.geminiTier') }}</label>
+          <GxSelect id="pf-tier" :model-value="form.geminiTier" :options="tierOptions" :searchable="false" @update:model-value="(v) => (form.geminiTier = v as GeminiTier)" />
+        </div>
         <GxInput
           id="pf-key"
           v-model="form.apiKey"
@@ -157,11 +161,14 @@
     :title="ask?.title ?? ''"
     :message="ask?.message ?? ''"
     :confirm-text="t('common.confirm')"
-    :danger="ask?.kind === 'groups'"
+    :danger="ask?.kind === 'unbind'"
     data-test="form-ask"
     @confirm="onAsk"
     @cancel="ask = null"
-  />
+  >
+    <!-- The server's own words, for whoever needs the exact group and channels. -->
+    <p v-if="ask?.detail" class="break-words text-caption text-fg-muted" data-test="ask-detail">{{ ask.detail }}</p>
+  </GxConfirmDialog>
 </template>
 
 <script setup lang="ts">
@@ -178,15 +185,19 @@ import {
   COMMON_ERROR_CODES,
   createBody,
   DEFAULT_BASE_URL,
+  defaultGroupFor,
   FORM_PLATFORMS,
   formFromAccount,
+  GEMINI_TIERS,
   isFullForm,
+  isOfficialGeminiBase,
   RESPONSES_MODES,
   unbindsAllGroups,
   updateBody,
   validateForm,
   type FormErrorKey,
   type FormPlatform,
+  type GeminiTier,
   type ProviderForm,
   type ResponsesMode
 } from './providerForm'
@@ -209,12 +220,14 @@ const loadError = ref('')
 const submitting = ref(false)
 const errors = reactive<Record<string, FormErrorKey | undefined>>({})
 const confirmDiscard = ref(false)
-const ask = ref<{ kind: 'groups' | 'mixed'; title: string; message: string } | null>(null)
+const ask = ref<{ kind: 'unbind' | 'nogroup' | 'mixed'; title: string; message: string; detail?: string } | null>(null)
 const allowedDraft = ref('')
 const codeDraft = ref('')
 const codeError = ref('')
 /** The form as loaded; closing with a difference asks first. */
 let original = JSON.stringify(blankForm())
+/** The same as an object (an edit validates and diffs against it); null on create. */
+let before: ProviderForm | null = null
 let loadSeq = 0
 
 const full = computed(() => (props.editing ? isFullForm(props.editing) : true))
@@ -233,6 +246,7 @@ const modeOptions = computed(() => [
   { value: 'whitelist' as const, label: t('platform.providers.form.modeWhitelist') },
   { value: 'mapping' as const, label: t('platform.providers.form.modeMapping') }
 ])
+const tierOptions = computed(() => GEMINI_TIERS.map((x) => ({ value: x, label: t(`platform.providers.form.tier.${x}`) })))
 const responsesOptions = computed(() => RESPONSES_MODES.map((m) => ({ value: m, label: t(`platform.providers.form.responses.${m}`) })))
 /** The common codes, plus any other code already on the account. */
 const codeChips = computed(() => [...new Set<number>([...COMMON_ERROR_CODES, ...form.errorCodes])].sort((a, b) => a - b))
@@ -248,9 +262,10 @@ const groupChoices = computed(() => {
 
 const msg = (field: string): string | undefined => (errors[field] ? t(`platform.providers.form.error.${errors[field]}`) : undefined)
 
-function reset(next: ProviderForm): void {
+function reset(next: ProviderForm, loaded: ProviderForm | null): void {
   Object.assign(form, next)
   original = JSON.stringify(form)
+  before = loaded ? (JSON.parse(original) as ProviderForm) : null
   for (const k of Object.keys(errors)) delete errors[k]
   allowedDraft.value = ''
   codeDraft.value = ''
@@ -270,7 +285,8 @@ async function loadDetail(): Promise<void> {
     const a = await getAccount(row.id)
     if (seq !== loadSeq) return
     detail.value = a
-    reset(formFromAccount(a))
+    const loaded = formFromAccount(a)
+    reset(loaded, loaded)
   } catch (e) {
     if (seq === loadSeq) loadError.value = errorMessage(e)
   } finally {
@@ -293,7 +309,7 @@ watch(
       loading.value = false
       loadError.value = ''
       detail.value = null
-      reset(blankForm())
+      reset(blankForm(), null)
     }
   },
   { immediate: true }
@@ -359,7 +375,7 @@ const FIELD_IDS: Record<string, string> = { name: 'pf-name', baseUrl: 'pf-base',
 
 function validate(): boolean {
   for (const k of Object.keys(errors)) delete errors[k]
-  Object.assign(errors, validateForm(form, { full: full.value, creating: !props.editing, hasStoredKey: hasStoredKey.value }))
+  Object.assign(errors, validateForm(form, { full: full.value, creating: !props.editing, hasStoredKey: hasStoredKey.value, before }))
   const first = Object.keys(FIELD_IDS).find((k) => errors[k])
   if (first) document.getElementById(FIELD_IDS[first])?.focus()
   return Object.keys(errors).length === 0
@@ -376,11 +392,15 @@ async function submit(): Promise<void> {
       return
     }
     if (unbindsAllGroups(detail.value, body)) {
-      ask.value = { kind: 'groups', title: t('platform.providers.form.ask.unbindTitle'), message: t('platform.providers.form.ask.unbindMessage') }
+      ask.value = { kind: 'unbind', title: t('platform.providers.form.ask.unbindTitle'), message: t('platform.providers.form.ask.unbindMessage') }
       return
     }
   } else if (!editing && form.groupIds.length === 0) {
-    ask.value = { kind: 'groups', title: t('platform.providers.form.ask.noGroupTitle'), message: t('platform.providers.form.ask.noGroupMessage') }
+    // The server binds the platform's `<platform>-default` group when none is sent, so say which one it will be.
+    const dflt = defaultGroupFor(props.groups, form.platform)
+    ask.value = dflt
+      ? { kind: 'nogroup', title: t('platform.providers.form.ask.defaultGroupTitle'), message: t('platform.providers.form.ask.defaultGroupMessage', { name: dflt.name }) }
+      : { kind: 'nogroup', title: t('platform.providers.form.ask.noGroupTitle'), message: t('platform.providers.form.ask.noGroupMessage') }
     return
   }
   await save(false)
@@ -409,7 +429,7 @@ async function save(confirmMixed: boolean): Promise<void> {
     emit('saved', !editing)
   } catch (e) {
     if (isMixedChannelWarning(e)) {
-      ask.value = { kind: 'mixed', title: t('platform.providers.form.ask.mixedTitle'), message: t('platform.providers.form.ask.mixedMessage', { detail: e.message.replace(/^mixed_channel_warning:\s*/, '') }) }
+      ask.value = { kind: 'mixed', title: t('platform.providers.form.ask.mixedTitle'), message: t('platform.providers.form.ask.mixedMessage'), detail: e.message.replace(/^mixed_channel_warning:\s*/, '') }
     } else {
       toast.error(errorMessage(e))
     }

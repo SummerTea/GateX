@@ -132,19 +132,25 @@ function isSafeToReplay(config: InternalAxiosRequestConfig): boolean {
 const sessionChanged = () =>
   Promise.reject({ status: 401, code: 'AUTH_SESSION_CHANGED', message: tr('http.sessionChanged') })
 
-async function handleUpstream401(original: InternalAxiosRequestConfig): Promise<AxiosResponse> {
+/**
+ * The access token to replay a request that answered 401 with (a request created under identity epoch
+ * `epoch`, sent with `failedAccessToken`): refresh, or when the refresh token is rejected recover the
+ * session silently; rejects with the error the caller must surface (session changed, refresh unavailable,
+ * session lost). Shared by the axios retry below and by requests that cannot go through axios (a streamed
+ * body, see api/accounts.ts).
+ */
+export async function recoverAccessToken(epoch: number, failedAccessToken: string | null): Promise<string> {
   // Created under an older identity (team switched / logged out meanwhile): never replay it.
-  if (original._epoch !== hooks.getEpoch()) return sessionChanged()
+  if (epoch !== hooks.getEpoch()) return sessionChanged()
   const refreshToken = getRefreshToken()
   const userId = getUpstreamUser()?.id ?? null
-  original._retry = true
 
   let accessToken: string
   try {
     if (!refreshToken) throw new Error('No refresh token available')
-    accessToken = (await refreshAuthTokens({ failedAccessToken: bearerOf(original) })).access_token
+    accessToken = (await refreshAuthTokens({ failedAccessToken })).access_token
   } catch (refreshError) {
-    if (original._epoch !== hooks.getEpoch()) return sessionChanged()
+    if (epoch !== hooks.getEpoch()) return sessionChanged()
     // Another tab replaced the upstream identity while the refresh was in flight.
     const nowId = getUpstreamUser()?.id ?? null
     if (userId !== null && nowId !== null && nowId !== userId) return sessionChanged()
@@ -163,17 +169,30 @@ async function handleUpstream401(original: InternalAxiosRequestConfig): Promise<
     // Refresh token rejected (4xx) or absent. The recovery is one shared promise: every request
     // of this epoch that hit a 401 awaits it and retries once.
     const recovered = await hooks.recoverUpstreamSession()
-    if (original._epoch !== hooks.getEpoch()) return sessionChanged()
-    if (recovered) {
-      original.headers.Authorization = `Bearer ${getAuthToken()}`
-      return http(original)
-    }
+    if (epoch !== hooks.getEpoch()) return sessionChanged()
+    if (recovered) return getAuthToken() ?? ''
     hooks.onUpstreamSessionLost()
     return Promise.reject({ status: 401, code: 'TOKEN_REFRESH_FAILED', message: tr('http.sessionExpired') })
   }
 
-  if (original._epoch !== hooks.getEpoch()) return sessionChanged()
-  original.headers.Authorization = `Bearer ${accessToken}`
+  if (epoch !== hooks.getEpoch()) return sessionChanged()
+  return accessToken
+}
+
+/** The identity epoch a request created now belongs to (see HttpHooks.getEpoch). */
+export const currentEpoch = (): number => hooks.getEpoch()
+
+/**
+ * A 423 ADMIN_COMPLIANCE_ACK_REQUIRED answer to a request that did not go through axios: the same hook
+ * (the confirmation page) as an axios request would reach. `body` is the parsed JSON error body.
+ */
+export function noteComplianceRequired(status: number, body: unknown): void {
+  if (status === 423 && (body as { code?: unknown } | null)?.code === COMPLIANCE_REQUIRED) hooks.onComplianceRequired?.()
+}
+
+async function handleUpstream401(original: InternalAxiosRequestConfig): Promise<AxiosResponse> {
+  original._retry = true
+  original.headers.Authorization = `Bearer ${await recoverAccessToken(original._epoch as number, bearerOf(original))}`
   return http(original)
 }
 

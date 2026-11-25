@@ -8,6 +8,7 @@
  * (pool_mode, header_overrides, temp_unschedulable_*, other extra keys) therefore go back unchanged.
  */
 import type { AccountStatus, CreateAccountBody, ProviderAccount, UpdateAccountBody } from '@/api/accounts'
+import type { GroupOption } from '@/api/types'
 
 /** Platforms the form creates (the others are multi-protocol providers that need fields this page has no form for). */
 export const FORM_PLATFORMS = ['anthropic', 'openai', 'gemini'] as const
@@ -22,7 +23,13 @@ export const DEFAULT_BASE_URL: Record<FormPlatform, string> = {
 /** Every other platform, and every type but `apikey`, edits the scheduling fields only; credentials go to the console. */
 export const isFullForm = (a: { platform: string; type: string }): boolean => a.type === 'apikey' && (FORM_PLATFORMS as readonly string[]).includes(a.platform)
 
-export const RESPONSES_MODES = ['auto', 'force_responses', 'force_chat_completions'] as const
+export const GEMINI_TIERS = ['aistudio_free', 'aistudio_paid'] as const
+export type GeminiTier = (typeof GEMINI_TIERS)[number]
+
+/** `load_factor` is capped by the server at 10000. */
+export const MAX_LOAD_FACTOR = 10000
+
+export const RESPONSES_MODES =['auto', 'force_responses', 'force_chat_completions'] as const
 export type ResponsesMode = (typeof RESPONSES_MODES)[number]
 
 /** The usual upstream error codes offered as chips (useModelWhitelist.commonErrorCodes). */
@@ -46,6 +53,8 @@ export interface ProviderForm {
   errorCodesOn: boolean
   errorCodes: number[]
   responsesMode: ResponsesMode
+  /** Gemini on the official address, on create only: the AI Studio tier written as `credentials.tier_id`. */
+  geminiTier: GeminiTier
   groupIds: number[]
   priority: string
   concurrency: string
@@ -66,6 +75,7 @@ export function blankForm(platform: FormPlatform = 'anthropic'): ProviderForm {
     errorCodesOn: false,
     errorCodes: [],
     responsesMode: 'auto',
+    geminiTier: 'aistudio_free',
     groupIds: [],
     priority: '1',
     concurrency: '10',
@@ -116,6 +126,7 @@ export function formFromAccount(a: ProviderAccount): ProviderForm {
     errorCodesOn: c.custom_error_codes_enabled === true,
     errorCodes: codesOf(c),
     responsesMode: responsesModeOf(a.extra),
+    geminiTier: 'aistudio_free',
     groupIds: [...(a.group_ids ?? [])],
     priority: String(a.priority),
     concurrency: String(a.concurrency),
@@ -132,7 +143,7 @@ const validWildcard = (p: string): boolean => {
   return i === -1 || (i === p.length - 1 && p.lastIndexOf('*') === i)
 }
 
-const isInt = (s: string, min: number): boolean => /^\d+$/.test(s.trim()) && Number(s) >= min && Number.isSafeInteger(Number(s))
+const isInt = (s: string, min: number, max = Number.MAX_SAFE_INTEGER): boolean => /^\d+$/.test(s.trim()) && Number(s) >= min && Number(s) <= max && Number.isSafeInteger(Number(s))
 
 export type FormErrorKey =
   | 'nameRequired'
@@ -154,25 +165,42 @@ export interface ValidateOptions {
   creating: boolean
   /** The stored account has an API key (credentials_status.has_api_key); a blank key on edit is only allowed then. */
   hasStoredKey: boolean
+  /**
+   * The form as loaded (an edit), or null (a create: everything is new). An edit checks only what the user
+   * changed, and the credentials only when they will be sent: a value the server stored (a priority of 0, an empty
+   * error-code list, a missing key) must not block a rename.
+   */
+  before: ProviderForm | null
 }
+
+const differs = (a: unknown, b: unknown): boolean => JSON.stringify(a) !== JSON.stringify(b)
 
 /** The first message per field, keyed by field name. Only fields the form shows are checked. */
 export function validateForm(f: ProviderForm, o: ValidateOptions): Partial<Record<string, FormErrorKey>> {
   const e: Partial<Record<string, FormErrorKey>> = {}
-  const name = f.name.trim()
-  if (!name) e.name = 'nameRequired'
-  else if (name.length > 100) e.name = 'nameTooLong'
-  if (!isInt(f.priority, 1)) e.priority = 'priorityInvalid'
-  if (!isInt(f.concurrency, 1)) e.concurrency = 'concurrencyInvalid'
-  if (f.loadFactor.trim() !== '' && !isInt(f.loadFactor, 1)) e.loadFactor = 'loadFactorInvalid'
+  const b = o.before
+  const changed = (k: keyof ProviderForm): boolean => !b || differs(f[k], b[k])
+  if (changed('name')) {
+    const name = f.name.trim()
+    if (!name) e.name = 'nameRequired'
+    else if (name.length > 100) e.name = 'nameTooLong'
+  }
+  if (changed('priority') && !isInt(f.priority, 1)) e.priority = 'priorityInvalid'
+  if (changed('concurrency') && !isInt(f.concurrency, 1)) e.concurrency = 'concurrencyInvalid'
+  if (changed('loadFactor') && f.loadFactor.trim() !== '' && !isInt(f.loadFactor, 1, MAX_LOAD_FACTOR)) e.loadFactor = 'loadFactorInvalid'
   if (!o.full) return e
 
-  const base = f.baseUrl.trim()
-  if (base && !/^https?:\/\/\S+$/i.test(base)) e.baseUrl = 'baseUrlInvalid'
-  if (f.apiKey.trim() === '' && (o.creating || !o.hasStoredKey)) e.apiKey = 'apiKeyRequired'
-  if (f.mode === 'whitelist') {
+  const credentials = !b || credentialsTouched(b, f)
+  if (changed('baseUrl')) {
+    const base = f.baseUrl.trim()
+    if (base && !/^https?:\/\/\S+$/i.test(base)) e.baseUrl = 'baseUrlInvalid'
+  }
+  if (credentials && f.apiKey.trim() === '' && (o.creating || !o.hasStoredKey)) e.apiKey = 'apiKeyRequired'
+  // A create sends the chosen mode only; an edit sends both lists, so each is checked when it changed.
+  if (b ? changed('allowed') : f.mode === 'whitelist') {
     if (f.allowed.some((m) => m.includes('*'))) e.allowed = 'allowedWildcard'
-  } else {
+  }
+  if (b ? changed('mappings') : f.mode === 'mapping') {
     for (const r of f.mappings) {
       const from = r.from.trim()
       const to = r.to.trim()
@@ -182,7 +210,7 @@ export function validateForm(f: ProviderForm, o: ValidateOptions): Partial<Recor
       if (e.mappings) break
     }
   }
-  if (f.errorCodesOn && f.errorCodes.length === 0) e.errorCodes = 'errorCodesEmpty'
+  if ((changed('errorCodesOn') || changed('errorCodes')) && f.errorCodesOn && f.errorCodes.length === 0) e.errorCodes = 'errorCodesEmpty'
   return e
 }
 
@@ -210,8 +238,8 @@ export function buildModelMapping(f: ProviderForm, combined: boolean): Record<st
   return Object.keys(out).length > 0 ? out : null
 }
 
-const sameMapping = (a: unknown, b: Record<string, string> | null): boolean => {
-  const x = isObject(a) ? a : {}
+const sameMapping = (a: Record<string, string> | null, b: Record<string, string> | null): boolean => {
+  const x = a ?? {}
   const y = b ?? {}
   const kx = Object.keys(x)
   return kx.length === Object.keys(y).length && kx.every((k) => x[k] === y[k])
@@ -221,8 +249,38 @@ const effectiveBase = (platform: string, v: string): string => v.trim() || (DEFA
 const sameSet = (a: number[], b: number[]): boolean => a.length === b.length && [...a].sort((x, y) => x - y).every((v, i) => v === [...b].sort((x, y) => x - y)[i])
 const num = (s: string): number => Number(s.trim())
 
+/**
+ * Whether the credentials section differs from the account as loaded, i.e. whether an update carries `credentials`.
+ * The model restriction is compared as the form builds it (so an entry the form cannot express does not count).
+ */
+function credentialsTouched(before: ProviderForm, f: ProviderForm): boolean {
+  return (
+    effectiveBase(f.platform, f.baseUrl) !== effectiveBase(f.platform, before.baseUrl) ||
+    f.apiKey.trim() !== '' ||
+    !sameMapping(buildModelMapping(before, true), buildModelMapping(f, true)) ||
+    before.errorCodesOn !== f.errorCodesOn ||
+    !sameSet(before.errorCodesOn ? before.errorCodes : [], f.errorCodesOn ? f.errorCodes : [])
+  )
+}
+
+/**
+ * `extra` keys that are the server's observations or counters, not settings (service/admin_account.go:100-150,
+ * 698-716): sending the stored value back would only overwrite a fresher one, so they are left out of the spread.
+ * (Capability probes such as openai_responses_supported stay: the server does not keep them across an update.)
+ */
+const RUNTIME_EXTRA = new Set([
+  'model_rate_limits', 'antigravity_credits_overages', 'session_window_utilization',
+  'quota_used', 'quota_daily_used', 'quota_daily_start', 'quota_weekly_used', 'quota_weekly_start', 'quota_daily_reset_at', 'quota_weekly_reset_at',
+  'grok_usage_snapshot', 'grok_billing_snapshot', 'grok_observed_models', 'upstream_model_metadata',
+  'upstream_billing_probe', 'upstream_billing_probe_enabled', 'upstream_billing_rate_sync_enabled',
+  'ollama_cloud_usage_session', 'ollama_cloud_usage_auto_refresh', 'ollama_cloud_usage_snapshot',
+  'opencode_go_usage_auto_refresh', 'opencode_go_usage_snapshot', 'codex_auto_reset_credit_state', 'codex_fingerprint_seed'
+])
+const RUNTIME_EXTRA_PREFIXES = ['passive_usage_', 'codex_primary_', 'codex_secondary_', 'drive_', 'antigravity_force_']
+const isRuntimeExtra = (k: string): boolean => RUNTIME_EXTRA.has(k) || RUNTIME_EXTRA_PREFIXES.some((p) => k.startsWith(p))
+
 /** utils/geminiExplicitCache.isOfficialGeminiBaseUrl: blank, or https://generativelanguage.googleapis.com with no path. */
-function isOfficialGeminiBase(raw: string): boolean {
+export function isOfficialGeminiBase(raw: string): boolean {
   const v = raw.trim()
   if (!v) return true
   try {
@@ -236,7 +294,7 @@ function isOfficialGeminiBase(raw: string): boolean {
 export function createBody(f: ProviderForm): CreateAccountBody {
   const credentials: Record<string, unknown> = { base_url: effectiveBase(f.platform, f.baseUrl), api_key: f.apiKey.trim() }
   // The console writes the AI Studio tier with a new Gemini key on the official address (CreateAccountModal.vue:6167).
-  if (f.platform === 'gemini' && isOfficialGeminiBase(f.baseUrl)) credentials.tier_id = 'aistudio_free'
+  if (f.platform === 'gemini' && isOfficialGeminiBase(f.baseUrl)) credentials.tier_id = f.geminiTier
   const mapping = buildModelMapping(f, false)
   if (mapping) credentials.model_mapping = mapping
   if (f.errorCodesOn) {
@@ -250,7 +308,8 @@ export function createBody(f: ProviderForm): CreateAccountBody {
     credentials,
     concurrency: num(f.concurrency),
     priority: num(f.priority),
-    // Always explicit: without it the server binds `<platform>-default`, which the platform's own teams may not be granted.
+    // Always sent. With no group chosen (absent or []) the server binds the active `<platform>-default` group when
+    // one exists (service/admin_account.go:499-512): the form says so before it asks to create.
     group_ids: [...f.groupIds]
   }
   if (f.notes.trim()) body.notes = f.notes.trim()
@@ -289,7 +348,7 @@ export function updateBody(a: ProviderAccount, f: ProviderForm, full: boolean): 
     credentialsChanged = true
   }
   const mapping = buildModelMapping(f, true)
-  if (!sameMapping(c.model_mapping, mapping)) {
+  if (!sameMapping(buildModelMapping(before, true), mapping)) {
     if (mapping) next.model_mapping = mapping
     else delete next.model_mapping
     credentialsChanged = true
@@ -309,13 +368,16 @@ export function updateBody(a: ProviderAccount, f: ProviderForm, full: boolean): 
   if (credentialsChanged) body.credentials = next
 
   if (a.platform === 'openai' && f.responsesMode !== before.responsesMode) {
-    const extra: Record<string, unknown> = { ...(a.extra ?? {}) }
+    const extra: Record<string, unknown> = Object.fromEntries(Object.entries(a.extra ?? {}).filter(([k]) => !isRuntimeExtra(k)))
     if (f.responsesMode === 'auto') delete extra.openai_responses_mode
     else extra.openai_responses_mode = f.responsesMode
     body.extra = extra
   }
   return body
 }
+
+/** The group a create with no group chosen ends up in: the server binds `<platform>-default` (service/admin_account.go:499-512). */
+export const defaultGroupFor = (groups: GroupOption[], platform: string): GroupOption | undefined => groups.find((g) => g.platform === platform && g.name === `${platform}-default`)
 
 /** Whether the groups of the update are being emptied (a confirmation says so). */
 export const unbindsAllGroups = (a: ProviderAccount, body: { group_ids?: number[] }): boolean => body.group_ids !== undefined && body.group_ids.length === 0 && (a.group_ids ?? []).length > 0

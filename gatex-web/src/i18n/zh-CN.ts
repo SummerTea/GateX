@@ -762,8 +762,10 @@ export default {
       nothingToClear: '没有可清除的错误或限流',
       cleared: '已清除错误和限流状态',
       deleted: '已删除',
-      deleteMessage: '删除后，「{name}」将从 {n} 个分组中移除，这些分组不再把请求调度到它，且无法恢复。确定继续吗？',
-      deleteMessageNoGroup: '「{name}」将被永久删除，无法恢复。确定继续吗？',
+      deleteMessage: '删除后，「{name}」将从 {n} 个分组中移除，这些分组不再把请求调度到它，且无法恢复。',
+      deleteMessageNoGroup: '「{name}」将被永久删除，无法恢复。',
+      deleteAsk: '确定继续吗？',
+      deleteConsoleNote: '这类账号（OAuth 或多协议供应商等）删除后只能在控制台重新添加。',
       filter: { search: '名称', searchPlaceholder: '账号名称', platform: '平台', type: '类型', status: '状态', group: '分组' },
       col: { name: '名称', kind: '平台 / 类型', status: '状态', schedulable: '可调度', groups: '分组', priority: '优先级', concurrency: '并发', loadFactor: '负载系数', lastUsed: '最近使用' },
       platformName: {
@@ -805,6 +807,8 @@ export default {
         baseUrl: '接口地址',
         apiKey: 'API Key',
         apiKeyKeep: '留空则保持不变',
+        geminiTier: 'AI Studio 层级',
+        tier: { aistudio_free: '免费版', aistudio_paid: '付费版' },
         restriction: '模型限制',
         modeWhitelist: '白名单',
         modeMapping: '映射',
@@ -842,15 +846,17 @@ export default {
           codeInvalid: '错误码需在 100 到 599 之间',
           priorityInvalid: '优先级需为不小于 1 的整数',
           concurrencyInvalid: '并发需为不小于 1 的整数',
-          loadFactorInvalid: '负载系数需为不小于 1 的整数，或留空'
+          loadFactorInvalid: '负载系数需为 1 到 10000 的整数，或留空'
         },
         ask: {
           noGroupTitle: '未选择分组',
           noGroupMessage: '新账号不会加入任何分组，加入分组之前不会被调度。确定创建吗？',
+          defaultGroupTitle: '将加入默认分组',
+          defaultGroupMessage: '没有选择分组时，服务端会把新账号自动加入「{name}」分组。确定创建吗？',
           unbindTitle: '从所有分组解绑',
           unbindMessage: '保存后该账号将从所有分组解绑，不再被任何分组调度。确定保存吗？',
           mixedTitle: '混合渠道风险',
-          mixedMessage: '{detail} 仍要继续吗？'
+          mixedMessage: '该账号要加入的分组里，同时有 Anthropic 和 Antigravity 渠道的账号。混用渠道可能导致 thinking 块签名校验出问题，历史消息会回退为非 thinking 模式。仍要继续吗？'
         }
       },
       test: {

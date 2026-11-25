@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderAccount } from '@/api/accounts'
-import { blankForm, buildModelMapping, createBody, formFromAccount, isFullForm, unbindsAllGroups, updateBody, validateForm } from '../providers/providerForm'
+import { blankForm, buildModelMapping, createBody, defaultGroupFor, formFromAccount, isFullForm, unbindsAllGroups, updateBody, validateForm } from '../providers/providerForm'
 import { hasClearable, modelLimits, runtimeOf } from '../providers/providerStatus'
 
 const account = (patch: Partial<ProviderAccount> = {}): ProviderAccount => ({
@@ -99,6 +99,28 @@ describe('updateBody sends only what changed', () => {
     expect(updateBody(anth, { ...formFromAccount(anth), responsesMode: 'force_responses' }, true)).toEqual({})
   })
 
+  it('the extra spread leaves out the server\'s observations and counters, keeps the settings and capability probes', () => {
+    const a = account({
+      extra: {
+        openai_responses_mode: 'force_responses',
+        openai_responses_supported: true,
+        images_url_to_b64_json: true,
+        model_rate_limits: { m: { rate_limit_reset_at: '2026-11-24T00:00:00Z' } },
+        quota_used: 3,
+        codex_primary_used_percent: 40,
+        passive_usage_7d_utilization: 0.2,
+        upstream_billing_probe: { status: 'ok' },
+        codex_fingerprint_seed: 'abc'
+      }
+    })
+    expect(updateBody(a, { ...formFromAccount(a), responsesMode: 'auto' }, true).extra).toEqual({ openai_responses_supported: true, images_url_to_b64_json: true })
+  })
+
+  it('a model restriction entry the form cannot express does not make an unrelated save rewrite the credentials', () => {
+    const a = account({ credentials: { base_url: 'https://api.openai.com', model_mapping: { 'gpt-*': 'gpt-*', ok: 'ok' } } })
+    expect(updateBody(a, { ...formFromAccount(a), name: 'r' }, true)).toEqual({ name: 'r' })
+  })
+
   it('group_ids only when the set changed (order is not a change); emptying it is [] and is flagged', () => {
     const a = account({ group_ids: [2, 3] })
     expect(updateBody(a, { ...formFromAccount(a), groupIds: [3, 2] }, true)).toEqual({})
@@ -144,12 +166,21 @@ describe('createBody', () => {
 
   it('a Gemini key on the official address carries the AI Studio tier; another address does not', () => {
     expect(createBody({ ...filled(), platform: 'gemini', baseUrl: '' }).credentials.tier_id).toBe('aistudio_free')
+    expect(createBody({ ...filled(), platform: 'gemini', baseUrl: '', geminiTier: 'aistudio_paid' }).credentials.tier_id).toBe('aistudio_paid')
     expect(createBody({ ...filled(), platform: 'gemini', baseUrl: 'https://proxy.example.com' }).credentials).not.toHaveProperty('tier_id')
     expect(createBody(filled()).credentials).not.toHaveProperty('tier_id')
   })
 
   it('a blank base url is the platform default', () => {
     expect(createBody({ ...filled(), platform: 'gemini', baseUrl: ' ' }).credentials.base_url).toBe('https://generativelanguage.googleapis.com')
+  })
+})
+
+describe('defaultGroupFor', () => {
+  it('is the group named <platform>-default of that platform, if any', () => {
+    const groups = [{ id: 1, name: 'anthropic-default', platform: 'anthropic' }, { id: 2, name: 'openai-default', platform: 'openai' }, { id: 3, name: 'openai-default', platform: 'anthropic' }]
+    expect(defaultGroupFor(groups, 'openai')?.id).toBe(2)
+    expect(defaultGroupFor(groups, 'gemini')).toBeUndefined()
   })
 })
 
@@ -165,7 +196,7 @@ describe('buildModelMapping', () => {
 
 describe('validateForm', () => {
   const ok = { ...blankForm('openai'), name: 'n', apiKey: 'k' }
-  const opts = { full: true, creating: true, hasStoredKey: false }
+  const opts = { full: true, creating: true, hasStoredKey: false, before: null }
 
   it('a valid form has no errors', () => {
     expect(validateForm(ok, opts)).toEqual({})
@@ -175,6 +206,8 @@ describe('validateForm', () => {
     expect(validateForm({ ...ok, name: ' ' }, opts)).toEqual({ name: 'nameRequired' })
     expect(validateForm({ ...ok, apiKey: '' }, opts)).toEqual({ apiKey: 'apiKeyRequired' })
     expect(validateForm({ ...ok, baseUrl: 'ftp://x' }, opts)).toEqual({ baseUrl: 'baseUrlInvalid' })
+    expect(validateForm({ ...ok, loadFactor: '10001' }, opts)).toEqual({ loadFactor: 'loadFactorInvalid' })
+    expect(validateForm({ ...ok, loadFactor: '10000' }, opts)).toEqual({})
     expect(validateForm({ ...ok, priority: '0', concurrency: '1.5', loadFactor: '0' }, opts)).toEqual({ priority: 'priorityInvalid', concurrency: 'concurrencyInvalid', loadFactor: 'loadFactorInvalid' })
     expect(validateForm({ ...ok, allowed: ['a*'] }, opts)).toEqual({ allowed: 'allowedWildcard' })
     expect(validateForm({ ...ok, mode: 'mapping', mappings: [{ from: 'a', to: '' }] }, opts)).toEqual({ mappings: 'mappingIncomplete' })
@@ -183,13 +216,36 @@ describe('validateForm', () => {
     expect(validateForm({ ...ok, errorCodesOn: true }, opts)).toEqual({ errorCodes: 'errorCodesEmpty' })
   })
 
-  it('a blank key on edit is allowed only when the account has one stored', () => {
-    expect(validateForm({ ...ok, apiKey: '' }, { full: true, creating: false, hasStoredKey: true })).toEqual({})
-    expect(validateForm({ ...ok, apiKey: '' }, { full: true, creating: false, hasStoredKey: false })).toEqual({ apiKey: 'apiKeyRequired' })
+  const stored = (patch: Partial<ProviderAccount> = {}) => account({ credentials: { base_url: 'https://api.openai.com' }, extra: {}, ...patch })
+  const edit = (a: ProviderAccount, f: ReturnType<typeof formFromAccount>, hasStoredKey = true) => validateForm(f, { full: true, creating: false, hasStoredKey, before: formFromAccount(a) })
+
+  it('a blank key on edit is allowed only when the account has one stored, and only matters when credentials are sent', () => {
+    const a = stored()
+    const f = { ...formFromAccount(a), baseUrl: 'https://proxy.example.com' }
+    expect(edit(a, f, true)).toEqual({})
+    expect(edit(a, f, false)).toEqual({ apiKey: 'apiKeyRequired' })
+    // A rename sends no credentials: an account that has no key stored can still be renamed.
+    expect(edit(a, { ...formFromAccount(a), name: 'renamed' }, false)).toEqual({})
+  })
+
+  it('an edit checks only what changed: stored values the form would refuse never block an unrelated save', () => {
+    const a = stored({ priority: 0, concurrency: 0, credentials: { base_url: 'ftp://legacy', custom_error_codes_enabled: true, custom_error_codes: [], model_mapping: { 'gpt-*': 'gpt-*' } } })
+    const f = formFromAccount(a)
+    expect(f.errorCodesOn).toBe(true)
+    expect(edit(a, { ...f, name: 'renamed' }, false)).toEqual({})
+    expect(edit(a, { ...f, notes: 'hi', status: 'inactive' }, true)).toEqual({})
+    // The moment such a field is touched it is checked.
+    expect(edit(a, { ...f, priority: '0', concurrency: '3' }, true)).toEqual({})
+    expect(edit(a, { ...f, priority: '-1' }, true)).toEqual({ priority: 'priorityInvalid' })
+    expect(edit(a, { ...f, baseUrl: 'ftp://other' }, true)).toEqual({ baseUrl: 'baseUrlInvalid' })
+    expect(edit(a, { ...f, allowed: [...f.allowed, 'b*'] }, true)).toEqual({ allowed: 'allowedWildcard' })
+    expect(edit(a, { ...f, errorCodes: [] , errorCodesOn: true, name: 'x' }, true)).toEqual({})
+    expect(edit(a, { ...f, errorCodesOn: false }, true)).toEqual({})
+    expect(edit(a, { ...f, errorCodesOn: true, errorCodes: [] , baseUrl: 'https://ok.example.com' }, true)).toEqual({})
   })
 
   it('the scheduling-only form checks only its own fields', () => {
-    expect(validateForm({ ...ok, apiKey: '', baseUrl: 'junk', errorCodesOn: true }, { full: false, creating: false, hasStoredKey: false })).toEqual({})
+    expect(validateForm({ ...ok, apiKey: '', baseUrl: 'junk', errorCodesOn: true }, { full: false, creating: false, hasStoredKey: false, before: null })).toEqual({})
   })
 })
 

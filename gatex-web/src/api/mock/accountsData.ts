@@ -153,6 +153,9 @@ export function mockAccountRecord(id: number): StoredAccount | undefined {
   return a ? JSON.parse(JSON.stringify(a)) : undefined
 }
 
+/** How many accounts are bound to a group (the group list's `account_count`). */
+export const mockGroupAccountCount = (groupId: number): number => accounts.filter((a) => a.group_ids.includes(groupId)).length
+
 /** Test hook: set a stored account directly (a rate limit, a different state). */
 export function patchMockAccount(id: number, patch: Partial<StoredAccount>): void {
   const a = accounts.find((x) => x.id === id)
@@ -350,6 +353,8 @@ export function accountsRoutes(ctx: AccountsCtx): Record<string, Handler> {
       const a = find(c)
       const b = (raw ?? {}) as Record<string, unknown>
       if (b.status !== undefined && !['active', 'inactive', 'error'].includes(String(b.status)) && b.status !== '') ctx.fail(400, 'INVALID_REQUEST', 'Invalid request: invalid status')
+      // admin_account.go: `errors.New("load_factor must be <= 10000")` is a plain Go error: 500, no reason, message hidden.
+      if (typeof b.load_factor === 'number' && b.load_factor > 10000) ctx.fail(500, '', 'internal error')
       // Validated first, applied after: a refused update changes nothing.
       let groupIds: number[] | undefined
       if (b.group_ids !== undefined && b.group_ids !== null) {

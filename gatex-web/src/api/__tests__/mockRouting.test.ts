@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getRoutingGroup, getSchedulerParams, listGroupAccounts, listRoutingGroups, updateAccountScheduling, updateRoutingGroup } from '../routing'
-import { mockRoutingAccount, mockRoutingGroup } from '../mock/routingData'
+import { mockAccountRecord, patchMockAccount } from '../mock/accountsData'
+import { mockRoutingGroup } from '../mock/routingData'
 import { http } from '../http'
 import { loginAs } from '@/views/keys/__tests__/helpers'
 
@@ -20,7 +21,7 @@ describe('mock group routing matches the upstream handlers', () => {
   it('lists, filters by platform and name, counts the bound accounts', async () => {
     const all = await listRoutingGroups({ page_size: 1000 })
     expect(all.total).toBe(8)
-    expect(all.items.find((g) => g.id === 2)!.account_count).toBe(3)
+    expect(all.items.find((g) => g.id === 2)!.account_count).toBe(2)
     // omitempty upstream: no accounts, no field
     expect(all.items.find((g) => g.id === 4)).not.toHaveProperty('account_count')
     expect((await listRoutingGroups({ platform: 'openai' })).items.map((g) => g.id)).toEqual([2])
@@ -34,9 +35,9 @@ describe('mock group routing matches the upstream handlers', () => {
 
   it('model_routing: null changes nothing, {} clears, an object replaces; the switch keeps the rules', async () => {
     await updateRoutingGroup(2, { model_routing: null as unknown as Record<string, number[]> })
-    expect(mockRoutingGroup(2)!.model_routing).toEqual({ 'gpt-5*': [1, 9] })
+    expect(mockRoutingGroup(2)!.model_routing).toEqual({ 'gpt-5*': [1] })
     await updateRoutingGroup(2, { model_routing_enabled: false })
-    expect(mockRoutingGroup(2)).toMatchObject({ model_routing_enabled: false, model_routing: { 'gpt-5*': [1, 9] } })
+    expect(mockRoutingGroup(2)).toMatchObject({ model_routing_enabled: false, model_routing: { 'gpt-5*': [1] } })
     await updateRoutingGroup(2, { model_routing: { 'o3*': [6] } })
     expect(mockRoutingGroup(2)!.model_routing).toEqual({ 'o3*': [6] })
     await updateRoutingGroup(2, { model_routing: {} })
@@ -98,40 +99,45 @@ describe('mock group routing matches the upstream handlers', () => {
   })
 })
 
-describe('mock account scheduling matches the upstream handlers', () => {
-  it('lists the accounts of a group by name', async () => {
-    expect((await listGroupAccounts(2)).items.map((a) => a.name)).toEqual(['openai-backup', 'openai-limited', 'openai-main'])
+/** The shared accounts mock (accountsData.ts): what this page needs from it. `updated_at` moves with every write. */
+const record = (id: number) => {
+  const { updated_at: _u, ...rest } = mockAccountRecord(id)!
+  void _u
+  return rest
+}
+
+describe('the shared accounts mock serves what the routing page needs', () => {
+  it('lists the accounts of a group by name, reads mixed scheduling from extra', async () => {
+    expect((await listGroupAccounts(2)).items.map((a) => a.name)).toEqual(['openai-limited', 'openai-main'])
     expect(await listGroupAccounts(99)).toEqual({ items: [], total: 0 })
-    // mixed scheduling is read from extra
-    expect((await listGroupAccounts(1)).items.filter((a) => a.mixed_scheduling).map((a) => a.name)).toEqual(['antigravity-mixed'])
-    await fails(http.get('/admin/accounts', { params: { group: 'x' } }), 400, 'INVALID_GROUP_FILTER')
+    expect((await listGroupAccounts(1)).items.filter((a) => a.mixed_scheduling)).toEqual([])
+    patchMockAccount(8, { extra: { mixed_scheduling: true } })
+    expect((await listGroupAccounts(1)).items.filter((a) => a.mixed_scheduling).map((a) => a.name)).toEqual(['antigravity-main'])
   })
 
   it('one field per request: the others, credentials and extra are untouched', async () => {
-    const before = mockRoutingAccount(1)!
+    const before = record(1)
     const saved = await updateAccountScheduling(1, { priority: 7 })
     expect(saved.priority).toBe(7)
-    expect(mockRoutingAccount(1)).toEqual({ ...before, priority: 7 })
+    expect(record(1)).toEqual({ ...before, priority: 7 })
     await updateAccountScheduling(1, { concurrency: 3 })
     await updateAccountScheduling(1, { load_factor: 12 })
-    expect(mockRoutingAccount(1)).toEqual({ ...before, priority: 7, concurrency: 3, load_factor: 12 })
+    expect(record(1)).toEqual({ ...before, priority: 7, concurrency: 3, load_factor: 12 })
   })
 
-  it('load_factor: <= 0 clears it, above 10000 is refused', async () => {
-    await updateAccountScheduling(9, { load_factor: 0 })
-    expect(mockRoutingAccount(9)!.load_factor).toBeNull()
-    await fails(updateAccountScheduling(9, { load_factor: 10001 }), 500)
-    await updateAccountScheduling(9, { load_factor: 10000 })
-    expect(mockRoutingAccount(9)!.load_factor).toBe(10000)
+  it('load_factor: <= 0 clears it, above 10000 is refused as a plain error', async () => {
+    await updateAccountScheduling(1, { load_factor: 0 })
+    expect(record(1).load_factor).toBeNull()
+    await fails(updateAccountScheduling(1, { load_factor: 10001 }), 500)
+    await updateAccountScheduling(1, { load_factor: 10000 })
+    expect(record(1).load_factor).toBe(10000)
   })
 
-  it('what a sloppy request would destroy: a partial credentials object drops the other keys, extra {} empties it, group_ids [] unbinds', async () => {
+  it('what a sloppy request would destroy: a partial credentials object drops the other keys, group_ids [] unbinds', async () => {
     await http.put('/admin/accounts/1', { credentials: { base_url: 'https://x.example' } })
-    expect(mockRoutingAccount(1)!.credentials).toEqual({ api_key: 'sk-mock-main-secret-000000', base_url: 'https://x.example' })
-    await http.put('/admin/accounts/1', { extra: {} })
-    expect(mockRoutingAccount(1)!.extra).toEqual({})
+    expect(record(1).credentials).toEqual({ api_key: 'sk-mock-openai-secret-0000000000', base_url: 'https://x.example' })
     await http.put('/admin/accounts/1', { group_ids: [] })
-    expect(mockRoutingAccount(1)!.group_ids).toEqual([])
+    expect(record(1).group_ids).toEqual([])
   })
 
   it('answers never echo a secret', async () => {

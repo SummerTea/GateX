@@ -97,7 +97,7 @@ export const LOAD_FACTOR_MAX = 10000
 
 /** GET /admin/accounts?group=<id>: the accounts bound to a group (lite rows, sorted by name). */
 export async function listGroupAccounts(groupId: number, signal?: AbortSignal): Promise<{ items: SchedulingAccount[]; total: number }> {
-  const res = await http.get<PaginatedResponse<RawAccount>>('/admin/accounts', { params: { group: groupId, page: 1, page_size: MAX_PAGE_SIZE, lite: 1 }, signal })
+  const res = await http.get<PaginatedResponse<RawAccount>>('/admin/accounts', { params: { group: groupId, page: 1, page_size: MAX_PAGE_SIZE, lite: '1' }, signal })
   return { items: res.data.items.map(pick), total: res.data.total }
 }
 

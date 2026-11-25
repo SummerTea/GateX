@@ -1,8 +1,9 @@
 /**
- * Mock of the upstream endpoints behind 路由策略: GET /admin/groups, GET + PUT /admin/groups/:id, GET /admin/accounts,
- * PUT /admin/accounts/:id and the scheduler keys of GET /admin/settings. Shapes, refusals and update semantics mirror
- * backend/internal/handler/admin (group_handler.go, account_handler.go) and backend/internal/service (admin_group.go,
- * admin_account.go), probed against a real service (docs/gatex/providers-routing-notes.md):
+ * Mock of the upstream endpoints behind 路由策略: GET /admin/groups, GET + PUT /admin/groups/:id and the scheduler keys
+ * of GET /admin/settings. Shapes, refusals and update semantics mirror backend/internal/handler/admin (group_handler.go)
+ * and backend/internal/service (admin_group.go), probed against a real service (docs/gatex/providers-routing-notes.md).
+ * The accounts of a group (GET /admin/accounts?group=, PUT /admin/accounts/:id) are the providers page's mock,
+ * accountsData.ts: `account_count` is read from it.
  *
  * - PUT /admin/groups/:id is a partial update. `model_routing` null / missing changes NOTHING, `{}` clears the rules,
  *   an object replaces them; `model_routing_enabled` is independent of the rules; `fallback_group_id` <= 0 clears.
@@ -10,11 +11,9 @@
  *   page must never send one.
  * - The fallback checks are plain Go errors upstream, so a refusal is `500 internal error` with no reason. The
  *   on-invalid-request fallback is re-checked on EVERY update while the group has one.
- * - PUT /admin/accounts/:id: scalar fields not sent stay; `load_factor <= 0` clears it, above 10000 is refused (500);
- *   `credentials` (non-sensitive keys that are not sent are deleted), `extra` (replaced as a whole) and `group_ids`
- *   (rebind) are honoured so a request that carries them is visibly destructive in a test.
  */
 import type { PaginatedResponse } from '../types'
+import { mockGroupAccountCount } from './accountsData'
 
 export interface RoutingCtx {
   platform: (config: Req) => boolean
@@ -44,23 +43,6 @@ export interface StoredRoutingGroup {
   model_routing_enabled: boolean
 }
 
-export interface StoredRoutingAccount {
-  id: number
-  name: string
-  platform: string
-  type: string
-  status: string
-  error_message: string
-  schedulable: boolean
-  priority: number
-  concurrency: number
-  load_factor: number | null
-  credentials: Record<string, unknown>
-  extra: Record<string, unknown>
-  group_ids: number[]
-  proxy_id: number | null
-}
-
 const group = (id: number, name: string, platform: string, over: Partial<StoredRoutingGroup> = {}): StoredRoutingGroup => ({
   id,
   name,
@@ -85,7 +67,7 @@ const group = (id: number, name: string, platform: string, over: Partial<StoredR
  */
 const seedGroups = (): StoredRoutingGroup[] => [
   group(1, 'Claude 标准', 'anthropic'),
-  group(2, 'OpenAI 标准', 'openai', { rate_multiplier: 1.2, rpm_limit: 600, model_routing_enabled: true, model_routing: { 'gpt-5*': [1, 9] } }),
+  group(2, 'OpenAI 标准', 'openai', { rate_multiplier: 1.2, rpm_limit: 600, model_routing_enabled: true, model_routing: { 'gpt-5*': [1] } }),
   group(3, 'Gemini 实验', 'gemini', { rate_multiplier: 0.8, is_exclusive: true }),
   group(4, 'Claude 备用', 'anthropic', { fallback_group_id: 6 }),
   group(5, 'Claude 订阅', 'anthropic', { subscription_type: 'subscription' }),
@@ -95,55 +77,16 @@ const seedGroups = (): StoredRoutingGroup[] => [
   group(8, '复合分组', 'composite', { model_routing_enabled: true, model_routing: { 'claude-*': [2], 'gpt-*': [1] } })
 ]
 
-const account = (id: number, name: string, platform: string, over: Partial<StoredRoutingAccount> = {}): StoredRoutingAccount => ({
-  id,
-  name,
-  platform,
-  type: 'apikey',
-  status: 'active',
-  error_message: '',
-  schedulable: true,
-  priority: 50,
-  concurrency: 10,
-  load_factor: null,
-  credentials: {},
-  extra: {},
-  group_ids: [],
-  proxy_id: null,
-  ...over
-})
-
-/** 1 and 2 are the accounts the usage pages already know by name. */
-const seedAccounts = (): StoredRoutingAccount[] => [
-  account(1, 'openai-main', 'openai', { priority: 1, concurrency: 10, group_ids: [2], credentials: { base_url: 'https://api.openai.com', api_key: 'sk-mock-main-secret-000000', model_mapping: { 'gpt-5': 'gpt-5' }, custom_error_codes: [429] }, extra: { openai_responses_mode: 'auto' } }),
-  account(2, 'anthropic-pool', 'anthropic', { priority: 2, concurrency: 5, load_factor: 8, group_ids: [1], credentials: { base_url: 'https://api.anthropic.com', api_key: 'sk-ant-mock-secret-000000' } }),
-  account(3, 'gemini-labs', 'gemini', { group_ids: [3], credentials: { api_key: 'AIza-mock-secret-000000' } }),
-  account(5, 'claude-max-oauth', 'anthropic', { type: 'oauth', priority: 3, concurrency: 3, group_ids: [1, 6], credentials: { access_token: 'at-mock-secret', refresh_token: 'rt-mock-secret', plan_type: 'max' } }),
-  account(6, 'openai-limited', 'openai', { priority: 5, concurrency: 2, schedulable: false, group_ids: [2], credentials: { api_key: 'sk-mock-limited-secret-0000' } }),
-  account(7, 'anthropic-broken', 'anthropic', { status: 'error', error_message: 'API error: 401 invalid x-api-key', group_ids: [1], credentials: { api_key: 'sk-ant-mock-broken-0000' } }),
-  // An Antigravity account that also serves Anthropic groups (extra.mixed_scheduling): a rule of group 1 may name it.
-  account(8, 'antigravity-mixed', 'antigravity', { type: 'oauth', group_ids: [1], credentials: { access_token: 'at-mock-ag-secret' }, extra: { mixed_scheduling: true } }),
-  account(10, 'antigravity-plain', 'antigravity', { type: 'oauth', group_ids: [1], credentials: { access_token: 'at-mock-ag2-secret' }, extra: {} }),
-  account(9, 'openai-backup', 'openai', { priority: 10, concurrency: 4, load_factor: 20, group_ids: [2], credentials: { api_key: 'sk-mock-backup-secret-0000' } })
-]
-
 let groups = seedGroups()
-let accounts = seedAccounts()
 
 export function resetRoutingData(): void {
   groups = seedGroups()
-  accounts = seedAccounts()
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 export const mockRoutingGroup = (id: number): StoredRoutingGroup | undefined => clone(groups.find((g) => g.id === id))
-/** The stored account, credentials and extra included (what a write must leave alone). */
-export const mockRoutingAccount = (id: number): StoredRoutingAccount | undefined => clone(accounts.find((a) => a.id === id))
 export function patchMockRoutingGroup(id: number, patch: Partial<StoredRoutingGroup>): void {
   Object.assign(groups.find((g) => g.id === id)!, patch)
-}
-export function patchMockRoutingAccount(id: number, patch: Partial<StoredRoutingAccount>): void {
-  Object.assign(accounts.find((a) => a.id === id)!, patch)
 }
 
 /** The scheduler keys of GET /admin/settings (strings for the numbers, as upstream's SystemSettings). */
@@ -177,7 +120,6 @@ export const mockSchedulerSettings = (): Record<string, unknown> => ({
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string | number | undefined>
 const idOf = (c: Req, after: string): number => Number(new RegExp(`/${after}/(\\d+)`).exec(String(c.url))?.[1])
-const SENSITIVE = ['api_key', 'access_token', 'refresh_token', 'id_token', 'session_key', 'client_secret']
 
 /** response.ParsePagination: positive decimal ints only; page_size 1..1000 else 20. */
 function pagination(c: Req): { page: number; pageSize: number } {
@@ -192,15 +134,8 @@ function paged<T>(c: Req, all: T[]): PaginatedResponse<T> {
   return { items: all.slice((page - 1) * pageSize, page * pageSize), total: all.length, page, page_size: pageSize, pages: Math.max(1, Math.ceil(all.length / pageSize)) }
 }
 
-const accountCount = (id: number): number => accounts.filter((a) => a.group_ids.includes(id)).length
 /** `account_count` is `omitempty` upstream: a group without accounts does not carry it. */
-const groupView = (g: StoredRoutingGroup) => ({ ...clone(g), ...(accountCount(g.id) > 0 ? { account_count: accountCount(g.id) } : {}) })
-
-/** An account as upstream answers it: secrets are not echoed. */
-function accountView(a: StoredRoutingAccount) {
-  const credentials = Object.fromEntries(Object.entries(a.credentials).filter(([k]) => !SENSITIVE.includes(k)))
-  return { ...clone(a), credentials: clone(credentials), credentials_status: Object.fromEntries(SENSITIVE.filter((k) => k in a.credentials).map((k) => [`has_${k}`, true])), current_concurrency: 0 }
-}
+const groupView = (g: StoredRoutingGroup) => ({ ...clone(g), ...(mockGroupAccountCount(g.id) > 0 ? { account_count: mockGroupAccountCount(g.id) } : {}) })
 
 export function routingRoutes(ctx: RoutingCtx): Record<string, Handler> {
   const admin = (c: Req) => {
@@ -209,7 +144,6 @@ export function routingRoutes(ctx: RoutingCtx): Record<string, Handler> {
   /** A Go `error` that is not an application error: 500, no reason, the message hidden. */
   const plain = (): never => ctx.fail(500, '', 'internal error')
   const findGroup = (c: Req): StoredRoutingGroup => groups.find((g) => g.id === idOf(c, 'groups')) ?? ctx.fail(404, 'GROUP_NOT_FOUND', 'group not found')
-  const findAccount = (c: Req): StoredRoutingAccount => accounts.find((a) => a.id === idOf(c, 'accounts')) ?? ctx.fail(404, 'ACCOUNT_NOT_FOUND', 'account not found')
 
   /** admin_group.go validateFallbackGroup. */
   function validateFallback(currentId: number, fallbackId: number): void {
@@ -278,49 +212,7 @@ export function routingRoutes(ctx: RoutingCtx): Record<string, Handler> {
       if (typeof b.model_routing_enabled === 'boolean') next.model_routing_enabled = b.model_routing_enabled
       Object.assign(g, next)
       return groupView(g)
-    },
-
-    // The accounts of a group (and, with `search`, the usage pages' account picker).
-    'GET /admin/accounts': (c) => {
-      admin(c)
-      const p = q(c)
-      const needle = String(p.search ?? '').trim().toLowerCase()
-      const wanted = p.group === undefined || p.group === '' ? null : p.group
-      if (wanted !== null && wanted !== 'ungrouped' && !/^\d+$/.test(String(wanted))) ctx.fail(400, 'INVALID_GROUP_FILTER', 'invalid group filter')
-      const rows = accounts
-        .filter((a) => (!needle || a.name.toLowerCase().includes(needle)) && (!p.platform || a.platform === p.platform) && (!p.status || a.status === p.status))
-        .filter((a) => (wanted === null ? true : wanted === 'ungrouped' ? a.group_ids.length === 0 : a.group_ids.includes(Number(wanted))))
-        .sort((x, y) => x.name.localeCompare(y.name))
-        .map(accountView)
-      return paged(c, rows)
-    },
-    'PUT /admin/accounts/:id': (c, raw) => {
-      admin(c)
-      const a = findAccount(c)
-      const b = (raw ?? {}) as Record<string, unknown>
-      const int = (v: unknown, field: string): number => {
-        if (typeof v !== 'number' || !Number.isInteger(v)) return ctx.fail(400, '', `Invalid request: ${field}`)
-        return v
-      }
-      const next = clone(a)
-      if (b.priority !== undefined && b.priority !== null) next.priority = int(b.priority, 'priority')
-      // admin_account.go normalizeAccountConcurrency: a Grok OAuth account is never below 1.
-      if (b.concurrency !== undefined && b.concurrency !== null) next.concurrency = a.platform === 'grok' && a.type === 'oauth' && int(b.concurrency, 'concurrency') <= 0 ? 1 : int(b.concurrency, 'concurrency')
-      if (b.load_factor !== undefined && b.load_factor !== null) {
-        const lf = int(b.load_factor, 'load_factor')
-        if (lf > 10000) plain()
-        next.load_factor = lf <= 0 ? null : lf
-      }
-      if (typeof b.name === 'string' && b.name !== '') next.name = b.name
-      if (b.credentials && typeof b.credentials === 'object' && Object.keys(b.credentials).length > 0) {
-        const sent = b.credentials as Record<string, unknown>
-        const kept = Object.fromEntries(Object.entries(a.credentials).filter(([k]) => SENSITIVE.includes(k) && !(k in sent)))
-        next.credentials = { ...kept, ...clone(sent) }
-      }
-      if (b.extra && typeof b.extra === 'object') next.extra = clone(b.extra) as Record<string, unknown>
-      if (Array.isArray(b.group_ids)) next.group_ids = [...(b.group_ids as number[])]
-      Object.assign(a, next)
-      return accountView(a)
     }
+    // The accounts (GET /admin/accounts?group=, PUT /admin/accounts/:id) are accountsData.ts's.
   }
 }

@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises } from '@vue/test-utils'
+import { menu } from '@/navigation/menu'
+import { routes } from '@/router/routes'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { http } from '@/api/http'
 import { setMockFault } from '@/api/mock'
-import { mockRoutingAccount, mockRoutingGroup, patchMockRoutingAccount, patchMockRoutingGroup } from '@/api/mock/routingData'
+import { mockAccountRecord, patchMockAccount } from '@/api/mock/accountsData'
+import { mockRoutingGroup, patchMockRoutingGroup } from '@/api/mock/routingData'
 import RoutingView from '../RoutingView.vue'
 import { $, $$, answered, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -20,6 +25,12 @@ const cells = (r: Element) => [...r.querySelectorAll('td')].map((td) => td.textC
 const groupsGet = () => cap.where('GET', '/admin/groups').filter((c) => /\/admin\/groups$/.test(c.url))
 const groupPuts = () => cap.where('PUT', '/admin/groups/')
 const accountPuts = () => cap.where('PUT', '/admin/accounts/')
+/** What the mock server holds of an account (`updated_at` moves with every write). */
+const rec = (id: number) => {
+  const { updated_at: _u, ...rest } = mockAccountRecord(id)!
+  void _u
+  return rest
+}
 const toasts = (type: string) => useToast().toasts.value.filter((x) => x.type === type).map((x) => x.message)
 
 /** `setup` runs after the (state resetting) login and before the page mounts: seed data or plan a fault there. */
@@ -67,7 +78,7 @@ describe('RoutingView: the group list', () => {
     // a composite group shows its rules (editing is the console's); a group without accounts shows 0, not a dash
     expect(cells(rowOf('复合分组'))[5]).toBe('已启用 · 2 条规则')
     expect(cells(rowOf('Claude 备用'))[7]).toBe('0')
-    expect(cells(rowOf('OpenAI 标准')).slice(1, 8)).toEqual(['OpenAI', '×1.2', '标准', '600', '已启用 · 1 条规则', '-', '3'])
+    expect(cells(rowOf('OpenAI 标准')).slice(1, 8)).toEqual(['OpenAI', '×1.2', '标准', '600', '已启用 · 1 条规则', '-', '2'])
     expect(cells(rowOf('Gemini 实验'))[5]).toBe('-') // no model routing on this platform
     expect(cells(rowOf('Claude 标准'))[4]).toBe('不限')
     expect(cells(rowOf('Claude 标准'))[5]).toBe('未启用')
@@ -129,8 +140,8 @@ describe('RoutingView: the routing editor', () => {
     expect(ruleCards()).toHaveLength(1)
     expect(($('[data-test=rule-pattern]') as HTMLInputElement).value).toBe('gpt-5*')
     const boxes = [...ruleCards()[0].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')]
-    // the accounts of the group, by name: backup, limited, main
-    expect(boxes.map((b) => b.checked)).toEqual([true, false, true])
+    // the accounts of the group, by name: limited, main
+    expect(boxes.map((b) => b.checked)).toEqual([false, true])
     expect($('[data-test=routing-save-blocked]')!.textContent).toBe('没有改动')
     expect(($('[data-test=routing-save]') as HTMLButtonElement).disabled).toBe(true)
   })
@@ -156,7 +167,7 @@ describe('RoutingView: the routing editor', () => {
     click($('[data-test=routing-enabled]'))
     await saveRouting()
     expect(groupPuts()[0].body).toEqual({ model_routing_enabled: false })
-    expect(mockRoutingGroup(2)).toMatchObject({ model_routing_enabled: false, model_routing: { 'gpt-5*': [1, 9] } })
+    expect(mockRoutingGroup(2)).toMatchObject({ model_routing_enabled: false, model_routing: { 'gpt-5*': [1] } })
     await waitFor(() => cells(rowOf('OpenAI 标准'))[5] === '已关闭 · 1 条规则')
   })
 
@@ -166,11 +177,11 @@ describe('RoutingView: the routing editor', () => {
     click($('[data-test=rule-add]'))
     await waitFor(() => ruleCards().length === 2)
     setInput(ruleCards()[1].querySelector('[data-test=rule-pattern]') as HTMLInputElement, ' o3* ')
-    click(ruleCards()[1].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')[1]) // openai-limited
-    // the first rule drops openai-backup
+    click(ruleCards()[1].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')[1]) // openai-main
+    // the first rule takes openai-limited as well
     click(ruleCards()[0].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')[0])
     await saveRouting()
-    expect(groupPuts()[0].body).toEqual({ model_routing: { 'gpt-5*': [1], 'o3*': [6] } })
+    expect(groupPuts()[0].body).toEqual({ model_routing: { 'gpt-5*': [1, 6], 'o3*': [1] } })
     expect(groupPuts()[0].body).not.toHaveProperty('platform')
     expect(JSON.stringify(groupPuts()[0].body)).not.toContain('platform')
   })
@@ -229,11 +240,11 @@ describe('RoutingView: rules and accounts of other platforms, edits by others', 
   const labelsOf = (card: Element) => [...card.querySelectorAll('label')].map((l) => l.textContent!.replace(/\s+/g, ' ').trim())
 
   it('an Anthropic group may name an Antigravity account with mixed scheduling, and not one without', async () => {
-    await mount()
+    await mount(() => patchMockAccount(8, { extra: { mixed_scheduling: true } }))
     await openRouting('Claude 标准')
     click($('[data-test=rule-add]'))
     await waitFor(() => ruleCards().length === 1)
-    expect(labelsOf(ruleCards()[0])).toEqual(['模型模式', 'anthropic-broken#7', 'anthropic-pool#2', 'antigravity-mixed#8', 'claude-max-oauth#5'])
+    expect(labelsOf(ruleCards()[0])).toEqual(['模型模式', 'anthropic-broken#7', 'anthropic-pool#2', 'antigravity-main#8', 'claude-max-oauth#5'])
     setInput(ruleCards()[0].querySelector('[data-test=rule-pattern]') as HTMLInputElement, 'claude-*')
     click(ruleCards()[0].querySelectorAll<HTMLInputElement>('[data-test=rule-account]')[2])
     await saveRouting()
@@ -241,10 +252,11 @@ describe('RoutingView: rules and accounts of other platforms, edits by others', 
   })
 
   it('an account that is bound but does not take part is named so and is not called gone; one that is not bound is', async () => {
-    await mount(() => patchMockRoutingGroup(1, { model_routing: { 'a*': [10], 'b*': [55] } }))
+    // account 8 is an Antigravity account without mixed scheduling
+    await mount(() => patchMockRoutingGroup(1, { model_routing: { 'a*': [8], 'b*': [55] } }))
     await openRouting('Claude 标准')
     const texts = ruleCards().flatMap(labelsOf)
-    expect(texts.some((x) => x.startsWith('antigravity-plain（不参与该分组调度）'))).toBe(true)
+    expect(texts.some((x) => x.startsWith('antigravity-main（不参与该分组调度）'))).toBe(true)
     expect(texts).toContain('账号 #55（已不在该分组）')
     // only the rule whose accounts are all unbound is flagged as dead
     expect(ruleCards().map((c) => !!c.querySelector('[data-test=rule-stale]'))).toEqual([false, true])
@@ -495,20 +507,32 @@ describe('RoutingView: account scheduling', () => {
   const idle = (name: string, field: string) => cellOf(name, field).getAttribute('aria-busy') === 'false' && !!cellOf(name, field).querySelector('[data-test=cell-edit]')
 
   it('lists the accounts of the group with state and scheduling numbers; pausing is a link to 模型供应商', async () => {
-    await mount()
+    await mount(() => patchMockAccount(6, { schedulable: false }))
     await openAccounts('OpenAI 标准')
     expect(cap.where('GET', '/admin/accounts').at(-1)!.params).toMatchObject({ group: 2, page: 1, page_size: 1000 })
-    expect(accountRows().map((r) => r.querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['openai-backup#9', 'openai-limited#6', 'openai-main#1'])
+    expect(accountRows().map((r) => r.querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['openai-limited#6', 'openai-main#1'])
     expect(shown('openai-main', 'priority')).toBe('1')
     expect(shown('openai-main', 'concurrency')).toBe('10')
-    expect(shown('openai-main', 'load-factor')).toBe('默认')
-    expect(shown('openai-backup', 'load-factor')).toBe('20')
+    expect(shown('openai-main', 'load-factor')).toBe('20')
+    expect(shown('openai-limited', 'load-factor')).toBe('默认')
     expect(accountRow('openai-limited').querySelector('[data-test=schedulable]')!.textContent).toBe('已暂停')
     expect(accountRow('openai-main').querySelector('[data-test=schedulable]')!.textContent).toBe('可调度')
     // read only: no switch, no schedulable request
     expect(accountRow('openai-main').querySelector('[role=switch]')).toBeNull()
-    const link = accountRow('openai-main').querySelector('[data-test=provider-link]')!
-    expect(link.getAttribute('href')).toContain('/platform/providers')
+  })
+
+  it('the link to 模型供应商 is the providers page that exists in the router, filtered by the account name', async () => {
+    await mount()
+    await openAccounts('OpenAI 标准')
+    const href = accountRow('openai-main').querySelector('[data-test=provider-link]')!.getAttribute('href')!
+    const url = new URL(href, 'http://x')
+    // a real route of the application, reached by the same menu entry
+    const route = routes.find((r) => r.path === url.pathname)
+    expect(route).toMatchObject({ name: 'platform-providers', meta: { roles: ['platform_admin'] } })
+    expect(menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'p-accounts')!.to).toBe(url.pathname)
+    // and the one query key that page filters its list by
+    expect(url.searchParams.get('search')).toBe('openai-main')
+    expect(readFileSync(resolve(__dirname, '../ProvidersView.vue'), 'utf8')).toContain("search: textField('', { maxLength: 100 })")
   })
 
   it('an error account shows its message', async () => {
@@ -521,29 +545,29 @@ describe('RoutingView: account scheduling', () => {
   it('editing the priority sends the priority ALONE, and credentials, extra and the other numbers stay as they were', async () => {
     await mount()
     await openAccounts('OpenAI 标准')
-    const before = mockRoutingAccount(1)!
+    const before = rec(1)
     await edit('openai-main', 'priority', '7')
     await waitFor(() => idle('openai-main', 'priority') && shown('openai-main', 'priority') === '7')
     expect(accountPuts()).toHaveLength(1)
     expect(accountPuts()[0].url).toMatch(/\/admin\/accounts\/1$/)
     expect(accountPuts()[0].body).toEqual({ priority: 7 })
-    expect(mockRoutingAccount(1)).toEqual({ ...before, priority: 7 })
+    expect(rec(1)).toEqual({ ...before, priority: 7 })
     expect(toasts('success')).toContain('已保存优先级')
   })
 
   it('concurrency and the load factor are one field each too; an empty load factor clears it (0), and the row shows the default again', async () => {
     await mount()
     await openAccounts('OpenAI 标准')
-    const before = mockRoutingAccount(9)!
-    await edit('openai-backup', 'concurrency', '6')
-    await waitFor(() => idle('openai-backup', 'concurrency') && shown('openai-backup', 'concurrency') === '6')
+    const before = rec(1)
+    await edit('openai-main', 'concurrency', '6')
+    await waitFor(() => idle('openai-main', 'concurrency') && shown('openai-main', 'concurrency') === '6')
     expect(accountPuts()[0].body).toEqual({ concurrency: 6 })
-    await edit('openai-backup', 'load-factor', '')
-    await waitFor(() => idle('openai-backup', 'load-factor') && shown('openai-backup', 'load-factor') === '默认')
+    await edit('openai-main', 'load-factor', '')
+    await waitFor(() => idle('openai-main', 'load-factor') && shown('openai-main', 'load-factor') === '默认')
     expect(accountPuts()[1].body).toEqual({ load_factor: 0 })
-    expect(mockRoutingAccount(9)).toEqual({ ...before, concurrency: 6, load_factor: null })
-    await edit('openai-main', 'load-factor', '12')
-    await waitFor(() => idle('openai-main', 'load-factor') && shown('openai-main', 'load-factor') === '12')
+    expect(rec(1)).toEqual({ ...before, concurrency: 6, load_factor: null })
+    await edit('openai-limited', 'load-factor', '12')
+    await waitFor(() => idle('openai-limited', 'load-factor') && shown('openai-limited', 'load-factor') === '12')
     expect(accountPuts()[2].body).toEqual({ load_factor: 12 })
   })
 
@@ -571,7 +595,7 @@ describe('RoutingView: account scheduling', () => {
     await waitFor(() => idle('openai-main', 'load-factor'))
     await answered()
     expect(accountPuts()).toHaveLength(0)
-    expect(shown('openai-main', 'load-factor')).toBe('默认')
+    expect(shown('openai-main', 'load-factor')).toBe('20')
   })
 
   it('a refused save shows the reason and the stored value stays', async () => {
@@ -584,7 +608,7 @@ describe('RoutingView: account scheduling', () => {
     expect(toasts('error')[0]).toContain('account was changed')
     await waitFor(() => idle('openai-main', 'priority'))
     expect(shown('openai-main', 'priority')).toBe('1')
-    expect(mockRoutingAccount(1)!.priority).toBe(1)
+    expect(rec(1).priority).toBe(1)
   })
 
   it('Enter and the blur that follows it send one request; leaving the field with a changed value saves it too', async () => {
@@ -613,11 +637,11 @@ describe('RoutingView: account scheduling', () => {
     await openAccounts('OpenAI 标准')
     // `edit` returns once the value is sent, not when it is answered: the second goes out while the first is in flight
     await edit('openai-main', 'priority', '8')
-    await edit('openai-backup', 'priority', '9')
-    await waitFor(() => shown('openai-main', 'priority') === '8' && shown('openai-backup', 'priority') === '9' && idle('openai-main', 'priority') && idle('openai-backup', 'priority'))
-    expect(accountPuts().map((c) => [c.url.split('/').pop(), c.body])).toEqual(expect.arrayContaining([['1', { priority: 8 }], ['9', { priority: 9 }]]))
+    await edit('openai-limited', 'priority', '9')
+    await waitFor(() => shown('openai-main', 'priority') === '8' && shown('openai-limited', 'priority') === '9' && idle('openai-main', 'priority') && idle('openai-limited', 'priority'))
+    expect(accountPuts().map((c) => [c.url.split('/').pop(), c.body])).toEqual(expect.arrayContaining([['1', { priority: 8 }], ['6', { priority: 9 }]]))
     expect(accountPuts()).toHaveLength(2)
-    expect([mockRoutingAccount(1)!.priority, mockRoutingAccount(9)!.priority]).toEqual([8, 9])
+    expect([rec(1).priority, rec(6).priority]).toEqual([8, 9])
   })
 
   it('two fields of the SAME row in flight: the slower answer, which carries an older picture of the other field, does not put it back', async () => {
@@ -639,7 +663,7 @@ describe('RoutingView: account scheduling', () => {
       http.interceptors.response.eject(hold)
     }
     expect(accountPuts().map((c) => c.body)).toEqual([{ priority: 6 }, { concurrency: 12 }])
-    expect([mockRoutingAccount(1)!.priority, mockRoutingAccount(1)!.concurrency]).toEqual([6, 12])
+    expect([rec(1).priority, rec(1).concurrency]).toEqual([6, 12])
     await answered()
     expect([shown('openai-main', 'priority'), shown('openai-main', 'concurrency')]).toEqual(['6', '12'])
   })
@@ -648,7 +672,7 @@ describe('RoutingView: account scheduling', () => {
     await mount()
     await openAccounts('OpenAI 标准')
     // somebody paused openai-main since the list was read: the answer to our edit says so
-    patchMockRoutingAccount(1, { schedulable: false })
+    patchMockAccount(1, { schedulable: false })
     await edit('openai-main', 'priority', '3')
     await waitFor(() => accountRow('openai-main').querySelector('[data-test=schedulable]')!.textContent === '已暂停')
   })

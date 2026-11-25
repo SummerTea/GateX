@@ -5,8 +5,8 @@
 ## 1. 仓库与分支
 
 - 仓库 `/Users/qqz/work/ai-workspace/DIG/GateX`，私有仓库 `zxcrf/GateX`；`upstream` = `Wei-Shaw/sub2api`（推送地址已禁用），基线 v0.2.24（`5c2982a81`）。
-- 分支 `feat/gatex-team-foundation`，HEAD `1430953a9`，**从未推送**。用户要求：每个切片验收后本地提交，不推送。
-- 本批（`e9ef4a0e4..1430953a9`）上游 `frontend/` 零改动；后端只动 `backend/internal/gatex/`。
+- 分支 `feat/gatex-team-foundation`，HEAD 见 `git log`（本文最后更新时为封堵上游登录 `14b68b477` 之后的文档提交），**从未推送**。用户要求：每个切片验收后本地提交，不推送。
+- 本批（`e9ef4a0e4..14b68b477`）上游 `frontend/` 零改动；后端只动 `backend/internal/gatex/`。
 - 已知瑕疵：提交 `02d9911a9`、`f3d41db71` 单独检出时前端编译不过（意外带上了 `Segmented.vue` 改名）。推送前如需每个提交都能单独构建，可整理这两个提交。
 - 合入方式：实现代理在 `wip/*` 分支（各自工作区）提交，变基到 feat 最新提交，我复验后 `git merge --ff-only` 或 cherry-pick。可先用 `git merge-tree --write-tree --name-only A B` 演练冲突。
 
@@ -35,11 +35,13 @@
 - 登录页按 AIStack 重做；后端内置算数图形验证码（`gatex.login_captcha`：off | challenge | math，空值 = math；`gatex.login_captcha_expire` 必须带单位，30s–10m）。验证码获取限流 30/分钟、300/小时（按可信 IP），前端 429 有倒计时。
 - 模型供应商（F6）：API Key 账号的列表、筛选、启停调度、测试（SSE）、清错误、新建、编辑、删除。编辑时凭据按“详情非敏感键展开 + 改动键”提交，extra 保留所有非服务端管理的键并在提交前重读详情。
 - 路由策略（F7）：分组模型路由规则（清空发 `{}`）、回退分组、账号调度（优先级、并发、负载系数逐格编辑），OpenAI 调度器全局参数只读；账号行链接到 `/platform/providers?search=<账号名>`。
+- 负责人决定（2026-11-25，记在 `v1-plan.md` §5）：封住上游登录；验证码强度够用；只用邮箱登录，不做协议勾选、忘记密码、深色模式；供应商表单白名单/映射页签显示条目数（`be53e1eae`）。
+- 封堵上游登录（`f1331b5cb`、`14b68b477`）：GateX 令牌守卫带 `BlockPlatformAdmin`，所有验证码模式都启用。平台管理员行和没有成员记录的 role=admin 行走上游任何登录式发令牌路径，都得到与密码错误相同的 401（不做专门错误码，否则成了密码探测口）。没改上游文件。安全评审过，walkenv 实测：上游登录对正确和错误密码回复一致，GateX 登录、控制台照常。上线前后各一步，见 `followups.md` 的“上线步骤”。
 
 ## 5. 剩余工作
 
 1. **仪表盘微调**：等用户意见。预览：`fe-dash` 待命；模拟数据预览服务在 5199 端口（后台任务 `bl3tvnati`，源码是旧提交 `153f36672` 的工作区，看新版需要重开）。
-2. 第 7 节里需要用户拍板的事项。
+2. 第 8 节里的部署事项。
 3. MVP 之后的事项见 `roadmap.md` §2（调度移植暂不做，已记录）。
 
 ## 6. 走查环境 walkenv
@@ -57,6 +59,6 @@
 ## 8. 需要用户知道或决定的事
 
 - 部署：升级后登录验证码默认从 off 变成 math，前后端必须一起发；`server.trusted_proxies` 配错会让全平台共用 30 次/分钟的验证码额度；`gatex.login_captcha_expire` 不带单位（如 `120`）会启动失败。其余见 `followups.md`。
-- 平台管理员仍可直接走上游 `/api/v1/auth/login` 登录，绕过算数验证码（待定）。
+- 上游登录已封。上线前调对账接口清查没有成员记录的管理员行（升级后它们没有任何入口），上线后对平台管理员强制下线一次；管理员 API Key 是 GateX 之外的长期管理员凭据（`followups.md`）。
 - 其余既有事项：GateX 登录没有二次验证；管理员锁只锁单把密钥；结清负余额会补钱（仅平台管理员）；被停用团队的历史数据上级仍可查看。
 - 测试数据库：本机 PG17 `/tmp:5432`，用户 `qqz`；本机没有 `golangci-lint`。

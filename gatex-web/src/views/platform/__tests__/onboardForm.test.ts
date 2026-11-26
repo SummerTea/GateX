@@ -18,7 +18,7 @@ import {
   vendorFrom,
   vendorUpdate
 } from '../providers/onboardForm'
-import { codeOf, guessPreset, presetOf, VENDOR_PRESETS } from '../providers/presets'
+import { codeOf, presetOf, VENDOR_PRESETS } from '../providers/presets'
 
 describe('presets', () => {
   it('ids are valid vendor ids, unique; the CN vendors use upstream native platforms', () => {
@@ -84,18 +84,9 @@ describe('vendor form', () => {
   })
 })
 
-describe('presets of an existing account', () => {
+describe('presets: Kimi Coding Plan and the OpenAI protocol', () => {
   it('Kimi Coding Plan is a coding preset on the kimi platform', () => {
     expect(presetOf('kimi-coding-plan')).toMatchObject({ platform: 'kimi', base_url: 'https://api.kimi.com/coding/v1', account_mode: 'coding', models: [{ upstream: 'kimi-for-coding', context_window: 262144 }] })
-  })
-
-  it('guessPreset: the Base URL first (host case, trailing slash aside), then the account mode, then the first of the platform', () => {
-    expect(guessPreset('kimi', 'https://API.KIMI.com/coding/v1/', 'payg')!.id).toBe('kimi-coding-plan')
-    expect(guessPreset('kimi', 'https://proxy.example/v1', 'coding')!.id).toBe('kimi-coding-plan')
-    expect(guessPreset('kimi', '', '')!.id).toBe('moonshot')
-    expect(guessPreset('zhipu', 'https://x', 'coding')!.id).toBe('zhipu-coding-plan')
-    expect(guessPreset('openai', 'https://api.siliconflow.cn/v1', '')!.id).toBe('siliconflow')
-    expect(guessPreset('grok', '', '')).toBeUndefined()
   })
 
   it('the OpenAI protocol a preset starts with', () => {

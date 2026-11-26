@@ -3,10 +3,9 @@
  * accounts created and edited from a vendor's point of view, platform administrator only.
  *
  * - kind `self_hosted`: a private deployment, one model (one model_mapping entry);
- *   kind `vendor`: one vendor credential, many models (one entry per model);
- *   kind `external`: an account added in upstream's console (no GateX record): its scheduling fields can be
- *   edited here, its credentials and models cannot (409 GATEX_PROVIDER_EXTERNAL_READONLY); an API key one can be
- *   claimed as a vendor.
+ *   kind `vendor`: one vendor credential, many models (one entry per model).
+ *   Every upstream account is created here: the list holds the accounts with a GateX record only, and one without
+ *   a record is 404 GATEX_PROVIDER_NOT_FOUND.
  * - A new account joins no group: it serves nobody until a catalog model that uses it is published.
  * - The connection test is upstream's SSE test (api/accounts.ts streamAccountTest). A failed test can leave the
  *   account in error and out of scheduling; nothing undoes that by itself: `provider.needs_recovery`, and
@@ -21,14 +20,18 @@ import type { PaginatedResponse } from './types'
 
 export { MODEL_TYPES, type ModelType } from './catalog'
 
-export const PROVIDER_KINDS = ['self_hosted', 'vendor', 'external'] as const
+export const PROVIDER_KINDS = ['self_hosted', 'vendor'] as const
 export type ProviderKind = (typeof PROVIDER_KINDS)[number]
 
 /** Protocols a private deployment speaks (providers.SelfHostedPlatforms). */
 export const SELF_HOSTED_PLATFORMS = ['openai', 'anthropic', 'gemini'] as const
 
-/** The platforms a vendor (and a claimed account) can be on: the self-hosted ones plus upstream's native CN ones. */
+/** Platforms a vendor account can be on: the self-hosted ones plus the native CN ones (providers.VendorPlatforms). */
 export const VENDOR_PLATFORMS = [...SELF_HOSTED_PLATFORMS, 'kimi', 'zhipu', 'deepseek', 'minimax'] as const
+
+/** Every platform a provider can be on, self-hosted first (the vendor set already holds the self-hosted one). */
+export const PROVIDER_PLATFORMS = VENDOR_PLATFORMS
+export type ProviderPlatform = (typeof PROVIDER_PLATFORMS)[number]
 
 /** How an openai-platform account is spoken to. */
 export const OPENAI_PROTOCOLS = ['chat_completions', 'responses'] as const
@@ -44,14 +47,13 @@ export interface ProviderModel {
   code: string
   /** What the code is sent upstream as ('' when the mapping key was removed upstream). */
   upstream: string
-  /** '' for an external account. */
   model_type: string
   context_window: number
 }
 
 export interface ProviderInfo {
   kind: ProviderKind
-  /** Preset id (views/platform/providers/presets.ts); '' for a private deployment or an external account. */
+  /** Preset id (views/platform/providers/presets.ts); '' for a private deployment. */
   vendor: string
   vendor_name: string
   metrics_url: string
@@ -61,7 +63,7 @@ export interface ProviderInfo {
    * limit): recoverProvider clears it. Never for a paused (schedulable off) or disabled account.
    */
   needs_recovery: boolean
-  /** The GateX record's updated_at, opaque; sent back by a full edit. '' for an external account. */
+  /** The GateX record's updated_at, opaque; sent back by a full edit. */
   version: string
   /** '' unless the platform is openai. */
   openai_protocol: OpenAIProtocol | ''
@@ -119,8 +121,8 @@ export interface CreateProviderBody extends ProviderSchedule {
 }
 
 /**
- * The scheduling fields alone (proxy_id included) edit any account; any other field makes it a full edit
- * (self_hosted and vendor only), which then carries all of them and the `version` it was loaded with; api_key or
+ * The scheduling fields alone (proxy_id included) are a scheduling edit; any other field makes it a full edit,
+ * which then carries all of them and the `version` it was loaded with; api_key or
  * account_mode empty or absent keeps the stored one, openai_protocol absent keeps the current one.
  */
 export interface UpdateProviderBody extends ProviderSchedule {
@@ -136,13 +138,12 @@ export interface UpdateProviderBody extends ProviderSchedule {
   models?: ProviderModelInput[]
 }
 
-/** The list's filters: those of upstream's account list, plus the kind. */
+/** The list's filters: those of upstream's account list that mean something for a provider (all are API key accounts), plus the kind. */
 export interface ListProvidersParams {
   page: number
   page_size: number
   kind?: ProviderKind | ''
   platform?: string
-  type?: string
   status?: string
   group?: string
   search?: string
@@ -166,14 +167,6 @@ export async function createProvider(body: CreateProviderBody): Promise<Provider
 
 export async function updateProvider(id: number, body: UpdateProviderBody): Promise<ProviderItem> {
   return (await http.put<ProviderItem>(`/gatex/admin/providers/${id}`, body)).data
-}
-
-/**
- * 409 GATEX_PROVIDER_ALREADY_MANAGED, 400 GATEX_PROVIDER_NOT_CLAIMABLE (not an API key account), 400
- * GATEX_PROVIDER_PLATFORM_UNSUPPORTED (not one of VENDOR_PLATFORMS).
- */
-export async function claimProvider(id: number, body: { vendor: string; vendor_name?: string }): Promise<ProviderItem> {
-  return (await http.post<ProviderItem>(`/gatex/admin/providers/${id}/claim`, body)).data
 }
 
 /**

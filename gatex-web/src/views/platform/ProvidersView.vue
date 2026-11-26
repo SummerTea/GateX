@@ -35,13 +35,6 @@
           <GxSelect :id="id" :model-value="list.filters.group" :options="groupOptions" :searchable="false" @update:model-value="(v) => list.apply({ group: v === null ? '' : String(v) })" />
         </template>
       </QueryField>
-      <template #more>
-        <QueryField :label="t('platform.providers.filter.type')" :active="list.applied.value.type !== ''">
-          <template #default="{ id }">
-            <GxSelect :id="id" :model-value="list.filters.type" :options="typeOptions" :searchable="false" @update:model-value="(v) => list.apply({ type: v as TypeFilter })" />
-          </template>
-        </QueryField>
-      </template>
     </QueryFilter>
 
     <div class="mb-3" data-test="kind-filter">
@@ -64,10 +57,10 @@
             <span class="block max-w-[180px] truncate font-medium text-fg" :title="row.name">{{ row.name }}</span>
           </template>
           <template #cell-access="{ row }">
-            <span class="whitespace-nowrap" data-test="row-access" :data-kind="row.provider.kind">
-              <GxTag :tone="row.provider.kind === 'external' ? undefined : 'brand'">{{ t(`platform.providers.kind.${row.provider.kind}`) }}</GxTag>
-              <span v-if="row.provider.kind === 'vendor' && row.provider.vendor_name" class="ml-1.5 text-fg">{{ row.provider.vendor_name }}</span>
-            </span>
+            <div class="whitespace-nowrap" data-test="row-access" :data-kind="row.provider.kind">
+              <GxTag tone="brand">{{ t(`platform.providers.kind.${row.provider.kind}`) }}</GxTag>
+              <span v-if="row.provider.kind === 'vendor' && row.provider.vendor_name" class="mt-0.5 block max-w-[140px] truncate text-fg" :title="row.provider.vendor_name">{{ row.provider.vendor_name }}</span>
+            </div>
           </template>
           <template #cell-models="{ row }">
             <div v-if="row.provider.models.length" class="flex max-w-[220px] flex-wrap gap-1" data-test="row-models">
@@ -115,8 +108,6 @@
 
     <SelfHostedDrawer :show="drawer === 'self_hosted'" :editing="editing" @close="closeDrawer" @saved="onSaved" />
     <VendorDrawer :show="drawer === 'vendor'" :editing="editing" @close="closeDrawer" @saved="onSaved" />
-    <ExternalDrawer :show="drawer === 'external'" :editing="editing" @close="closeDrawer" @saved="onSaved" />
-    <ClaimDialog :show="!!claiming" :account="claiming" @close="claiming = null" @claimed="onClaimed" />
     <ProviderTestDialog :show="!!testing" :account="testing" @close="testing = null" @done="list.reload" />
   </Page>
 </template>
@@ -126,7 +117,7 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ACCOUNT_SORTS, deleteAccount, setAccountSchedulable, type AccountGroup, type ProviderAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
-import { listProviders, PROVIDER_KINDS, recoverProvider, VENDOR_PLATFORMS, type ProviderItem, type ProviderKind, type ProviderModel } from '@/api/providers'
+import { listProviders, PROVIDER_KINDS, PROVIDER_PLATFORMS, recoverProvider, type ProviderItem, type ProviderKind, type ProviderModel, type ProviderPlatform } from '@/api/providers'
 import { listAllGroups } from '@/api/team'
 import { GxButton, GxDataTable, GxDropdown, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, GxToggle, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
@@ -134,9 +125,7 @@ import { GxIcon } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
-import ClaimDialog from './providers/ClaimDialog.vue'
-import ExternalDrawer from './providers/ExternalDrawer.vue'
-import { ACCOUNT_TYPES, PLATFORMS, platformName, STATUS_FILTERS, typeName } from './providers/labels'
+import { platformName, STATUS_FILTERS, typeName } from './providers/labels'
 import ProviderTestDialog from './providers/ProviderTestDialog.vue'
 import { badgeOf, isDisabled, modelLimits, needsRecovery, runtimeOf } from './providers/providerStatus'
 import SelfHostedDrawer from './providers/SelfHostedDrawer.vue'
@@ -145,8 +134,7 @@ import VendorDrawer from './providers/VendorDrawer.vue'
 const { t } = useI18n()
 const toast = useToast()
 
-type PlatformFilter = (typeof PLATFORMS)[number] | ''
-type TypeFilter = (typeof ACCOUNT_TYPES)[number] | ''
+type PlatformFilter = ProviderPlatform | ''
 type StatusFilter = (typeof STATUS_FILTERS)[number] | ''
 type KindFilter = ProviderKind | ''
 type OnboardKind = 'self_hosted' | 'vendor'
@@ -157,8 +145,7 @@ const list = useListPage({
   fields: {
     search: textField('', { maxLength: 100 }),
     kind: enumField(PROVIDER_KINDS),
-    platform: enumField(PLATFORMS),
-    type: enumField(ACCOUNT_TYPES),
+    platform: enumField(PROVIDER_PLATFORMS),
     status: enumField(STATUS_FILTERS),
     group: textField('', { maxLength: 12 })
   },
@@ -167,7 +154,7 @@ const list = useListPage({
   fetch: async ({ page, pageSize, filters, sort, signal }) => {
     const group = /^(\d+|ungrouped)$/.test(filters.group) ? filters.group : ''
     const res = await listProviders(
-      { page, page_size: pageSize, kind: filters.kind, search: filters.search.trim(), platform: filters.platform, type: filters.type, status: filters.status, group, sort_by: sort.by, sort_order: sort.order },
+      { page, page_size: pageSize, kind: filters.kind, search: filters.search.trim(), platform: filters.platform, status: filters.status, group, sort_by: sort.by, sort_order: sort.order },
       signal
     )
     return { items: res.items, total: res.total }
@@ -192,8 +179,7 @@ const columns = computed<Column[]>(() => [
 
 const all = computed(() => ({ value: '', label: t('keys.filter.all') }))
 const kindOptions = computed(() => [{ value: '' as KindFilter, label: t('keys.filter.all') }, ...PROVIDER_KINDS.map((k) => ({ value: k as KindFilter, label: t(`platform.providers.kind.${k}`) }))])
-const platformOptions = computed(() => [all.value, ...PLATFORMS.map((p) => ({ value: p, label: platformName(p) }))])
-const typeOptions = computed(() => [all.value, ...ACCOUNT_TYPES.map((p) => ({ value: p, label: typeName(p) }))])
+const platformOptions = computed(() => [all.value, ...PROVIDER_PLATFORMS.map((p) => ({ value: p, label: platformName(p) }))])
 const statusOptions = computed(() => [all.value, ...STATUS_FILTERS.map((s) => ({ value: s, label: t(`platform.providers.runtime.${s}`) }))])
 const groupOptions = computed(() => [all.value, { value: 'ungrouped', label: t('platform.providers.noGroup') }, ...(groups.data.value ?? []).map((g) => ({ value: String(g.id), label: g.name }))])
 const createItems = computed(() => [
@@ -238,7 +224,6 @@ function menuItems(row: ProviderItem): RowMenuItem[] {
     { key: 'test', label: t('platform.providers.test.action'), confirm: false },
     { key: 'recover', label: t('platform.providers.recover'), confirm: false, disabled: !recoverable, title: recoverable ? undefined : t(disabled ? 'platform.providers.recoverDisabled' : 'platform.providers.nothingToClear') }
   ]
-  if (row.provider.kind === 'external' && row.type === 'apikey' && (VENDOR_PLATFORMS as readonly string[]).includes(row.platform)) items.push({ key: 'claim', label: t('platform.providers.claim.action'), confirm: false })
   items.push(
     { key: 'sep', label: '', divider: true },
     {
@@ -247,10 +232,7 @@ function menuItems(row: ProviderItem): RowMenuItem[] {
       danger: true,
       confirm: {
         title: t('platform.providers.delete'),
-        // An account that is neither a deployment nor an API key cannot be added again on this page.
-        message: [n > 0 ? t('platform.providers.deleteMessage', { name: row.name, n }) : t('platform.providers.deleteMessageNoGroup', { name: row.name }), row.type === 'apikey' ? '' : t('platform.providers.deleteConsoleNote'), t('platform.providers.deleteAsk')]
-          .filter(Boolean)
-          .join('')
+        message: [n > 0 ? t('platform.providers.deleteMessage', { name: row.name, n }) : t('platform.providers.deleteMessageNoGroup', { name: row.name }), t('platform.providers.deleteAsk')].join('')
       }
     }
   )
@@ -260,7 +242,6 @@ function menuItems(row: ProviderItem): RowMenuItem[] {
 const drawer = ref<ProviderKind | null>(null)
 const editing = ref<ProviderItem | null>(null)
 const testing = ref<ProviderItem | null>(null)
-const claiming = ref<ProviderItem | null>(null)
 
 function openCreate(kind: OnboardKind): void {
   editing.value = null
@@ -280,14 +261,6 @@ async function onSaved(item: ProviderItem): Promise<void> {
   await list.reload()
 }
 
-async function onClaimed(item: ProviderItem): Promise<void> {
-  claiming.value = null
-  await list.reload()
-  // A claimed account is a vendor now: its models get their types and context windows in the vendor form.
-  editing.value = item
-  drawer.value = 'vendor'
-}
-
 async function onAction(key: string, row: ProviderItem): Promise<void> {
   try {
     if (key === 'edit') {
@@ -295,8 +268,6 @@ async function onAction(key: string, row: ProviderItem): Promise<void> {
       drawer.value = row.provider.kind
     } else if (key === 'test') {
       testing.value = row
-    } else if (key === 'claim') {
-      claiming.value = row
     } else if (key === 'recover') {
       patchRow(await recoverProvider(row.id))
       toast.success(t('platform.providers.recovered'))

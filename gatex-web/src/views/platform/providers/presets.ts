@@ -234,29 +234,6 @@ export const presetOf = (id: string): VendorPreset | undefined => VENDOR_PRESETS
 /** The OpenAI protocol a preset starts with: Responses for OpenAI itself, Chat Completions for everything else. */
 export const presetProtocol = (id: string): OpenAIProtocol => (id === 'openai' ? 'responses' : 'chat_completions')
 
-/** A URL compared loosely: the host case-insensitive, trailing slashes ignored. */
-function sameUrl(a: string, b: string): boolean {
-  const norm = (s: string): string => {
-    const v = s.trim()
-    try {
-      const u = new URL(v)
-      return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`
-    } catch {
-      return v.replace(/\/+$/, '')
-    }
-  }
-  return !!a.trim() && !!b.trim() && norm(a) === norm(b)
-}
-
-/**
- * The preset an existing account most likely came from (纳管): of its platform, the one with its Base URL, else
- * the one with its account mode, else the first.
- */
-export function guessPreset(platform: string, baseUrl: string, accountMode: string): VendorPreset | undefined {
-  const list = VENDOR_PRESETS.filter((p) => p.platform === platform)
-  return list.find((p) => sameUrl(p.base_url, baseUrl)) ?? (accountMode ? list.find((p) => p.account_mode === accountMode) : undefined) ?? list[0]
-}
-
 /** The public code a model starts with: its upstream id lower-cased, spaces and colons made dashes. */
 export const codeOf = (upstream: string): string =>
   upstream

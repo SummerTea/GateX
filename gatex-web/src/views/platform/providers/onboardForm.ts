@@ -323,15 +323,6 @@ export function vendorUpdate(f: VendorForm, stored: ProviderItem): UpdateProvide
   }
 }
 
-export const scheduleFrom = (p: ProviderItem): ScheduleForm => scheduleOf(p)
-/** The scheduling-only edit (any account, external included). */
-export const scheduleUpdate = (f: ScheduleForm): UpdateProviderBody => scheduleBody(f, false)
-export function validateSchedule(f: ScheduleForm): FormErrors {
-  const e: FormErrors = {}
-  checkSchedule(e, f)
-  return e
-}
-
 /** A server field of a vendor create or update, made the form's own (models.N counts the picked rows). */
 export function vendorField(f: VendorForm, field: string): string {
   const m = /^models\.(\d+)\.(.+)$/.exec(field)

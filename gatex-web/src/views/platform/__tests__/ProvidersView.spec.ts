@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
-import { createAccount } from '@/api/accounts'
 import { setMockFault } from '@/api/mock'
+import { createProvider, getProvider, recoverProvider } from '@/api/providers'
 import { addMockDefaultGroup, mockAccountRecord, mockAccountsSnapshot, mockAccountTestCalls, patchMockAccount, setMockAccountTest } from '@/api/mock/accountsData'
 import { bumpMockProvider, mockProviderRow, setMockPublishedCodes } from '@/api/mock/providerOnboardData'
 import ProvidersView from '../ProvidersView.vue'
@@ -14,7 +14,8 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const SEEDED = ['anthropic-broken', 'anthropic-pool', 'antigravity-main', 'claude-max-oauth', 'gemini-labs', 'kimi-coding', 'openai-limited', 'openai-main', 'Qwen3-32B 内部']
+/** The provider accounts of the mock; the other upstream accounts it holds (OAuth and the like) are no providers. */
+const SEEDED = ['anthropic-broken', 'anthropic-pool', 'Kimi Coding 套餐', 'openai-main', 'Qwen3-32B 内部']
 
 const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (name: string) => rows().find((r) => r.querySelector('td')!.textContent!.trim() === name)!
@@ -66,8 +67,15 @@ describe('list (GET /gatex/admin/providers)', () => {
     expect(lists()[0].params).toMatchObject({ page: 1, page_size: 20, sort_by: 'name', sort_order: 'asc' })
     expect(lists()[0].params).not.toHaveProperty('kind')
     expect(names()).toEqual(SEEDED)
+    expect(names()).not.toContain('claude-max-oauth')
     expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['名称', '接入方式', '模型', '平台 / 类型', '状态', '可调度', '分组', '优先级', '并发', '操作'])
     expect($$('a').some((a) => a.getAttribute('href')?.startsWith('/console'))).toBe(false)
+  })
+
+  it('an account without a GateX record is no provider (404 GATEX_PROVIDER_NOT_FOUND)', async () => {
+    await mount()
+    await expect(getProvider(5)).rejects.toMatchObject({ status: 404, reason: 'GATEX_PROVIDER_NOT_FOUND' })
+    await expect(recoverProvider(5)).rejects.toMatchObject({ status: 404, reason: 'GATEX_PROVIDER_NOT_FOUND' })
   })
 
   it('接入方式 says how each account came in; the models column lists its codes', async () => {
@@ -78,13 +86,14 @@ describe('list (GET /gatex/admin/providers)', () => {
     expect(access('openai-main').getAttribute('data-kind')).toBe('vendor')
     expect(access('openai-main').textContent).toContain('供应商')
     expect(access('openai-main').textContent).toContain('OpenAI')
-    expect(access('claude-max-oauth').textContent!.trim()).toBe('外部账号')
+    expect(access('Kimi Coding 套餐').textContent).toContain('Kimi Coding Plan（套餐）')
     expect(rowOf('openai-main').querySelector('[data-test=row-models]')!.textContent).toContain('gpt-5')
     expect(rowOf('Qwen3-32B 内部').querySelector('[data-test=row-models]')!.textContent!.trim()).toBe('qwen3-32b')
   })
 
-  it('the kind switch is server side and mirrored in the URL', async () => {
+  it('the kind switch is 全部 / 私有化部署 / 供应商, server side and mirrored in the URL', async () => {
     const { router } = await mount()
+    expect($$('[data-test=kind-filter] button').map((b) => b.textContent!.trim())).toEqual(['全部', '私有化部署', '供应商'])
     const seg = (v: string) => $(`[data-test=kind-filter] button[data-value="${v}"]`)
     click(seg('self_hosted'))
     await waitFor(() => lists().length === 2 && names().length === 1)
@@ -93,50 +102,54 @@ describe('list (GET /gatex/admin/providers)', () => {
     await waitFor(() => router.currentRoute.value.query.kind === 'self_hosted')
     expect(seg('self_hosted')!.getAttribute('aria-pressed')).toBe('true')
     click(seg('vendor'))
-    await waitFor(() => lists().length === 3 && names().length === 1)
-    expect(names()).toEqual(['openai-main'])
-    click(seg('external'))
-    await waitFor(() => lists().length === 4 && names().length === 7)
-    expect(names()).not.toContain('openai-main')
+    await waitFor(() => lists().length === 3 && names().length === 4)
+    expect(names()).toEqual(['anthropic-broken', 'anthropic-pool', 'Kimi Coding 套餐', 'openai-main'])
     click(seg(''))
-    await waitFor(() => lists().length === 5 && names().length === 9)
-    expect(lists()[4].params).not.toHaveProperty('kind')
+    await waitFor(() => lists().length === 4 && names().length === 5)
+    expect(lists()[3].params).not.toHaveProperty('kind')
   })
 
   it('search, platform, status and group are SERVER side', async () => {
     await mount()
-    await pickOption(labelFor('平台'), 'OpenAI')
-    await waitFor(() => lists().length === 2 && names().length === 3)
-    expect(lists()[1].params).toMatchObject({ platform: 'openai', page: 1 })
-    expect(names()).toEqual(['openai-limited', 'openai-main', 'Qwen3-32B 内部'])
+    await pickOption(labelFor('平台'), 'Anthropic')
+    await waitFor(() => lists().length === 2 && names().length === 2)
+    expect(lists()[1].params).toMatchObject({ platform: 'anthropic', page: 1 })
+    expect(names()).toEqual(['anthropic-broken', 'anthropic-pool'])
 
-    await pickOption(labelFor('状态'), '限流中')
+    await pickOption(labelFor('状态'), '异常')
     await waitFor(() => lists().length === 3 && names().length === 1)
-    expect(lists()[2].params).toMatchObject({ platform: 'openai', status: 'rate_limited' })
+    expect(lists()[2].params).toMatchObject({ platform: 'anthropic', status: 'error' })
 
     click($('[data-test=qf-reset]'))
-    await waitFor(() => lists().length === 4 && names().length === 9)
+    await waitFor(() => lists().length === 4 && names().length === 5)
     await pickOption(labelFor('分组'), '未分组')
     await waitFor(() => lists().length === 5 && names().length === 2)
     expect(lists()[4].params).toMatchObject({ group: 'ungrouped' })
-    expect(names()).toEqual(['kimi-coding', 'Qwen3-32B 内部'])
+    expect(names()).toEqual(['Kimi Coding 套餐', 'Qwen3-32B 内部'])
 
     click($('[data-test=qf-reset]'))
-    await waitFor(() => lists().length === 6 && names().length === 9)
+    await waitFor(() => lists().length === 6 && names().length === 5)
     setInput($<HTMLInputElement>('form input'), '  POOL ')
     click($('[data-test=qf-search]'))
     await waitFor(() => lists().length === 7 && names().length === 1)
     expect(lists()[6].params).toMatchObject({ search: 'POOL' })
   })
 
-  it('the type filter lives under 更多筛选', async () => {
+  it('the platform filter offers the platforms a provider can be on, self-hosted first', async () => {
     await mount()
-    click($('[data-test=qf-more]'))
-    await waitFor(() => $$('label').some((l) => l.textContent!.trim() === '类型'))
-    await pickOption(labelFor('类型'), 'OAuth')
-    await waitFor(() => lists().length === 2 && names().length === 2)
-    expect(lists()[1].params).toMatchObject({ type: 'oauth' })
-    expect(names()).toEqual(['antigravity-main', 'claude-max-oauth'])
+    click(document.getElementById(labelFor('平台')))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['全部', 'OpenAI', 'Anthropic', 'Gemini', 'Kimi', '智谱 GLM', 'DeepSeek', 'MiniMax'])
+  })
+
+  it('there is no type filter: no 更多筛选, and no type is sent even from the address', async () => {
+    await mount('/platform/providers?type=oauth&platform=grok')
+    expect($('[data-test=qf-more]')).toBeNull()
+    expect($$('label').some((l) => l.textContent!.trim() === '类型')).toBe(false)
+    expect(lists()[0].params).not.toHaveProperty('type')
+    // A platform no provider can be on is dropped like any unknown value.
+    expect(lists()[0].params).not.toHaveProperty('platform')
+    expect(names()).toHaveLength(5)
   })
 
   it('sorting is server side: the column header sends sort_by / sort_order', async () => {
@@ -154,14 +167,17 @@ describe('list (GET /gatex/admin/providers)', () => {
 
   it('pagination is real: page and page_size go to the server', async () => {
     await mount('/platform/providers?page_size=10', async () => {
-      for (let i = 1; i <= 12; i++) await createAccount({ name: `extra-${String(i).padStart(2, '0')}`, platform: 'openai', type: 'apikey', credentials: { base_url: 'https://api.openai.com', api_key: 'k' }, group_ids: [] })
+      for (let i = 1; i <= 12; i++) {
+        const n = String(i).padStart(2, '0')
+        await createProvider({ kind: 'self_hosted', name: `extra-${n}`, platform: 'openai', base_url: 'http://10.0.0.1:8000/v1', api_key: 'k', models: [{ code: `m-${n}`, upstream: 'm', model_type: 'chat', context_window: 0 }] })
+      }
     })
     expect(lists()[0].params).toMatchObject({ page: 1, page_size: 10 })
     expect(names()).toHaveLength(10)
     click(btn('2')!)
     await waitFor(() => lists().length === 2 && names().includes('openai-main'))
     expect(lists()[1].params).toMatchObject({ page: 2, page_size: 10 })
-    expect(names()).toHaveLength(10)
+    expect(names()).toHaveLength(7)
   })
 
   it('the list error is inline with retry', async () => {
@@ -226,9 +242,10 @@ describe('row actions', () => {
   }
 
   it('恢复调度 is not offered for a paused account: pausing by hand is not something to recover from', async () => {
-    await mount()
-    // gemini-labs: active, schedulable off.
-    const item = await recoverItem('gemini-labs')
+    await mount('/platform/providers', async () => {
+      patchMockAccount(2, { schedulable: false })
+    })
+    const item = await recoverItem('anthropic-pool')
     expect(item.hasAttribute('disabled')).toBe(true)
     expect(item.textContent).toContain('没有可清除的错误或限流')
   })
@@ -244,11 +261,11 @@ describe('row actions', () => {
 
   it('a rate-limited account can be recovered; its scheduling switch is left as it was', async () => {
     await mount('/platform/providers', async () => {
-      patchMockAccount(6, { schedulable: false })
+      patchMockAccount(2, { rate_limit_reset_at: new Date(Date.now() + 3600_000).toISOString(), schedulable: false })
     })
-    click(await rowMenu('openai-limited', '恢复调度'))
+    click(await rowMenu('anthropic-pool', '恢复调度'))
     await waitFor(() => toasts().some((x) => x.type === 'success'))
-    expect(mockAccountRecord(6)).toMatchObject({ rate_limit_reset_at: null, schedulable: false })
+    expect(mockAccountRecord(2)).toMatchObject({ rate_limit_reset_at: null, schedulable: false })
   })
 
   it('a refused recovery (409 GATEX_PROVIDER_DISABLED) says to enable the account first', async () => {
@@ -269,19 +286,11 @@ describe('row actions', () => {
     expect(item.hasAttribute('disabled')).toBe(true)
   })
 
-  it('纳管 is offered for external API key accounts only', async () => {
+  it('the row menu is 测试, 恢复调度 and 删除', async () => {
     await mount()
-    const labels = async (name: string) => {
-      click(rowOf(name).querySelector('[data-test=row-more]'))
-      await waitFor(() => $$('[role=menuitem]').length > 0)
-      const out = $$('[role=menuitem]').map((e) => (e.querySelector('.truncate')?.textContent ?? e.textContent)!.trim())
-      click(rowOf(name).querySelector('[data-test=row-more]'))
-      await waitFor(() => $$('[role=menuitem]').length === 0)
-      return out
-    }
-    expect(await labels('kimi-coding')).toContain('纳管')
-    expect(await labels('claude-max-oauth')).not.toContain('纳管')
-    expect(await labels('openai-main')).not.toContain('纳管')
+    click(rowOf('openai-main').querySelector('[data-test=row-more]'))
+    await waitFor(() => $$('[role=menuitem]').length > 0)
+    expect($$('[role=menuitem]').map((e) => (e.querySelector('.truncate')?.textContent ?? e.textContent)!.trim())).toEqual(['测试', '恢复调度', '删除'])
   })
 
   it('删除 asks first, says what it affects, then deletes and reloads', async () => {
@@ -296,17 +305,9 @@ describe('row actions', () => {
     expect(mockAccountRecord(1)).toBeUndefined()
   })
 
-  it('删除 of an account that is not an API key says it cannot be added again here, with no console to point to', async () => {
-    await mount()
-    click(await rowMenu('claude-max-oauth', '删除'))
-    await waitFor(() => !!$('[data-test=confirm-ok]'))
-    expect($('.modal-content')!.textContent).toContain('删除后无法在此重新添加')
-    expect($('.modal-content')!.textContent).not.toContain('控制台')
-  })
-
   it('删除 of an account with no group says nothing about groups', async () => {
     await mount()
-    click(await rowMenu('kimi-coding', '删除'))
+    click(await rowMenu('Kimi Coding 套餐', '删除'))
     await waitFor(() => !!$('[data-test=confirm-ok]'))
     expect($('.modal-content')!.textContent).not.toContain('个分组')
   })
@@ -862,115 +863,67 @@ describe('接供应商', () => {
   })
 })
 
-describe('外部账号', () => {
-  it('edit shows the credentials and models read-only and sends the scheduling fields alone', async () => {
-    await mount()
-    click(rowOf('anthropic-pool').querySelector('[data-test=row-inline]'))
-    await waitFor(() => !!$('#ext-priority'))
-    const facts = $('[data-test=ext-readonly]')!.textContent!
-    expect(facts).toContain('https://api.anthropic.com')
-    expect(facts).toContain('claude-sonnet-5-5')
-    expect($('[data-test=ext-readonly] input')).toBeNull()
-    expect(val('ext-priority')).toBe('2')
-    setInput(input('#ext-priority'), '7')
+describe('供应商: account mode, preset and proxy on an edit', () => {
+  const openEdit = async (name: string) => {
+    click(rowOf(name).querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#vd-name') && val('vd-name') === name)
     await flushPromises()
-    click($('[data-test=ext-save]'))
-    await waitFor(() => !$('#ext-priority'))
-    // A scheduling-only edit: the proxy goes with it (the stored one here).
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toEqual({ priority: 7, concurrency: 10, load_factor: 0, proxy_id: 1 })
-    expect(mockAccountRecord(2)!.priority).toBe(7)
-  })
+  }
 
-  it('the proxy of an external account can be changed and cleared', async () => {
-    await mount()
-    click(rowOf('anthropic-pool').querySelector('[data-test=row-inline]'))
-    await waitFor(() => !!$('#ext-proxy'))
-    await waitFor(() => $('#ext-proxy')!.textContent!.includes('香港出口'))
-    await pickOption('ext-proxy', '新加坡出口')
-    await flushPromises()
-    click($('[data-test=ext-save]'))
-    await waitFor(() => !$('#ext-priority'))
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toEqual({ priority: 2, concurrency: 10, load_factor: 0, proxy_id: 2 })
-    expect(mockAccountRecord(2)!.proxy_id).toBe(2)
-    click(rowOf('anthropic-pool').querySelector('[data-test=row-inline]'))
-    await waitFor(() => !!$('#ext-proxy') && $('#ext-proxy')!.textContent!.includes('新加坡出口'))
-    await pickOption('ext-proxy', '不使用代理')
-    await flushPromises()
-    click($('[data-test=ext-save]'))
-    await waitFor(() => !$('#ext-priority'))
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[1].body).toMatchObject({ proxy_id: 0 })
-    expect(mockAccountRecord(2)!.proxy_id).toBeNull()
-  })
-
-  it('纳管 makes an external API key account a vendor and opens it in the vendor drawer', async () => {
-    await mount()
-    click(await rowMenu('kimi-coding', '纳管'))
-    await waitFor(() => !!$('#claim-preset'))
-    // No explanation paragraph; the preset is the one of the account's mode (its Base URL matches none).
-    expect($$('#claim-form p')).toHaveLength(0)
-    expect($('#claim-preset')!.textContent).toContain('Kimi Coding Plan（套餐）')
-    click($('[data-test=claim-confirm]'))
-    await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
-    expect(cap.where('POST', '/gatex/admin/providers/4/claim')[0].body).toEqual({ vendor: 'kimi-coding-plan', vendor_name: 'Kimi Coding Plan（套餐）' })
-    expect(mockProviderRow(4)).toMatchObject({ kind: 'vendor', vendor: 'kimi-coding-plan' })
-    expect($('[data-test=vd-no-models]')).toBeTruthy()
-    await waitFor(() => rowOf('kimi-coding').querySelector('[data-test=row-access]')!.getAttribute('data-kind') === 'vendor')
-  })
-
-  it('纳管 picks the preset whose Base URL the account has (host case and a trailing slash aside)', async () => {
+  it('a coding account stays coding when saved with its preset untouched, even under a pay-as-you-go preset', async () => {
     await mount('/platform/providers', async () => {
-      const a = mockAccountRecord(4)!
-      patchMockAccount(4, { credentials: { ...a.credentials, base_url: 'https://API.Moonshot.cn/v1/' } })
+      await createProvider({
+        kind: 'vendor',
+        name: 'moonshot-coding',
+        platform: 'kimi',
+        account_mode: 'coding',
+        vendor: 'moonshot',
+        vendor_name: 'Moonshot Kimi',
+        base_url: 'https://api.kimi.com/coding/v1',
+        api_key: 'k',
+        models: [{ code: 'kimi-for-coding', upstream: 'kimi-for-coding', model_type: 'chat', context_window: 0 }]
+      })
     })
-    click(await rowMenu('kimi-coding', '纳管'))
-    await waitFor(() => !!$('#claim-preset'))
-    expect($('#claim-preset')!.textContent).toContain('Moonshot Kimi')
-  })
-
-  it('a claimed coding account stays coding when saved with its preset untouched, even under a pay-as-you-go preset', async () => {
-    await mount('/platform/providers', async () => {
-      const a = mockAccountRecord(4)!
-      patchMockAccount(4, { credentials: { ...a.credentials, model_mapping: { 'kimi-for-coding': 'kimi-for-coding' } } })
-    })
-    click(await rowMenu('kimi-coding', '纳管'))
-    await waitFor(() => !!$('#claim-preset'))
-    await pickOption('claim-preset', 'Moonshot Kimi')
-    await flushPromises()
-    click($('[data-test=claim-confirm]'))
-    await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
-    await flushPromises()
+    await openEdit('moonshot-coding')
+    expect($('#vd-preset')!.textContent).toContain('Moonshot Kimi')
     click($('[data-test=vd-next]'))
     await waitFor(() => !$('#vd-name'))
-    const body = cap.where('PUT', '/gatex/admin/providers/4')[0].body!
-    expect(body).toMatchObject({ vendor: 'moonshot', account_mode: 'coding', base_url: 'https://api.kimi.com/coding' })
-    expect(mockAccountRecord(4)!.credentials.account_mode).toBe('coding')
+    const id = accountNamed('moonshot-coding').id
+    expect(cap.where('PUT', `/gatex/admin/providers/${id}`)[0].body).toMatchObject({ vendor: 'moonshot', account_mode: 'coding', base_url: 'https://api.kimi.com/coding/v1' })
+    expect(mockAccountRecord(id)!.credentials.account_mode).toBe('coding')
   })
 
   it('another preset on an edit fills its Base URL and account mode', async () => {
-    await mount('/platform/providers', async () => {
-      const a = mockAccountRecord(4)!
-      patchMockAccount(4, { credentials: { ...a.credentials, model_mapping: { 'kimi-for-coding': 'kimi-for-coding' } } })
-    })
-    click(await rowMenu('kimi-coding', '纳管'))
-    await waitFor(() => !!$('#claim-preset'))
-    click($('[data-test=claim-confirm]'))
-    await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
+    await mount()
+    await openEdit('Kimi Coding 套餐')
     await pickOption('vd-preset', 'Moonshot Kimi')
     await flushPromises()
     expect(val('vd-base-url')).toBe('https://api.moonshot.cn/v1')
     // No group: no confirmation.
     click($('[data-test=vd-next]'))
     await waitFor(() => !$('#vd-name'))
-    expect(cap.where('PUT', '/gatex/admin/providers/4')[0].body).toMatchObject({ vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
-    expect(mockAccountRecord(4)!.credentials).toMatchObject({ account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
+    const id = accountNamed('Kimi Coding 套餐').id
+    expect(cap.where('PUT', `/gatex/admin/providers/${id}`)[0].body).toMatchObject({ vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
+    expect(mockAccountRecord(id)!.credentials).toMatchObject({ account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
   })
 
-  it('纳管 is not offered on a platform a vendor cannot be on', async () => {
-    await mount('/platform/providers', async () => {
-      await createAccount({ name: 'grok-key', platform: 'grok', type: 'apikey', credentials: { base_url: 'https://api.x.ai', api_key: 'k' }, group_ids: [] })
-    })
-    click(rowOf('grok-key').querySelector('[data-test=row-more]'))
-    await waitFor(() => $$('[role=menuitem]').length > 0)
-    expect($$('[role=menuitem]').some((e) => e.textContent!.includes('纳管'))).toBe(false)
+  it('the proxy can be changed and cleared; a proxy change asks nothing even in groups', async () => {
+    await mount()
+    await openEdit('anthropic-pool')
+    await waitFor(() => $('#vd-proxy')!.textContent!.includes('香港出口'))
+    await pickOption('vd-proxy', '新加坡出口')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toMatchObject({ proxy_id: 2 })
+    expect(mockAccountRecord(2)!.proxy_id).toBe(2)
+    await openEdit('anthropic-pool')
+    await waitFor(() => $('#vd-proxy')!.textContent!.includes('新加坡出口'))
+    await pickOption('vd-proxy', '不使用代理')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/2')[1].body).toMatchObject({ proxy_id: 0 })
+    expect(mockAccountRecord(2)!.proxy_id).toBeNull()
   })
 })

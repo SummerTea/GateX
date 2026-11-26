@@ -3,12 +3,16 @@
  * gatex/providers): the accounts live in the accounts mock (accountsData.ts), the GateX record of each managed
  * account (kind, vendor, model metadata, metrics address, version) lives here, as gatex_providers does.
  *
+ * Every upstream account is created here (GateX is greenfield): the list holds the accounts with a record only,
+ * and one without a record is 404 GATEX_PROVIDER_NOT_FOUND. The other accounts of the accounts mock stay there for
+ * the pages that read them (the catalog's source picker), they are just not providers.
+ *
  * Faithful on what the page relies on: validation and its field names, a new account joins no group, one
  * model_mapping entry per model, edits that replace only the managed mapping keys, the version a full edit must
  * carry (409 GATEX_PROVIDER_CHANGED), codes published from the account that an edit cannot drop or remap (409
- * GATEX_PROVIDER_CODE_PUBLISHED), external accounts that take scheduling edits only, claim, recovery, the OpenAI
- * protocol and proxy, and 同时生成目录草稿 through the catalog mock's own create. Also upstream's GET
- * /admin/proxies/all, the proxy picker's list.
+ * GATEX_PROVIDER_CODE_PUBLISHED), scheduling-only edits, recovery, the OpenAI protocol and proxy, and
+ * 同时生成目录草稿 through the catalog mock's own create. Also upstream's GET /admin/proxies/all, the proxy
+ * picker's list.
  */
 import { CODE_RE, MODEL_TYPES, OPENAI_PROTOCOLS, PROVIDER_KINDS, PROVIDER_LIMITS, SELF_HOSTED_PLATFORMS, VENDOR_PLATFORMS, type ProviderKind } from '../providers'
 import { mockAccountStore, type MockStoredAccount } from './accountsData'
@@ -35,7 +39,7 @@ interface Meta {
 }
 
 interface Row {
-  kind: Exclude<ProviderKind, 'external'>
+  kind: ProviderKind
   vendor: string
   vendor_name: string
   models: Meta[]
@@ -46,7 +50,6 @@ interface Row {
   published: Record<string, string>
 }
 
-const CN = ['kimi', 'zhipu', 'deepseek', 'minimax']
 const VENDOR_RE = /^[a-z0-9-]{1,32}$/
 const SCHEDULE = ['priority', 'concurrency', 'load_factor', 'proxy_id']
 
@@ -63,12 +66,17 @@ const stamp = (): string => new Date(Date.UTC(2026, 10, 1, 8) + ++seq * 1000).to
 
 /**
  * The seed, made on first use (the account store is reset on its own): the official OpenAI account (id 1) is a
- * vendor whose gpt-5 is published in the catalog, and one private deployment is added.
+ * vendor whose gpt-5 is published in the catalog, the two Anthropic API key accounts (2, and 7 in error) are
+ * vendors, and a private deployment and a Kimi Coding Plan vendor are added. The other seeded accounts (OAuth,
+ * accounts with no models) are not providers.
  */
 function store(): Map<number, Row> {
   if (rows) return rows
   rows = new Map()
   seq = 0
+  const anthropic = (code: string): Row => ({ kind: 'vendor', vendor: 'anthropic', vendor_name: 'Anthropic', metrics_url: '', version: stamp(), published: {}, models: [{ code, model_type: 'chat', context_window: 200000 }] })
+  rows.set(2, anthropic('claude-sonnet-5-5'))
+  rows.set(7, anthropic('claude-opus-5-5'))
   rows.set(1, {
     kind: 'vendor',
     vendor: 'openai',
@@ -91,6 +99,16 @@ function store(): Map<number, Row> {
     load_factor: null
   })
   rows.set(a.id, { kind: 'self_hosted', vendor: '', vendor_name: '', metrics_url: 'http://10.20.0.8:8000/metrics', version: stamp(), published: {}, models: [{ code: 'qwen3-32b', model_type: 'chat', context_window: 32768 }] })
+  const k = mockAccountStore.create({
+    name: 'Kimi Coding 套餐',
+    platform: 'kimi',
+    credentials: { base_url: 'https://api.kimi.com/coding/v1', api_key: 'sk-kimi-mock-plan-secret-0000', account_mode: 'coding', model_mapping: { 'kimi-for-coding': 'kimi-for-coding' } },
+    extra: {},
+    concurrency: 5,
+    priority: 2,
+    load_factor: null
+  })
+  rows.set(k.id, { kind: 'vendor', vendor: 'kimi-coding-plan', vendor_name: 'Kimi Coding Plan（套餐）', metrics_url: '', version: stamp(), published: {}, models: [{ code: 'kimi-for-coding', model_type: 'chat', context_window: 262144 }] })
   return rows
 }
 
@@ -98,7 +116,7 @@ export function resetProviderOnboardData(): void {
   rows = null
 }
 
-/** Test hook: the GateX record of an account (undefined: external). */
+/** Test hook: the GateX record of an account (undefined: not a provider). */
 export const mockProviderRow = (id: number): Row | undefined => {
   const r = store().get(id)
   return r ? JSON.parse(JSON.stringify(r)) : undefined
@@ -157,29 +175,25 @@ function needsRecovery(a: MockStoredAccount): boolean {
   return a.status === 'error' || future(a.rate_limit_reset_at) || future(a.overload_until) || future(a.temp_unschedulable_until) || limits.some((v) => isObject(v) && future(str(v.rate_limit_reset_at)))
 }
 
-function modelsOf(a: MockStoredAccount, row: Row | undefined) {
+function modelsOf(a: MockStoredAccount, row: Row) {
   const m = mapping(a)
-  if (row) return row.models.map((x) => ({ ...x, upstream: typeof m[x.code] === 'string' ? (m[x.code] as string) : '' }))
-  return Object.keys(m)
-    .filter((k) => !k.includes('*'))
-    .sort()
-    .map((k) => ({ code: k, upstream: (m[k] as string) || k, model_type: '', context_window: 0 }))
+  return row.models.map((x) => ({ ...x, upstream: typeof m[x.code] === 'string' ? (m[x.code] as string) : '' }))
 }
 
 function item(a: MockStoredAccount) {
-  const row = store().get(a.id)
+  const row = store().get(a.id)!
   return {
     ...mockAccountStore.view(a),
     provider: {
-      kind: row?.kind ?? 'external',
-      vendor: row?.vendor ?? '',
-      vendor_name: row?.vendor_name ?? '',
-      metrics_url: row?.metrics_url ?? '',
+      kind: row.kind,
+      vendor: row.vendor,
+      vendor_name: row.vendor_name,
+      metrics_url: row.metrics_url,
       models: modelsOf(a, row),
       needs_recovery: needsRecovery(a),
-      version: row?.version ?? '',
+      version: row.version,
       openai_protocol: protocolOf(a),
-      published_codes: { ...(row?.published ?? {}) }
+      published_codes: { ...row.published }
     }
   }
 }
@@ -192,7 +206,8 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
   const find = (c: Req): MockStoredAccount => {
     admin(c)
     const a = mockAccountStore.find(idOf(c))
-    if (!a) return ctx.fail(404, 'GATEX_PROVIDER_NOT_FOUND', 'provider not found')
+    // An account without a GateX record is no provider.
+    if (!a || !store().has(a.id)) return ctx.fail(404, 'GATEX_PROVIDER_NOT_FOUND', 'provider not found')
     return a
   }
 
@@ -247,7 +262,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
     if (/\s/.test(apiKey) || apiKey.length > PROVIDER_LIMITS.apiKey) invalid('api_key', 'no spaces, at most 2000 characters')
     const metricsUrl = url('metrics_url', b.metrics_url, false)
     let mode = str(b.account_mode)
-    if (!CN.includes(platform)) {
+    if ((SELF_HOSTED_PLATFORMS as readonly string[]).includes(platform)) {
       if (mode) invalid('account_mode', 'only for kimi, zhipu, deepseek and minimax')
     } else {
       mode = mode || 'payg'
@@ -290,7 +305,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       admin(c)
       const p = (c.params ?? {}) as Record<string, string | undefined>
       const kind = p.kind ?? ''
-      if (kind && !(PROVIDER_KINDS as readonly string[]).includes(kind)) invalid('kind', 'self_hosted, vendor or external')
+      if (kind && !(PROVIDER_KINDS as readonly string[]).includes(kind)) invalid('kind', 'self_hosted or vendor')
       const sortBy = p.sort_by || 'name'
       if (!['name', 'status', 'priority', 'last_used_at', 'created_at'].includes(sortBy)) invalid('sort_by', 'unknown sort key')
       const needle = (p.search ?? '').trim().toLowerCase()
@@ -300,12 +315,13 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
         .all()
         .filter(
           (a) =>
+            rs.has(a.id) &&
             (!p.platform || a.platform === p.platform) &&
             (!p.type || a.type === p.type) &&
             mockAccountStore.matchesStatus(a, p.status ?? '') &&
             (!needle || a.name.toLowerCase().includes(needle)) &&
             (group === '' ? true : group === 'ungrouped' ? a.group_ids.length === 0 : a.group_ids.includes(Number(group))) &&
-            (!kind || (rs.get(a.id)?.kind ?? 'external') === kind)
+            (!kind || rs.get(a.id)!.kind === kind)
         )
       const key = (a: MockStoredAccount): string | number =>
         sortBy === 'priority' ? a.priority : sortBy === 'status' ? a.status : sortBy === 'last_used_at' ? (a.last_used_at ?? '') : sortBy === 'created_at' ? a.created_at : a.name.toLowerCase()
@@ -372,14 +388,13 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       const a = find(c)
       const b = isObject(raw) ? raw : {}
       const full = Object.keys(b).some((k) => !SCHEDULE.includes(k))
-      const row = store().get(a.id)
+      const row = store().get(a.id)!
       if (!full) {
         applySchedule(a, schedule(b))
         // The scheduling fields live on the upstream account: the GateX record (and its version) is untouched.
         a.updated_at = new Date().toISOString()
         return item(a)
       }
-      if (!row) return ctx.fail(409, 'GATEX_PROVIDER_EXTERNAL_READONLY', 'the credentials of an external account are read-only')
       const version = str(b.version)
       if (!version) invalid('version', 'required')
       if (version !== row.version) ctx.fail(409, 'GATEX_PROVIDER_CHANGED', 'the provider was changed since it was loaded')
@@ -406,22 +421,6 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       applySchedule(a, n.sched)
       a.updated_at = new Date().toISOString()
       store().set(a.id, { ...row, vendor: n.vendor, vendor_name: n.vendorName, metrics_url: n.metricsUrl, version: stamp(), models: n.models.map(({ code, model_type, context_window }) => ({ code, model_type, context_window })) })
-      return item(a)
-    },
-
-    'POST /gatex/admin/providers/:id/claim': (c, raw) => {
-      const a = find(c)
-      const b = isObject(raw) ? raw : {}
-      if (store().has(a.id)) ctx.fail(409, 'GATEX_PROVIDER_ALREADY_MANAGED', 'the account is already managed')
-      if (a.type !== 'apikey') ctx.fail(400, 'GATEX_PROVIDER_NOT_CLAIMABLE', 'only API key accounts can be claimed')
-      if (!(VENDOR_PLATFORMS as readonly string[]).includes(a.platform)) ctx.fail(400, 'GATEX_PROVIDER_PLATFORM_UNSUPPORTED', 'the platform cannot be claimed')
-      const vendor = str(b.vendor)
-      if (!VENDOR_RE.test(vendor)) invalid('vendor', 'required: lower-case letters, digits and - only')
-      const metas = Object.keys(mapping(a))
-        .filter((k) => CODE_RE.test(k) && !(a.platform === 'gemini' && k.includes('/')))
-        .sort()
-        .map((code) => ({ code, model_type: 'chat', context_window: 0 }))
-      store().set(a.id, { kind: 'vendor', vendor, vendor_name: str(b.vendor_name), metrics_url: '', version: stamp(), published: {}, models: metas })
       return item(a)
     },
 

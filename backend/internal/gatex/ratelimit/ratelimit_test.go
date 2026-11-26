@@ -102,6 +102,9 @@ func TestResolver(t *testing.T) {
 	s.members[100] = 1
 	s.members[101] = 3
 	s.keys[500] = 2
+	for _, u := range []int64{100, 101, 102, 103} {
+		s.active[u] = struct{}{}
+	}
 
 	require.Equal(t, Effective{Policy: s.policies[1], Source: SourceBinding}, s.forUser(100))
 	require.Equal(t, SourceNone, s.forUser(102).Source, "no default yet")
@@ -127,6 +130,14 @@ func TestResolver(t *testing.T) {
 	// A binding to a policy that vanished resolves like no binding.
 	s.members[103] = 99
 	require.Equal(t, SourceDefault, s.forUser(103).Source)
+
+	// The default never applies to an upstream user without a live GateX
+	// member row (an account GateX does not manage).
+	require.Equal(t, SourceNone, s.forUser(999).Source)
+	require.Empty(t, s.subjects(999, 0))
+	// A binding still applies (it only exists for a member row).
+	s.members[998] = 1
+	require.Equal(t, SourceBinding, s.forUser(998).Source)
 }
 
 type clock struct{ t atomic.Int64 }

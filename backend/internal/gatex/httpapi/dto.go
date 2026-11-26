@@ -260,6 +260,16 @@ type memberLimitsDTO struct {
 	// platform quota LIMIT changes, not when usage does. Send it back with a
 	// PATCH to have the change refused (409) if the limits changed meanwhile.
 	LimitsVersion string `json:"limits_version"`
+	// RatePolicy is the rate-limit policy applied to the member's row (list
+	// rows only; omitted when none applies or on the single-item answers).
+	RatePolicy *ratePolicyRefDTO `json:"rate_policy,omitempty"`
+}
+
+// ratePolicyRefDTO names a policy and why it applies: "binding" or "default".
+type ratePolicyRefDTO struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
 }
 
 func toMemberLimits(l teamsvc.MemberLimits) memberLimitsDTO {

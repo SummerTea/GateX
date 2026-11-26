@@ -28,12 +28,18 @@ type Options struct {
 	// RefreshInterval: unconditional reload period, the fallback when Redis
 	// misses a change (default 60s).
 	RefreshInterval time.Duration
+	// AdmitTimeout bounds the hot path's Redis call; a slower Redis lets the
+	// request through like a failed one (default 200ms).
+	AdmitTimeout time.Duration
 	// Now is the clock of the windows (default time.Now).
 	Now    func() time.Time
 	Logger *slog.Logger
 }
 
 func (o *Options) defaults() {
+	if o.AdmitTimeout <= 0 {
+		o.AdmitTimeout = 200 * time.Millisecond
+	}
 	if o.PollInterval <= 0 {
 		o.PollInterval = 2 * time.Second
 	}
@@ -57,15 +63,20 @@ const warnEvery = 30 * time.Second
 // Service manages the policies and enforces them. It implements
 // service.GatexRateLimiter.
 type Service struct {
-	st   *pgStore
-	ctr  *counter
-	rdb  *redis.Client
-	opt  Options
-	log  *slog.Logger
-	snap atomic.Pointer[snapshot]
+	st  *pgStore
+	ctr *counter
+	rdb *redis.Client
+	// ownHot is the counters' client when New had to build one (closed by Stop).
+	ownHot *redis.Client
+	opt    Options
+	log    *slog.Logger
+	snap   atomic.Pointer[snapshot]
 
 	reloadMu    sync.Mutex
 	seenVersion string
+	// badLogged: policies whose unusable stored rules were already logged, by
+	// id, with the updated_at logged (an edit logs again). Under reloadMu.
+	badLogged map[int64]time.Time
 
 	warnAt   atomic.Int64
 	warnSkip atomic.Int64
@@ -75,9 +86,22 @@ type Service struct {
 }
 
 // New builds the service with an empty snapshot; Start loads it.
+//
+// The counters use their own client built from rdb's options with context
+// deadlines honoured: upstream's shared client leaves ContextTimeoutEnabled
+// off, so a deadline would not cut a blocked read short and AdmitTimeout
+// could not bound the hot path.
 func New(db *sql.DB, rdb *redis.Client, opt Options) *Service {
 	opt.defaults()
-	s := &Service{st: &pgStore{db: db}, ctr: &counter{rdb: rdb, now: opt.Now}, rdb: rdb, opt: opt, log: opt.Logger}
+	hot := rdb
+	var own *redis.Client
+	if rdb != nil && !rdb.Options().ContextTimeoutEnabled {
+		o := *rdb.Options()
+		o.ContextTimeoutEnabled = true
+		own = redis.NewClient(&o)
+		hot = own
+	}
+	s := &Service{st: &pgStore{db: db}, ctr: &counter{rdb: hot, now: opt.Now}, rdb: rdb, ownHot: own, opt: opt, log: opt.Logger}
 	s.snap.Store(emptySnapshot())
 	return s
 }
@@ -94,15 +118,21 @@ func (s *Service) Start(ctx context.Context) {
 	go s.loop(bg)
 }
 
-// Stop ends the refresh loop (bounded by ctx).
+// Stop ends the refresh loop (bounded by ctx) and closes the counters' own
+// client.
 func (s *Service) Stop(ctx context.Context) {
-	if s == nil || s.cancel == nil {
+	if s == nil {
 		return
 	}
-	s.cancel()
-	select {
-	case <-s.done:
-	case <-ctx.Done():
+	if s.cancel != nil {
+		s.cancel()
+		select {
+		case <-s.done:
+		case <-ctx.Done():
+		}
+	}
+	if s.ownHot != nil {
+		_ = s.ownHot.Close()
 	}
 }
 
@@ -150,7 +180,7 @@ func (s *Service) Reload(ctx context.Context) error {
 	if err != nil && !errors.Is(err, redis.Nil) {
 		v = s.seenVersion
 	}
-	snap, err := s.st.loadSnapshot(ctx)
+	snap, err := s.st.loadSnapshot(ctx, s.logBadPolicy)
 	if err != nil {
 		return err
 	}
@@ -160,8 +190,28 @@ func (s *Service) Reload(ctx context.Context) error {
 	return nil
 }
 
-// changed publishes a committed change: reload here, tell the others.
+// logBadPolicy logs a policy whose stored rules cannot be applied, once per
+// stored version of it. Called by loadSnapshot under reloadMu.
+func (s *Service) logBadPolicy(p *Policy, err error) {
+	if s.badLogged == nil {
+		s.badLogged = map[int64]time.Time{}
+	}
+	if at, ok := s.badLogged[p.ID]; ok && at.Equal(p.UpdatedAt) {
+		return
+	}
+	s.badLogged[p.ID] = p.UpdatedAt
+	s.log.Error("gatex: rate-limit policy has unusable stored rules; it applies no limits until it is saved again", "policy_id", p.ID, "name", p.Name, "error", err)
+}
+
+// changeTimeout bounds publishing a change once the write has committed.
+const changeTimeout = 5 * time.Second
+
+// changed publishes a committed change: reload here, tell the others. The
+// write is committed already, so a request context cancelled now (the client
+// went away) must not stop the publication.
 func (s *Service) changed(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
+	defer cancel()
 	if err := s.rdb.Incr(ctx, versionKey).Err(); err != nil {
 		s.log.Warn("gatex: rate-limit change counter not bumped; other instances reload within the refresh interval", "error", err)
 	}
@@ -176,13 +226,16 @@ func (s *Service) changed(ctx context.Context) {
 // Admit counts one request of the member row userID through key apiKeyID
 // against both subjects' request windows, after checking that no request or
 // token window is spent. A refusal is a 429 service.ErrGatexRateLimited.
-// Redis failures let the request through.
+// Redis failures, and a Redis slower than Options.AdmitTimeout, let the
+// request through.
 func (s *Service) Admit(ctx context.Context, userID, apiKeyID int64) error {
 	subs := s.snap.Load().subjects(userID, apiKeyID)
 	if len(subs) == 0 {
 		return nil
 	}
-	v, err := s.ctr.admit(ctx, subs)
+	actx, cancel := context.WithTimeout(ctx, s.opt.AdmitTimeout)
+	defer cancel()
+	v, err := s.ctr.admit(actx, subs)
 	if err != nil {
 		s.warnFailOpen("admit", userID, apiKeyID, err)
 		return nil
@@ -349,6 +402,19 @@ func (s *Service) Unbind(ctx context.Context, id int64) error {
 	}
 	s.changed(ctx)
 	return nil
+}
+
+// PolicyOfUser is the policy this instance applies to an upstream user row
+// now (from the snapshot; no I/O). Policy is nil with SourceNone.
+func (s *Service) PolicyOfUser(nativeUserID int64) Effective {
+	if s == nil {
+		return Effective{Source: SourceNone}
+	}
+	snap := s.snap.Load()
+	if snap == nil {
+		return Effective{Source: SourceNone}
+	}
+	return snap.forUser(nativeUserID)
 }
 
 // SubjectView is the effective policy of one subject as the gateway applies it

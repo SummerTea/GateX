@@ -325,10 +325,10 @@
 
 | 文件 | 用途 |
 |---|---|
-| `backend/internal/service/billing_cache_service.go` | `CheckBillingEligibility` 在上游 RPM 检查之前调限流器：计一次请求，并检查 Token 窗口是否已用完 |
+| `backend/internal/service/billing_cache_service.go` | `CheckBillingEligibility` 在上游 RPM 检查之后调限流器（最后一步）：计一次请求，并检查 Token 窗口是否已用完。被上游 RPM 拒绝的请求不消耗限流策略的额度；反过来，被限流策略拒绝的请求已经计入了上游 60 秒 RPM 计数（接受） |
 | `backend/internal/service/gateway_usage_billing.go`（2 处） | `applyUsageBilling` 计费落地后（统一计费仓储路径和旧兜底路径各一处）累加本次 Token；重复请求号不再累加 |
 | `backend/internal/handler/gateway_handler.go` | `billingErrorDetails`：拒绝按上游 RPM 的样子回 429 `rate_limit_exceeded`，`Retry-After` 取超限窗口的剩余秒数 |
-| `backend/internal/handler/openai_gateway_handler.go` | OpenAI WebSocket 会话的后续轮次（第 2 轮起）在 `BeforeTurn` 里过同一个限流器；首轮已由建连时的 `CheckBillingEligibility` 计过 |
+| `backend/internal/handler/openai_gateway_handler.go`（2 处） | OpenAI WebSocket：首轮由建连时的 `CheckBillingEligibility` 计数，被限流策略拒绝时以 TryAgainLater（1013）和 `rate limit policy exceeded` 关闭（上游其他资格失败仍是 PolicyViolation「billing check failed」）；后续轮次（第 2 轮起）在 `BeforeTurn` 里计数，拒绝方式相同。同轮重试和故障转移重放会以新一轮代理的第 1 帧发出，该帧已计过，不重复计数。实现在 `handler/gatex_rate_ws.go` |
 | `backend/internal/handler/ops_error_logger.go` | 运维错误日志把消息以 `rate limit policy exceeded` 开头的拒绝算作本地业务限流（与上游 RPM 一致），不算供应商失败 |
 
 钩子的定义在 `service/gatex_hook.go`（`GatexRateLimiter`、`SetGatexRateLimiter`、`ErrGatexRateLimited`）。
@@ -337,10 +337,14 @@
 
 - 绑定对象：成员（GateX 成员 id，执行时按其上游 user_id 计数）或 API Key（上游 key id）。一人多团队是多条成员行，各算各的。
 - 成员和 Key 同时生效，任一窗口超限即拒绝；被拒绝的请求不计数。
-- 默认策略：至多一条 `is_default`，只作用于没有绑定的成员行；Key 不回落到默认策略。绑定一个没有规则的策略等于豁免默认策略。没有团队默认（v1 不做）。
+- 默认策略：至多一条 `is_default`，只作用于没有绑定、且背后有未移除 GateX 成员行的上游用户；没有成员行的上游账号不受默认策略限制。Key 不回落到默认策略。绑定一个没有规则的策略等于豁免默认策略。没有团队默认（v1 不做）。注意：初始化时上游管理员账号也会得到一条成员行，所以平台管理员自己的调用同样受默认策略限制，需要时把它绑定到一个没有规则的策略。
+- 已移除成员和已删除 Key 的绑定在快照里被忽略。移除成员不会立即触发重载，最长 60 秒后（或下一次策略改动时）生效。
+- 存库的规则无法解析或不合法（手工改库）的策略按「没有规则」加载，每个版本记一条错误日志，其余策略照常加载。
+- `PUT /rate-policies/:id` 不带 `is_default` 时保持原来的默认标记；两个策略同时抢默认标记时，后提交的一方得到 409 `GATEX_RATE_DEFAULT_CONFLICT`。
 - Token 数 = 输入 + 输出 + 缓存创建 + 缓存读取（`UsageLog.TotalTokens`，不含图片输出 Token），在计费落地后累加，所以越线的那一次放行，之后的请求被拒绝。
 - 固定窗口按 Unix 纪元对齐，用本机时钟（多实例只需 NTP 级同步）；86400 秒窗口在 UTC 0 点（北京时间 8 点）重置。
-- Redis 故障一律放行（每 30 秒最多一条告警日志）。Redis 不可用时每个受限请求要付 Redis 客户端的超时开销，与上游 RPM 相同。
+- Redis 故障一律放行（每 30 秒最多一条告警日志）。热路径的 Redis 调用最多等 200 毫秒（`AdmitTimeout`），超时同样放行。上游共享的 Redis 客户端没有打开 `ContextTimeoutEnabled`，上下文截止时间对阻塞的读写不起作用，所以限流计数用一个按相同配置另建、打开了该选项的客户端（多一个连接池）。
+- 策略改动提交后，发布变更（递增变更计数、本实例重载）用独立于请求的 5 秒上下文，客户端中途断开不影响。
 - 热路径不查库：策略和绑定在进程内快照里。本实例改动后立即重载；其他实例每 2 秒看一次 Redis 里的变更计数，另外每 60 秒无条件重载一次。
 - 简易模式（`run_mode: simple`）下上游跳过所有计费资格检查（包括它自己的 RPM），限流策略同样不执行，只能管理。
 
@@ -349,3 +353,9 @@
 - 计数点是 `CheckBillingEligibility`：凡是走它的网关入口都覆盖（Claude messages、OpenAI chat/responses、Gemini、embeddings、图片、搜索、count_tokens 等），没走它的入口（异步图片任务、批量图片）不受限。count_tokens 也计一次请求（与上游 RPM 一致）。
 - Antigravity 超长提示回退到兜底分组时会再调一次 `CheckBillingEligibility`，这一次请求计两次（上游 RPM 同样）。
 - 计费失败（`Apply` 报错）的请求不累加 Token。
+
+### 前端
+
+- 「限流策略」菜单下新增页签「限流策略」（`/team/limits/policies`，仅平台管理员）：上半部分是策略列表（新建、编辑、设为默认、删除；有绑定的策略不能删），下半部分是绑定列表（按类型、策略、关键词筛选；绑定成员或密钥、更换策略、解绑）。绑定对话框选中对象后显示它当前生效的策略（绑定 / 默认 / 不限）。
+- 「成员限额」页签：并发、每分钟请求数（上游 `users.rpm_limit`）和平台费用限额仍由团队管理员维护，与限流策略同时生效。每行只读显示其生效的限流策略（列表接口的 `rate_policy`，取自本实例快照）。
+- 页面没有展示实时用量；`/rate-limits/effective` 已返回各窗口的已用量和重置时间，需要时可在绑定对话框或成员详情里展示。

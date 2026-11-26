@@ -135,6 +135,16 @@ func TestRatePolicyCRUD(t *testing.T) {
 	require.Empty(t, upd.RequestRules)
 	require.Equal(t, []rule{{5000, 60}}, upd.TokenRules)
 	require.False(t, upd.IsDefault)
+	// is_default left out keeps the flag; false clears it.
+	res = r.do("PUT", fmt.Sprintf("%s/rate-policies/%d", radm, strict.ID), r.adm.jwt, gin.H{"name": "Strict", "request_rules": []rule{{6, 60}}})
+	require.Equal(t, 200, res.Status, res.raw)
+	res.into(t, &upd)
+	require.True(t, upd.IsDefault, "omitted is_default keeps the default")
+	require.Equal(t, []rule{{6, 60}}, upd.RequestRules)
+	res = r.do("PUT", fmt.Sprintf("%s/rate-policies/%d", radm, strict.ID), r.adm.jwt, gin.H{"name": "Strict", "is_default": false})
+	require.Equal(t, 200, res.Status, res.raw)
+	res.into(t, &upd)
+	require.False(t, upd.IsDefault)
 	res = r.do("PUT", radm+"/rate-policies/999999", r.adm.jwt, gin.H{"name": "x"})
 	require.Equal(t, 404, res.Status, res.raw)
 	res = r.do("GET", radm+"/rate-policies/999999", r.adm.jwt, nil)
@@ -411,6 +421,66 @@ func TestRateEffectiveAndEnforcement(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		require.NoError(t, r.module.RateLimits.Admit(ctx, bob.NativeUserID, 0))
 		require.NoError(t, service.GatexCheckRateLimitTurn(ctx, &service.APIKey{ID: key2, UserID: ann.NativeUserID}))
+	}
+}
+
+// The default applies only to upstream users behind a live GateX member row;
+// a removed member's binding is inert; the team limits list shows the policy
+// that applies to each row.
+func TestRateDefaultScopeAndInertBindings(t *testing.T) {
+	r := newRateEnv(t)
+	team := r.createTeam(r.adm, r.adm.teamID, "alpha")
+	m := r.createMember(r.adm, team, "m@example.com", "team_member")
+	gone := r.createMember(r.adm, team, "gone@example.com", "team_member")
+	var outsider int64
+	require.NoError(t, r.db.QueryRow(`INSERT INTO users (email, password_hash, role) VALUES ('outsider@synthetic.test', 'x', 'user') RETURNING id`).Scan(&outsider))
+	for _, n := range []int64{m.NativeUserID, gone.NativeUserID, outsider} {
+		r.fund(n)
+	}
+	def := r.createPolicy(gin.H{"name": "default", "request_rules": []rule{{1, 60}}, "is_default": true})
+	tight := r.createPolicy(gin.H{"name": "tight", "request_rules": []rule{{1, 60}}})
+	r.bind("member", gone.MemberID, tight.ID)
+
+	ctx := context.Background()
+	billing := r.billing()
+	admit := func(native int64) error {
+		return billing.CheckBillingEligibility(ctx, &service.User{ID: native}, nil, nil, nil, "")
+	}
+	for i := 0; i < 3; i++ {
+		require.NoError(t, admit(outsider), "no GateX member row: the default does not apply")
+	}
+	require.NoError(t, admit(m.NativeUserID))
+	require.ErrorIs(t, admit(m.NativeUserID), service.ErrGatexRateLimited, "a member row gets the default")
+
+	// The team limits list names the policy of each row (read-only there).
+	res := r.do("GET", fmt.Sprintf("%s/team/teams/%d/limits?page_size=50", base, team), r.adm.jwt, nil)
+	require.Equal(t, 200, res.Status, res.raw)
+	var page struct {
+		Items []struct {
+			ID         int64 `json:"id"`
+			RatePolicy *struct {
+				ID     int64  `json:"id"`
+				Name   string `json:"name"`
+				Source string `json:"source"`
+			} `json:"rate_policy"`
+		} `json:"items"`
+	}
+	res.into(t, &page)
+	seen := map[int64]string{}
+	for _, it := range page.Items {
+		require.NotNil(t, it.RatePolicy, "member %d", it.ID)
+		seen[it.ID] = it.RatePolicy.Name + "/" + it.RatePolicy.Source
+	}
+	require.Equal(t, "default/default", seen[m.MemberID])
+	require.Equal(t, "tight/binding", seen[gone.MemberID])
+	_ = def
+
+	// A removed member: its binding is inert and the default does not apply.
+	rm := r.do("DELETE", fmt.Sprintf("%s/team/members/%d", base, gone.MemberID), r.adm.jwt, nil)
+	require.True(t, rm.Status == 200 || rm.Status == 202, rm.raw)
+	require.NoError(t, r.module.RateLimits.Reload(ctx))
+	for i := 0; i < 3; i++ {
+		require.NoError(t, r.module.RateLimits.Admit(ctx, gone.NativeUserID, 0), "removed member row: no limits")
 	}
 }
 

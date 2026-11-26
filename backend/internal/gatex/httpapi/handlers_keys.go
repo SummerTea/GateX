@@ -168,7 +168,18 @@ func (a *API) teamLimits(c *gin.Context) {
 		fail(c, err, nil)
 		return
 	}
-	response.Paginated(c, mapSlice(ls, toMemberLimits), int64(total), pg.Page, pg.Size)
+	response.Paginated(c, mapSlice(ls, a.memberLimitsRow), int64(total), pg.Page, pg.Size)
+}
+
+// memberLimitsRow is a list row: the limits plus the rate-limit policy that
+// applies to the member's upstream row (read-only here; set by the platform
+// administrator on 限流策略).
+func (a *API) memberLimitsRow(l teamsvc.MemberLimits) memberLimitsDTO {
+	d := toMemberLimits(l)
+	if e := a.d.RateLimits.PolicyOfUser(l.Member.NativeUserID); e.Policy != nil {
+		d.RatePolicy = &ratePolicyRefDTO{ID: e.Policy.ID, Name: e.Policy.Name, Source: string(e.Source)}
+	}
+	return d
 }
 
 // platformQuotaReq carries upstream's own field names. A limit that is null or

@@ -26,6 +26,8 @@ var (
 	ErrPolicyNotFound = errors.New("ratelimit: policy not found")
 	ErrTargetNotFound = errors.New("ratelimit: the member or key does not exist")
 	ErrInvalidTarget  = errors.New("ratelimit: invalid binding target")
+	// ErrDefaultConflict: another policy took the default flag concurrently.
+	ErrDefaultConflict = errors.New("ratelimit: another policy became the default at the same time")
 )
 
 // PolicyUse is a policy with the number of its bindings.
@@ -78,36 +80,45 @@ func scanPolicy(sc interface{ Scan(...any) error }, extra ...any) (*Policy, erro
 	if err := sc.Scan(dst...); err != nil {
 		return nil, err
 	}
-	var err error
-	if p.Rules.Request, err = unmarshalRules(req); err != nil {
-		return nil, fmt.Errorf("policy %d request_rules: %w", p.ID, err)
-	}
-	if p.Rules.Token, err = unmarshalRules(tok); err != nil {
-		return nil, fmt.Errorf("policy %d token_rules: %w", p.ID, err)
+	// A hand-edited list that does not parse reads as no rules (the snapshot
+	// logs it); an administrator can still see and fix the policy.
+	if r, err := parseRules(req, tok); err == nil {
+		p.Rules = r
+	} else {
+		p.Rules = Rules{Request: []Rule{}, Token: []Rule{}}
 	}
 	return &p, nil
 }
 
-// loadSnapshot reads every policy and binding (small tables).
-func (s *pgStore) loadSnapshot(ctx context.Context) (*snapshot, error) {
+// badPolicy reports a stored policy whose rules cannot be applied.
+type badPolicy func(p *Policy, err error)
+
+// loadSnapshot reads every policy and binding (small tables) and the member
+// rows the default policy may apply to. A policy whose stored rules do not
+// parse or validate (a hand edit) is loaded without rules and reported to bad;
+// the rest load as usual.
+func (s *pgStore) loadSnapshot(ctx context.Context, bad badPolicy) (*snapshot, error) {
 	snap := emptySnapshot()
 	rows, err := s.db.QueryContext(ctx, `SELECT `+policyCols+` FROM gatex_rate_policies p`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		p, err := scanPolicy(rows)
-		if err != nil {
+		var p Policy
+		var req, tok []byte
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &req, &tok, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		// A hand-edited list that no longer validates is not applied.
-		if n, nerr := p.Rules.Normalize(); nerr == nil {
-			p.Rules = n
-		} else {
-			p.Rules = Rules{Request: []Rule{}, Token: []Rule{}}
+		r, perr := parseRules(req, tok)
+		if perr != nil {
+			r = Rules{Request: []Rule{}, Token: []Rule{}}
+			if bad != nil {
+				bad(&p, perr)
+			}
 		}
-		snap.policies[p.ID] = p
+		p.Rules = r
+		snap.policies[p.ID] = &p
 		if p.IsDefault {
 			snap.def = p.ID
 		}
@@ -115,8 +126,28 @@ func (s *pgStore) loadSnapshot(ctx context.Context) (*snapshot, error) {
 	if err := closeRows(rows); err != nil {
 		return nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT b.policy_id, b.target_type, COALESCE(m.native_user_id, 0), COALESCE(b.api_key_id, 0)
-FROM gatex_rate_bindings b LEFT JOIN gatex_members m ON m.id = b.member_id`)
+	// The default applies only to upstream users behind a live GateX member
+	// row, never to an upstream account GateX does not manage.
+	rows, err = s.db.QueryContext(ctx, `SELECT native_user_id FROM gatex_members WHERE deleted_at IS NULL AND status <> 'removed'`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var native int64
+		if err := rows.Scan(&native); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		snap.active[native] = struct{}{}
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	// Bindings of removed members and deleted keys are inert.
+	rows, err = s.db.QueryContext(ctx, `SELECT b.policy_id, b.target_type, COALESCE(m.native_user_id, 0), COALESCE(k.id, 0)
+FROM gatex_rate_bindings b
+LEFT JOIN gatex_members m ON m.id = b.member_id AND m.deleted_at IS NULL AND m.status <> 'removed'
+LEFT JOIN api_keys k ON k.id = b.api_key_id AND k.deleted_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +169,19 @@ FROM gatex_rate_bindings b LEFT JOIN gatex_members m ON m.id = b.member_id`)
 		return nil, err
 	}
 	return snap, nil
+}
+
+// parseRules decodes and validates the two stored rule lists.
+func parseRules(req, tok []byte) (Rules, error) {
+	var r Rules
+	var err error
+	if r.Request, err = unmarshalRules(req); err != nil {
+		return Rules{}, fmt.Errorf("request_rules: %w", err)
+	}
+	if r.Token, err = unmarshalRules(tok); err != nil {
+		return Rules{}, fmt.Errorf("token_rules: %w", err)
+	}
+	return r.Normalize()
 }
 
 func closeRows(rows *sql.Rows) error {
@@ -192,6 +236,9 @@ type PolicyInput struct {
 	Description string
 	Rules       Rules
 	IsDefault   bool
+	// KeepDefault: on an update, leave the default flag as it is (IsDefault is
+	// ignored). PUT without is_default sends this.
+	KeepDefault bool
 }
 
 func (s *pgStore) savePolicy(ctx context.Context, id int64, in PolicyInput) (int64, error) {
@@ -208,7 +255,8 @@ func (s *pgStore) savePolicy(ctx context.Context, id int64, in PolicyInput) (int
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if in.IsDefault {
+	keep := in.KeepDefault && id != 0
+	if in.IsDefault && !keep {
 		// One default at a time: taking the flag moves it here.
 		if _, err := tx.ExecContext(ctx, `UPDATE gatex_rate_policies SET is_default = FALSE, updated_at = NOW() WHERE is_default AND id <> $1`, id); err != nil {
 			return 0, err
@@ -220,7 +268,7 @@ VALUES ($1, $2, $3, $4, $5) RETURNING id`, in.Name, in.Description, req, tok, in
 	} else {
 		var res sql.Result
 		res, err = tx.ExecContext(ctx, `UPDATE gatex_rate_policies SET name = $2, description = $3, request_rules = $4, token_rules = $5,
-  is_default = $6, updated_at = NOW() WHERE id = $1`, id, in.Name, in.Description, req, tok, in.IsDefault)
+  is_default = CASE WHEN $7 THEN is_default ELSE $6 END, updated_at = NOW() WHERE id = $1`, id, in.Name, in.Description, req, tok, in.IsDefault, keep)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n == 0 {
 				return 0, ErrPolicyNotFound
@@ -257,6 +305,9 @@ func mapPQ(err error) error {
 	case "23505":
 		if strings.Contains(pqErr.Constraint, "name") {
 			return ErrNameTaken
+		}
+		if strings.Contains(pqErr.Constraint, "default") {
+			return ErrDefaultConflict
 		}
 		return fmt.Errorf("%w: %s", domain.ErrConflict, pqErr.Constraint)
 	case "23503":

@@ -39,22 +39,30 @@ type snapshot struct {
 	policies map[int64]*Policy
 	members  map[int64]int64 // upstream user id (member row) -> policy id
 	keys     map[int64]int64 // upstream api key id -> policy id
-	def      int64           // default policy id, 0 = none
+	// active: upstream user ids behind a live (not removed, not deleted)
+	// GateX member row; the default policy applies only to these.
+	active   map[int64]struct{}
+	def      int64 // default policy id, 0 = none
 	loadedAt time.Time
 }
 
 func emptySnapshot() *snapshot {
-	return &snapshot{policies: map[int64]*Policy{}, members: map[int64]int64{}, keys: map[int64]int64{}}
+	return &snapshot{policies: map[int64]*Policy{}, members: map[int64]int64{}, keys: map[int64]int64{}, active: map[int64]struct{}{}}
 }
 
-// forUser resolves a member row: its binding, else the global default.
+// forUser resolves a member row: its binding, else the global default (only
+// for an upstream user behind a live GateX member row).
 func (s *snapshot) forUser(userID int64) Effective {
-	if userID > 0 {
-		if id, ok := s.members[userID]; ok {
-			if p := s.policies[id]; p != nil {
-				return Effective{Policy: p, Source: SourceBinding}
-			}
+	if userID <= 0 {
+		return Effective{Source: SourceNone}
+	}
+	if id, ok := s.members[userID]; ok {
+		if p := s.policies[id]; p != nil {
+			return Effective{Policy: p, Source: SourceBinding}
 		}
+	}
+	if _, member := s.active[userID]; !member {
+		return Effective{Source: SourceNone}
 	}
 	if p := s.policies[s.def]; p != nil && s.def != 0 {
 		return Effective{Policy: p, Source: SourceDefault}

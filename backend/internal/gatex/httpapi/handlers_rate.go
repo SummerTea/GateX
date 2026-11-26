@@ -65,12 +65,13 @@ type ratePolicyReq struct {
 	Description  string        `json:"description" binding:"max=2000"`
 	RequestRules []rateRuleDTO `json:"request_rules" binding:"max=5"`
 	TokenRules   []rateRuleDTO `json:"token_rules" binding:"max=5"`
-	IsDefault    bool          `json:"is_default"`
+	// IsDefault omitted: false on create, the flag unchanged on update.
+	IsDefault *bool `json:"is_default"`
 }
 
 func (r ratePolicyReq) input() ratelimit.PolicyInput {
-	return ratelimit.PolicyInput{Name: r.Name, Description: r.Description, IsDefault: r.IsDefault,
-		Rules: ratelimit.Rules{Request: fromRules(r.RequestRules), Token: fromRules(r.TokenRules)}}
+	return ratelimit.PolicyInput{Name: r.Name, Description: r.Description, IsDefault: r.IsDefault != nil && *r.IsDefault,
+		KeepDefault: r.IsDefault == nil, Rules: ratelimit.Rules{Request: fromRules(r.RequestRules), Token: fromRules(r.TokenRules)}}
 }
 
 // failRate shows the validation detail of a policy (which rule is wrong); the

@@ -2768,6 +2768,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	if err := h.billingCacheService.CheckBillingEligibility(ctx, apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
 		reqLog.Info("openai.websocket_billing_eligibility_check_failed", zap.Error(err))
+		if status, reason, ok := gatexWSRateLimitClose(err); ok { // GATEX-HOOK
+			closeOpenAIClientWS(wsConn, status, reason)
+			return
+		}
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "billing check failed")
 		return
 	}
@@ -3164,8 +3168,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if turn == 1 {
 					return nil
 				}
-				if err := service.GatexCheckRateLimitTurn(ctx, apiKey); err != nil { // GATEX-HOOK
-					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, service.GatexRateLimitMessagePrefix, err)
+				if err := gatexWSTurnRateLimit(ctx, turn, apiKey); err != nil { // GATEX-HOOK
+					return err
 				}
 				// 防御式清理：避免异常路径下旧槽位覆盖导致泄漏。
 				releaseTurnSlots()

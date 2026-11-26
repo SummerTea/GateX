@@ -191,6 +191,7 @@ var errTable = []errEntry{
 	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)
 	{err: ratelimit.ErrInvalidPolicy, status: http.StatusBadRequest, reason: "GATEX_RATE_INVALID_POLICY", msg: "invalid rate-limit policy"},
 	{err: ratelimit.ErrNameTaken, status: http.StatusConflict, reason: "GATEX_RATE_POLICY_NAME_TAKEN", msg: "a policy with this name already exists"},
+	{err: ratelimit.ErrDefaultConflict, status: http.StatusConflict, reason: "GATEX_RATE_DEFAULT_CONFLICT", msg: "another policy became the default at the same time; reload and retry"},
 	{err: ratelimit.ErrPolicyInUse, status: http.StatusConflict, reason: "GATEX_RATE_POLICY_IN_USE", msg: "the policy is still bound to members or keys; unbind them first"},
 	{err: ratelimit.ErrPolicyNotFound, status: http.StatusNotFound, reason: "GATEX_RATE_POLICY_NOT_FOUND", msg: "rate-limit policy not found"},
 	{err: ratelimit.ErrTargetNotFound, status: http.StatusNotFound, reason: "GATEX_RATE_TARGET_NOT_FOUND", msg: "the member or key does not exist"},

@@ -782,16 +782,12 @@ func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user 
 		}
 	}
 
-	if err := checkGatexRateLimit(ctx, user, apiKey); err != nil { // GATEX-HOOK
-		return err
-	}
-
 	// RPM 限流：级联回落（Override → Group → User），放在最后以避免为注定失败的请求增加计数。
 	if err := s.checkRPM(ctx, user, group); err != nil {
 		return err
 	}
 
-	return nil
+	return checkGatexRateLimit(ctx, user, apiKey) // GATEX-HOOK
 }
 
 // ReserveFixedCharge 为扣费前即可确定金额的费用（倍率后 USD，如显式缓存存储费）做准入并登记在途预留。

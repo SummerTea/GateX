@@ -65,6 +65,20 @@ func TestGatexRateHook_NotCountedForRequestsRefusedBefore(t *testing.T) {
 	require.Empty(t, f.admits)
 }
 
+// The GateX check runs after upstream's RPM: a request upstream RPM refuses
+// never reaches (and never consumes) the rate policies.
+func TestGatexRateHook_NotCountedWhenUpstreamRPMRefuses(t *testing.T) {
+	f := installFakeRateLimiter(t)
+	rpm := &userRPMCacheStub{userCounts: []int{1, 2}}
+	svc := NewBillingCacheService(&balanceEligibilityCacheStub{balance: 10}, nil, nil, nil, rpm, nil, &config.Config{}, nil)
+	t.Cleanup(svc.Stop)
+	user := &User{ID: 7, RPMLimit: 1}
+	require.NoError(t, svc.CheckBillingEligibility(context.Background(), user, nil, nil, nil, ""))
+	require.Len(t, f.admits, 1)
+	require.ErrorIs(t, svc.CheckBillingEligibility(context.Background(), user, nil, nil, nil, ""), ErrUserRPMExceeded)
+	require.Len(t, f.admits, 1, "refused by upstream RPM: not admitted (counted) by GateX")
+}
+
 // Simple mode skips every eligibility check, the rate policies included.
 func TestGatexRateHook_SimpleModeSkips(t *testing.T) {
 	f := installFakeRateLimiter(t)

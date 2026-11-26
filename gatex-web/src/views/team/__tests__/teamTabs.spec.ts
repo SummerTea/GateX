@@ -11,7 +11,8 @@ async function open(path: string) {
     history: createMemoryHistory(),
     routes: [
       { path: '/team/teams', component: TeamTabs },
-      { path: '/team/members', component: TeamTabs }
+      { path: '/team/members', component: TeamTabs },
+      { path: '/team/member-limits', component: TeamTabs }
     ]
   })
   await router.push(path)
@@ -21,11 +22,11 @@ async function open(path: string) {
 }
 
 describe('TeamTabs', () => {
-  it('two tabs, the current page marked', async () => {
+  it('three tabs, the current page marked', async () => {
     await open('/team/members')
     const tabs = [...document.querySelectorAll('[data-test^=team-tab-]')]
-    expect(tabs.map((t) => t.textContent)).toEqual(['团队结构', '成员管理'])
-    expect(tabs.map((t) => t.getAttribute('aria-current'))).toEqual([null, 'page'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['团队结构', '成员管理', '成员限额'])
+    expect(tabs.map((t) => t.getAttribute('aria-current'))).toEqual([null, 'page', null])
   })
 
   it('a tab navigates to the other page', async () => {

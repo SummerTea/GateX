@@ -24,7 +24,7 @@ const state = (...roles: Role[]): AccessState => ({ hasGatexSession: true, hasUp
 const meta = (name: string) => routes.find((r) => r.name === name)!.meta!
 
 describe('team page role gating', () => {
-  it.each(['team-members', 'team-teams', 'team-dashboard', 'usage-team', 'keys-team', 'billing-team'])('%s: a team member gets the 403 page; team and platform admins pass', (name) => {
+  it.each(['team-members', 'team-teams', 'team-dashboard', 'usage-team', 'keys-team', 'team-member-limits', 'billing-team'])('%s: a team member gets the 403 page; team and platform admins pass', (name) => {
     expect(resolveAccess(meta(name), '/x', state('team_member'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('team_admin'))).toBe(true)
     expect(resolveAccess(meta(name), '/x', state('platform_admin', 'team_admin'))).toBe(true)
@@ -94,6 +94,7 @@ describe('team page role gating', () => {
       ['model-catalog', 'ModelCatalogView'],
       ['keys-team', 'TeamKeysView'],
       ['team-limits', 'RatePoliciesView'],
+      ['team-member-limits', 'MemberLimitsView'],
       ['platform-dashboard', 'PlatformDashboardView'],
       ['platform-ops', 'OpsView'],
       ['platform-announcements', 'AnnouncementsView'],

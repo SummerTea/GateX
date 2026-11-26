@@ -147,6 +147,6 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
 
   it('团队管理 stays highlighted on both of its pages', () => {
     const item = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'team-manage')!
-    expect(item.activeFor).toEqual(['/team/teams', '/team/members'])
+    expect(item.activeFor).toEqual(['/team/teams', '/team/members', '/team/member-limits'])
   })
 })

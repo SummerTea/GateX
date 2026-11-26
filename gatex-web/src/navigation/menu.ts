@@ -82,7 +82,7 @@ export const menu: MenuItem[] = [
     labelKey: 'nav.sectionTeam',
     icon: 'users',
     roles: TEAM_ROLES,
-    children: [{ key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members'], roles: TEAM_ROLES }]
+    children: [{ key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members', '/team/member-limits'], roles: TEAM_ROLES }]
   },
   {
     key: 'system',

@@ -25,6 +25,7 @@ import { RouterLink } from 'vue-router'
 const { t } = useI18n()
 const tabs = [
   { key: 'teams', to: '/team/teams', label: 'nav.teamTeams' },
-  { key: 'members', to: '/team/members', label: 'nav.teamMembers' }
+  { key: 'members', to: '/team/members', label: 'nav.teamMembers' },
+  { key: 'limits', to: '/team/member-limits', label: 'nav.teamLimits' }
 ]
 </script>

@@ -143,6 +143,13 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'nav.teamMembers', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
   {
+    // 成员限额 overview: a tab of 团队管理.
+    path: '/team/member-limits',
+    name: 'team-member-limits',
+    component: () => import('@/views/team/MemberLimitsView.vue'),
+    meta: { titleKey: 'nav.teamLimits', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
+  {
     path: '/team/teams',
     name: 'team-teams',
     component: () => import('@/views/team/TeamsView.vue'),

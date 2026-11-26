@@ -89,19 +89,54 @@ func newEnv(t *testing.T) *env {
 	acc.put(service.Account{ID: 4, Name: "claude-oauth", Platform: "anthropic", Type: "oauth", Status: "active", Schedulable: true})
 	acc.put(service.Account{ID: 5, Name: "openai-shadow", Platform: "openai", Type: "apikey", Status: "active", Schedulable: true, ParentAccountID: &parent})
 	acc.put(service.Account{ID: 6, Name: "openai-paused", Platform: "openai", Type: "apikey", Status: "active", Schedulable: false})
+	// Every account GateX knows came in through 模型供应商 (a gatex_providers
+	// row), except 12: created behind GateX's back, never a source.
+	acc.put(service.Account{ID: 12, Name: "openai-outside", Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
+		Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5": "gpt-5"}}})
+	for id := int64(1); id <= 6; id++ {
+		_, err := db.DB.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES ($1, 'vendor', 'test')`, id)
+		require.NoError(t, err)
+	}
 	up := newFakeUpstream(acc)
 	svc, err := catalog.New(db.DB, acc, up, nil)
 	require.NoError(t, err)
 	return &env{t: t, db: db.DB, acc: acc, up: up, svc: svc, ctx: context.Background()}
 }
 
+// serve makes the provider account's mapping send code to upstream (what the
+// provider page does when a model is added), unless the code is mapped already.
+func (e *env) serve(accountID int64, code, upstream string) {
+	e.t.Helper()
+	e.acc.mu.Lock()
+	defer e.acc.mu.Unlock()
+	a := e.acc.byID[accountID]
+	if a == nil {
+		return
+	}
+	if a.Credentials == nil {
+		a.Credentials = map[string]any{}
+	}
+	mm, _ := a.Credentials["model_mapping"].(map[string]any)
+	if mm == nil {
+		mm = map[string]any{}
+		a.Credentials["model_mapping"] = mm
+	}
+	if _, ok := mm[code]; !ok {
+		mm[code] = upstream
+	}
+}
+
 func f(v float64) *float64 { return &v }
 
 var baseVersion = catalog.VersionInput{DisplayName: "GPT-4o", Vendor: "OpenAI", ContextWindow: 128000,
-	Prices: catalog.Prices{InputPrice: f(2.5e-6), OutputPrice: f(10e-6)}}
+	Prices: catalog.Prices{InputPrice: f(2.5e-6), OutputPrice: f(10e-6), CacheReadPrice: f(1.25e-6), CacheWritePrice: f(3e-6)}}
 
+// create adds an openai draft whose sources the provider accounts serve.
 func (e *env) create(code string, srcs ...catalog.SourceInput) *catalog.Detail {
 	e.t.Helper()
+	for _, s := range srcs {
+		e.serve(s.AccountID, code, s.UpstreamModel)
+	}
 	d, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: code, Platform: "openai", Version: baseVersion, Sources: srcs})
 	require.NoError(e.t, err)
 	return d
@@ -159,7 +194,8 @@ func TestCreateAndGet(t *testing.T) {
 	require.Equal(t, "chat", d.Draft.ModelType)
 	require.Equal(t, catalog.BillingToken, d.Draft.BillingMode)
 	require.InDelta(t, 2.5e-6, *d.Draft.Prices.InputPrice, 1e-15)
-	require.Nil(t, d.Draft.Prices.CacheReadPrice)
+	require.InDelta(t, 1.25e-6, *d.Draft.Prices.CacheReadPrice, 1e-15)
+	require.Nil(t, d.Draft.Prices.PerRequestPrice)
 	require.Len(t, d.Draft.Sources, 2)
 	require.Equal(t, "openai-main", d.Draft.Sources[0].AccountName)
 	require.Equal(t, catalog.HealthHealthy, d.Draft.Sources[0].Health)
@@ -168,7 +204,7 @@ func TestCreateAndGet(t *testing.T) {
 	// The stored prices are the upstream channel keys and units.
 	var raw string
 	require.NoError(t, e.db.QueryRow(`SELECT prices::text FROM gatex_model_versions WHERE id = $1`, d.Draft.ID).Scan(&raw))
-	require.JSONEq(t, `{"input_price":0.0000025,"output_price":0.00001}`, raw)
+	require.JSONEq(t, `{"input_price":0.0000025,"output_price":0.00001,"cache_read_price":0.00000125,"cache_write_price":0.000003}`, raw)
 
 	_, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "gpt-4o", Platform: "openai"})
 	require.ErrorIs(t, err, catalog.ErrCodeTaken)
@@ -193,8 +229,9 @@ func TestCreateRejectsBadInput(t *testing.T) {
 	e := newEnv(t)
 	cases := map[error]catalog.SourceInput{
 		catalog.ErrAccountNotFound:    src(404, "x"),
-		catalog.ErrAccountUnsupported: src(5, "x"), // shadow
-		catalog.ErrPlatformMismatch:   src(3, "x"), // anthropic account on an openai model
+		catalog.ErrAccountUnsupported: src(5, "x"),  // shadow
+		catalog.ErrPlatformMismatch:   src(3, "x"),  // anthropic account on an openai model
+		catalog.ErrAccountNotProvider: src(12, "x"), // no gatex_providers row
 	}
 	for want, s := range cases {
 		_, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "m1", Platform: "openai", Sources: []catalog.SourceInput{s}})
@@ -565,7 +602,7 @@ func TestStatusAndDelete(t *testing.T) {
 	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM gatex_model_versions`).Scan(&n))
 	require.Zero(t, n)
 	// ... and its code is free again.
-	d = e.create("gpt-4o", src(1, "gpt-4o"))
+	d = e.create("gpt-4o", src(1, "gpt-4o-2024-08-06"))
 
 	// A publication that never completed blocks the delete until it is cancelled.
 	e.up.failNext("CreateGroup", 1, errors.New("boom"))
@@ -660,7 +697,8 @@ func TestCandidates(t *testing.T) {
 	for _, c := range cs {
 		names = append(names, c.Name)
 	}
-	// API key accounts of the platform, shadows left out, sorted by name.
+	// Provider API key accounts of the platform (openai-outside has no provider
+	// row), shadows left out, sorted by name.
 	require.Equal(t, []string{"openai-backup", "openai-main", "openai-paused"}, names)
 	require.Equal(t, []catalog.CandidateModel{{Name: "gpt-4o", Upstream: "gpt-4o-2024-08-06"}, {Name: "gpt-5", Upstream: "gpt-5"}}, cs[1].Models)
 	require.Equal(t, catalog.HealthError, cs[0].Health)

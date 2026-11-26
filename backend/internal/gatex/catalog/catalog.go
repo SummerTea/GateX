@@ -106,6 +106,9 @@ var (
 	ErrAccountUnsupported = errors.New("gatex catalog: only API key accounts can be sources")
 	// ErrPlatformMismatch: a source account is on another platform than the model.
 	ErrPlatformMismatch = errors.New("gatex catalog: the account's platform differs from the model's")
+	// ErrAccountNotProvider: only a model provider account (one onboarded
+	// through 模型供应商, with a gatex_providers row) can be a source.
+	ErrAccountNotProvider = errors.New("gatex catalog: only model provider accounts can be sources")
 	// ErrNotDeletable: only a model that was never published can be deleted.
 	ErrNotDeletable = errors.New("gatex catalog: only a never-published draft can be deleted")
 	// ErrInvalidTransition: the status change is not allowed from the current status.
@@ -131,7 +134,7 @@ func invalid(field, reason string) error { return &InputError{Field: field, Reas
 
 // SourceError names the source (by account) a source error is about; it wraps
 // the cause (ErrAccountNotFound, ErrAccountUnsupported, ErrPlatformMismatch,
-// ErrSourceExists or an InputError).
+// ErrAccountNotProvider, ErrSourceExists or an InputError).
 type SourceError struct {
 	AccountID int64
 	Err       error

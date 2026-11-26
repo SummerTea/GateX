@@ -330,8 +330,9 @@ func HealthOf(a *service.Account) string {
 	return HealthHealthy
 }
 
-// Candidates lists the API key accounts of one platform with the concrete keys
-// of their model mapping. Wildcard keys are left out: a source names one model.
+// Candidates lists the model provider accounts (API key, with a
+// gatex_providers row) of one platform with the concrete keys of their model
+// mapping. Wildcard keys are left out: a source names one model.
 func (s *Service) Candidates(ctx context.Context, platform string) ([]Candidate, error) {
 	if platform == "" {
 		return nil, invalid("platform", "required")
@@ -343,10 +344,18 @@ func (s *Service) Candidates(ctx context.Context, platform string) ([]Candidate,
 	if err != nil {
 		return nil, fmt.Errorf("gatex catalog: list accounts: %w", err)
 	}
+	ids := make([]int64, 0, len(accs))
+	for i := range accs {
+		ids = append(ids, accs[i].ID)
+	}
+	managed, err := managedAccounts(ctx, s.db, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Candidate, 0, len(accs))
 	for i := range accs {
 		a := &accs[i]
-		if a.IsShadow() || a.Type != service.AccountTypeAPIKey || a.Platform != platform {
+		if a.IsShadow() || a.Type != service.AccountTypeAPIKey || a.Platform != platform || !managed[a.ID] {
 			continue
 		}
 		out = append(out, Candidate{AccountID: a.ID, Name: a.Name, Platform: a.Platform, Status: a.Status,
@@ -383,15 +392,18 @@ func mappingModels(creds map[string]any) []CandidateModel {
 // they can know in advance before taking the model lock; check reads any it
 // still lacks (rare: a platform change that keeps the current sources).
 type accountSet struct {
-	src    Accounts
-	loaded map[int64]bool
-	byID   map[int64]*service.Account
+	src     Accounts
+	db      querier
+	loaded  map[int64]bool
+	byID    map[int64]*service.Account
+	managed map[int64]bool
 }
 
-func newAccountSet(src Accounts) *accountSet {
-	return &accountSet{src: src, loaded: map[int64]bool{}, byID: map[int64]*service.Account{}}
+func newAccountSet(src Accounts, db querier) *accountSet {
+	return &accountSet{src: src, db: db, loaded: map[int64]bool{}, byID: map[int64]*service.Account{}, managed: map[int64]bool{}}
 }
 
+// load reads the accounts and which of them are model providers.
 func (a *accountSet) load(ctx context.Context, srcs []SourceInput) error {
 	var ids []int64
 	for _, x := range srcs {
@@ -412,11 +424,19 @@ func (a *accountSet) load(ctx context.Context, srcs []SourceInput) error {
 			a.byID[acc.ID] = acc
 		}
 	}
+	managed, err := managedAccounts(ctx, a.db, ids)
+	if err != nil {
+		return err
+	}
+	for id := range managed {
+		a.managed[id] = true
+	}
 	return nil
 }
 
 // check verifies that every source account exists, is an API key account (not
-// a shadow) and is on the model's platform; an error names the account.
+// a shadow) on the model's platform, and is a model provider; an error names
+// the account.
 func (a *accountSet) check(ctx context.Context, platform string, srcs []SourceInput) error {
 	if err := a.load(ctx, srcs); err != nil {
 		return err
@@ -430,6 +450,8 @@ func (a *accountSet) check(ctx context.Context, platform string, srcs []SourceIn
 			return sourceErr(x.AccountID, ErrAccountUnsupported)
 		case acc.Platform != platform:
 			return sourceErr(x.AccountID, ErrPlatformMismatch)
+		case !a.managed[x.AccountID]:
+			return sourceErr(x.AccountID, ErrAccountNotProvider)
 		}
 	}
 	return nil
@@ -452,7 +474,7 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 	if err != nil {
 		return nil, err
 	}
-	if err := newAccountSet(s.accounts).check(ctx, in.Platform, srcs); err != nil {
+	if err := newAccountSet(s.accounts, s.db).check(ctx, in.Platform, srcs); err != nil {
 		return nil, err
 	}
 	var id int64
@@ -488,7 +510,7 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 	if err := firstErr(validPlatform(in.Platform), validCode(in.Code, in.Platform), in.Version.validate()); err != nil {
 		return nil, err
 	}
-	accs := newAccountSet(s.accounts)
+	accs := newAccountSet(s.accounts, s.db)
 	var replace []SourceInput
 	if in.Sources != nil {
 		var err error
@@ -561,8 +583,10 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 
 // SetAccess sets who may use the model. It is the model's, not a version's:
 // it applies at once and creates no draft. Setting the current value writes
-// nothing. On a served model the group allowlist follows at once (a model for
-// granted members only stays out of it, Target.Allowlist).
+// nothing. On a served model the public gateway follows at once (a model for
+// granted members only is not served upstream until slice S3, Target), and a
+// change that would make the code a variant of a served code with other
+// access is refused (ErrAccessConflict).
 func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion int64, access string) (*Detail, error) {
 	if err := validAccess(access); err != nil {
 		return nil, err
@@ -572,10 +596,16 @@ func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion i
 		if m.Access == access {
 			return false, nil
 		}
+		served = m.Status == StatusPublished || m.PendingAction == PendingPublish
+		if served {
+			if err := accessConflict(ctx, tx, m.ID, m.Code, access); err != nil {
+				return false, err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET access = $2 WHERE id = $1`, m.ID, access); err != nil {
 			return false, mapPG(err)
 		}
-		if served = m.Status == StatusPublished || m.PendingAction == PendingPublish; served {
+		if served {
 			return true, bumpDesired(ctx, tx)
 		}
 		return true, nil
@@ -598,7 +628,7 @@ func (s *Service) AddSource(ctx context.Context, actorMemberID, id, rowVersion i
 		}
 		return nil, err
 	}
-	accs := newAccountSet(s.accounts)
+	accs := newAccountSet(s.accounts, s.db)
 	if err := accs.load(ctx, []SourceInput{src}); err != nil {
 		return nil, err
 	}

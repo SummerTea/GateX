@@ -55,10 +55,11 @@ func (e *env) summary() catalog.Summary {
 
 func TestPublishThenReconcileIsIdempotent(t *testing.T) {
 	e := newEnv(t)
-	// Account 1 has a mapping (an allowlist): the catalog writes its entries.
-	// Account 3 has none (passes everything): an identity code needs nothing.
+	// The provider mappings already serve every source; the catalog only binds
+	// the accounts to the public group.
 	gpt := e.create("gpt-4o", src(1, "gpt-4o-2024-08-06"))
 	fast := e.create("gpt-fast", src(1, "gpt-5"))
+	e.serve(3, "claude-sonnet-5-5", "claude-sonnet-5-5")
 	cl, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "claude-sonnet-5-5", Platform: "anthropic",
 		Version: catalog.VersionInput{DisplayName: "Claude Sonnet", BillingMode: catalog.BillingPerRequest, Prices: catalog.Prices{PerRequestPrice: f(0.02)}},
 		Sources: []catalog.SourceInput{src(3, "claude-sonnet-5-5")}})
@@ -96,12 +97,13 @@ func TestPublishThenReconcileIsIdempotent(t *testing.T) {
 	a1 := e.up.account(1)
 	require.Contains(t, a1.GroupIDs, *st.GroupID)
 	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "gpt-5": "gpt-5", "gpt-*": "gpt-5", "gpt-fast": "gpt-5"}, e.up.mapping(1),
-		"GateX adds its entry and leaves the admin's ones")
-	require.Equal(t, true, a1.Extra[catalog.OpenAIWSExtraKey], "OpenAI API key sources serve Responses over WebSocket")
+		"the provider's mapping, as it was")
+	require.Nil(t, a1.Extra[wsExtraKey], "account extras are the provider's")
 	a3 := e.up.account(3)
 	require.Contains(t, a3.GroupIDs, *st.GroupID)
-	require.Nil(t, e.up.mapping(3), "a pass-through account keeps passing everything")
-	require.Nil(t, a3.Extra[catalog.OpenAIWSExtraKey])
+	require.Equal(t, map[string]any{"claude-sonnet-5-5": "claude-sonnet-5-5"}, e.up.mapping(3))
+	require.Nil(t, a3.Extra[wsExtraKey])
+	require.Zero(t, e.up.credWrites.Load(), "account updates carry group ids only")
 
 	// Reconciling again writes nothing and finds nothing to fix.
 	writes := e.up.writes.Load()
@@ -111,13 +113,14 @@ func TestPublishThenReconcileIsIdempotent(t *testing.T) {
 	require.Equal(t, writes, e.up.writes.Load())
 	e.noDrift()
 
-	// An alias on a pass-through account is refused before anything is frozen.
+	// A code the provider mapping does not serve is refused before anything is
+	// frozen.
 	bad, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "sonnet-fast", Platform: "anthropic",
 		Version: catalog.VersionInput{DisplayName: "x", BillingMode: catalog.BillingPerRequest, Prices: catalog.Prices{PerRequestPrice: f(0.02)}},
 		Sources: []catalog.SourceInput{src(3, "claude-sonnet-5-5")}})
 	require.NoError(t, err)
 	_, err = e.svc.Publish(e.ctx, 8, bad.ID, bad.RowVersion)
-	require.ErrorIs(t, err, catalog.ErrSourceNeedsMapping)
+	require.ErrorIs(t, err, catalog.ErrNotInProviderMapping)
 	var se *catalog.SourceError
 	require.ErrorAs(t, err, &se)
 	require.EqualValues(t, 3, se.AccountID)
@@ -134,11 +137,24 @@ func TestPublishThenReconcileIsIdempotent(t *testing.T) {
 	var ie *catalog.InputError
 	require.ErrorAs(t, err, &ie)
 	require.Equal(t, "prices.output_price", ie.Field)
+
+	// ... and both cache prices, so cache tokens are never billed by a guess.
+	_, err = e.db.Exec(`UPDATE gatex_model_versions SET prices = '{"input_price": 0.000001, "output_price": 0.000002, "cache_read_price": 0.0000001}' WHERE id = $1`, *noPrice.DraftVersionID)
+	require.NoError(t, err)
+	_, err = e.svc.Publish(e.ctx, 8, noPrice.ID, noPrice.RowVersion)
+	require.ErrorIs(t, err, catalog.ErrNotPublishable)
+	require.ErrorAs(t, err, &ie)
+	require.Equal(t, "prices.cache_write_price", ie.Field)
+	_, err = e.db.Exec(`UPDATE gatex_model_versions SET prices = '{"input_price": 0.000001, "output_price": 0.000002, "cache_write_price": 0.0000001}' WHERE id = $1`, *noPrice.DraftVersionID)
+	require.NoError(t, err)
+	_, err = e.svc.Publish(e.ctx, 8, noPrice.ID, noPrice.RowVersion)
+	require.ErrorAs(t, err, &ie)
+	require.Equal(t, "prices.cache_read_price", ie.Field)
+	require.Nil(t, e.get(noPrice.ID).Draft.FrozenAt, "refused before anything is frozen")
 }
 
 func TestPublishPartialFailureRecordsAndRetryConverges(t *testing.T) {
 	e := newEnv(t)
-	// fast is an alias on account 1: its mapping entry is GateX's own.
 	fast := e.create("gpt-fast", src(1, "gpt-5"))
 	leak := errors.New("pq: connection refused to 10.1.2.3:5432 password=hunter2")
 	e.up.failNext("CreateCompositeRoute", 1, leak)
@@ -157,10 +173,10 @@ func TestPublishPartialFailureRecordsAndRetryConverges(t *testing.T) {
 	require.Equal(t, d.LastPublishError, st.LastError)
 	require.Less(t, st.AppliedRev, st.DesiredRev)
 	require.Equal(t, 1, st.PendingModels)
-	// No rollback: the account was written, the allowlist was not opened.
-	require.Equal(t, "gpt-5", e.up.mapping(1)["gpt-fast"])
+	// No rollback: the account was bound, the allowlist was not opened.
+	require.Contains(t, e.up.account(1).GroupIDs, *st.GroupID)
 	require.Equal(t, []string{catalog.NoModelsSentinel}, e.up.group(*st.GroupID).ModelAllowlist.Models)
-	require.Contains(t, e.summary().Accounts, "1", "the written account is recorded as GateX's at once")
+	require.Contains(t, e.summary().Accounts, "1", "the bound account is recorded at once")
 
 	// Editing the draft meanwhile starts a new draft; the queued version stays.
 	in := same(d)
@@ -185,14 +201,12 @@ func TestPublishPartialFailureRecordsAndRetryConverges(t *testing.T) {
 	require.Equal(t, []string{"gpt-fast"}, e.up.group(*st.GroupID).ModelAllowlist.Models)
 	e.noDrift()
 
-	// The entry written by the failed run is known as GateX's: delisting
-	// removes it (it had no prior value).
+	// Delisting unbinds the account and leaves the provider's mapping alone.
 	d, err = e.svc.Delist(e.ctx, 8, d.ID, d.RowVersion)
 	require.NoError(t, err)
 	require.Equal(t, catalog.StatusDelisted, d.Status)
-	_, still := e.up.mapping(1)["gpt-fast"]
-	require.False(t, still)
-	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "gpt-5": "gpt-5", "gpt-*": "gpt-5"}, e.up.mapping(1))
+	require.NotContains(t, e.up.account(1).GroupIDs, *st.GroupID)
+	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "gpt-5": "gpt-5", "gpt-*": "gpt-5", "gpt-fast": "gpt-5"}, e.up.mapping(1))
 
 	// A failure on the first step (the group) is retried the same way.
 	e2 := newEnv(t)
@@ -213,6 +227,7 @@ func TestDelistRemovesFromAllowlistAndRoutes(t *testing.T) {
 	e := newEnv(t)
 	gpt := e.create("gpt-4o", src(1, "gpt-4o-2024-08-06"))
 	fast := e.create("gpt-fast", src(1, "gpt-5"))
+	e.serve(3, "claude-sonnet-5-5", "claude-sonnet-5-5")
 	cl, err := e.svc.Create(e.ctx, 7, catalog.CreateInput{Code: "claude-sonnet-5-5", Platform: "anthropic",
 		Version: catalog.VersionInput{DisplayName: "Claude", BillingMode: catalog.BillingPerRequest, Prices: catalog.Prices{PerRequestPrice: f(0.02)}},
 		Sources: []catalog.SourceInput{src(3, "claude-sonnet-5-5")}})
@@ -229,7 +244,7 @@ func TestDelistRemovesFromAllowlistAndRoutes(t *testing.T) {
 	require.ElementsMatch(t, []string{"gpt-4o", "claude-sonnet-5-5"}, e.up.group(gid).ModelAllowlist.Models)
 	require.Equal(t, map[string]string{"gpt-4o": "openai", "claude-sonnet-5-5": "anthropic"}, e.up.routeMap(gid))
 	require.Equal(t, []string{"anthropic/claude-sonnet-5-5", "openai/gpt-4o"}, e.up.pricedCodes(cid))
-	require.NotContains(t, e.up.mapping(1), "gpt-fast")
+	require.NotContains(t, e.summary().Accounts["1"].Uses, "gpt-fast")
 	require.Contains(t, e.up.account(1).GroupIDs, gid, "account 1 still serves gpt-4o")
 
 	// The anthropic model was account 3's only one: it leaves the group.
@@ -245,26 +260,32 @@ func TestDelistRemovesFromAllowlistAndRoutes(t *testing.T) {
 	require.Empty(t, e.up.routeMap(gid))
 	require.Empty(t, e.up.channel(cid).ModelPricing)
 	require.NotContains(t, e.up.account(1).GroupIDs, gid)
-	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "gpt-5": "gpt-5", "gpt-*": "gpt-5"}, e.up.mapping(1),
-		"the admin's entries are what they were")
-	require.Equal(t, true, e.up.account(1).Extra[catalog.OpenAIWSExtraKey], "the WebSocket flag stays on")
+	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "gpt-5": "gpt-5", "gpt-*": "gpt-5", "gpt-fast": "gpt-5"}, e.up.mapping(1),
+		"the provider's mapping is what it was")
+	require.Zero(t, e.up.credWrites.Load())
+	require.Nil(t, e.up.account(1).Extra[wsExtraKey])
 	e.noDrift()
 
 	// Relisted: back in.
 	e.publishOK(fast.ID)
 	require.Equal(t, []string{"gpt-fast"}, e.up.group(gid).ModelAllowlist.Models)
-	require.Equal(t, "gpt-5", e.up.mapping(1)["gpt-fast"])
+	require.Contains(t, e.up.account(1).GroupIDs, gid)
 
-	// A model for granted members only: routed and priced, but not in the
-	// group allowlist until the member-grant hook (slice S3).
+	// A model for granted members only is not served upstream at all until the
+	// member-grant hook (slice S3): no allowlist entry, route, price or binding.
 	fd := e.get(fast.ID)
 	fd, err = e.svc.SetAccess(e.ctx, 8, fd.ID, fd.RowVersion, catalog.AccessGranted)
 	require.NoError(t, err)
+	require.Equal(t, catalog.StatusPublished, fd.Status)
 	require.Equal(t, []string{catalog.NoModelsSentinel}, e.up.group(gid).ModelAllowlist.Models)
-	require.Equal(t, map[string]string{"gpt-fast": "openai"}, e.up.routeMap(gid))
+	require.Empty(t, e.up.routeMap(gid))
+	require.Empty(t, e.up.channel(cid).ModelPricing)
+	require.NotContains(t, e.up.account(1).GroupIDs, gid)
+	e.noDrift()
 	_, err = e.svc.SetAccess(e.ctx, 8, fd.ID, fd.RowVersion, catalog.AccessAll)
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-fast"}, e.up.group(gid).ModelAllowlist.Models)
+	require.Equal(t, map[string]string{"gpt-fast": "openai"}, e.up.routeMap(gid))
 }
 
 func TestDriftDetectedAfterUpstreamEdit(t *testing.T) {
@@ -305,15 +326,36 @@ func TestDriftDetectedAfterUpstreamEdit(t *testing.T) {
 	e.svc.WatchDrift(ctx, 20*time.Millisecond)
 	require.Equal(t, writes, e.up.writes.Load())
 
-	// 重新对账 restores GateX's part; the admin's changed entry was GateX's
-	// (still wanted), so it is written back.
-	_, err = e.svc.Reconcile(e.ctx)
-	require.NoError(t, err)
+	// 重新对账 restores GateX's part. The provider mapping is not written:
+	// gpt-fast reports that account 1 no longer serves it (and keeps being
+	// served, it is published), everything else converges.
+	res, err := e.svc.Reconcile(e.ctx)
+	require.ErrorIs(t, err, catalog.ErrReconcileFailed)
+	var mf *catalog.ModelFailures
+	require.ErrorAs(t, err, &mf)
+	require.Len(t, mf.Errs, 1)
+	require.ErrorIs(t, mf.Errs[fast.ID], catalog.ErrNotInProviderMapping)
+	require.Contains(t, res.Failed[fast.ID], "account 1")
 	e.noDrift()
-	require.Equal(t, "gpt-5", e.up.mapping(1)["gpt-fast"])
+	require.Equal(t, "gpt-5-mini", e.up.mapping(1)["gpt-fast"], "the provider's value stands")
 	require.NotContains(t, e.up.account(6).GroupIDs, gid, "a foreign account leaves the public group")
 	require.Equal(t, 1.0, e.up.group(gid).RateMultiplier)
 	require.Equal(t, map[string]string{"gpt-4o": "openai", "gpt-fast": "openai"}, e.up.routeMap(gid))
+	require.Contains(t, e.get(fast.ID).LastPublishError, "provider account's model mapping")
+	require.Empty(t, e.get(gpt.ID).LastPublishError)
+	require.NotEmpty(t, e.gateway().LastError)
+
+	// The provider puts the entry back: the next run converges and clears it.
+	e.up.editAccount(1, func(a *service.Account) {
+		a.Credentials["model_mapping"].(map[string]any)["gpt-fast"] = "gpt-5"
+	})
+	_, err = e.svc.Reconcile(e.ctx)
+	require.NoError(t, err)
+	require.Empty(t, e.get(fast.ID).LastPublishError)
+	st = e.gateway()
+	require.Empty(t, st.LastError)
+	require.Equal(t, st.DesiredRev, st.AppliedRev)
+	e.noDrift()
 }
 
 func TestConcurrentPublishesSerialize(t *testing.T) {

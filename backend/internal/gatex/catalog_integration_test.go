@@ -39,6 +39,11 @@ VALUES ('cat-openai','openai','apikey','{"api_key":"sk-cat-secret","model_mappin
 VALUES ('cat-anthropic','anthropic','apikey','{}','error',true) RETURNING id`).Scan(&other))
 	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
 VALUES ('cat-oauth','anthropic','oauth','{}','active',true) RETURNING id`).Scan(&oauth))
+	// They came in through 模型供应商.
+	for _, id := range []int64{main, other, oauth} {
+		_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES ($1, 'vendor', 'test')`, id)
+		require.NoError(t, err)
+	}
 	var before string
 	require.NoError(t, k.db.QueryRow(`SELECT credentials::text || updated_at::text FROM accounts WHERE id = $1`, main).Scan(&before))
 

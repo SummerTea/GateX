@@ -12,89 +12,51 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-func sp(s string) *string { return &s }
+func TestPlanAccountWritesNothingAndChecksTheProviderMapping(t *testing.T) {
+	cur := map[string]string{"qwen": "qwen3-235b", "other": "x", "gpt-*": "gpt-5"}
+	p := planAccount(cur, true, map[string]string{"qwen": "qwen3-235b", "missing": "m", "wrong": "y", "gpt-x": "gpt-5"})
+	require.Equal(t, map[string]string{"qwen": "qwen3-235b"}, p.sum.Uses)
+	require.ErrorIs(t, p.failed["missing"], ErrNotInProviderMapping)
+	require.ErrorIs(t, p.failed["wrong"], ErrNotInProviderMapping, "another upstream model is not this source")
+	require.ErrorIs(t, p.failed["gpt-x"], ErrNotInProviderMapping, "a wildcard key does not name the code")
+	require.Len(t, p.failed, 3)
 
-func TestPlanMappingPassThroughAccount(t *testing.T) {
-	// No mapping: identity codes are served as they are, nothing is written.
-	next, sum, changed, err := planMapping(map[string]string{}, AccountSummary{}, map[string]string{"gpt-4o": "gpt-4o"})
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Empty(t, next)
-	require.Equal(t, []string{"gpt-4o"}, sum.Implicit)
-	require.Nil(t, sum.Mapping)
+	// An account without a provider row serves nothing.
+	p = planAccount(cur, false, map[string]string{"qwen": "qwen3-235b"})
+	require.ErrorIs(t, p.failed["qwen"], ErrAccountNotProvider)
+	require.Nil(t, p.sum.Uses)
 
-	// An alias would need an entry, which would cut the account's other traffic.
-	_, _, _, err = planMapping(map[string]string{}, AccountSummary{}, map[string]string{"fast": "gpt-4o"})
-	require.ErrorIs(t, err, ErrSourceNeedsMapping)
-
-	// Released: an implicit code leaves nothing behind.
-	next, sum, changed, err = planMapping(map[string]string{}, AccountSummary{Implicit: []string{"gpt-4o"}}, nil)
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Empty(t, next)
-	require.Empty(t, sum.Implicit)
+	// Nothing wanted: nothing used, nothing failed.
+	p = planAccount(cur, true, nil)
+	require.Empty(t, p.failed)
+	require.Nil(t, p.sum.Uses)
 }
 
-func TestPlanMappingAllowlistAccount(t *testing.T) {
-	cur := map[string]string{"gpt-4o": "gpt-4o-2024-08-06", "gpt-*": "gpt-5"}
-	want := map[string]string{"gpt-4o": "gpt-4o-2024-08-06", "fast": "gpt-5", "gpt-5": "gpt-5"}
-	next, sum, changed, err := planMapping(cur, AccountSummary{}, want)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-2024-08-06", "gpt-*": "gpt-5", "fast": "gpt-5", "gpt-5": "gpt-5"}, next)
-	require.Equal(t, want, sum.Mapping)
-	// The entry that was already there is remembered as the prior value.
-	require.Equal(t, "gpt-4o-2024-08-06", *sum.Prior["gpt-4o"])
-	require.Nil(t, sum.Prior["fast"])
-
-	// Same target again: nothing to write, the ownership record is unchanged.
-	next2, sum2, changed, err := planMapping(next, sum, want)
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, next, next2)
-	require.Equal(t, sum, sum2)
-
-	// Released: GateX's own entries go, the prior value comes back, the admin's
-	// entries stay.
-	next3, sum3, changed, err := planMapping(next, sum, nil)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, cur, next3)
-	require.Empty(t, sum3.Mapping)
+func TestCandidateForms(t *testing.T) {
+	require.True(t, candidateForms("qwen3-thinking", "qwen3"), "the -thinking suffix")
+	require.True(t, candidateForms("qwen3", "qwen3-thinking"), "either direction")
+	require.True(t, candidateForms("gpt-5.4-high", "gpt-5.4"), "an OpenAI reasoning-effort suffix")
+	require.True(t, candidateForms("models/qwen3", "qwen3"), "the models/ prefix")
+	require.False(t, candidateForms("gpt-5", "gpt-5-mini"))
+	require.False(t, candidateForms("qwen3", "qwen3-coder"))
 }
 
-func TestPlanMappingLeavesAdminChangesAlone(t *testing.T) {
-	prev := AccountSummary{Mapping: map[string]string{"fast": "gpt-5"}, Prior: map[string]*string{"fast": nil}}
-	cur := map[string]string{"gpt-*": "gpt-5", "fast": "gpt-5-mini"} // an admin changed GateX's entry
-	next, _, changed, err := planMapping(cur, prev, nil)
-	require.NoError(t, err)
-	require.False(t, changed, "an entry that no longer holds GateX's value is not GateX's to remove")
-	require.Equal(t, cur, next)
-
-	// Still wanted: GateX writes its value again, and the admin's becomes the prior.
-	next, sum, changed, err := planMapping(cur, prev, map[string]string{"fast": "gpt-5"})
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, "gpt-5", next["fast"])
-	require.Equal(t, "gpt-5-mini", *sum.Prior["fast"])
+func TestStuckWatch(t *testing.T) {
+	var w stuckWatch
+	ok := &GatewayState{DesiredRev: 3, AppliedRev: 3}
+	stuck := &GatewayState{DesiredRev: 4, AppliedRev: 3, PendingModels: 1}
+	require.False(t, w.observe(ok))
+	require.False(t, w.observe(stuck), "one check is not longer than one interval")
+	require.True(t, w.observe(stuck))
+	require.True(t, w.observe(stuck))
+	require.False(t, w.observe(&GatewayState{DesiredRev: 5, AppliedRev: 4, PendingModels: 1}), "progress restarts the clock")
+	require.False(t, w.observe(ok))
+	require.False(t, w.observe(stuck))
 }
 
-func TestPlanMappingOnlyOwnEntries(t *testing.T) {
-	// The account's only entries are GateX's: once released it is a
-	// pass-through account again.
-	prev := AccountSummary{Mapping: map[string]string{"gpt-4o": "gpt-4o"}, Prior: map[string]*string{"gpt-4o": nil}}
-	next, sum, changed, err := planMapping(map[string]string{"gpt-4o": "gpt-4o"}, prev, map[string]string{"gpt-4o": "gpt-4o"})
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Empty(t, next)
-	require.Equal(t, []string{"gpt-4o"}, sum.Implicit)
-
-	// An owned entry that replaced an admin value counts as the admin's mapping.
-	prev = AccountSummary{Mapping: map[string]string{"gpt-4o": "gpt-4o"}, Prior: map[string]*string{"gpt-4o": sp("gpt-4o-mini")}}
-	next, _, changed, err = planMapping(map[string]string{"gpt-4o": "gpt-4o"}, prev, nil)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-mini"}, next)
+func TestTruncateKeepsRunes(t *testing.T) {
+	require.Equal(t, "ab", truncate("ab模型", 4))
+	require.Equal(t, "ab模", truncate("ab模型", 5))
 }
 
 func TestTargetAllowlistAndPricing(t *testing.T) {
@@ -124,5 +86,5 @@ func TestPublicMessageHidesInternals(t *testing.T) {
 	require.Equal(t, "group allowlist (open): model allowlist cannot be enabled with an empty model list",
 		PublicMessage(stepErr("group allowlist (open)", typed)))
 	require.Equal(t, "account 7: update account: upstream error", PublicMessage(sourceErr(7, stepErr("update account", raw))))
-	require.Contains(t, PublicMessage(sourceErr(7, ErrSourceNeedsMapping)), "no model mapping")
+	require.Contains(t, PublicMessage(sourceErr(7, ErrNotInProviderMapping)), "provider account's model mapping")
 }

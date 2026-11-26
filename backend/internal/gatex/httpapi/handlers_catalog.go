@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -262,6 +263,13 @@ func catalogFail(c *gin.Context, err error) {
 	if errors.As(err, &se) {
 		data["account_id"] = se.AccountID
 	}
+	if errors.Is(err, catalog.ErrAccountNotProvider) {
+		data["field"], data["reason"] = "sources.account_id", "not a model provider account"
+	}
+	var ac *catalog.AccessConflictError
+	if errors.As(err, &ac) {
+		data["conflict_code"] = ac.Other
+	}
 	fail(c, err, data)
 }
 
@@ -471,10 +479,13 @@ func (a *API) setCatalogAccess(c *gin.Context) {
 	catalogDone(c, d, err)
 }
 
-// reconcileCatalog (重新对账) writes the whole target state again.
+// reconcileCatalog (重新对账) writes the whole target state again. When some
+// models could not be applied (the others converged) it is a 502 whose data
+// carries the run and, per failed model, the reason it shows.
 func (a *API) reconcileCatalog(c *gin.Context) {
 	res, err := a.d.Catalog.Reconcile(c.Request.Context())
-	if err != nil {
+	var mf *catalog.ModelFailures
+	if err != nil && !errors.As(err, &mf) {
 		catalogFail(c, err)
 		return
 	}
@@ -482,7 +493,26 @@ func (a *API) reconcileCatalog(c *gin.Context) {
 	if changes == nil {
 		changes = []string{}
 	}
-	response.Success(c, gin.H{"changes": changes, "published": idsOrEmpty(res.Published), "delisted": idsOrEmpty(res.Delisted)})
+	out := gin.H{"changes": changes, "published": idsOrEmpty(res.Published), "delisted": idsOrEmpty(res.Delisted)}
+	if mf != nil {
+		failed := make([]gin.H, 0, len(res.Failed))
+		for _, id := range sortedIDs(res.Failed) {
+			failed = append(failed, gin.H{"model_id": id, "error": res.Failed[id]})
+		}
+		out["failed"] = failed
+		fail(c, err, out)
+		return
+	}
+	response.Success(c, out)
+}
+
+func sortedIDs(m map[int64]string) []int64 {
+	out := make([]int64, 0, len(m))
+	for id := range m {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 func idsOrEmpty(ids []int64) []int64 {

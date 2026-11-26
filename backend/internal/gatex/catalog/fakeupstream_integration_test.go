@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -39,7 +40,18 @@ type fakeUpstream struct {
 	inFlight    atomic.Int64
 	maxInFlight atomic.Int64
 	delay       time.Duration
+	// hook runs at the start of every call (outside the locks), e.g. to edit
+	// an account behind GateX's back or cancel a request in mid-run.
+	hook func(op string)
+	// broken: accounts whose reads fail.
+	broken map[int64]error
+	// credWrites counts account updates that carried more than group ids.
+	credWrites atomic.Int64
 }
+
+// wsExtraKey is upstream's Responses WebSocket v2 flag on an OpenAI API key
+// account: the provider record's, never written by the catalog.
+const wsExtraKey = "openai_apikey_responses_websockets_v2_enabled"
 
 func newFakeUpstream(acc *fakeAccounts) *fakeUpstream {
 	return &fakeUpstream{acc: acc, nextID: 100, groups: map[int64]*service.Group{},
@@ -55,6 +67,9 @@ func (u *fakeUpstream) failNext(op string, n int, err error) {
 
 // enter marks one upstream call; it returns the injected failure, if any.
 func (u *fakeUpstream) enter(op string, write bool) (func(), error) {
+	if h := u.hook; h != nil {
+		h(op)
+	}
 	n := u.inFlight.Add(1)
 	for {
 		m := u.maxInFlight.Load()
@@ -111,6 +126,9 @@ func (u *fakeUpstream) GetAccount(_ context.Context, id int64) (*service.Account
 	if err != nil {
 		return nil, err
 	}
+	if err := u.broken[id]; err != nil {
+		return nil, err
+	}
 	u.acc.mu.Lock()
 	defer u.acc.mu.Unlock()
 	a := u.acc.byID[id]
@@ -132,34 +150,18 @@ func (u *fakeUpstream) UpdateAccount(_ context.Context, id int64, in *service.Up
 	if a == nil {
 		return nil, service.ErrAccountNotFound
 	}
-	if in.Credentials != nil {
-		a.Credentials = deepCopy(in.Credentials)
+	rest := *in
+	rest.GroupIDs, rest.SkipMixedChannelCheck = nil, false
+	if !reflect.DeepEqual(rest, service.UpdateAccountInput{}) {
+		// The catalog writes group membership only (credentials belong to the
+		// provider record); anything else here is a bug.
+		u.credWrites.Add(1)
+		return nil, errors.New("fake upstream: the catalog sent more than group membership")
 	}
 	if in.GroupIDs != nil {
 		a.GroupIDs = append([]int64{}, (*in.GroupIDs)...)
 	}
 	return copyAccount(a), nil
-}
-
-func (u *fakeUpstream) UpdateAccountExtra(_ context.Context, id int64, updates map[string]any) error {
-	done, err := u.enter("UpdateAccountExtra", true)
-	defer done()
-	if err != nil {
-		return err
-	}
-	u.acc.mu.Lock()
-	defer u.acc.mu.Unlock()
-	a := u.acc.byID[id]
-	if a == nil {
-		return service.ErrAccountNotFound
-	}
-	if a.Extra == nil {
-		a.Extra = map[string]any{}
-	}
-	for k, v := range updates {
-		a.Extra[k] = v
-	}
-	return nil
 }
 
 func checkAllowlist(al service.GroupModelAllowlist) error {
@@ -172,6 +174,7 @@ func checkAllowlist(al service.GroupModelAllowlist) error {
 func copyGroup(g *service.Group) *service.Group {
 	cp := *g
 	cp.ModelAllowlist.Models = append([]string{}, g.ModelAllowlist.Models...)
+	cp.ModelPricing = append([]service.ChannelModelPricing{}, g.ModelPricing...)
 	return &cp
 }
 
@@ -185,9 +188,25 @@ func (u *fakeUpstream) GetGroup(_ context.Context, id int64) (*service.Group, er
 	defer u.mu.Unlock()
 	g := u.groups[id]
 	if g == nil {
-		return nil, errors.New("group not found")
+		return nil, service.ErrGroupNotFound
 	}
 	return copyGroup(g), nil
+}
+
+func (u *fakeUpstream) FindGroupByName(_ context.Context, name string) (*service.Group, error) {
+	done, err := u.enter("FindGroupByName", false)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, g := range u.groups {
+		if g.Name == name {
+			return copyGroup(g), nil
+		}
+	}
+	return nil, nil
 }
 
 func (u *fakeUpstream) CreateGroup(_ context.Context, in *service.CreateGroupInput) (*service.Group, error) {
@@ -204,7 +223,12 @@ func (u *fakeUpstream) CreateGroup(_ context.Context, in *service.CreateGroupInp
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	g := &service.Group{ID: u.id(), Name: in.Name, Platform: in.Platform, RateMultiplier: in.RateMultiplier, IsExclusive: in.IsExclusive,
+	for _, g := range u.groups {
+		if g.Name == in.Name {
+			return nil, service.ErrGroupExists
+		}
+	}
+	g := &service.Group{ID: u.id(), Name: in.Name, Description: in.Description, Platform: in.Platform, RateMultiplier: in.RateMultiplier, IsExclusive: in.IsExclusive,
 		Status: service.StatusActive, AllowMessagesDispatch: in.AllowMessagesDispatch, ModelAllowlist: in.ModelAllowlist}
 	u.groups[g.ID] = g
 	return copyGroup(g), nil
@@ -220,7 +244,10 @@ func (u *fakeUpstream) UpdateGroup(_ context.Context, id int64, in *service.Upda
 	defer u.mu.Unlock()
 	g := u.groups[id]
 	if g == nil {
-		return nil, errors.New("group not found")
+		return nil, service.ErrGroupNotFound
+	}
+	if in.ModelPricing != nil {
+		g.ModelPricing = append([]service.ChannelModelPricing{}, (*in.ModelPricing)...)
 	}
 	if in.ModelAllowlist != nil {
 		if err := checkAllowlist(*in.ModelAllowlist); err != nil {
@@ -345,6 +372,22 @@ func (u *fakeUpstream) GetChannel(_ context.Context, id int64) (*service.Channel
 	return copyChannel(c), nil
 }
 
+func (u *fakeUpstream) FindChannelByName(_ context.Context, name string) (*service.Channel, error) {
+	done, err := u.enter("FindChannelByName", false)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, c := range u.channels {
+		if c.Name == name {
+			return copyChannel(c), nil
+		}
+	}
+	return nil, nil
+}
+
 func (u *fakeUpstream) CreateChannel(_ context.Context, in *service.CreateChannelInput) (*service.Channel, error) {
 	done, err := u.enter("CreateChannel", true)
 	defer done()
@@ -358,7 +401,7 @@ func (u *fakeUpstream) CreateChannel(_ context.Context, in *service.CreateChanne
 			return nil, service.ErrChannelExists
 		}
 	}
-	c := &service.Channel{ID: u.id(), Name: in.Name, Status: service.StatusActive, GroupIDs: append([]int64{}, in.GroupIDs...),
+	c := &service.Channel{ID: u.id(), Name: in.Name, Description: in.Description, Status: service.StatusActive, GroupIDs: append([]int64{}, in.GroupIDs...),
 		ModelPricing: in.ModelPricing, ModelMapping: in.ModelMapping, BillingModelSource: in.BillingModelSource, RestrictModels: in.RestrictModels}
 	u.channels[c.ID] = c
 	return copyChannel(c), nil
@@ -460,6 +503,28 @@ func (u *fakeUpstream) editChannel(id int64, fn func(c *service.Channel)) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	fn(u.channels[id])
+}
+
+// deleteGroup removes a group (upstream soft-deletes: it reads as not found).
+func (u *fakeUpstream) deleteGroup(id int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.groups, id)
+	for rid, r := range u.routes {
+		if r.GroupID == id {
+			delete(u.routes, rid)
+		}
+	}
+}
+
+func (u *fakeUpstream) deleteChannel(id int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.channels, id)
+}
+
+func (u *fakeUpstream) routeCount(groupID int64) int {
+	return len(u.routeMap(groupID))
 }
 
 func (u *fakeUpstream) addRoute(groupID int64, code, platform string) {

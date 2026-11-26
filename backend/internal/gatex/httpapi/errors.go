@@ -178,7 +178,11 @@ var errTable = []errEntry{
 	{err: catalog.ErrReconcileFailed, status: http.StatusBadGateway, reason: "GATEX_MODEL_PUBLISH_FAILED", msg: "the public gateway could not be updated; the change is kept and a retry completes it", kind: kindWithData},
 	{err: catalog.ErrNoUpstream, status: http.StatusServiceUnavailable, reason: "GATEX_MODEL_PUBLISH_UNAVAILABLE", msg: "publication is not available on this server"},
 	{err: catalog.ErrNotPublishable, status: http.StatusBadRequest, reason: "GATEX_MODEL_NOT_PUBLISHABLE", msg: "the model cannot be published yet", kind: kindWithData},
-	{err: catalog.ErrSourceNeedsMapping, status: http.StatusBadRequest, reason: "GATEX_MODEL_SOURCE_NEEDS_MAPPING", msg: "the account has no model mapping; publish under the upstream model name or give the account a mapping", kind: kindWithData},
+	{err: catalog.ErrNotInProviderMapping, status: http.StatusBadRequest, reason: "GATEX_MODEL_SOURCE_NOT_IN_PROVIDER", msg: "the provider account does not serve this code with the source's upstream model; add the model to the provider first", kind: kindWithData},
+	{err: catalog.ErrAccessConflict, status: http.StatusConflict, reason: "GATEX_MODEL_ACCESS_CONFLICT", msg: "the code is a variant of a served code with different access; the group allowlist could not tell them apart", kind: kindWithData},
+	// A reconciliation cause: it reaches a handler wrapped in ErrReconcileFailed
+	// (matched first, 502); listed for completeness.
+	{err: catalog.ErrForeignPublicObject, status: http.StatusConflict, reason: "GATEX_PUBLIC_NAME_TAKEN", msg: "an upstream group or channel already uses GateX's public name; rename it"},
 	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code", kind: kindWithData},
@@ -191,6 +195,7 @@ var errTable = []errEntry{
 	{err: catalog.ErrAccountNotFound, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_FOUND", msg: "a source account does not exist", kind: kindWithData},
 	{err: catalog.ErrAccountUnsupported, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_UNSUPPORTED", msg: "only API key accounts can serve catalog models", kind: kindWithData},
 	{err: catalog.ErrPlatformMismatch, status: http.StatusBadRequest, reason: "GATEX_MODEL_PLATFORM_MISMATCH", msg: "a source account is on another platform than the model", kind: kindWithData},
+	{err: catalog.ErrAccountNotProvider, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_PROVIDER", msg: "only model provider accounts can serve catalog models", kind: kindWithData},
 	{err: catalog.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_MODEL_INVALID", msg: "invalid model field", kind: kindWithData},
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
 	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published, with no publication in progress, can be deleted"},

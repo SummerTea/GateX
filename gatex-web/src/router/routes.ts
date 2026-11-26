@@ -161,6 +161,12 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/team/TeamDashboardView.vue'),
     meta: { titleKey: 'nav.teamDashboard', access: 'member', roles: TEAM_ROLES, layout: 'app' }
   },
+  {
+    path: '/team/model-grants',
+    name: 'team-model-grants',
+    component: () => import('@/views/team/ModelGrantsView.vue'),
+    meta: { titleKey: 'nav.modelGrants', access: 'member', roles: TEAM_ROLES, layout: 'app' }
+  },
   // 团队用量 became the team dashboard; old links keep their team, range and 含下级.
   { path: '/team/usage', redirect: (to) => ({ name: 'team-dashboard', query: to.query }) },
   {

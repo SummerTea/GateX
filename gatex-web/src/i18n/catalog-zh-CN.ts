@@ -20,7 +20,12 @@ export const catalogApiErrors = {
   GATEX_MODEL_ACCOUNT_NOT_PROVIDER: '只有模型供应商的账号可以作为来源',
   GATEX_MODEL_SOURCE_NOT_IN_PROVIDER: '模型供应商的映射里没有这个编码：请先在模型供应商里添加该模型',
   GATEX_MODEL_ACCESS_CONFLICT: '这个编码与一个已发布、可见范围不同的编码互为变体，白名单无法区分',
-  GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 GateX 创建的，请先改名'
+  GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 GateX 创建的，请先改名',
+  // 模型授权 (S3)
+  GATEX_GRANT_MODEL_NOT_FOUND: '模型不存在，或不在你可授权的范围内',
+  GATEX_GRANT_MODEL_OPEN: '这个模型对所有人开放，请先把可用范围设为仅授权成员',
+  GATEX_GRANT_NOT_HELD: '只能转授你自己已获授权的模型',
+  GATEX_GRANT_MEMBER_NOT_FOUND: '成员不存在，或不在你的管理范围内'
 }
 
 /** Messages of the 模型目录 management page (platform administrator): merged into the catalogue as `catalogAdmin` by ./index.ts. */
@@ -64,6 +69,7 @@ export default {
   access: { all: '所有人', granted: '仅授权成员' },
   // Access is the model's and applies at once (not part of the draft).
   setAccess: { granted: '设为仅授权成员', all: '设为所有人可用' },
+  grantMembers: '授权成员',
   accessMessage: {
     granted: '「{code}」将只对已授权的成员开放，立即生效。确定继续吗？',
     all: '「{code}」将对所有人开放，立即生效。确定继续吗？'

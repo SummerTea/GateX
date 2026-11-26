@@ -69,6 +69,7 @@ export default {
     teamLimits: '成员限额',
     teamManage: '团队管理',
     teamDashboard: '仪表盘',
+    modelGrants: '模型授权',
     platformOps: '运维监控',
     modelCatalog: '模型目录',
     routing: '路由策略',

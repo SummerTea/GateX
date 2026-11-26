@@ -82,7 +82,11 @@ export const menu: MenuItem[] = [
     labelKey: 'nav.sectionTeam',
     icon: 'users',
     roles: TEAM_ROLES,
-    children: [{ key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members', '/team/member-limits'], roles: TEAM_ROLES }]
+    children: [
+      { key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members', '/team/member-limits'], roles: TEAM_ROLES },
+      // Member model grants (models with access 仅授权成员); a team admin passes on what it holds.
+      { key: 'model-grants', labelKey: 'nav.modelGrants', icon: 'key', to: '/team/model-grants', roles: TEAM_ROLES }
+    ]
   },
   {
     key: 'system',

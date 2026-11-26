@@ -54,7 +54,8 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队'])
     // one 仪表盘 entry (no separate 工作台), opening on 团队
     // 限流策略 is the platform administrator's: a team administrator sets a member's limits on 团队管理 → 成员
-    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '调用明细', '账单 & 充值', '团队管理'])
+    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '调用明细', '账单 & 充值', '团队管理', '模型授权'])
+    expect($$('nav a').find((a) => a.textContent!.trim() === '模型授权')!.getAttribute('href')).toBe('/team/model-grants')
     expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/team/dashboard')
     expect($$('[data-test=external-mark]')).toHaveLength(0)
   })
@@ -68,7 +69,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
       '仪表盘', '运维监控', 'API 密钥',
       '模型供应商', '模型目录', '路由策略', '限流策略',
       '调用明细', '账单 & 充值',
-      '团队管理',
+      '团队管理', '模型授权',
       '用户管理', '公告管理', '审计日志', '系统状态', '系统设置'
     ])
     const href = (label: string) => $$('nav a').find((a) => a.textContent!.trim() === label)!.getAttribute('href')
@@ -81,6 +82,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     expect(href('模型供应商')).toBe('/platform/providers')
     expect(href('路由策略')).toBe('/platform/routing')
     expect(href('限流策略')).toBe('/team/limits')
+    expect(href('模型授权')).toBe('/team/model-grants')
     expect(href('用户管理')).toBe('/platform/users')
     expect(href('系统状态')).toBe('/platform/system')
     expect(href('系统设置')).toBe('/platform/settings')
@@ -94,7 +96,7 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     const { answered } = await open('admin@gatex.dev', 0, '/dashboard', () => setMockFlags({ model_plaza_enabled: false, ops_monitoring_enabled: false }))
     await answered()
     await settled()
-    expect(labels()).toHaveLength(15)
+    expect(labels()).toHaveLength(16)
     expect(labels()).toEqual(expect.arrayContaining(['运维监控', '模型目录', '系统设置']))
   })
 })

@@ -38,6 +38,8 @@ const ACTIONS: Record<string, string> = {
   'gatex.team.members.balance.create': '调拨或收回余额',
   'gatex.team.members.limits.update': '修改成员限额',
   'gatex.team.keys.update': '启停成员密钥',
+  'gatex.team.model_grants.members.create': '授予模型权限',
+  'gatex.team.model_grants.members.delete': '撤销模型权限',
 
   // GateX platform administration (/gatex/admin)
   'gatex.admin.users.create': '新建用户',

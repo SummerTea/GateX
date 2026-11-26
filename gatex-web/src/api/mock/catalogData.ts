@@ -175,9 +175,14 @@ export function mockCatalogModel(id: number): StoredModel | undefined {
 }
 
 /** Test hook: put a model into a state the flows reach only in rare cases (a queued intent, a failed republish). */
-export function patchMockCatalogModel(id: number, patch: Partial<Pick<StoredModel, 'status' | 'pending_action' | 'last_publish_error'>>): void {
+export function patchMockCatalogModel(id: number, patch: Partial<Pick<StoredModel, 'status' | 'pending_action' | 'last_publish_error' | 'access'>>): void {
   const m = models.find((x) => x.id === id)
   if (m) Object.assign(m, patch)
+}
+
+/** 模型授权 (modelGrantsData.ts): every model with its access and the name grants show (published, else draft). */
+export function mockCatalogGrantView(): Array<{ id: number; code: string; display_name: string; platform: string; status: StoredModel['status']; access: StoredModel['access'] }> {
+  return models.map((m) => ({ id: m.id, code: m.code, display_name: m.published?.display_name || m.draft?.display_name || '', platform: m.platform, status: m.status, access: m.access }))
 }
 
 /** Test hook: let another writer change a model in between (the next write with the old row_version is stale). */

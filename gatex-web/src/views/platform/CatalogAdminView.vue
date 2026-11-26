@@ -97,6 +97,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import {
   deleteCatalogModel,
   delistCatalogModel,
@@ -123,6 +124,7 @@ import { PLATFORMS, platformName } from './providers/labels'
 
 const { t } = useI18n()
 const toast = useToast()
+const router = useRouter()
 
 const STATUSES = ['draft', 'published', 'delisted'] as const
 type PlatformFilter = (typeof PLATFORMS)[number] | ''
@@ -195,6 +197,8 @@ function menuItems(row: CatalogListItem): RowMenuItem[] {
     items.push({ key: 'publish', label: t(`catalogAdmin.publish.${pk}`), confirm: { title: t(`catalogAdmin.publish.${pk}`), message: t(`catalogAdmin.publishMessage.${pk}`, { code: row.code }) } })
   }
   items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: t(`catalogAdmin.accessMessage.${next}`, { code: row.code }) } })
+  // Who holds a 仅授权成员 model is managed on 模型授权 (团队), opened on this model.
+  if (row.access === 'granted') items.push({ key: 'grants', label: t('catalogAdmin.grantMembers') })
   if (gateway.value?.available && row.status === 'published') {
     items.push({ key: 'delist', label: t('catalogAdmin.delist'), danger: true, confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
   }
@@ -269,6 +273,8 @@ async function onAction(key: string, row: CatalogListItem): Promise<void> {
     if (key === 'edit') {
       editingId.value = row.id
       drawerOpen.value = true
+    } else if (key === 'grants') {
+      await router.push({ path: '/team/model-grants', query: { model: String(row.id) } })
     } else if (key === 'publish') {
       await publishCatalogModel(row.id, row.row_version)
       toast.success(t('catalogAdmin.toast.published'))

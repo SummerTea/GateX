@@ -21,13 +21,13 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('a team admin adds 限流策略 and 团队管理 and nothing that has no page', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills', 'team', 'team-manage'])
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills', 'team', 'team-manage', 'model-grants'])
   })
 
   it('a platform admin (who is also a team admin) sees every section; there is no 高级控制台 section', () => {
     expect(sections(['platform_admin', 'team_admin'])).toEqual(['overview', 'models', 'billing', 'team', 'system'])
     expect(keys(['platform_admin', 'team_admin'], ALL)).toEqual(
-      expect.arrayContaining(['dashboard', 'p-ops', 'keys', 'p-accounts', 'p-models', 'p-routing', 'limits', 'usage', 'bills', 'team-manage', 'p-people', 'p-announcements', 'p-audit', 'p-system', 'p-settings'])
+      expect.arrayContaining(['dashboard', 'p-ops', 'keys', 'p-accounts', 'p-models', 'p-routing', 'limits', 'usage', 'bills', 'team-manage', 'model-grants', 'p-people', 'p-announcements', 'p-audit', 'p-system', 'p-settings'])
     )
     expect(keys(['platform_admin', 'team_admin'], ALL)).not.toContain('console')
   })
@@ -143,6 +143,14 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(entry).toMatchObject({ to: '/platform/providers', roles: ['platform_admin'] })
     expect(keys(['platform_admin'])).toContain('p-accounts')
     for (const role of [['team_admin'], ['team_member']] as Role[][]) expect(keys(role)).not.toContain('p-accounts')
+  })
+
+  it('模型授权 sits in 团队 after 团队管理, for team and platform administrators only', () => {
+    const team = (roles: Role[]) => visibleMenu(menu, roles).find((s) => s.key === 'team')?.children?.map((c) => c.key)
+    expect(team(['team_admin'])).toEqual(['team-manage', 'model-grants'])
+    expect(team(['platform_admin', 'team_admin'])).toEqual(['team-manage', 'model-grants'])
+    expect(team(['team_member'])).toBeUndefined()
+    expect(flat(menu).find((i) => i.key === 'model-grants')).toMatchObject({ to: '/team/model-grants', labelKey: 'nav.modelGrants', roles: ['team_admin', 'platform_admin'] })
   })
 
   it('团队管理 stays highlighted on both of its pages', () => {

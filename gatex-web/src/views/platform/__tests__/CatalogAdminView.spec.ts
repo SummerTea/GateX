@@ -152,7 +152,7 @@ describe('row actions', () => {
     await mount()
     expect(await menuLabels('gpt-5')).toEqual(['设为仅授权成员', '下架'])
     expect(await menuLabels('gpt-4o')).toEqual(['发布更新', '设为仅授权成员', '下架'])
-    expect(await menuLabels('claude-opus-5-5')).toEqual(['重新发布', '设为所有人可用'])
+    expect(await menuLabels('claude-opus-5-5')).toEqual(['重新发布', '设为所有人可用', '授权成员'])
     expect(await menuLabels('gemini-2.5-pro')).toEqual(['发布', '设为仅授权成员', '删除'])
     expect(await menuLabels('gpt-image-1')).toEqual(['重试发布', '设为仅授权成员', '取消发布'])
   })
@@ -212,7 +212,7 @@ describe('row actions', () => {
     expect(cell('claude-opus-5-5', 'row-status')).toBe('已下架待对账仅授权成员')
     expect(rowOf('claude-opus-5-5').querySelector('[data-test=row-unreconciled]')).not.toBeNull()
     expect(rowOf('claude-opus-5-5').querySelector('[data-test=row-failed]')).toBeNull()
-    expect(await menuLabels('claude-opus-5-5')).toEqual(['重试发布', '设为所有人可用', '取消发布'])
+    expect(await menuLabels('claude-opus-5-5')).toEqual(['重试发布', '设为所有人可用', '授权成员', '取消发布'])
     // A published model has nothing to cancel, and a plain delisted one neither.
     expect(await menuLabels('gpt-5')).not.toContain('取消发布')
     await confirmed('claude-opus-5-5', '取消发布')
@@ -266,6 +266,17 @@ describe('row actions', () => {
     expect(after.draft!.id).toBe(before.published!.id)
     expect(rowOf('gpt-5').querySelector('[data-test=row-pending]')).toBeNull()
     expect(cap.where('PUT', '/catalog/models/')).toHaveLength(0)
+  })
+
+  it('授权成员 is offered only on 仅授权成员 models and opens 模型授权 on that model', async () => {
+    const { router } = await mount()
+    router.addRoute({ path: '/team/model-grants', component: { render: () => null } })
+    expect(await menuLabels('gpt-5')).not.toContain('授权成员')
+    expect(await menuLabels('gemini-2.5-pro')).not.toContain('授权成员')
+    click(await rowMenu('claude-opus-5-5', '授权成员'))
+    await waitFor(() => router.currentRoute.value.path === '/team/model-grants')
+    expect(router.currentRoute.value.query).toEqual({ model: '4' })
+    expect($('[data-test=confirm-ok]')).toBeNull()
   })
 
   it('下架 asks first, sends the row version, and the status follows', async () => {

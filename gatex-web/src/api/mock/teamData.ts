@@ -1266,6 +1266,14 @@ export function mockKeyOwner(keyId: number): { key: { id: number; name: string }
   return null
 }
 
+/** 模型授权 (modelGrantsData.ts): a member row as the grant routes read it (null: no such row). */
+export function mockGrantMember(memberId: number): { member_id: number; email: string; display_name: string; team_id: number; team_name: string; team_path: string; removed: boolean; status: string; effective: boolean } | null {
+  const m = memberById(memberId)
+  if (!m) return null
+  const v = view(m)
+  return { member_id: m.id, email: v.person.email, display_name: v.person.display_name, team_id: m.team_id, team_name: v.team.name, team_path: v.team.path, removed: m.status === 'removed' || !!m.purged, status: m.status, effective: v.effective_status === 'active' }
+}
+
 /** The actor's own balance (upstream /auth/me `balance`). */
 export const balanceOf = (nativeId: number): number => balances.get(nativeId) ?? 0
 export const teamPlatformRow = (memberId: number): boolean => isPlatformRow(memberById(memberId)!)

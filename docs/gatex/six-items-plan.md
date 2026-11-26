@@ -18,6 +18,22 @@
 | 10 | Token 越线那一次 | 放行（事后计数） |
 | 11 | 调用明细后端筛选 | 需要 |
 
+## 进度（2026-11-26 12:40）
+
+| 项 | 状态 | feat 上的提交 |
+|---|---|---|
+| 1 藏控制台 + 系统设置（决定 1、2） | 已合并，walkenv 走查过 | `0d53432f9`、`b12d0d7d7`、`3cc970557` |
+| 5 高级调度默认开（决定 6） | 已合并（迁移 gatex_0007） | 同上 |
+| 6 限流策略 RPM/TPM（决定 7–10） | 已合并；walkenv 实测成员 3 次/分钟第 4 次 429 | `9a8cb56a2`、`b0af4dc91`、`df5946afe` |
+| 7 调用明细（决定 11） | 已合并；默认列在 1440/1764 宽不横向滚动 | `680ebfe17`…`ce1054c6a`、`09d35a186` |
+| 3 模型目录 S1（表、草稿、管理页） | 已合并 | `d143110de`…`f2e883c2b` |
+| 3 模型目录 S2（发布对账、公共网关） | 进行中（b-catalog，迁移 gatex_0010） | — |
+| 4 供应商两种接入（S4） | 进行中（b-rate，迁移 gatex_0011） | — |
+| 3 成员级授权 + 网关钩子（S3） | 等 S2 合并后开始 | — |
+| 界面细节（下拉可读屏、空列表单按钮、弹层留在弹窗内） | 已合并 | `6079cca89`、`a4da0400d`、`26fae1899` |
+
+已知：上游 `internal/service` 带 `-race` 有上游测试自身的数据竞争（与 GateX 无关，不带 `-race` 全过）；`handler/admin` 的 `TestGrokImportProbeFailureLogDoesNotIncludeErrorMessage` 并发跑偶发失败。
+
 ## 1. 屏蔽高级控制台和「高级运维」
 
 - 侧栏分区 `gatex-web/src/navigation/menu.ts:109-125`；页面内另有约 13 处 `/console/` 链接（OpsView、RoutingView、SchedulerSettingsCard、GroupRoutingDrawer、ModelCatalogView、LimitsView、BillingView、FeatureFlagsCard、providers/labels.ts、ProviderFormDrawer）。用 `grep -rn "/console" gatex-web/src` 重新清点。

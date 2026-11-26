@@ -64,6 +64,10 @@ export interface UsageRecord {
   account?: { id: number; name: string } | null
   /** The model actually sent upstream, when a mapping changed it. */
   upstream_model?: string | null
+  /** usage_logs.upstream_model_mismatch: the upstream answered with another model than it was sent (null = not recorded). */
+  upstream_model_mismatch?: boolean | null
+  /** The model the upstream answered with. */
+  upstream_response_model?: string | null
 }
 
 /** service.UsageStats (GET /usage/stats) */
@@ -368,6 +372,8 @@ export interface PlatformUsageRecordRaw extends TeamUsageRecordRaw {
   upstream_endpoint: string | null
   reasoning_effort: string | null
   image_count: number
+  upstream_model_mismatch: boolean | null
+  upstream_response_model: string | null
 }
 
 export interface PlatformUsagePage extends Omit<TeamUsagePage, 'items'> {
@@ -420,7 +426,9 @@ export function fromPlatformRecord(r: PlatformUsageRecordRaw): UsageRecord {
       ? { name: r.member_display_name || r.member_email, email: r.member_email, team_code: r.team_code, team_name: r.team_name, member_status: r.member_status }
       : null,
     account: r.account_id !== null ? { id: r.account_id, name: r.account_name } : null,
-    upstream_model: r.upstream_model
+    upstream_model: r.upstream_model,
+    upstream_model_mismatch: r.upstream_model_mismatch ?? null,
+    upstream_response_model: r.upstream_response_model ?? null
   }
 }
 

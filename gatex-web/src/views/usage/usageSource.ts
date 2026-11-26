@@ -21,6 +21,8 @@ import {
   rangeDays,
   TEAM_RANGE_MAX_DAYS,
   toUsageParams,
+  windowProblem,
+  type InstantRange,
   type PlatformUsageFilterValues,
   type TeamUsageFilterValues,
   type UsageFilterValues
@@ -34,6 +36,11 @@ export interface UsageListQuery<V = UsageFilterValues> {
   sort: { by: string; order: 'asc' | 'desc' }
   filters: V
   signal: AbortSignal
+  /**
+   * The query was just applied (搜索, reset, a sort, a retry): a source that resolves a relative window resolves
+   * it again. Paging back and forth and the export leave it unset and keep the window of the query.
+   */
+  fresh?: boolean
 }
 
 /** The numbers of the stats strip. */
@@ -157,19 +164,23 @@ export function teamUsageSource(ownTeamId: () => number): UsageSource<TeamUsageF
   }
 }
 
-/** The window of a platform request, refused here when the server would refuse it (a deep link can carry any). */
-function platformWindow(f: PlatformUsageFilterValues): { from: Date; to: Date } {
-  const w = effectiveInstants(f.time)
-  if (w.from.getTime() >= w.to.getTime()) throw { message: i18n.global.t('team.usage.rangeInverted') }
-  if (w.to.getTime() - w.from.getTime() > TEAM_RANGE_MAX_DAYS * 86400000) throw { message: i18n.global.t('team.usage.rangeTooLarge', { max: TEAM_RANGE_MAX_DAYS }) }
+/**
+ * The window of a request, refused here when the server would refuse it (a deep link can carry any). `now` is the
+ * frozen instant of the query (see platformUsageSource).
+ */
+export function checkedWindow(range: InstantRange, now: Date): { from: Date; to: Date } {
+  const w = effectiveInstants(range, now)
+  const problem = windowProblem(w)
+  if (problem === 'inverted') throw { message: i18n.global.t('team.usage.rangeInverted') }
+  if (problem === 'tooLarge') throw { message: i18n.global.t('team.usage.rangeTooLarge', { max: TEAM_RANGE_MAX_DAYS }) }
   return w
 }
 
 const optNum = (v: number | null): number | undefined => (v === null ? undefined : v)
 
-/** The query of GET /gatex/admin/usage-records for the applied filters (no paging). */
-export function toPlatformParams(f: PlatformUsageFilterValues): PlatformUsageParams {
-  const w = platformWindow(f)
+/** The query of GET /gatex/admin/usage-records for the applied filters (no paging), the open window ending at `now`. */
+export function toPlatformParams(f: PlatformUsageFilterValues, now = new Date()): PlatformUsageParams {
+  const w = checkedWindow(f.time, now)
   return {
     start: w.from.toISOString(),
     end: w.to.toISOString(),
@@ -200,12 +211,17 @@ export function toPlatformParams(f: PlatformUsageFilterValues): PlatformUsagePar
  * cursor paging like the team list, the membership (person and team) of each row attached by the server. It has
  * no single-record endpoint, so the drawer shows the row, and no summary (the page has no stats strip).
  *
+ * The window: an open one ("the last 24 hours", a start with no end) ends at the instant the query was applied.
+ * That instant is frozen when the query is applied (`fresh`, or filters the source has not seen) and reused
+ * for every later page of it, going back to the first included, and for the export: a window recomputed per
+ * request would slide while one pages, and rows would fall between two pages.
+ *
  * The total: `with_total` makes the server count the filtered set (bounded; it may answer without one). It is
- * asked for on the first page of a query only and kept while paging through the same filters, the list's
- * pager and the export alike. One source per list: it remembers the last total.
+ * asked for on the first page of a query and kept while paging through the same query, the list's pager and
+ * the export alike. One source per list: it remembers the last query.
  */
 export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
-  let known: { query: string; total: number | undefined } | null = null
+  let frozen: { query: string; now: Date; total: number | undefined } | null = null
   return {
     paging: 'cursor',
     maxPageSize: 100,
@@ -213,20 +229,23 @@ export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
     columns: ['user', 'account'],
     showUpstream: true,
     async list(q) {
-      const filters = toPlatformParams(q.filters)
-      const query = JSON.stringify([filters, q.sort.order])
+      // The filters as applied, before the window is resolved: the key of the frozen instant and of the total
+      // (neither depends on the order, so the export, always newest first, shares them with an oldest-first table).
+      const query = JSON.stringify(q.filters)
       const first = q.cursor === null
+      const now = (first && q.fresh) || frozen?.query !== query ? new Date() : frozen!.now
+      const filters = toPlatformParams(q.filters, now)
       const res = await listPlatformUsageRecords(
         { ...filters, sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100), with_total: first || undefined },
         q.signal
       )
-      if (first) known = { query, total: res.total }
-      const total = known?.query === query ? known.total : undefined
+      if (first || frozen?.query !== query) frozen = { query, now, total: res.total }
+      const total = frozen.total
       return { items: res.items.map(fromPlatformRecord), nextCursor: res.has_more && res.next_cursor ? res.next_cursor : null, ...(total === undefined ? {} : { total }) }
     },
     range: (f) => {
-      const w = effectiveInstants(f.time)
-      return { from: formatDate(w.from), to: formatDate(w.to) }
+      const w = effectiveInstants(f.time, frozen?.now ?? new Date())
+      return { from: formatDate(w.from), to: formatDate(new Date(w.to.getTime() - 1000)) }
     }
   }
 }

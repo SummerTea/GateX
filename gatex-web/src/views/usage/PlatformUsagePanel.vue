@@ -1,7 +1,7 @@
 <template>
   <UsageRecordsPanel :source="source" :fields="platformUsageFields">
     <template #filters="{ list }">
-      <PlatformUsageFilterBar :filters="list.filters" @search="list.search" @reset="list.reset()" @draft="(p) => Object.assign(list.filters, p)" />
+      <PlatformUsageFilterBar :filters="list.filters" :applied="list.applied.value" @search="list.search" @reset="list.reset()" @draft="(p) => Object.assign(list.filters, p)" />
     </template>
     <template #toolbar>
       <ColumnSettingsMenu :api="columns" />

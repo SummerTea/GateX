@@ -125,8 +125,10 @@ const STRAY_MEMBER: MockUsageMember = { member_id: 0, native_user_id: STRAY.user
 function platformRow(raw: TeamUsageRecordRaw, r: UsageRecord, i: number, userId: number, userEmail: string, memberId: number): PlatformUsageRecordRaw {
   const fam = FAMILY[r.model.split('-')[0]] ?? FAMILY.gpt
   const account = fam.accounts[(i + memberId) % fam.accounts.length]
-  // Old rows carry no upstream model; some calls were answered by a dated model (a mismatch).
+  // Old rows carry no upstream model; some calls were mapped to a dated model. Upstream's mismatch flag compares the
+  // model sent with the one the upstream answered with (service.upstreamModelMismatch): a few answers name another.
   const upstream = i % 9 === 8 ? null : i % 4 === 1 ? fam.dated : r.model
+  const response = upstream === null ? null : i % 6 === 3 ? `${upstream}-fallback` : upstream
   const mode = i % 11 === 5 ? 'per_request' : i % 13 === 7 ? 'image' : 'token'
   const ip = memberId ? `10.${20 + (memberId % 5)}.${memberId}.${10 + (i % 3)}` : i % 2 ? '2001:db8::17' : '198.51.100.24'
   // A member without seeded keys calls through a default key (upstream rows always name one).
@@ -168,7 +170,9 @@ function platformRow(raw: TeamUsageRecordRaw, r: UsageRecord, i: number, userId:
     upstream_model: upstream,
     upstream_endpoint: fam.endpoint,
     reasoning_effort: r.reasoning_effort ?? null,
-    image_count: mode === 'image' ? 2 : 0
+    image_count: mode === 'image' ? 2 : 0,
+    upstream_response_model: response,
+    upstream_model_mismatch: upstream === null ? null : response !== upstream
   }
 }
 
@@ -370,7 +374,8 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
       })
     return [...members, ...strays]
   }
-  const mismatchOf = (r: PlatformUsageRecordRaw): boolean => r.upstream_model !== null && r.upstream_model !== r.model
+  /** The stored flag, as the server's `IS TRUE` / `IS FALSE` reads it: a row without one matches neither. */
+  const mismatchIs = (r: PlatformUsageRecordRaw, want: boolean): boolean => r.upstream_model_mismatch === want
   const tokensOf = (r: PlatformUsageRecordRaw): number => r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens
   const adminFilter = (c: Req): AdminUsageRecord[] => {
     const p = q(c)
@@ -540,7 +545,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p.request_type !== undefined && r.request_type !== str(p.request_type)) return false
         if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false
         if (p.billing_mode !== undefined && (r.billing_mode || 'token') !== str(p.billing_mode)) return false
-        if (p.upstream_model_mismatch !== undefined && mismatchOf(r) !== truthy(p.upstream_model_mismatch)) return false
+        if (p.upstream_model_mismatch !== undefined && !mismatchIs(r, truthy(p.upstream_model_mismatch))) return false
         for (const b of bounds) {
           if (b.lo === null && b.hi === null) continue
           const v = value[b.n](r)

@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
 import { GxButton } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import UsagePopover from './UsagePopover.vue'
-import { parseWallSeconds, TEAM_RANGE_MAX_DAYS, wallSeconds, type InstantRange } from './usageFilters'
+import { parseWallSeconds, TEAM_RANGE_MAX_DAYS, wallProblem, wallSeconds, type InstantRange } from './usageFilters'
 
 /**
  * The time window to the second (AIStack's RangePicker with showTime): presets, or two wall times in the
@@ -73,6 +73,10 @@ function norm(raw: string): string {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) ? `${s}:00` : s
 }
 
+/**
+ * A preset as wall times, both ends inclusive: it ends at the second it is picked (yesterday: the last second
+ * before midnight). 近 24 小时 is the open window, resolved when the query is applied and kept while paging.
+ */
 function windowOf(p: Preset, now = new Date()): InstantRange {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const back = (days: number) => new Date(now.getTime() - days * 86400000)
@@ -82,7 +86,7 @@ function windowOf(p: Preset, now = new Date()): InstantRange {
     case 'today':
       return { from: wallSeconds(midnight), to: wallSeconds(now) }
     case 'yesterday':
-      return { from: wallSeconds(new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - 1)), to: wallSeconds(midnight) }
+      return { from: wallSeconds(new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - 1)), to: wallSeconds(new Date(midnight.getTime() - 1000)) }
     case 'last7d':
       return { from: wallSeconds(back(7)), to: wallSeconds(now) }
     case 'last14d':
@@ -97,13 +101,22 @@ function pick(p: Preset): void {
   pop.value?.close(true)
 }
 
+/** Both ends are inclusive to the second: from = to is a one-second window. */
 function confirm(): void {
   const r = { from: norm(from.value), to: norm(to.value) }
+  for (const [v, name] of [
+    [r.from, t('usageAll.filter.from')],
+    [r.to, t('usageAll.filter.to')]
+  ] as const) {
+    const why = v ? wallProblem(v) : null
+    // A wall time the clocks skip (the hour lost to daylight saving) is not an instant here: say so, not "inverted".
+    if (why === 'gap') return void (problem.value = t('usageAll.timeGap', { name }))
+    if (why) return void (problem.value = t('team.usage.rangeInverted'))
+  }
   const a = r.from ? parseWallSeconds(r.from) : null
   const b = r.to ? parseWallSeconds(r.to) : null
-  if ((r.from && !a) || (r.to && !b)) return void (problem.value = t('team.usage.rangeInverted'))
-  if (a && b && a.getTime() >= b.getTime()) return void (problem.value = t('team.usage.rangeInverted'))
-  if (a && b && b.getTime() - a.getTime() > TEAM_RANGE_MAX_DAYS * 86400000) return void (problem.value = t('team.usage.rangeTooLarge', { max: TEAM_RANGE_MAX_DAYS }))
+  if (a && b && a.getTime() > b.getTime()) return void (problem.value = t('team.usage.rangeInverted'))
+  if (a && b && b.getTime() + 1000 - a.getTime() > TEAM_RANGE_MAX_DAYS * 86400000) return void (problem.value = t('team.usage.rangeTooLarge', { max: TEAM_RANGE_MAX_DAYS }))
   emit('update:modelValue', r)
   pop.value?.close(true)
 }

@@ -32,13 +32,14 @@
         <GxButton type="submit" variant="primary" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
       </div>
     </div>
+    <!-- In the flow, under the row: it pushes the table down instead of covering its header. -->
     <div
       v-if="secondary.length"
       v-show="expanded"
-      class="absolute inset-x-0 top-full z-30 mt-2 grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface p-3 shadow-card sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
+      class="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-border bg-canvas p-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
       data-test="fit-filter-more"
     >
-      <div v-for="f in secondary" :key="f.key" :class="['min-w-0', f.span === 2 && 'sm:col-span-2', f.active && 'fit-active']" :data-field="f.key">
+      <div v-for="f in secondary" :key="f.key" :class="['min-w-0', f.span === 2 && 'sm:col-span-2']" :data-field="f.key">
         <slot :name="`field-${f.key}`" />
       </div>
     </div>
@@ -54,9 +55,10 @@ import { countVisible, type FitField } from './fitFilter'
 
 /**
  * AIStack's query filter (components/ui/QueryFilter.tsx): one row of as many fields as the width holds, the
- * rest in a floating 更多筛选 panel; a field that deviates from its default is outlined, and the 更多筛选 button
- * counts the outlined ones it hides. Fields edit a draft; only 搜索 (or Enter in a text field) applies it.
- * Each field is the slot `field-<key>`; fields carry no caption (the control names itself).
+ * rest in a 更多筛选 panel that opens under the row (in the flow, so the table moves down and its header stays in
+ * view). The 更多筛选 button counts the applied filters it hides (`active` is set from the applied query, not the
+ * draft). Fields edit a draft; only 搜索 (or Enter in a text field) applies it. Each field is the slot
+ * `field-<key>`; fields carry no caption (the control names itself).
  */
 const props = defineProps<{ fields: FitField[] }>()
 const emit = defineEmits<{ (e: 'search'): void; (e: 'reset'): void }>()
@@ -75,8 +77,7 @@ const secondary = computed(() => props.fields.slice(visibleCount.value))
 const hiddenActive = computed(() => secondary.value.filter((f) => f.active).length)
 
 function cellClass(f: FitField): string[] {
-  const width = f.span === 2 ? 'w-full sm:w-auto sm:flex-1 sm:min-w-[408px] sm:max-w-[488px]' : 'w-full sm:w-auto sm:flex-1 sm:min-w-[200px] sm:max-w-[240px]'
-  return ['min-w-0', width, ...(f.active ? ['fit-active'] : [])]
+  return ['min-w-0', f.span === 2 ? 'w-full sm:w-auto sm:flex-1 sm:min-w-[408px] sm:max-w-[488px]' : 'w-full sm:w-auto sm:flex-1 sm:min-w-[200px] sm:max-w-[240px]']
 }
 
 let observer: ResizeObserver | null = null
@@ -97,18 +98,9 @@ onMounted(() => {
   measure()
 })
 
-/** Click outside closes the panel; the teleported list of a select or a picker counts as inside. */
-function onPointerDown(e: PointerEvent): void {
-  if (!expanded.value) return
-  const el = e.target
-  if (!(el instanceof Element) || root.value?.contains(el) || el.closest('[role=listbox],[role=menu],[role=dialog],[role=tooltip]')) return
-  expanded.value = false
-}
-onMounted(() => document.addEventListener('pointerdown', onPointerDown))
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onPointerDown)
-  observer?.disconnect()
-})
+// The panel is part of the page (not a popover): it stays open until the toggle or Esc closes it, so working in
+// the table below does not make the layout jump.
+onBeforeUnmount(() => observer?.disconnect())
 watch(expanded, (open) => {
   if (!open) measure()
 })
@@ -123,12 +115,3 @@ function onEnter(e: KeyboardEvent): void {
   emit('search')
 }
 </script>
-
-<style scoped>
-/* An active filter: the control's own border in the brand colour, with a soft halo. */
-.fit-active :deep(.select-trigger),
-.fit-active :deep(.fit-control),
-.fit-active :deep(input.border) {
-  @apply border-brand-500 ring-2 ring-brand-100;
-}
-</style>

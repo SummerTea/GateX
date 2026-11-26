@@ -19,6 +19,8 @@
           aria-orientation="vertical"
           :aria-label="t('usageAll.columns.resize', { name: c.label })"
           :aria-valuenow="api.widthOf(c.key)"
+          :aria-valuemin="COLUMN_MIN_WIDTH"
+          :aria-valuemax="COLUMN_MAX_WIDTH"
           tabindex="0"
           class="absolute -right-3 top-1/2 h-5 w-2 -translate-y-1/2 cursor-col-resize rounded-sm after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-border hover:after:bg-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
           :data-test="`resize-${c.key}`"
@@ -39,10 +41,8 @@
             <p class="truncate text-fg" :title="row.who.email">{{ row.who.name }}</p>
             <p v-if="showEmailUnder(row.who.name, row.who.email)" class="truncate text-caption text-fg-muted">{{ row.who.email }}</p>
           </template>
-          <template v-else-if="row.user">
-            <p class="truncate text-fg" :title="row.user.email">{{ row.user.email }}</p>
-            <p class="truncate text-caption text-fg-muted">{{ t('usageAll.nonMember') }}</p>
-          </template>
+          <!-- An upstream user no member stands behind: the address alone (the team column is empty), 非成员 on hover. -->
+          <p v-else-if="row.user" class="truncate text-fg" :title="`${row.user.email}（${t('usageAll.nonMember')}）`" data-test="non-member">{{ row.user.email }}</p>
           <span v-else>-</span>
         </template>
 
@@ -58,7 +58,8 @@
 
         <template v-else-if="c.key === 'upstream'">
           <span v-if="!row.upstream_model" class="text-fg-muted">-</span>
-          <span v-else-if="row.upstream_model !== row.model" class="text-warning-700" :title="t('usageAll.mismatch')" data-test="upstream-mismatch">{{ row.upstream_model }}</span>
+          <!-- Marked by the stored flag the 模型映射 filter reads, so a marked row is one the filter finds. -->
+          <span v-else-if="row.upstream_model_mismatch === true" class="text-warning-700" :title="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })" data-test="upstream-mismatch">{{ row.upstream_model }}</span>
           <span v-else class="text-fg-muted" :title="row.upstream_model">{{ row.upstream_model }}</span>
         </template>
 
@@ -112,7 +113,7 @@ import type { UsageRecord } from '@/api/usageRecords'
 import { GxButton, GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
 import { formatNumber, showEmailUnder } from '@/components/house'
 import { GxIcon } from '@/components/icons'
-import { alignOf, type ColumnSettingsApi, type PlatformColumnKey } from './platformColumns'
+import { alignOf, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type PlatformColumnKey } from './platformColumns'
 import { wallSeconds } from './usageFilters'
 import { billingLabel, durationLabel, keyLabel, kindLabel, rowCost } from './usageLabels'
 
@@ -163,21 +164,29 @@ const costRows = (r: UsageRecord): Array<[string, string]> => [
   ['actual', rowCost(r.actual_cost)]
 ]
 
-/* ---- resizing: pointer drag on a header's edge; the width is stored with the other settings ---- */
+/*
+ * ---- resizing: pointer drag on a header's edge; the width is stored with the other settings when the drag ends ----
+ * One drag at a time: a new one ends the previous. A cancelled pointer (the system took it) ends it too, keeping the
+ * width reached so far.
+ */
 let stop: (() => void) | null = null
 function startResize(e: PointerEvent, k: PlatformColumnKey): void {
+  stop?.()
   const x0 = e.clientX
   const w0 = props.api.widthOf(k)
-  const move = (ev: PointerEvent) => props.api.setWidth(k, w0 + ev.clientX - x0)
-  const up = () => stop?.()
+  const move = (ev: PointerEvent) => props.api.setWidth(k, w0 + ev.clientX - x0, false)
+  const end = () => stop?.()
   stop = () => {
     window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointerup', end)
+    window.removeEventListener('pointercancel', end)
     document.body.style.cursor = ''
     stop = null
+    props.api.save()
   }
   window.addEventListener('pointermove', move)
-  window.addEventListener('pointerup', up)
+  window.addEventListener('pointerup', end)
+  window.addEventListener('pointercancel', end)
   document.body.style.cursor = 'col-resize'
 }
 onBeforeUnmount(() => stop?.())

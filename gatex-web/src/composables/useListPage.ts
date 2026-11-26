@@ -21,6 +21,12 @@ export interface ListQuery<F extends FieldMap> {
   /** `{by:'',order:'desc'}` when `sort` is not configured. */
   sort: SortState
   signal: AbortSignal
+  /**
+   * The first load after the query was (re)applied: setup, search / apply / reset, a sort or page-size change,
+   * a URL change. False while paging and on reload, so a fetch that resolves a relative window ("the last 24
+   * hours") can keep the instant it resolved it at.
+   */
+  fresh: boolean
 }
 
 export interface UseListPageOptions<F extends FieldMap, T, X = never> {
@@ -135,6 +141,8 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
 
   let seq = 0
   let controller: AbortController | null = null
+  /** The next load is the first of a (re)applied query (ListQuery.fresh). */
+  let fresh = true
   let disposed = false
   /** Canonical queries written by this composable that the route watcher has not seen yet. */
   let ownWrites: string[] = []
@@ -205,6 +213,8 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     loading.value = true
     error.value = null
     selectedIds.value = []
+    const isFresh = fresh
+    fresh = false
     try {
       const res = await opts.fetch({
         page: page.value,
@@ -212,7 +222,8 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
         cursor: cursorMode ? (cursors.value[page.value - 1] ?? null) : null,
         filters: clone(applied.value),
         sort: { ...sort.value },
-        signal: controller.signal
+        signal: controller.signal,
+        fresh: isFresh
       })
       if (id !== seq || disposed) return
       const count = res.total ?? res.items.length
@@ -256,6 +267,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
 
   /** Back to the first page: its cursor is null and every later cursor belonged to the previous query. */
   function toFirstPage() {
+    fresh = true
     page.value = 1
     cursors.value = [null]
     nextCursor.value = null
@@ -351,6 +363,7 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
       applied.value = clone(next.filters) as V
       page.value = next.page
       if (cursorMode) toFirstPage()
+      fresh = true
       pageSize.value = next.pageSize
       sort.value = next.sort
       writeUrl('replace')

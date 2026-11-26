@@ -2,8 +2,10 @@
   <div
     class="fit-control flex h-ctl w-full min-w-0 items-center rounded border bg-surface text-body transition-colors focus-within:border-brand-500"
     :class="invalid ? 'border-danger-500' : 'border-border-strong'"
+    :title="problem ?? undefined"
     :data-test="dataTest"
   >
+    <span v-if="problem" class="sr-only" role="alert" data-test="bounds-problem">{{ problem }}</span>
     <input
       :value="min ?? ''"
       type="number"
@@ -36,18 +38,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { badBound, MAX_BOUND } from './usageFilters'
 
-/** A min ~ max pair of whole numbers in one control (the latency and token ranges); an empty side is open. */
+/**
+ * A min ~ max pair of whole numbers in one control (the latency and token ranges); an empty side is open. What is
+ * typed is what the value holds (never rounded or dropped behind the user's back): a negative, fractional or too
+ * large number, or a minimum above the maximum, is marked invalid here and the bar does not search with it.
+ */
 const props = defineProps<{ name: string; min: number | null; max: number | null; unit?: string; dataTest?: string }>()
 const emit = defineEmits<{ (e: 'update:min', v: number | null): void; (e: 'update:max', v: number | null): void }>()
 const { t } = useI18n()
 
-const invalid = computed(() => props.min !== null && props.max !== null && props.min > props.max)
+const problem = computed((): string | null => {
+  if (badBound(props.min) || badBound(props.max)) return t('usageAll.boundInvalid', { name: props.name, max: MAX_BOUND })
+  if (props.min !== null && props.max !== null && props.min > props.max) return t('usageAll.filter.rangeInvalid', { name: props.name })
+  return null
+})
+const invalid = computed(() => problem.value !== null)
 
 function parse(e: Event): number | null {
   const raw = (e.target as HTMLInputElement).value.trim()
   if (raw === '') return null
   const n = Number(raw)
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+  return Number.isFinite(n) ? n : null
 }
 </script>

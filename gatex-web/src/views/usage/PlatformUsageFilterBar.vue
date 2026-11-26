@@ -128,7 +128,7 @@ import BoundsField from './BoundsField.vue'
 import FitFilterBar from './FitFilterBar.vue'
 import type { FitField } from './fitFilter'
 import InstantRangePicker from './InstantRangePicker.vue'
-import { BILLING_MODE_VALUES, REQUEST_TYPE_VALUES, type PlatformUsageFilterValues } from './usageFilters'
+import { badBound, BILLING_MODE_VALUES, REQUEST_TYPE_VALUES, type PlatformUsageFilterValues } from './usageFilters'
 
 /**
  * The filter bar of the platform call list (AIStack's call-details filters): every field edits the draft and
@@ -138,6 +138,8 @@ import { BILLING_MODE_VALUES, REQUEST_TYPE_VALUES, type PlatformUsageFilterValue
 const props = defineProps<{
   /** The draft of the list page (useListPage `filters`). */
   filters: PlatformUsageFilterValues
+  /** The filters the list was fetched with (useListPage `applied`). */
+  applied: PlatformUsageFilterValues
 }>()
 const emit = defineEmits<{
   (e: 'search'): void
@@ -159,16 +161,17 @@ const boundsInvalid = computed(() =>
   (['dur', 'ttft', 'tok'] as const).some((k) => {
     const lo = props.filters[`${k}_min`]
     const hi = props.filters[`${k}_max`]
-    return lo !== null && hi !== null && lo > hi
+    return badBound(lo) || badBound(hi) || (lo !== null && hi !== null && lo > hi)
   })
 )
-/** A malformed address or an inverted range stays in the draft, outlined red, instead of a 400 from the server. */
+/** A malformed address or a bad range stays in the draft, outlined red, instead of a 400 from the server. */
 function onSearch(): void {
   if (ipInvalid.value || boundsInvalid.value) return
   emit('search')
 }
 
-const f = computed(() => props.filters)
+// What is in force is the applied query: the 更多筛选 count follows it, not what is being typed.
+const f = computed(() => props.applied)
 const fields = computed<FitField[]>(() => [
   { key: 'time', span: 2, active: !!(f.value.time.from || f.value.time.to) },
   { key: 'user', active: f.value.user !== null },

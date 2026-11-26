@@ -6,7 +6,7 @@ import { listPlatformUsageRecords } from '@/api/usageRecords'
 import { collectUsageRows } from '../usageExport'
 import { countVisible } from '../fitFilter'
 import { defaultSettings, moved, sanitise } from '../platformColumns'
-import { effectiveInstants, parseWallSeconds, platformUsageFields, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
+import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
 import { platformUsageSource } from '../usageSource'
 import { $, $$, click, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { cellsOf, headers, openUsage, tableRows } from './usageHelpers'
@@ -79,14 +79,23 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(rows.every((c) => /^(Claude 标准|OpenAI 标准|Gemini 实验)$/.test(c[col('分组')]))).toBe(true)
   })
 
-  it('a dated upstream model is a mismatch and is marked', async () => {
+  it('the mismatch marker is the stored flag the filter reads, not a comparison of names', async () => {
     await open('/usage/all?mismatch=1')
     expect(last()).toMatchObject({ upstream_model_mismatch: 'true' })
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
-    expect(rows.every((c) => c[col('上游模型')] !== c[col('模型')] && c[col('上游模型')].startsWith(c[col('模型')]))).toBe(true)
+    // every row the filter finds is marked, with the model the upstream answered with
     expect($$('[data-test=upstream-mismatch]')).toHaveLength(rows.length)
-    expect($$('[data-test=upstream-mismatch]').every((e) => e.getAttribute('title') === '与请求模型不一致')).toBe(true)
+    expect($$('[data-test=upstream-mismatch]').every((e) => /^上游返回的模型是 \S+-fallback，与发送的不一致$/.test(e.getAttribute('title')!))).toBe(true)
+    cleanup()
+    page.cap.stop()
+    // a mapped (dated) upstream model whose answer matched is not a mismatch, so it is not marked
+    await open('/usage/all?mismatch=0')
+    const mapped = tableRows()
+      .map(cellsOf)
+      .filter((c) => c[col('上游模型')] !== '-' && c[col('上游模型')] !== c[col('模型')])
+    expect(mapped.length).toBeGreaterThan(0)
+    expect($$('[data-test=upstream-mismatch]')).toHaveLength(0)
   })
 
   it('Token and cost split on hover', async () => {
@@ -97,20 +106,39 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(cost).toMatch(/^输入\$[\d.]+输出\$[\d.]+缓存写入\$[\d.]+缓存读取\$[\d.]+标准费用\$[\d.]+倍率×[\d.]+实际费用\$[\d.]+$/)
   })
 
-  it('a filter edits the draft only: 搜索 applies it, the field is outlined and 更多筛选 counts the hidden ones', async () => {
+  it('a filter edits the draft only: 搜索 applies it, and 更多筛选 counts the applied filters it hides', async () => {
     await open()
     await pick('account-filter', 'anthropic-pool')
     await pick('mode-filter', '按 Token')
     expect(calls()).toHaveLength(1)
-    expect(field('account-filter').parentElement!.classList.contains('fit-active')).toBe(true)
-    // jsdom measures nothing: the row holds the first four fields, the rest are under 更多筛选
-    expect($('[data-test=qf-badge]')!.textContent!.trim()).toBe('2')
+    // what is typed is not in force yet: no count, and no field is outlined (AIStack marks nothing)
+    expect($('[data-test=qf-badge]')).toBeNull()
+    expect($$('.fit-active')).toHaveLength(0)
     await search()
     await waitFor(() => calls().length === 2)
     expect(last()).toMatchObject({ account_id: 2, billing_mode: 'token', with_total: 1 })
-    await waitFor(() => tableRows().length > 0)
+    // the rows of the second answer, not whatever was on screen before it
+    await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false' && tableRows().length > 0)
     expect(tableRows().every((r) => cellsOf(r)[col('上游账号')] === 'anthropic-pool')).toBe(true)
+    // jsdom measures nothing: the row holds the first four fields, the rest are under 更多筛选
+    expect($('[data-test=qf-badge]')!.textContent!.trim()).toBe('2')
     expect(page.router.currentRoute.value.query).toMatchObject({ account: '2', mode: 'token' })
+  })
+
+  it('更多筛选 opens in the flow under the row, so the table header stays in view', async () => {
+    await open()
+    click($('[data-test=qf-more]'))
+    await flushPromises()
+    const more = field('fit-filter-more')
+    expect(more.style.display).not.toBe('none')
+    expect(more.className).not.toMatch(/\babsolute\b|\bfixed\b/)
+    // working in the table does not close it
+    click($$('[data-test=usage-table] thead th')[1])
+    await flushPromises()
+    expect(more.style.display).not.toBe('none')
+    click($('[data-test=qf-more]'))
+    await flushPromises()
+    expect(more.style.display).toBe('none')
   })
 
   it('every filter of a deep link reaches the server', async () => {
@@ -119,7 +147,8 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     )
     expect(last()).toMatchObject({
       start: parseWallSeconds('2026-11-20T08:00:00')!.toISOString(),
-      end: parseWallSeconds('2026-11-21T09:30:15')!.toISOString(),
+      // the chosen end is inclusive to the second; the server's end is exclusive
+      end: new Date(parseWallSeconds('2026-11-21T09:30:15')!.getTime() + 1000).toISOString(),
       team_id: 2,
       subtree: 1,
       user_id: 1004,
@@ -154,7 +183,9 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await open('/usage/all?user=7001')
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
-    expect(rows.every((c) => /^svc-batch@upstream\.invalid ?非成员$/.test(c[col('用户')]) && c[col('团队')] === '-')).toBe(true)
+    // the address alone, no caption under it; 非成员 is on hover
+    expect(rows.every((c) => c[col('用户')] === 'svc-batch@upstream.invalid' && c[col('团队')] === '-')).toBe(true)
+    expect($$('[data-test=non-member]').every((e) => e.getAttribute('title') === 'svc-batch@upstream.invalid（非成员）')).toBe(true)
   })
 
   it('a malformed address or an inverted range is not sent', async () => {
@@ -171,7 +202,18 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     setInput(hi as HTMLInputElement, '100')
     await search()
     expect(calls()).toHaveLength(1)
+    // what is typed stays as typed, and a bound the server would refuse is marked here
+    for (const bad of ['-5', '1.5', String(2 ** 40 + 1)]) {
+      setInput(hi as HTMLInputElement, bad)
+      await flushPromises()
+      expect((hi as HTMLInputElement).value).toBe(bad)
+      expect(field('tokens-filter').querySelector('[data-test=bounds-problem]')).not.toBeNull()
+      await search()
+      expect(calls()).toHaveLength(1)
+    }
     setInput(hi as HTMLInputElement, '9000')
+    await flushPromises()
+    expect(field('tokens-filter').querySelector('[data-test=bounds-problem]')).toBeNull()
     await search()
     await waitFor(() => calls().length === 2)
     expect(last()).toMatchObject({ client_ip: '2001:db8::17', tokens_min: 500, tokens_max: 9000 })
@@ -183,11 +225,13 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await waitFor(() => !!$('[data-test=time-panel]'))
     click($('[data-test=time-preset-yesterday]'))
     await flushPromises()
-    expect(field('time-filter').textContent).toMatch(/\d{4}-\d{2}-\d{2} 00:00:00 ~ \d{4}-\d{2}-\d{2} 00:00:00/)
+    // both ends inclusive: yesterday ends at its last second
+    expect(field('time-filter').textContent).toMatch(/\d{4}-\d{2}-\d{2} 00:00:00 ~ \d{4}-\d{2}-\d{2} 23:59:59/)
     await search()
     await waitFor(() => calls().length === 2)
     expect(Date.parse(String(last().end)) - Date.parse(String(last().start))).toBeGreaterThanOrEqual(23 * 3600 * 1000)
     expect(new Date(String(last().start)).getHours()).toBe(0)
+    expect(new Date(String(last().end)).getHours()).toBe(0) // sent as the following midnight, exclusive
 
     click(field('time-filter'))
     await waitFor(() => !!$('[data-test=time-panel]'))
@@ -203,7 +247,47 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(field('time-filter').textContent).toContain('2026-11-20 08:00:05 ~ 2026-11-21 10:15:30')
     await search()
     await waitFor(() => calls().length === 3)
-    expect(last()).toMatchObject({ start: parseWallSeconds('2026-11-20T08:00:05')!.toISOString(), end: parseWallSeconds('2026-11-21T10:15:30')!.toISOString() })
+    expect(last()).toMatchObject({ start: parseWallSeconds('2026-11-20T08:00:05')!.toISOString(), end: new Date(parseWallSeconds('2026-11-21T10:15:30')!.getTime() + 1000).toISOString() })
+
+    // from = to is one second
+    click(field('time-filter'))
+    await waitFor(() => !!$('[data-test=time-panel]'))
+    setInput($<HTMLInputElement>('[data-test=time-from]'), '2026-11-20T08:00:05')
+    setInput($<HTMLInputElement>('[data-test=time-to]'), '2026-11-20T08:00:05')
+    click($('[data-test=time-apply]'))
+    await flushPromises()
+    expect($('[data-test=time-panel]')).toBeNull()
+    await search()
+    await waitFor(() => calls().length === 4)
+    expect(Date.parse(String(last().end)) - Date.parse(String(last().start))).toBe(1000)
+  })
+
+  it('搜索 freezes an open window: every page of the query, and the way back, carry the same instants', async () => {
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: t0 })
+    try {
+      await open(`/usage/all?time_from=${wallSeconds(new Date(t0 - 30 * 86400000))}`)
+      await waitFor(() => !!$('[data-test=pager-next]'))
+      const p1 = { start: last().start, end: last().end }
+      expect(Date.parse(String(p1.end))).toBe(Math.floor(t0 / 1000) * 1000)
+      vi.setSystemTime(t0 + 90_000)
+      click($('[data-test=pager-next]'))
+      await waitFor(() => calls().length === 2)
+      expect(last().cursor).toBeTruthy()
+      expect(last()).toMatchObject(p1)
+      await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false')
+      vi.setSystemTime(t0 + 180_000)
+      click($('[data-test=pager-prev]'))
+      await waitFor(() => calls().length === 3)
+      expect(last()).toMatchObject(p1)
+      await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false')
+      // 搜索 applies the query again: the window is resolved anew
+      await search()
+      await waitFor(() => calls().length === 4)
+      expect(Date.parse(String(last().end))).toBe(Math.floor((t0 + 180_000) / 1000) * 1000)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('cursor paging: the count only on the first page, back and forth', async () => {
@@ -273,14 +357,37 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await flushPromises()
     expect(width()).toBe('184px')
+    expect(handle.getAttribute('aria-valuenow')).toBe('184')
+    expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['56', '640'])
+    const stored = () => JSON.parse(window.localStorage.getItem('gatex.usage.platform.columns.v1') ?? '{"widths":{}}').widths
+    expect(stored()).toEqual({ model: 184 })
     // jsdom has no PointerEvent; the handlers read only clientX
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 160 }))
-    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 160 }))
     await flushPromises()
     expect(width()).toBe('244px')
+    expect(stored()).toEqual({ model: 184 }) // nothing is written while dragging
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 160 }))
+    await flushPromises()
     expect(tableRows()[0].querySelector<HTMLElement>('[data-col=model]')!.style.width).toBe('244px')
-    expect(JSON.parse(window.localStorage.getItem('gatex.usage.platform.columns.v1')!).widths).toEqual({ model: 244 })
+    expect(stored()).toEqual({ model: 244 })
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 400 }))
+    await flushPromises()
+    expect(width()).toBe('244px') // the drag has ended
+
+    // A cancelled pointer ends the drag where it was; a second drag ends the first one.
+    handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 90 }))
+    window.dispatchEvent(new MouseEvent('pointercancel'))
+    await flushPromises()
+    expect(stored()).toEqual({ model: 234 })
+    const other = $('[data-test=resize-team]')!
+    handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
+    other.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 120 }))
+    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 120 }))
+    await flushPromises()
+    expect(stored()).toEqual({ model: 234, team: 140 })
   })
 
   it('the detail drawer shows the upstream side (account, upstream model and endpoint) without a request', async () => {
@@ -309,6 +416,30 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(new Set(res.rows.map((r) => r.id)).size).toBe(res.rows.length)
     expect(res.partial).toBe(false)
   })
+
+  it('the export of a listed query keeps its window and its count', async () => {
+    await open()
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: t0 })
+    try {
+      const source = platformUsageSource()
+      const f = { ...defaults(), time: { from: wallSeconds(new Date(t0 - 3 * 86400000)), to: '' } }
+      const ac = new AbortController()
+      await source.list({ page: 1, pageSize: 20, cursor: null, sort: { by: 'created_at', order: 'desc' }, filters: f, signal: ac.signal, fresh: true })
+      const listed = { start: last().start, end: last().end }
+      vi.setSystemTime(t0 + 120_000)
+      const before = calls().length
+      const res = await collectUsageRows({ ...source, maxPageSize: 30 }, f)
+      const ps = calls().slice(before).map((c) => c.params as Record<string, unknown>)
+      expect(ps.length).toBeGreaterThan(1)
+      expect(ps.every((p) => p.start === listed.start && p.end === listed.end)).toBe(true)
+      expect(res.rows.length).toBeGreaterThan(0)
+      // the file is named after the same window, its end the last second in it
+      expect(source.range(f).to).toBe(wallSeconds(new Date(Date.parse(String(listed.end)) - 1000)).slice(0, 10))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('the mock follows the server contract', () => {
@@ -318,9 +449,11 @@ describe('the mock follows the server contract', () => {
     await open()
     const mm = await listPlatformUsageRecords({ ...window24(), upstream_model_mismatch: true, page_size: 100 })
     expect(mm.items.length).toBeGreaterThan(0)
-    expect(mm.items.every((r) => r.upstream_model !== null && r.upstream_model !== r.model)).toBe(true)
+    // the stored flag, as `IS TRUE` / `IS FALSE` read it: a row without one is in neither list
+    expect(mm.items.every((r) => r.upstream_model_mismatch === true && r.upstream_response_model !== r.upstream_model)).toBe(true)
     const same = await listPlatformUsageRecords({ ...window24(), upstream_model_mismatch: false, page_size: 100 })
-    expect(same.items.every((r) => r.upstream_model === null || r.upstream_model === r.model)).toBe(true)
+    expect(same.items.length).toBeGreaterThan(0)
+    expect(same.items.every((r) => r.upstream_model_mismatch === false)).toBe(true)
     const img = await listPlatformUsageRecords({ ...window24(), billing_mode: 'image', page_size: 100 })
     expect(img.items.length).toBeGreaterThan(0)
     expect(img.items.every((r) => r.billing_mode === 'image' && r.image_count === 2)).toBe(true)
@@ -356,13 +489,62 @@ describe('错误请求 · 全平台 (the ops error log)', () => {
     await search()
     await waitFor(() => errorCalls().length === 2)
     expect(errorCalls()[1].params).toMatchObject({ status_codes: '429', q: 'slow', page: 1 })
+    // the applied filters are in the URL, and a deep link brings them back
+    expect(page.router.currentRoute.value.query).toMatchObject({ tab: 'errors', status: '429', q: 'slow' })
+    cleanup()
+    page.cap.stop()
+    page = await openUsage('admin@gatex.dev', '/usage/all?tab=errors&status=502&phase=upstream&owner=provider&view=all&q=x')
+    await waitFor(() => errorCalls().length === 1)
+    expect(errorCalls()[0].params).toMatchObject({ status_codes: '502', phase: 'upstream', error_owner: 'provider', view: 'all', q: 'x' })
   })
 
-  it('ops monitoring switched off says so', async () => {
+  it('the error type is on hover, the group in its own column (no second lines)', async () => {
+    page = await openUsage('admin@gatex.dev', '/usage/all?tab=errors')
+    await waitFor(() => !!$('[data-test=error-detail]'))
+    const heads = $$('[data-test=errors-table] thead th').map((th) => th.textContent!.trim())
+    expect(heads.slice(3, 7)).toEqual(['状态码', '上游账号', '分组', '阶段'])
+    // the type used to sit under the phase in monospace
+    expect($$('[data-test=errors-table] tbody .font-mono')).toHaveLength(0)
+    expect($$('[data-test=error-phase]').some((e) => /^错误类型：/.test(e.getAttribute('title') ?? ''))).toBe(true)
+  })
+
+  it('a reload (like paging) keeps the window of the query; an inverted or too long window is not sent', async () => {
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: t0 })
+    try {
+      // (the mock log has a single page: the retry of a failed load takes the same path as a page change)
+      page = await openUsage('admin@gatex.dev', '/usage/all?tab=errors', 0, () =>
+        setMockFault({ method: 'GET', path: '/admin/ops/request-errors', status: 500, times: 1, body: { code: 500, message: 'boom' } })
+      )
+      await waitFor(() => !!$('[data-test=list-error]'))
+      const p1 = errorCalls()[0].params as Record<string, unknown>
+      expect(Date.parse(String(p1.end_time))).toBe(Math.floor(t0 / 1000) * 1000)
+      vi.setSystemTime(t0 + 90_000)
+      click($('[data-test=list-error] button'))
+      await waitFor(() => errorCalls().length === 2 && !!$('[data-test=error-detail]'))
+      expect(errorCalls()[1].params).toMatchObject({ start_time: p1.start_time, end_time: p1.end_time })
+      // 搜索 resolves it again
+      await search()
+      await waitFor(() => errorCalls().length === 3)
+      expect(Date.parse(String((errorCalls()[2].params as Record<string, unknown>).end_time))).toBe(Math.floor((t0 + 90_000) / 1000) * 1000)
+    } finally {
+      vi.useRealTimers()
+    }
+    cleanup()
+    page.cap.stop()
+    page = await openUsage('admin@gatex.dev', `/usage/all?tab=errors&time_from=2026-01-01T00:00:00&time_to=2026-11-01T00:00:00`)
+    await waitFor(() => !!$('[data-test=list-error]'))
+    expect(errorCalls()).toHaveLength(0)
+    expect($('[data-test=list-error]')!.textContent).toContain('93')
+  })
+
+  it('ops monitoring switched off: the page says so instead of a table', async () => {
     page = await openUsage('admin@gatex.dev', '/usage/all?tab=errors', 0, () =>
       setMockFault({ method: 'GET', path: '/admin/ops/request-errors', status: 404, body: { code: 404, message: 'Ops monitoring is disabled', reason: 'OPS_DISABLED' } })
     )
-    await waitFor(() => document.body.textContent!.includes('运维监控已关闭，错误请求不可查看。'))
+    await waitFor(() => !!$('[data-test=errors-disabled]'))
+    expect($('[data-test=errors-disabled]')!.textContent).toContain('运维监控未开启')
+    expect($('[data-test=errors-table]')).toBeNull()
   })
 })
 
@@ -397,5 +579,24 @@ describe('pure helpers', () => {
     expect(s.from.getTime()).toBe(parseWallSeconds('2026-11-25T00:00:00')!.getTime())
     expect(s.to.getTime()).toBe(Date.parse('2026-11-26T12:00:00Z'))
     expect(parseWallSeconds('2026-02-30T00:00:00')).toBeNull()
+    // a chosen end is inclusive to the second: sent one second later
+    const e = effectiveInstants({ from: '2026-11-25T00:00:00', to: '2026-11-25T00:00:00' }, now)
+    expect(e.to.getTime() - e.from.getTime()).toBe(1000)
+  })
+
+  it('a wall time the clocks skip is told apart from a malformed one', () => {
+    const tz = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      // 2026-03-08: 02:00 → 03:00
+      expect(wallProblem('2026-03-08T02:30:00')).toBe('gap')
+      expect(wallProblem('2026-03-08T03:30:00')).toBeNull()
+      expect(wallProblem('2026-02-30T00:00:00')).toBe('format')
+      expect(wallProblem('2026-03-08 02:30:00')).toBe('format')
+    } finally {
+      process.env.TZ = tz
+    }
+    expect(badBound(null)).toBe(false)
+    expect([badBound(0), badBound(2 ** 40), badBound(-1), badBound(1.5), badBound(2 ** 40 + 1)]).toEqual([false, false, true, true, true])
   })
 })

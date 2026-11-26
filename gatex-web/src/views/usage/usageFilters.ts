@@ -79,13 +79,24 @@ export interface InstantRange {
 
 const WALL_SECONDS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/
 
+/**
+ * Why a `YYYY-MM-DDTHH:mm:ss` is not an instant in the browser's zone: `format` (not that shape, or no such
+ * date), `gap` (a wall time the clocks skip, e.g. the hour lost to daylight saving); null when it is one.
+ */
+export function wallProblem(s: string): 'format' | 'gap' | null {
+  const m = WALL_SECONDS.exec(s)
+  if (!m) return 'format'
+  const [y, mo, d, h, mi, se] = m.slice(1).map(Number)
+  if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59 || se > 59) return 'format'
+  const t = new Date(y, mo - 1, d, h, mi, se)
+  return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se ? null : 'gap'
+}
+
 /** The instant of a `YYYY-MM-DDTHH:mm:ss` in the browser's zone; null when it is not a real wall time. */
 export function parseWallSeconds(s: string): Date | null {
-  const m = WALL_SECONDS.exec(s)
-  if (!m) return null
-  const [y, mo, d, h, mi, se] = m.slice(1).map(Number)
-  const t = new Date(y, mo - 1, d, h, mi, se)
-  return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se ? t : null
+  if (wallProblem(s)) return null
+  const [y, mo, d, h, mi, se] = WALL_SECONDS.exec(s)!.slice(1).map(Number)
+  return new Date(y, mo - 1, d, h, mi, se)
 }
 
 const pad2 = (n: number): string => String(n).padStart(2, '0')
@@ -93,7 +104,10 @@ const pad2 = (n: number): string => String(n).padStart(2, '0')
 export const wallSeconds = (d: Date): string =>
   `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 
-/** Two URL keys, `<name>_from` / `<name>_to`, each a wall time to the second; an inverted pair resets to open. */
+/**
+ * Two URL keys, `<name>_from` / `<name>_to`, each a wall time to the second; both ends are inclusive (a one-second
+ * window has from = to). An inverted pair resets to open.
+ */
 export function instantRangeField(): FieldCodec<InstantRange> {
   const def: InstantRange = { from: '', to: '' }
   return {
@@ -105,7 +119,7 @@ export function instantRangeField(): FieldCodec<InstantRange> {
         return parseWallSeconds(v) ? v : ''
       }
       const r = { from: pick(`${n}_from`), to: pick(`${n}_to`) }
-      return r.from && r.to && r.from >= r.to ? { ...def } : r
+      return r.from && r.to && r.from > r.to ? { ...def } : r
     },
     serialise: (n, v) => ({ ...(v.from ? { [`${n}_from`]: v.from } : {}), ...(v.to ? { [`${n}_to`]: v.to } : {}) })
   }
@@ -115,15 +129,30 @@ export function instantRangeField(): FieldCodec<InstantRange> {
 export const DEFAULT_WINDOW_MS = 24 * 3600 * 1000
 
 /**
- * The window a platform request carries. Open on both ends: the last 24 hours. Only the start: from there to now.
- * Only the end: the 24 hours before it.
+ * The window a request carries, as instants [from, to): the server's end is exclusive, a chosen end is inclusive
+ * to the second, so it is sent one second later. Open on both ends: the 24 hours up to `now`. Only the start: from
+ * there to `now`. Only the end: the 24 hours before it. `now` is the instant the query was applied (the caller
+ * freezes it, so paging and the export do not move the window).
  */
 export function effectiveInstants(r: InstantRange, now = new Date()): { from: Date; to: Date } {
   const from = r.from ? parseWallSeconds(r.from) : null
   const to = r.to ? parseWallSeconds(r.to) : null
-  const end = to ?? (from && from.getTime() > now.getTime() ? new Date(from.getTime() + DEFAULT_WINDOW_MS) : new Date(Math.floor(now.getTime() / 1000) * 1000))
+  const nowSec = Math.floor(now.getTime() / 1000) * 1000
+  const end = to ? new Date(to.getTime() + 1000) : from && from.getTime() > nowSec ? new Date(from.getTime() + DEFAULT_WINDOW_MS) : new Date(nowSec)
   return { from: from ?? new Date(end.getTime() - DEFAULT_WINDOW_MS), to: end }
 }
+
+/** What is wrong with a window before it is sent: inverted, or longer than the server takes. */
+export function windowProblem(w: { from: Date; to: Date }): 'inverted' | 'tooLarge' | null {
+  if (w.from.getTime() >= w.to.getTime()) return 'inverted'
+  if (w.to.getTime() - w.from.getTime() > TEAM_RANGE_MAX_DAYS * 86400000) return 'tooLarge'
+  return null
+}
+
+/** The largest value a range bound takes (the server's maxRangeBound, 2^40). */
+export const MAX_BOUND = 2 ** 40
+/** A bound the server would refuse: negative, fractional or above MAX_BOUND. */
+export const badBound = (v: number | null): boolean => v !== null && (!Number.isInteger(v) || v < 0 || v > MAX_BOUND)
 
 export const REQUEST_TYPE_VALUES = ['sync', 'stream', 'ws_v2', 'cyber', 'live'] as const
 export const BILLING_MODE_VALUES = ['token', 'per_request', 'image', 'video'] as const
@@ -156,6 +185,24 @@ export const platformUsageFields = {
   tok_max: bound()
 }
 export type PlatformUsageFilterValues = FilterValues<typeof platformUsageFields>
+
+export const OPS_PHASES = ['request', 'auth', 'account_auth', 'routing', 'upstream', 'network', 'internal'] as const
+export const OPS_OWNERS = ['provider', 'client', 'platform'] as const
+
+/**
+ * The filters of the platform 错误请求 list (GET /admin/ops/request-errors), in the URL like the call list's.
+ * `view` '' is the SLA view (`errors`).
+ */
+export const platformErrorFields = {
+  time: instantRangeField(),
+  q: textField('', { maxLength: 200 }),
+  status: numberField({ min: 100, max: 599, int: true }),
+  phase: enumField(OPS_PHASES),
+  owner: enumField(OPS_OWNERS),
+  group: idField(),
+  view: enumField(['excluded', 'all'] as const)
+}
+export type PlatformErrorFilterValues = FilterValues<typeof platformErrorFields>
 
 /** usage.MaxRange: the team endpoints refuse more than 93 days; the dates are inclusive. */
 export const TEAM_RANGE_MAX_DAYS = 93

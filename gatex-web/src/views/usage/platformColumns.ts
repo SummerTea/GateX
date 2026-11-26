@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive } from 'vue'
 
 /** The columns of the platform call list, in their default order. `time` and `actions` are always shown. */
 export const PLATFORM_COLUMNS = [
@@ -82,34 +82,37 @@ function read(storageKey: string): unknown {
 
 /**
  * The column settings of a list, kept in this browser (localStorage under `storageKey`): what is shown, in which
- * order and how wide. Storage that cannot be read or written leaves the defaults working.
+ * order and how wide. Storage that cannot be read or written leaves the defaults working. Every change is written
+ * when it is made, except a width being dragged: that one is written once, when the drag ends (`save`).
  */
 export function useColumnSettings(storageKey: string) {
   const state = reactive<ColumnSettings>(sanitise(read(storageKey)))
-  watch(
-    () => JSON.stringify(state),
-    (s) => {
-      try {
-        window.localStorage.setItem(storageKey, s)
-      } catch {
-        /* private mode or full: the settings last for this page only */
-      }
+  function save(): void {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(state))
+    } catch {
+      /* private mode or full: the settings last for this page only */
     }
-  )
+  }
   function reset(): void {
     Object.assign(state, defaultSettings())
+    save()
   }
   function toggle(k: PlatformColumnKey, shown: boolean): void {
     if (isFixed(k)) return
     state.hidden = shown ? state.hidden.filter((x) => x !== k) : [...new Set([...state.hidden, k])]
+    save()
   }
   function move(k: PlatformColumnKey, to: number): void {
     state.order = moved(state.order, k, to)
+    save()
   }
-  function setWidth(k: PlatformColumnKey, w: number): void {
+  /** `persist: false` while dragging; the drag calls `save` when it ends. */
+  function setWidth(k: PlatformColumnKey, w: number, persist = true): void {
     state.widths = { ...state.widths, [k]: Math.round(Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, w))) }
+    if (persist) save()
   }
   const widthOf = (k: PlatformColumnKey): number => state.widths[k] ?? defaultWidth(k)
-  return { state, reset, toggle, move, setWidth, widthOf }
+  return { state, reset, toggle, move, setWidth, widthOf, save }
 }
 export type ColumnSettingsApi = ReturnType<typeof useColumnSettings>

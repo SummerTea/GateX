@@ -116,7 +116,8 @@ const list = useListPage({
   fields: props.fields,
   paging: props.source.paging,
   sort: { allowed: ['created_at'], default: { by: 'created_at', order: 'desc' } },
-  fetch: ({ page, pageSize, cursor, sort, filters, signal }) => props.source.list({ page, pageSize, cursor, sort: { by: sort.by, order: sort.order }, filters, signal })
+  fetch: ({ page, pageSize, cursor, sort, filters, signal, fresh }) =>
+    props.source.list({ page, pageSize, cursor, sort: { by: sort.by, order: sort.order }, filters, signal, fresh })
 })
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)

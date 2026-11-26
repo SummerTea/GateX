@@ -66,9 +66,13 @@ export default {
   tokens: { input: '输入', output: '输出', cacheWrite: '缓存写入', cacheRead: '缓存读取', total: '合计' },
   cost: { input: '输入', output: '输出', cacheWrite: '缓存写入', cacheRead: '缓存读取', standard: '标准费用', rate: '倍率', actual: '实际费用' },
   nonMember: '非成员',
-  mismatch: '与请求模型不一致',
+  mismatch: '上游返回的模型是 {model}，与发送的不一致',
   errors: {
     empty: '所选范围内没有错误请求',
-    disabled: '运维监控已关闭，错误请求不可查看。'
-  }
+    disabled: '运维监控未开启',
+    disabledHint: '在系统设置中开启“运维监控”后，这里会列出失败的请求。',
+    type: '错误类型'
+  },
+  timeGap: '{name}落在夏令时跳过的时段，当地没有这个时刻',
+  boundInvalid: '{name} 需为 0 到 {max} 之间的整数'
 }

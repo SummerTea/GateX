@@ -318,7 +318,11 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		if m.Catalog != nil {
 			drafts = m.Catalog
 		}
-		if m.Providers, err = providers.New(d.DB, d.Providers, drafts, o.Logger); err != nil {
+		var cat providers.Catalog
+		if m.Catalog != nil {
+			cat = providerCatalog{db: d.DB}
+		}
+		if m.Providers, err = providers.New(d.DB, d.Providers, drafts, cat, o.Logger); err != nil {
 			return nil, fmt.Errorf("gatex: providers: %w", err)
 		}
 	}

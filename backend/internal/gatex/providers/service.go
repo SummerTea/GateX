@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -35,23 +37,67 @@ type Drafts interface {
 	Create(ctx context.Context, actorMemberID int64, in catalog.CreateInput) (*catalog.Detail, error)
 }
 
+// Catalog is what the providers read from the model catalog's publication.
+type Catalog interface {
+	// LockPublication waits for and holds the lock catalog reconciliation runs
+	// under; release frees it (call it once; it runs detached from ctx).
+	LockPublication(ctx context.Context) (release func(), err error)
+	// PublishedCodesOnAccount is code -> upstream model of every catalog code
+	// published or pending publication with the account as a source.
+	PublishedCodesOnAccount(ctx context.Context, accountID int64) (map[string]string, error)
+}
+
 // Service onboards and edits providers.
 type Service struct {
 	db       *sql.DB
 	accounts Accounts
 	drafts   Drafts
-	log      *slog.Logger
+	catalog  Catalog
+	// localMu serialises the writes of this process when there is no catalog
+	// (no publication, so no cluster lock to share).
+	localMu sync.Mutex
+	log     *slog.Logger
 }
 
-// New builds the service. drafts may be nil (CreateDrafts then fails each draft).
-func New(db *sql.DB, accounts Accounts, drafts Drafts, log *slog.Logger) (*Service, error) {
+// New builds the service. drafts may be nil (CreateDrafts then fails each
+// draft); cat may be nil (nothing is published, writes serialise in-process).
+func New(db *sql.DB, accounts Accounts, drafts Drafts, cat Catalog, log *slog.Logger) (*Service, error) {
 	if db == nil || accounts == nil {
 		return nil, errors.New("gatex providers: missing dependency")
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{db: db, accounts: accounts, drafts: drafts, log: log}, nil
+	return &Service{db: db, accounts: accounts, drafts: drafts, catalog: cat, log: log}, nil
+}
+
+// lock takes the publication lock (or the in-process one without a catalog).
+func (s *Service) lock(ctx context.Context) (func(), error) {
+	if s.catalog == nil {
+		s.localMu.Lock()
+		return s.localMu.Unlock, nil
+	}
+	release, err := s.catalog.LockPublication(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("gatex providers: publication lock: %w", err)
+	}
+	var once sync.Once
+	return func() { once.Do(release) }, nil
+}
+
+// published reads the account's published codes (none without a catalog).
+func (s *Service) published(ctx context.Context, accountID int64) (map[string]string, error) {
+	if s.catalog == nil {
+		return map[string]string{}, nil
+	}
+	codes, err := s.catalog.PublishedCodesOnAccount(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("gatex providers: read published codes: %w", err)
+	}
+	if codes == nil {
+		codes = map[string]string{}
+	}
+	return codes, nil
 }
 
 // Provider is an upstream account with its GateX metadata.
@@ -61,19 +107,63 @@ type Provider struct {
 	Row    *Row
 	Kind   string
 	Models []Model
+	// Published: the catalog codes published from the account (code -> upstream).
+	// They cannot be removed nor sent elsewhere by an edit.
+	Published map[string]string
+	// Protocol is the OpenAI protocol ("" off openai).
+	Protocol string
 }
 
-// NeedsRecovery: the account is in error or not schedulable. A failed
-// connection test (403 and the like) leaves it so, and nothing turns it back
-// on by itself; Recover does.
-func (p *Provider) NeedsRecovery() bool {
-	return p.Account != nil && (p.Account.Status == service.StatusError || !p.Account.Schedulable)
+// Version is the provider's edit version ("" for an external account): an
+// edit sends it back and fails with ErrChanged when it is stale.
+func (p *Provider) Version() string {
+	if p.Row == nil {
+		return ""
+	}
+	return versionOf(p.Row.UpdatedAt)
 }
 
-func providerOf(a *service.Account, row *Row) *Provider {
-	p := &Provider{Account: a, Row: row, Kind: KindExternal}
+func versionOf(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+// NeedsRecovery: the account is in error (a failed connection test leaves it
+// so for good) or in a temporary state (rate limit, overload, temporary pause,
+// a model rate limit) that Recover clears now. A manual pause (schedulable
+// off) is not: the list's schedulable switch undoes it. A disabled account
+// never needs recovery.
+func (p *Provider) NeedsRecovery() bool { return needsRecovery(p.Account, time.Now()) }
+
+// isDisabled: switched off upstream (inactive; anything but active or error).
+func isDisabled(a *service.Account) bool {
+	return a.Status != service.StatusActive && a.Status != service.StatusError
+}
+
+func later(t *time.Time, now time.Time) bool { return t != nil && t.After(now) }
+
+func needsRecovery(a *service.Account, now time.Time) bool {
+	if a == nil || isDisabled(a) {
+		return false
+	}
+	if a.Status == service.StatusError || later(a.RateLimitResetAt, now) || later(a.OverloadUntil, now) || later(a.TempUnschedulableUntil, now) {
+		return true
+	}
+	limits, _ := a.Extra["model_rate_limits"].(map[string]any)
+	for _, v := range limits {
+		m, _ := v.(map[string]any)
+		raw, _ := m["rate_limit_reset_at"].(string)
+		if t, err := time.Parse(time.RFC3339, raw); err == nil && t.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+func providerOf(a *service.Account, row *Row, published map[string]string) *Provider {
+	p := &Provider{Account: a, Row: row, Kind: KindExternal, Published: published, Protocol: protocolOf(a.Platform, a.Extra)}
 	if row != nil {
 		p.Kind = row.Kind
+	}
+	if p.Published == nil {
+		p.Published = map[string]string{}
 	}
 	p.Models = modelsOf(row, a.Credentials)
 	return p
@@ -92,8 +182,10 @@ func scanRow(r scanner) (*Row, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(models, &row.Models); err != nil {
-		// A hand-edited row: the account still lists, with no managed models.
-		row.Models = nil
+		// The migration's CHECK keeps the shape; a row that still fails to
+		// decode is a fault, not "no managed models" (an edit would then
+		// silently let go of every managed key).
+		return nil, fmt.Errorf("gatex providers: account %d: models: %w", row.AccountID, err)
 	}
 	return &row, nil
 }
@@ -162,7 +254,11 @@ func (s *Service) Get(ctx context.Context, id int64) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return providerOf(a, row), nil
+	pub, err := s.published(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return providerOf(a, row, pub), nil
 }
 
 // ListFilter narrows List. Platform, Type, Status, Search and GroupID have
@@ -186,7 +282,9 @@ var SortKeys = []string{"name", "status", "priority", "last_used_at", "created_a
 
 // List returns one page of accounts with their provider metadata. Upstream's
 // filter selects the accounts (all of them: a GateX installation has tens, not
-// thousands); the kind filter, the sort and the page are applied here.
+// thousands); the kind filter, the sort and the page are applied here. The
+// published codes are read for the onboarded accounts of the page (the edit
+// form locks them; an external account has no such form).
 func (s *Service) List(ctx context.Context, f ListFilter, limit, offset int) ([]*Provider, int, error) {
 	if f.Kind != "" && f.Kind != KindSelfHosted && f.Kind != KindVendor && f.Kind != KindExternal {
 		return nil, 0, invalid("kind", "self_hosted, vendor or external")
@@ -207,7 +305,7 @@ func (s *Service) List(ctx context.Context, f ListFilter, limit, offset int) ([]
 	}
 	all := make([]*Provider, 0, len(accs))
 	for i := range accs {
-		p := providerOf(&accs[i], rows[accs[i].ID])
+		p := providerOf(&accs[i], rows[accs[i].ID], nil)
 		if f.Kind == "" || p.Kind == f.Kind {
 			all = append(all, p)
 		}
@@ -221,7 +319,16 @@ func (s *Service) List(ctx context.Context, f ListFilter, limit, offset int) ([]
 	if limit <= 0 || end > total {
 		end = total
 	}
-	return all[offset:end], total, nil
+	page := all[offset:end]
+	for _, p := range page {
+		if p.Row == nil {
+			continue
+		}
+		if p.Published, err = s.published(ctx, p.Account.ID); err != nil {
+			return nil, 0, err
+		}
+	}
+	return page, total, nil
 }
 
 func sortProviders(ps []*Provider, by string, desc bool) {
@@ -270,8 +377,14 @@ const defaultPriority = 1
 
 // Create onboards an account: upstream's account with no group, then the
 // provider row. When the row cannot be stored the account is deleted again.
-// The catalog drafts (CreateDrafts) are made afterwards, one per model; a draft
-// that fails (its code is taken, say) does not undo the account.
+//
+// Both happen under the publication lock, which Claim takes as well: a claim
+// never sees the new account between its creation and its row (it would find
+// an external account and claim it as a vendor).
+//
+// The catalog drafts (CreateDrafts) are made afterwards, outside the lock, one
+// per model; a draft that fails (its code is taken, say) does not undo the
+// account.
 func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInput) (*Provider, []DraftResult, error) {
 	mode, err := in.normalize()
 	if err != nil {
@@ -283,7 +396,11 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 	}
 	var extra map[string]any
 	if in.Platform == service.PlatformOpenAI {
-		extra = openAIExtra(nil, in.BaseURL)
+		proto := in.OpenAIProtocol
+		if proto == "" {
+			proto = defaultProtocol(in.BaseURL)
+		}
+		extra = openAIExtra(nil, proto, in.BaseURL)
 	}
 	input := &service.CreateAccountInput{Name: in.Name, Platform: in.Platform, Type: service.AccountTypeAPIKey,
 		Credentials: creds, Extra: extra, Concurrency: defaultConcurrency, Priority: defaultPriority,
@@ -297,17 +414,16 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 	if input.LoadFactor != nil && *input.LoadFactor == 0 {
 		input.LoadFactor = nil
 	}
-	acc, err := s.accounts.CreateAccount(ctx, input)
+	if in.Schedule.ProxyID != nil && *in.Schedule.ProxyID > 0 {
+		input.ProxyID = in.Schedule.ProxyID
+	}
+	release, err := s.lock(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	row := &Row{AccountID: acc.ID, Kind: in.Kind, Vendor: in.Vendor, VendorName: in.VendorName, Models: metasOf(in.Models), MetricsURL: in.MetricsURL}
-	if err := s.insertRow(ctx, row, actorMemberID); err != nil {
-		// Detached: the request may be gone, the orphan must not stay.
-		if derr := s.accounts.DeleteAccount(context.WithoutCancel(ctx), acc.ID); derr != nil {
-			s.log.Error("gatex providers: created account left without its provider row", "account_id", acc.ID, "error", err, "delete_error", derr)
-			return nil, nil, fmt.Errorf("%w (account %d): %v", ErrCreateIncomplete, acc.ID, err)
-		}
+	acc, err := s.create(ctx, actorMemberID, input, in)
+	release()
+	if err != nil {
 		return nil, nil, err
 	}
 	var drafts []DraftResult
@@ -319,6 +435,24 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 		return nil, nil, err
 	}
 	return p, drafts, nil
+}
+
+// create is the locked part of Create.
+func (s *Service) create(ctx context.Context, actorMemberID int64, input *service.CreateAccountInput, in CreateInput) (*service.Account, error) {
+	acc, err := s.accounts.CreateAccount(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	row := &Row{AccountID: acc.ID, Kind: in.Kind, Vendor: in.Vendor, VendorName: in.VendorName, Models: metasOf(in.Models), MetricsURL: in.MetricsURL}
+	if err := s.insertRow(ctx, row, actorMemberID); err != nil {
+		// Detached: the request may be gone, the orphan must not stay.
+		if derr := s.accounts.DeleteAccount(context.WithoutCancel(ctx), acc.ID); derr != nil {
+			s.log.Error("gatex providers: created account left without its provider row", "account_id", acc.ID, "error", err, "delete_error", derr)
+			return nil, fmt.Errorf("%w (account %d): %v", ErrCreateIncomplete, acc.ID, err)
+		}
+		return nil, err
+	}
+	return acc, nil
 }
 
 func (s *Service) createDrafts(ctx context.Context, actorMemberID, accountID int64, in CreateInput) []DraftResult {
@@ -364,13 +498,106 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $7) ON CONFLICT (account_id) DO NOTHING`,
 	return nil
 }
 
+// credsWithoutSecrets copies credentials without the sensitive keys: upstream
+// keeps a stored secret the update does not carry (MergePreservingSensitiveCreds),
+// so a write that has no new key never sends one.
+func credsWithoutSecrets(creds map[string]any) map[string]any {
+	out := make(map[string]any, len(creds)+3)
+	for k, v := range creds {
+		out[k] = v
+	}
+	for _, k := range service.SensitiveCredentialKeys {
+		delete(out, k)
+	}
+	return out
+}
+
+func copyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// undo restores what upd changed on the account (before is the account as it
+// was) after the provider row could not follow. A secret is sent back only if
+// upd replaced it. When the undo fails too, the error is ErrEditIncomplete.
+func (s *Service) undo(ctx context.Context, before *service.Account, upd *service.UpdateAccountInput, cause error) error {
+	back := &service.UpdateAccountInput{SkipMixedChannelCheck: true}
+	if upd.Name != "" {
+		back.Name = before.Name
+	}
+	if upd.Credentials != nil {
+		back.Credentials = copyMap(before.Credentials)
+		if _, replaced := upd.Credentials["api_key"]; !replaced {
+			back.Credentials = credsWithoutSecrets(before.Credentials)
+		}
+	}
+	if upd.Extra != nil {
+		back.Extra = copyMap(before.Extra)
+	}
+	if upd.ProxyID != nil {
+		v := int64(0)
+		if before.ProxyID != nil {
+			v = *before.ProxyID
+		}
+		back.ProxyID = &v
+	}
+	if upd.Priority != nil {
+		v := before.Priority
+		back.Priority = &v
+	}
+	if upd.Concurrency != nil {
+		v := before.Concurrency
+		back.Concurrency = &v
+	}
+	if upd.LoadFactor != nil {
+		v := 0
+		if before.LoadFactor != nil {
+			v = *before.LoadFactor
+		}
+		back.LoadFactor = &v
+	}
+	if _, err := s.accounts.UpdateAccount(context.WithoutCancel(ctx), before.ID, back); err != nil {
+		s.log.Error("gatex providers: account changed but its provider row was not, and the change could not be undone",
+			"account_id", before.ID, "error", cause, "undo_error", err)
+		return fmt.Errorf("%w (account %d): %v", ErrEditIncomplete, before.ID, cause)
+	}
+	return cause
+}
+
+func scheduleInput(sc Schedule) *service.UpdateAccountInput {
+	return &service.UpdateAccountInput{Priority: sc.Priority, Concurrency: sc.Concurrency, LoadFactor: sc.LoadFactor, ProxyID: sc.ProxyID}
+}
+
 // Update edits an account. An onboarded account takes the full edit; an
 // external one only its scheduling fields (ErrExternalReadOnly otherwise).
 // The platform and the kind never change.
+//
+// A full edit runs under the publication lock: it reads the published codes
+// (ErrCodePublished when it would remove one or change its upstream model),
+// checks the version (ErrChanged), writes the account, then the row with the
+// same version check; when the row cannot be written the account write is
+// undone.
 func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in UpdateInput) (*Provider, error) {
 	if err := validSchedule(in.Schedule); err != nil {
 		return nil, err
 	}
+	if !in.Credentials {
+		if _, err := s.account(ctx, id); err != nil {
+			return nil, err
+		}
+		if _, err := s.accounts.UpdateAccount(ctx, id, scheduleInput(in.Schedule)); err != nil {
+			return nil, err
+		}
+		return s.Get(ctx, id)
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	acc, err := s.account(ctx, id)
 	if err != nil {
 		return nil, err
@@ -379,29 +606,39 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 	if err != nil {
 		return nil, err
 	}
-	upd := &service.UpdateAccountInput{Priority: in.Schedule.Priority, Concurrency: in.Schedule.Concurrency, LoadFactor: in.Schedule.LoadFactor}
-	if !in.Credentials {
-		if _, err := s.accounts.UpdateAccount(ctx, id, upd); err != nil {
-			return nil, err
-		}
-		return s.Get(ctx, id)
-	}
 	if row == nil || row.Kind == KindExternal {
 		return nil, ErrExternalReadOnly
 	}
-	ci := CreateInput{Kind: row.Kind, Name: in.Name, Platform: acc.Platform, AccountMode: in.AccountMode, Vendor: in.Vendor,
-		VendorName: in.VendorName, BaseURL: in.BaseURL, APIKey: in.APIKey, MetricsURL: in.MetricsURL, Models: in.Models, Schedule: in.Schedule}
-	if ci.APIKey == "" {
-		ci.APIKey = "kept" // validated as present; the stored key is kept below
-	}
-	mode, err := ci.normalize()
+	version, err := parseVersion(in.Version)
 	if err != nil {
 		return nil, err
 	}
-	creds := make(map[string]any, len(acc.Credentials)+3)
-	for k, v := range acc.Credentials {
-		creds[k] = v
+	if !row.UpdatedAt.Equal(version) {
+		return nil, ErrChanged
 	}
+	mode := strings.TrimSpace(in.AccountMode)
+	if mode == "" {
+		mode = acc.GetCredential("account_mode") // the stored mode stays
+	}
+	ci := CreateInput{Kind: row.Kind, Name: in.Name, Platform: acc.Platform, AccountMode: mode, OpenAIProtocol: in.OpenAIProtocol,
+		Vendor: in.Vendor, VendorName: in.VendorName, BaseURL: in.BaseURL, APIKey: in.APIKey, MetricsURL: in.MetricsURL,
+		Models: in.Models, Schedule: in.Schedule}
+	if strings.TrimSpace(ci.APIKey) == "" {
+		ci.APIKey = "kept" // validated as present; the stored key is kept below
+	}
+	mode, err = ci.normalize()
+	if err != nil {
+		return nil, err
+	}
+	pub, err := s.published(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if codes := publishedConflicts(pub, mappingOf(acc.Credentials), row.Models, ci.Models); len(codes) > 0 {
+		return nil, &PublishedError{Codes: codes}
+	}
+
+	creds := credsWithoutSecrets(acc.Credentials)
 	current, _ := acc.Credentials["model_mapping"].(map[string]any)
 	creds["model_mapping"] = mergeMapping(current, row.Models, ci.Models)
 	creds["base_url"] = ci.BaseURL
@@ -411,35 +648,77 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 	if mode != "" {
 		creds["account_mode"] = mode
 	}
+	upd := scheduleInput(in.Schedule)
 	upd.Name = ci.Name
 	upd.Credentials = creds
-	if acc.Platform == service.PlatformOpenAI && isOfficialOpenAI(ci.BaseURL) != isOfficialOpenAI(acc.GetCredential("base_url")) {
-		upd.Extra = openAIExtra(acc.Extra, ci.BaseURL)
+	if acc.Platform == service.PlatformOpenAI {
+		proto := ci.OpenAIProtocol
+		if proto == "" {
+			proto = protocolOf(acc.Platform, acc.Extra)
+		}
+		if next := openAIExtra(acc.Extra, proto, ci.BaseURL); !reflect.DeepEqual(next, acc.Extra) {
+			upd.Extra = next
+		}
 	}
 	if _, err := s.accounts.UpdateAccount(ctx, id, upd); err != nil {
 		return nil, err
 	}
-	models, err := json.Marshal(metasOf(ci.Models))
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE gatex_providers SET vendor = $2, vendor_name = $3, models = $4, metrics_url = $5,
-  updated_by_member_id = $6, updated_at = NOW() WHERE account_id = $1`,
-		id, ci.Vendor, ci.VendorName, models, ci.MetricsURL, nullable(actorMemberID)); err != nil {
-		return nil, fmt.Errorf("gatex providers: store row: %w", err)
+	if err := s.updateRow(ctx, id, version, actorMemberID, ci); err != nil {
+		return nil, s.undo(ctx, acc, upd, err)
 	}
 	return s.Get(ctx, id)
 }
 
-// Claim records an external API key account as a vendor. Its current mapping
-// keys that are valid codes become its managed models (type chat, no context
-// window: the admin completes them by editing).
+// parseVersion reads an edit's version; a full edit needs one.
+func parseVersion(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, invalid("version", "required: the provider's version as read")
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, invalid("version", "the provider's version as read")
+	}
+	return t, nil
+}
+
+// updateRow writes the edited row if its version is still the one read; the
+// new version is always later than the old one.
+func (s *Service) updateRow(ctx context.Context, id int64, version time.Time, actorMemberID int64, ci CreateInput) error {
+	models, err := json.Marshal(metasOf(ci.Models))
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE gatex_providers SET vendor = $2, vendor_name = $3, models = $4, metrics_url = $5,
+  updated_by_member_id = $6, updated_at = GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
+WHERE account_id = $1 AND updated_at = $7`,
+		id, ci.Vendor, ci.VendorName, models, ci.MetricsURL, nullable(actorMemberID), version)
+	if err != nil {
+		return fmt.Errorf("gatex providers: store row: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrChanged
+	}
+	return nil
+}
+
+// Claim records an external API key account as a vendor (see claimModels for
+// what it takes over: every concrete code of its mapping, and the published
+// codes it serves, written as explicit entries when it passes models through).
+// The models start as chat with no context window; the admin completes them
+// by editing. It runs under the publication lock; when the row cannot be
+// stored the mapping write is undone.
 func (s *Service) Claim(ctx context.Context, actorMemberID, id int64, in ClaimInput) (*Provider, error) {
 	in.Vendor = strings.TrimSpace(in.Vendor)
 	in.VendorName = strings.TrimSpace(in.VendorName)
 	if err := validVendor(KindVendor, in.Vendor, in.VendorName); err != nil {
 		return nil, err
 	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	acc, err := s.account(ctx, id)
 	if err != nil {
 		return nil, err
@@ -447,24 +726,67 @@ func (s *Service) Claim(ctx context.Context, actorMemberID, id int64, in ClaimIn
 	if acc.Type != service.AccountTypeAPIKey || acc.IsShadow() {
 		return nil, ErrNotClaimable
 	}
-	row := &Row{AccountID: id, Kind: KindVendor, Vendor: in.Vendor, VendorName: in.VendorName, Models: claimMetas(acc.Platform, acc.Credentials)}
-	if err := s.insertRow(ctx, row, actorMemberID); err != nil {
+	if !contains(VendorPlatforms, acc.Platform) {
+		return nil, ErrUnsupportedPlatform
+	}
+	row, err := s.row(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if row != nil {
+		return nil, ErrAlreadyManaged
+	}
+	pub, err := s.published(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	metas, add := claimModels(acc.Platform, acc.Credentials, pub)
+	var upd *service.UpdateAccountInput
+	if len(add) > 0 {
+		creds := credsWithoutSecrets(acc.Credentials)
+		mm, _ := acc.Credentials["model_mapping"].(map[string]any)
+		mm = copyMap(mm)
+		for code, up := range add {
+			mm[code] = up
+		}
+		creds["model_mapping"] = mm
+		upd = &service.UpdateAccountInput{Credentials: creds}
+		if _, err := s.accounts.UpdateAccount(ctx, id, upd); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.insertRow(ctx, &Row{AccountID: id, Kind: KindVendor, Vendor: in.Vendor, VendorName: in.VendorName, Models: metas}, actorMemberID); err != nil {
+		if upd != nil {
+			return nil, s.undo(ctx, acc, upd, err)
+		}
 		return nil, err
 	}
 	return s.Get(ctx, id)
 }
 
-// Recover puts an account back into scheduling: clears its error and rate-limit
-// state (upstream's ClearAccountError) and switches scheduling on.
+// Recover clears an account's error or temporary state (upstream's
+// ClearAccountError: error, rate limits, overload, temporary pause) and, when
+// it was in error (which also switched scheduling off), switches scheduling
+// back on. A disabled account is refused (ErrDisabled); an account with
+// nothing to recover is returned unchanged (a manual pause stays).
 func (s *Service) Recover(ctx context.Context, id int64) (*Provider, error) {
-	if _, err := s.account(ctx, id); err != nil {
+	a, err := s.account(ctx, id)
+	if err != nil {
 		return nil, err
+	}
+	if isDisabled(a) {
+		return nil, ErrDisabled
+	}
+	if !needsRecovery(a, time.Now()) {
+		return s.Get(ctx, id)
 	}
 	if _, err := s.accounts.ClearAccountError(ctx, id); err != nil {
 		return nil, err
 	}
-	if _, err := s.accounts.SetAccountSchedulable(ctx, id, true); err != nil {
-		return nil, err
+	if a.Status == service.StatusError && !a.Schedulable {
+		if _, err := s.accounts.SetAccountSchedulable(ctx, id, true); err != nil {
+			return nil, err
+		}
 	}
 	return s.Get(ctx, id)
 }

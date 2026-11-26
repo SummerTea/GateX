@@ -116,18 +116,84 @@ func TestModelsOf(t *testing.T) {
 	require.Equal(t, []Model{{Code: "m2", Upstream: "up-2", ModelType: "embedding", ContextWindow: 8192}, {Code: "gone", ModelType: "chat"}}, modelsOf(row, creds))
 	require.Equal(t, []Model{{Code: "m1", Upstream: "up-1"}, {Code: "m2", Upstream: "up-2"}, {Code: "plain", Upstream: "plain"}}, modelsOf(nil, creds),
 		"external: the concrete keys, sorted")
-	require.Equal(t, []ModelMeta{{Code: "m1", ModelType: "chat"}, {Code: "m2", ModelType: "chat"}, {Code: "plain", ModelType: "chat"}},
-		claimMetas("openai", creds))
-	require.Equal(t, []ModelMeta{}, claimMetas("openai", map[string]any{"model_mapping": map[string]any{"Upper": "x"}}), "invalid codes stay unmanaged")
+	metas, add := claimModels("openai", creds, nil)
+	require.Equal(t, []ModelMeta{{Code: "m1", ModelType: "chat"}, {Code: "m2", ModelType: "chat"}, {Code: "plain", ModelType: "chat"}}, metas)
+	require.Empty(t, add)
+	metas, _ = claimModels("openai", map[string]any{"model_mapping": map[string]any{"Upper": "x"}}, nil)
+	require.Equal(t, []ModelMeta{}, metas, "invalid codes stay unmanaged")
+}
+
+// A claim takes over every concrete code, catalog entries included; a
+// pass-through account's published codes become explicit entries.
+func TestClaimModels(t *testing.T) {
+	creds := map[string]any{"model_mapping": map[string]any{"own": "up-own", "pub-x": "up-x"}}
+	metas, add := claimModels("openai", creds, map[string]string{"pub-x": "up-x"})
+	require.Equal(t, []ModelMeta{{Code: "own", ModelType: "chat"}, {Code: "pub-x", ModelType: "chat"}}, metas)
+	require.Empty(t, add, "entries already in the mapping are not written again")
+
+	metas, add = claimModels("openai", map[string]any{}, map[string]string{"gpt-4o": "gpt-4o", "gpt-5": "gpt-5"})
+	require.Equal(t, []ModelMeta{{Code: "gpt-4o", ModelType: "chat"}, {Code: "gpt-5", ModelType: "chat"}}, metas)
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o", "gpt-5": "gpt-5"}, add)
+}
+
+func TestPublishedConflicts(t *testing.T) {
+	pub := map[string]string{"a": "up-a", "b": "up-b", "x": "up-x"}
+	current := map[string]string{"a": "up-a", "b": "up-b", "x": "up-x", "c": "up-c"}
+	prev := []ModelMeta{{Code: "a"}, {Code: "b"}, {Code: "c"}}
+	// x is published but unmanaged (an entry the catalog wrote earlier): the
+	// edit keeps it, so it is no conflict.
+	require.Empty(t, publishedConflicts(pub, current, prev, []ModelInput{{Code: "a", Upstream: "up-a"}, {Code: "b", Upstream: "up-b"}}))
+	require.Empty(t, publishedConflicts(pub, current, prev, []ModelInput{{Code: "a", Upstream: "up-a"}, {Code: "b", Upstream: "up-b"}, {Code: "d", Upstream: "up-d"}}),
+		"other codes are free")
+	require.Equal(t, []string{"a", "b"}, publishedConflicts(pub, current, prev, []ModelInput{{Code: "b", Upstream: "up-b2"}}),
+		"a removed, b sent elsewhere")
+	require.Equal(t, []string{"x"}, publishedConflicts(pub, current, prev, []ModelInput{{Code: "a", Upstream: "up-a"}, {Code: "b", Upstream: "up-b"}, {Code: "x", Upstream: "other"}}),
+		"taking over a published key with another upstream changes it")
 }
 
 func TestOpenAIExtra(t *testing.T) {
-	in := map[string]any{"keep": 1, extraResponsesMode: "force_responses"}
-	official := openAIExtra(in, "https://api.openai.com/v1")
-	require.Equal(t, map[string]any{"keep": 1, extraWSv2: true}, official)
-	compat := openAIExtra(official, "http://10.0.0.5:8000/v1")
-	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly}, compat)
-	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: "force_responses"}, in, "the input is not changed")
+	in := map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}
+	official := openAIExtra(in, ProtocolResponses, "https://api.openai.com/v1")
+	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeResponses, extraWSv2: true}, official)
+	compat := openAIExtra(official, ProtocolChat, "http://10.0.0.5:8000/v1")
+	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff, extraWSv2: true}, compat,
+		"chat-only stays out of WS whatever the enabled flag says")
+	vllmResponses := openAIExtra(nil, ProtocolResponses, "http://10.0.0.5:8000/v1")
+	require.Equal(t, map[string]any{extraResponsesMode: modeResponses}, vllmResponses)
+	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, in, "the input is not changed")
+
+	require.Equal(t, ProtocolResponses, defaultProtocol("https://api.openai.com/v1"))
+	require.Equal(t, ProtocolChat, defaultProtocol("http://10.0.0.5:8000/v1"))
+	require.Equal(t, ProtocolChat, protocolOf("openai", compat))
+	require.Equal(t, ProtocolResponses, protocolOf("openai", official))
+	require.Equal(t, ProtocolResponses, protocolOf("openai", nil), "unprobed: Responses, as upstream routes it")
+	require.Equal(t, ProtocolChat, protocolOf("openai", map[string]any{"openai_responses_supported": false}), "the probe said no")
+	require.Equal(t, "", protocolOf("deepseek", compat))
+}
+
+func TestProtocolAndVersionInput(t *testing.T) {
+	in := selfHosted()
+	in.OpenAIProtocol = "grpc"
+	_, err := in.normalize()
+	require.Equal(t, "openai_protocol", field(t, err))
+	v := vendor()
+	v.OpenAIProtocol = ProtocolChat
+	_, err = v.normalize()
+	require.Equal(t, "openai_protocol", field(t, err), "only on openai")
+	in = selfHosted()
+	in.Schedule.ProxyID = new(int64)
+	*in.Schedule.ProxyID = -1
+	_, err = in.normalize()
+	require.Equal(t, "proxy_id", field(t, err))
+
+	_, err = parseVersion("")
+	require.Equal(t, "version", field(t, err))
+	_, err = parseVersion("yesterday")
+	require.Equal(t, "version", field(t, err))
+	ts := time.Date(2026, 11, 26, 8, 0, 0, 123456000, time.FixedZone("CST", 8*3600))
+	got, err := parseVersion(versionOf(ts))
+	require.NoError(t, err)
+	require.True(t, got.Equal(ts), "the version round-trips to the microsecond")
 }
 
 func TestSortProviders(t *testing.T) {
@@ -145,7 +211,44 @@ func TestSortProviders(t *testing.T) {
 }
 
 func TestNeedsRecovery(t *testing.T) {
-	require.False(t, (&Provider{Account: &service.Account{Status: service.StatusActive, Schedulable: true}}).NeedsRecovery())
-	require.True(t, (&Provider{Account: &service.Account{Status: service.StatusError, Schedulable: true}}).NeedsRecovery())
-	require.True(t, (&Provider{Account: &service.Account{Status: service.StatusActive}}).NeedsRecovery())
+	now := time.Now()
+	soon, past := now.Add(time.Hour), now.Add(-time.Hour)
+	active := func(edit func(*service.Account)) *service.Account {
+		a := &service.Account{Status: service.StatusActive, Schedulable: true}
+		if edit != nil {
+			edit(a)
+		}
+		return a
+	}
+	require.False(t, needsRecovery(active(nil), now))
+	require.True(t, needsRecovery(&service.Account{Status: service.StatusError}, now), "a failed test")
+	require.False(t, needsRecovery(active(func(a *service.Account) { a.Schedulable = false }), now), "a manual pause is the switch's")
+	require.False(t, needsRecovery(&service.Account{Status: "inactive"}, now), "disabled")
+	require.False(t, needsRecovery(&service.Account{Status: "inactive", RateLimitResetAt: &soon}, now), "disabled, whatever else")
+	require.True(t, needsRecovery(active(func(a *service.Account) { a.RateLimitResetAt = &soon }), now))
+	require.False(t, needsRecovery(active(func(a *service.Account) { a.RateLimitResetAt = &past }), now), "a limit that ended")
+	require.True(t, needsRecovery(active(func(a *service.Account) { a.OverloadUntil = &soon }), now))
+	require.True(t, needsRecovery(active(func(a *service.Account) { a.TempUnschedulableUntil = &soon }), now))
+	require.True(t, needsRecovery(active(func(a *service.Account) {
+		a.Extra = map[string]any{"model_rate_limits": map[string]any{"m": map[string]any{"rate_limit_reset_at": soon.UTC().Format(time.RFC3339)}}}
+	}), now))
+	require.False(t, needsRecovery(active(func(a *service.Account) {
+		a.Extra = map[string]any{"model_rate_limits": map[string]any{"m": map[string]any{"rate_limit_reset_at": past.UTC().Format(time.RFC3339)}}}
+	}), now))
+	require.True(t, isDisabled(&service.Account{Status: "inactive"}))
+	require.True(t, isDisabled(&service.Account{Status: "disabled"}))
+	require.False(t, isDisabled(&service.Account{Status: service.StatusError}))
+}
+
+func TestPublishedError(t *testing.T) {
+	err := error(&PublishedError{Codes: []string{"a", "b"}})
+	require.ErrorIs(t, err, ErrCodePublished)
+	require.Contains(t, err.Error(), "a, b")
+}
+
+func TestCredsWithoutSecrets(t *testing.T) {
+	in := map[string]any{"api_key": "sk", "base_url": "http://x", "model_mapping": map[string]any{"a": "b"}}
+	out := credsWithoutSecrets(in)
+	require.Equal(t, map[string]any{"base_url": "http://x", "model_mapping": map[string]any{"a": "b"}}, out)
+	require.Equal(t, "sk", in["api_key"], "the input is not changed")
 }

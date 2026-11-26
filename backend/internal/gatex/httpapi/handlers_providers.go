@@ -56,9 +56,18 @@ type providerInfoDTO struct {
 	VendorName string             `json:"vendor_name"`
 	MetricsURL string             `json:"metrics_url"`
 	Models     []providerModelDTO `json:"models"`
-	// NeedsRecovery: the account is in error or out of scheduling (a failed
-	// test leaves it so); POST /providers/:id/recover puts it back.
+	// NeedsRecovery: the account is in error (a failed test leaves it so) or in
+	// a temporary state; POST /providers/:id/recover clears it. A manual pause
+	// or a disabled account is not.
 	NeedsRecovery bool `json:"needs_recovery"`
+	// Version: sent back by a full edit (409 GATEX_PROVIDER_CHANGED when stale);
+	// "" for an external account.
+	Version string `json:"version"`
+	// OpenAIProtocol: chat_completions or responses ("" off openai).
+	OpenAIProtocol string `json:"openai_protocol"`
+	// PublishedCodes: code -> upstream model of the catalog codes published
+	// from the account; an edit cannot remove them or change their upstream.
+	PublishedCodes map[string]string `json:"published_codes"`
 }
 
 // providerDTO is upstream's account object (credentials redacted, as upstream's
@@ -84,7 +93,11 @@ type providerCreatedDTO struct {
 
 func toProvider(p *providers.Provider, load map[int64]int) providerDTO {
 	out := providerDTO{Account: dto.AccountFromService(p.Account), CurrentConcurrency: load[p.Account.ID],
-		Provider: providerInfoDTO{Kind: p.Kind, Models: make([]providerModelDTO, 0, len(p.Models)), NeedsRecovery: p.NeedsRecovery()}}
+		Provider: providerInfoDTO{Kind: p.Kind, Models: make([]providerModelDTO, 0, len(p.Models)), NeedsRecovery: p.NeedsRecovery(),
+			Version: p.Version(), OpenAIProtocol: p.Protocol, PublishedCodes: p.Published}}
+	if out.Provider.PublishedCodes == nil {
+		out.Provider.PublishedCodes = map[string]string{}
+	}
 	if p.Row != nil {
 		out.Provider.Vendor, out.Provider.VendorName, out.Provider.MetricsURL = p.Row.Vendor, p.Row.VendorName, p.Row.MetricsURL
 	}
@@ -131,39 +144,47 @@ type providerScheduleReq struct {
 	Concurrency *int `json:"concurrency"`
 	// LoadFactor 0 clears it.
 	LoadFactor *int `json:"load_factor"`
+	// ProxyID is an upstream proxy (GET /admin/proxies/all); 0 clears it.
+	ProxyID *int64 `json:"proxy_id"`
 }
 
 func (r providerScheduleReq) input() providers.Schedule {
-	return providers.Schedule{Priority: r.Priority, Concurrency: r.Concurrency, LoadFactor: r.LoadFactor}
+	return providers.Schedule{Priority: r.Priority, Concurrency: r.Concurrency, LoadFactor: r.LoadFactor, ProxyID: r.ProxyID}
 }
 
 type providerCreateReq struct {
-	Kind        string             `json:"kind" binding:"required"`
-	Name        string             `json:"name"`
-	Platform    string             `json:"platform"`
-	AccountMode string             `json:"account_mode"`
-	Vendor      string             `json:"vendor"`
-	VendorName  string             `json:"vendor_name"`
-	BaseURL     string             `json:"base_url"`
-	APIKey      string             `json:"api_key"`
-	MetricsURL  string             `json:"metrics_url"`
-	Models      []providerModelReq `json:"models"`
+	Kind        string `json:"kind" binding:"required"`
+	Name        string `json:"name"`
+	Platform    string `json:"platform"`
+	AccountMode string `json:"account_mode"`
+	// OpenAIProtocol (openai only): chat_completions or responses; absent picks
+	// responses for api.openai.com and chat_completions otherwise.
+	OpenAIProtocol string             `json:"openai_protocol"`
+	Vendor         string             `json:"vendor"`
+	VendorName     string             `json:"vendor_name"`
+	BaseURL        string             `json:"base_url"`
+	APIKey         string             `json:"api_key"`
+	MetricsURL     string             `json:"metrics_url"`
+	Models         []providerModelReq `json:"models"`
 	providerScheduleReq
 	CreateDrafts bool `json:"create_drafts"`
 }
 
 // providerUpdateReq: the scheduling fields alone edit any account; any of the
 // other fields makes it a full edit (onboarded accounts only), which then needs
-// all of them except api_key (absent or empty keeps the stored key).
+// version and all of them except api_key (absent or empty keeps the stored
+// key), account_mode and openai_protocol (absent or empty keep the stored ones).
 type providerUpdateReq struct {
-	Name        *string             `json:"name"`
-	AccountMode *string             `json:"account_mode"`
-	Vendor      *string             `json:"vendor"`
-	VendorName  *string             `json:"vendor_name"`
-	BaseURL     *string             `json:"base_url"`
-	APIKey      *string             `json:"api_key"`
-	MetricsURL  *string             `json:"metrics_url"`
-	Models      *[]providerModelReq `json:"models"`
+	Version        *string             `json:"version"`
+	Name           *string             `json:"name"`
+	AccountMode    *string             `json:"account_mode"`
+	OpenAIProtocol *string             `json:"openai_protocol"`
+	Vendor         *string             `json:"vendor"`
+	VendorName     *string             `json:"vendor_name"`
+	BaseURL        *string             `json:"base_url"`
+	APIKey         *string             `json:"api_key"`
+	MetricsURL     *string             `json:"metrics_url"`
+	Models         *[]providerModelReq `json:"models"`
 	providerScheduleReq
 }
 
@@ -176,10 +197,10 @@ func str(p *string) string {
 
 func (r providerUpdateReq) input() providers.UpdateInput {
 	in := providers.UpdateInput{Schedule: r.providerScheduleReq.input(),
-		Credentials: r.Name != nil || r.AccountMode != nil || r.Vendor != nil || r.VendorName != nil || r.BaseURL != nil ||
-			r.APIKey != nil || r.MetricsURL != nil || r.Models != nil,
-		Name: str(r.Name), AccountMode: str(r.AccountMode), Vendor: str(r.Vendor), VendorName: str(r.VendorName),
-		BaseURL: str(r.BaseURL), APIKey: str(r.APIKey), MetricsURL: str(r.MetricsURL)}
+		Credentials: r.Name != nil || r.AccountMode != nil || r.OpenAIProtocol != nil || r.Vendor != nil || r.VendorName != nil ||
+			r.BaseURL != nil || r.APIKey != nil || r.MetricsURL != nil || r.Models != nil,
+		Version: str(r.Version), Name: str(r.Name), AccountMode: str(r.AccountMode), OpenAIProtocol: str(r.OpenAIProtocol),
+		Vendor: str(r.Vendor), VendorName: str(r.VendorName), BaseURL: str(r.BaseURL), APIKey: str(r.APIKey), MetricsURL: str(r.MetricsURL)}
 	if r.Models != nil {
 		in.Models = modelInputs(*r.Models)
 	}
@@ -193,12 +214,17 @@ type providerClaimReq struct {
 
 /* ---------------- handlers ---------------- */
 
-// providerFail renders a providers error; data.field names an invalid field.
+// providerFail renders a providers error; data.field names an invalid field,
+// data.codes the published codes an edit would remove or change.
 func providerFail(c *gin.Context, err error) {
 	data := gin.H{}
 	var ie *providers.InputError
 	if errors.As(err, &ie) {
 		data["field"], data["reason"] = ie.Field, ie.Reason
+	}
+	var pe *providers.PublishedError
+	if errors.As(err, &pe) {
+		data["codes"] = pe.Codes
 	}
 	fail(c, err, data)
 }
@@ -263,7 +289,7 @@ func (a *API) createProvider(c *gin.Context) {
 		return
 	}
 	p, drafts, err := a.d.Providers.Create(c.Request.Context(), actorMemberID(c), providers.CreateInput{Kind: req.Kind, Name: req.Name,
-		Platform: req.Platform, AccountMode: req.AccountMode, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
+		Platform: req.Platform, AccountMode: req.AccountMode, OpenAIProtocol: req.OpenAIProtocol, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
 		APIKey: req.APIKey, MetricsURL: req.MetricsURL, Models: modelInputs(req.Models), Schedule: req.providerScheduleReq.input(),
 		CreateDrafts: req.CreateDrafts})
 	if err != nil {

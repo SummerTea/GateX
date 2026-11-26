@@ -18,6 +18,9 @@
 -- No foreign key to accounts: upstream deletes accounts on its own, and a row
 -- whose account is gone is simply never listed.
 --
+-- updated_at is also the edit version: an edit sends back the value it read
+-- and is refused when it changed (every write moves it forward).
+--
 -- Immutable once released: never edit, add gatex_NNNN_*.sql instead.
 
 SET LOCAL lock_timeout = '5s';
@@ -25,14 +28,22 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS gatex_providers (
   account_id BIGINT PRIMARY KEY CHECK (account_id > 0),
   kind VARCHAR(16) NOT NULL CHECK (kind IN ('self_hosted','vendor','external')),
-  -- Preset id of the vendor (frontend preset table), '' for a private deployment.
+  -- Preset id of the vendor (frontend preset table): required for a vendor,
+  -- '' for a private deployment.
   vendor VARCHAR(32) NOT NULL DEFAULT '' CHECK (vendor ~ '^[a-z0-9-]{0,32}$'),
   vendor_name VARCHAR(64) NOT NULL DEFAULT '',
-  models JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(models) = 'array'),
+  -- An array of {"code": string, "model_type": string, "context_window": number}.
+  models JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (
+    jsonb_typeof(models) = 'array'
+    AND NOT jsonb_path_exists(models, '$[*] ? (@.type() != "object"
+      || !exists(@.code ? (@.type() == "string"))
+      || !exists(@.model_type ? (@.type() == "string"))
+      || !exists(@.context_window ? (@.type() == "number")))')),
   metrics_url VARCHAR(500) NOT NULL DEFAULT '',
   created_by_member_id BIGINT,
   updated_by_member_id BIGINT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT gatex_providers_vendor_chk CHECK (kind <> 'vendor' OR vendor <> '')
 );
 CREATE INDEX IF NOT EXISTS gatex_providers_kind_idx ON gatex_providers(kind);

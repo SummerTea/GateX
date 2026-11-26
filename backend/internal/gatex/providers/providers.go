@@ -16,7 +16,11 @@
 // read-only; an external API key account can be claimed as a vendor.
 //
 // The model_mapping keys GateX manages are exactly the codes in the row's models;
-// an edit replaces those and keeps every other key (publication may add its own).
+// an edit replaces those and keeps every other key. The mapping of an onboarded
+// account belongs to its provider record: the catalog only reads it, so a code
+// that is published from the account cannot be removed or pointed at another
+// upstream model here (ErrCodePublished). Edits, creates and claims run under
+// the lock catalog reconciliation takes, so neither sees the other half-done.
 package providers
 
 import (
@@ -31,6 +35,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 )
 
 // Kinds.
@@ -79,9 +84,43 @@ var (
 	ErrAlreadyManaged = errors.New("gatex providers: the account is already a provider")
 	// ErrNotClaimable: only an API key account (not a shadow) can be claimed.
 	ErrNotClaimable = errors.New("gatex providers: only API key accounts can be claimed")
+	// ErrUnsupportedPlatform: claim of an account on a platform a vendor cannot
+	// be on (VendorPlatforms).
+	ErrUnsupportedPlatform = errors.New("gatex providers: the account's platform is not supported")
 	// ErrCreateIncomplete: upstream created the account but its provider row
 	// could not be stored and the account could not be removed again.
 	ErrCreateIncomplete = errors.New("gatex providers: the account was created but not recorded")
+	// ErrEditIncomplete: the account was changed upstream, its provider row
+	// could not be stored and the account change could not be undone.
+	ErrEditIncomplete = errors.New("gatex providers: the account was changed but its provider record was not")
+	// ErrCodePublished: the edit removes a code that is published from this
+	// account or sends it to another upstream model (see PublishedError).
+	ErrCodePublished = errors.New("gatex providers: a published catalog code cannot be removed or changed")
+	// ErrChanged: the provider was saved by someone else since it was read
+	// (the version sent is not the current one).
+	ErrChanged = errors.New("gatex providers: the provider was changed in the meantime")
+	// ErrDisabled: recovery of a disabled account; it is enabled upstream, not
+	// recovered.
+	ErrDisabled = errors.New("gatex providers: the account is disabled")
+)
+
+// PublishedError names the published codes an edit would remove or change; it
+// wraps ErrCodePublished.
+type PublishedError struct {
+	Codes []string
+}
+
+func (e *PublishedError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrCodePublished, strings.Join(e.Codes, ", "))
+}
+
+func (e *PublishedError) Unwrap() error { return ErrCodePublished }
+
+// OpenAI protocols of an OpenAI-compatible account: what /v1/responses requests
+// are sent upstream as.
+const (
+	ProtocolChat      = "chat_completions"
+	ProtocolResponses = "responses"
 )
 
 // InputError names the invalid field; it wraps ErrInvalidInput.
@@ -140,6 +179,8 @@ type Schedule struct {
 	Concurrency *int
 	// LoadFactor 0 clears it.
 	LoadFactor *int
+	// ProxyID is an upstream proxy; 0 clears it.
+	ProxyID *int64
 }
 
 // CreateInput onboards an account.
@@ -148,33 +189,41 @@ type CreateInput struct {
 	Name        string
 	Platform    string
 	AccountMode string
-	Vendor      string
-	VendorName  string
-	BaseURL     string
-	APIKey      string
-	MetricsURL  string
-	Models      []ModelInput
-	Schedule    Schedule
+	// OpenAIProtocol (openai only): ProtocolChat or ProtocolResponses; ""
+	// picks Responses for OpenAI's own API and Chat Completions otherwise.
+	OpenAIProtocol string
+	Vendor         string
+	VendorName     string
+	BaseURL        string
+	APIKey         string
+	MetricsURL     string
+	Models         []ModelInput
+	Schedule       Schedule
 	// CreateDrafts also creates one catalog draft per model code, with the new
 	// account as its source.
 	CreateDrafts bool
 }
 
-// UpdateInput edits an onboarded account. APIKey empty keeps the stored key.
-// For an external account only Schedule may be set (Credentials false).
+// UpdateInput edits an onboarded account. APIKey empty keeps the stored key,
+// AccountMode and OpenAIProtocol empty keep the stored ones. For an external
+// account only Schedule may be set (Credentials false).
 type UpdateInput struct {
 	// Credentials says the body carries the credential and model fields below
 	// (false: a scheduling-only edit).
 	Credentials bool
-	Name        string
-	AccountMode string
-	Vendor      string
-	VendorName  string
-	BaseURL     string
-	APIKey      string
-	MetricsURL  string
-	Models      []ModelInput
-	Schedule    Schedule
+	// Version is the provider's version as read (Provider.Version); a full edit
+	// needs it and fails with ErrChanged when it is not the current one.
+	Version        string
+	Name           string
+	AccountMode    string
+	OpenAIProtocol string
+	Vendor         string
+	VendorName     string
+	BaseURL        string
+	APIKey         string
+	MetricsURL     string
+	Models         []ModelInput
+	Schedule       Schedule
 }
 
 // ClaimInput turns an external API key account into a vendor.
@@ -305,6 +354,22 @@ func validSchedule(s Schedule) error {
 		return invalid("concurrency", "1 to 10000")
 	case s.LoadFactor != nil && (*s.LoadFactor < 0 || *s.LoadFactor > MaxLoadFactor):
 		return invalid("load_factor", "0 (none) to 10000")
+	case s.ProxyID != nil && *s.ProxyID < 0:
+		return invalid("proxy_id", "a proxy id, or 0 for none")
+	}
+	return nil
+}
+
+// validProtocol checks the OpenAI protocol against the platform ("" = the
+// default, or on an edit the stored one).
+func validProtocol(platform, p string) error {
+	switch {
+	case p == "":
+		return nil
+	case platform != domain.PlatformOpenAI:
+		return invalid("openai_protocol", "only for openai")
+	case p != ProtocolChat && p != ProtocolResponses:
+		return invalid("openai_protocol", "chat_completions or responses")
 	}
 	return nil
 }
@@ -361,6 +426,7 @@ func (in *CreateInput) normalize() (string, error) {
 	in.BaseURL = strings.TrimSpace(in.BaseURL)
 	in.APIKey = strings.TrimSpace(in.APIKey)
 	in.MetricsURL = strings.TrimSpace(in.MetricsURL)
+	in.OpenAIProtocol = strings.TrimSpace(in.OpenAIProtocol)
 	switch in.Kind {
 	case KindSelfHosted:
 		if !contains(SelfHostedPlatforms, in.Platform) {
@@ -377,8 +443,9 @@ func (in *CreateInput) normalize() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := firstErr(validName(in.Name), validVendor(in.Kind, in.Vendor, in.VendorName), validURL("base_url", in.BaseURL, true),
-		validAPIKey(in.APIKey, true), validURL("metrics_url", in.MetricsURL, false), validSchedule(in.Schedule)); err != nil {
+	if err := firstErr(validProtocol(in.Platform, in.OpenAIProtocol), validName(in.Name), validVendor(in.Kind, in.Vendor, in.VendorName),
+		validURL("base_url", in.BaseURL, true), validAPIKey(in.APIKey, true), validURL("metrics_url", in.MetricsURL, false),
+		validSchedule(in.Schedule)); err != nil {
 		return "", err
 	}
 	models, err := normalizeModels(in.Kind, in.Platform, in.Models)
@@ -464,19 +531,70 @@ func modelsOf(row *Row, creds map[string]any) []Model {
 	return out
 }
 
-// claimMetas derives the managed models of a claimed account from its mapping:
-// the concrete keys that are valid codes (others stay unmanaged).
-func claimMetas(platform string, creds map[string]any) []ModelMeta {
-	var out []ModelMeta
+func validCodeOn(platform, code string) bool {
+	return codeRe.MatchString(code) && !(platform == domain.PlatformGemini && strings.Contains(code, "/"))
+}
+
+// claimModels derives what a claim takes over. The managed models are every
+// concrete mapping key that is a valid code (catalog entries included: from now
+// on they are the provider's) and every published code of the account. add are
+// the published codes the mapping lacks; on a pass-through account (no mapping)
+// those are served implicitly, and the claim writes them as explicit entries so
+// that the account's first edit, which turns the mapping into an allowlist,
+// cannot cut them off. Keys that are not valid codes stay, unmanaged.
+func claimModels(platform string, creds map[string]any, published map[string]string) (metas []ModelMeta, add map[string]string) {
+	mapping := mappingOf(creds)
+	seen := map[string]bool{}
 	for _, m := range modelsOf(nil, creds) {
-		if !codeRe.MatchString(m.Code) || (platform == domain.PlatformGemini && strings.Contains(m.Code, "/")) {
-			continue
+		if validCodeOn(platform, m.Code) {
+			seen[m.Code] = true
 		}
-		out = append(out, ModelMeta{Code: m.Code, ModelType: catalog.ModelTypes[0]})
 	}
-	if out == nil {
-		out = []ModelMeta{}
+	for code, up := range published {
+		if _, ok := mapping[code]; !ok {
+			if add == nil {
+				add = map[string]string{}
+			}
+			add[code] = up
+		}
+		if validCodeOn(platform, code) {
+			seen[code] = true
+		}
 	}
+	metas = make([]ModelMeta, 0, len(seen))
+	for code := range seen {
+		metas = append(metas, ModelMeta{Code: code, ModelType: catalog.ModelTypes[0]})
+	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].Code < metas[j].Code })
+	return metas, add
+}
+
+// publishedConflicts lists the published codes an edit would take away from
+// the account: a managed code that is no longer in the models, or any code
+// whose upstream model the edit changes (current is the mapping as stored).
+func publishedConflicts(published, current map[string]string, previous []ModelMeta, models []ModelInput) []string {
+	next := make(map[string]string, len(models))
+	for _, m := range models {
+		next[m.Code] = m.Upstream
+	}
+	managed := make(map[string]bool, len(previous))
+	for _, m := range previous {
+		managed[m.Code] = true
+	}
+	var out []string
+	for code, up := range published {
+		if cur, ok := current[code]; ok {
+			up = cur
+		}
+		if nu, ok := next[code]; ok {
+			if nu != up {
+				out = append(out, code)
+			}
+		} else if managed[code] {
+			out = append(out, code)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -486,29 +604,67 @@ func isOfficialOpenAI(baseURL string) bool {
 	return err == nil && strings.EqualFold(u.Hostname(), "api.openai.com")
 }
 
-// OpenAI API key extras (upstream service/account.go, openai_ws_protocol_resolver.go).
+// OpenAI API key extras (upstream service/account.go,
+// pkg/openai_compat/upstream_capability.go, openai_ws_protocol_resolver.go,
+// openai_account_scheduler.go isOpenAIAccountTransportCompatible).
 const (
 	extraResponsesMode = "openai_responses_mode"
 	extraWSv2          = "openai_apikey_responses_websockets_v2_enabled"
+	extraWSv2Mode      = "openai_apikey_responses_websockets_v2_mode"
+	extraWSForceHTTP   = "openai_ws_force_http"
 	modeChatOnly       = "force_chat_completions"
+	modeResponses      = "force_responses"
+	wsModeOff          = "off"
 )
 
-// openAIExtra sets the Responses handling of an OpenAI API key account: OpenAI's
-// own API speaks Responses and its WebSocket mode (S0: required for WS through
-// the public group); any other OpenAI-compatible server (vLLM, SGLang, Qwen,
-// Doubao, ...) gets Chat Completions, which they all serve. Upstream probes this
-// only when an account is created through its own handler.
-func openAIExtra(extra map[string]any, baseURL string) map[string]any {
-	out := make(map[string]any, len(extra)+2)
+// defaultProtocol: OpenAI's own API speaks Responses; other OpenAI-compatible
+// servers (vLLM, SGLang, Qwen, Doubao, ...) all serve Chat Completions.
+func defaultProtocol(baseURL string) string {
+	if isOfficialOpenAI(baseURL) {
+		return ProtocolResponses
+	}
+	return ProtocolChat
+}
+
+// protocolOf reads an account's OpenAI protocol back from its extra the way
+// upstream routes it (the mode, else the probe's verdict; "" off openai).
+func protocolOf(platform string, extra map[string]any) string {
+	if platform != domain.PlatformOpenAI {
+		return ""
+	}
+	if !openai_compat.ShouldUseResponsesAPI(extra) {
+		return ProtocolChat
+	}
+	return ProtocolResponses
+}
+
+// openAIExtra sets the Responses handling of an OpenAI API key account
+// (upstream probes it only when an account is created through its own handler).
+//
+//   - Chat Completions: /v1/responses requests are converted to Chat
+//     Completions. Such a server has no Responses WebSocket, and upstream's WS
+//     account selection does not look at the responses mode, so the account is
+//     kept out of WS both ways upstream decides it: openai_ws_force_http (the
+//     legacy resolver) and the WS v2 mode off (mode router v2, where the mode
+//     string wins over the enabled flag the catalog sets on publication).
+//   - Responses: sent as Responses; OpenAI's own API also gets its WebSocket
+//     flag (S0: required for WS through the public group).
+func openAIExtra(extra map[string]any, protocol, baseURL string) map[string]any {
+	out := make(map[string]any, len(extra)+3)
 	for k, v := range extra {
 		out[k] = v
 	}
-	if isOfficialOpenAI(baseURL) {
-		delete(out, extraResponsesMode)
-		out[extraWSv2] = true
-	} else {
+	if protocol == ProtocolChat {
 		out[extraResponsesMode] = modeChatOnly
-		delete(out, extraWSv2)
+		out[extraWSForceHTTP] = true
+		out[extraWSv2Mode] = wsModeOff
+		return out
+	}
+	out[extraResponsesMode] = modeResponses
+	delete(out, extraWSForceHTTP)
+	delete(out, extraWSv2Mode)
+	if isOfficialOpenAI(baseURL) {
+		out[extraWSv2] = true
 	}
 	return out
 }

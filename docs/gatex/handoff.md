@@ -1,6 +1,15 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★ 11-27 02:15（以本节为准）
+## ★★★★ 11-27 02:58（以本节为准）
+
+- **feat HEAD `9f8262eb4`**（本节提交之前）：决定 16「从上游获取」已合入（`dc26525a5`、`2ebcf19ff`、`9f8262eb4`，来自 `wip/prov-discover`）。接口 `POST /api/v1/gatex/admin/providers/discover-models`，传 `{platform, base_url, api_key}`（不存账号）或 `{account_id}`（已保存的供应商）；私有化部署账号返回 400 `GATEX_PROVIDER_INVALID`（field=account_id），无 gatex_providers 行 404。经上游 `FetchUpstreamSupportedModels`，20 秒超时。`cmd/server/wire_gen.go` 是手改的（`ProvideModule` 多一个 `accountTest` 参数，挪到 accountTestService 之后），以后能联网跑 wire 时重新生成核对。
+- 复验：go build、tripwire、gatex 单测、vue-tsc、vitest 110 文件 1849 用例全过；feat 串行集成 8 包全过（`scratchpad/feat-integration-9f8262eb4.log`）。
+- walkenv 已换成 `9f8262eb4`（旧二进制 `sub2api.3f0e11ca1`）：接口实测 正常 200 三个模型 / 不通 502 / 缺 key 400 / 未知账号 404 / 已保存供应商 200 / 已保存私有化部署 400；审计表里 `api_key` 存为 `***`；界面上编辑 DeepSeek →「从上游获取」→ 勾选 → 加一行（未保存）；私有化部署编辑抽屉没有获取入口。脚本 `scratchpad/walk/disc.mjs`。
+- 公网预览实例已更新到 `9f8262eb4`（02:57），https://159.195.233.148:38443/ 首页 200，新接口未登录 401。数据保留。stage.sh 现在会自动带上 Caddyfile。
+- 未做：用 TokenGo 真实 Key 拉一次（Key 要用户在界面里自己填，不入任何文件）。预览实例 `security.url_allowlist.enabled=false`（上游默认），获取接口仅平台管理员可用，内网地址不拦。
+- 小问题仍待派：目录「不能发布」提示不读 `data.field`；`catalog.HealthOf` 不看是否供应商账号。S5 未开始。
+
+## ★★★ 11-27 02:15
 
 - **feat HEAD `3f0e11ca1`**（本节提交之前）：S3 成员级模型授权已合入（`b71e66b0d`..`3f0e11ca1`，两份评审 A–O 全修，迁移 0012、0013，上游 `users` 表加了语句级触发器，只监听 status/deleted_at）；决定 12 供应商表单、13 限流策略单页、14 成员限额总览（`384a50039`）、15 改回授权时恢复原授权。复验：go build、tripwire、vue-tsc、vitest 110 文件 1844 用例全过；feat 串行集成 8 包全过（`scratchpad/feat-integration-3f0e11ca1.log`）。
 - **walkenv 已换成 `3f0e11ca1`**（旧二进制留为 `sub2api.c538bcaf5`）：供应商两步表单、限流策略单页+详情抽屉、成员限额页签、模型授权端到端都走过：`deepseek-chat` 设为仅授权并重新发布，兜底白名单仍是 `gatex:none`；未授权 frank 404 → 授权后 200；erin 404。截图 `walk2-*.webp`。

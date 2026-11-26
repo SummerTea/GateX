@@ -407,6 +407,7 @@ describe('私有化部署', () => {
     })
     await fill()
     expect(val('sh-concurrency')).toBe('8')
+    expect($('[data-test=sh-save]')!.textContent!.trim()).toBe('保存并测试')
     click($('[data-test=sh-save]'))
     await waitFor(() => !!$('[data-test=connection-test]'))
     expect(cap.where('POST', '/gatex/admin/providers')[0].body).toEqual({
@@ -432,6 +433,12 @@ describe('私有化部署', () => {
     expect(val('sh-api-key')).toBe('')
     expect(btn('关闭')).toBeTruthy()
     await waitFor(() => names().includes('Qwen3 内部'))
+
+    // The create tested it at once; the footer is 保存 from here on.
+    await waitFor(() => $('[data-test=ct-result]')?.getAttribute('data-state') === 'success')
+    expect(mockAccountTestCalls()).toHaveLength(1)
+    expect(mockAccountTestCalls()[0]).toMatchObject({ id: a.id, body: { model_id: 'qwen3-32b' } })
+    expect($('[data-test=sh-save]')!.textContent!.trim()).toBe('保存')
 
     // A 403 takes the account out of scheduling for good: the drawer says so and offers 恢复调度.
     setMockAccountTest({ outcome: 'error', error: 'API returned 403: forbidden', breaks: true }, a.id)

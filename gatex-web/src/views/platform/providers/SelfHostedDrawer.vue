@@ -51,12 +51,12 @@
         <GxInput id="sh-metrics" v-model="form.metrics_url" class="sm:col-span-2" :label="t('platform.providers.onboard.metricsUrl')" :error="msg('metrics_url')" placeholder="http://10.0.0.5:8000/metrics" maxlength="500" data-test="sh-metrics" />
       </div>
 
-      <ConnectionTest v-if="current" :key="current.id" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
+      <ConnectionTest v-if="current" :key="current.id" :autorun="created" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
     </form>
 
     <template #footer>
       <GxButton :disabled="submitting" data-test="sh-cancel" @click="requestClose">{{ created ? t('common.close') : t('common.cancel') }}</GxButton>
-      <GxButton type="submit" form="self-hosted-form" variant="primary" :loading="submitting" :disabled="submitting" data-test="sh-save">{{ t('common.save') }}</GxButton>
+      <GxButton type="submit" form="self-hosted-form" variant="primary" :loading="submitting" :disabled="submitting" data-test="sh-save">{{ current ? t('common.save') : t('platform.providers.onboard.saveAndTest') }}</GxButton>
     </template>
   </GxDrawer>
 
@@ -95,8 +95,8 @@ import { codeOf } from './presets'
 
 /**
  * 私有化部署: one model served by one OpenAI- (Chat Completions or Responses), Anthropic- or Gemini-compatible
- * endpoint. One screen: fill, save, then test the saved account here (upstream's test runs against the stored
- * account). A new account joins no group, so saving it before the test affects no traffic. The platform of a saved
+ * endpoint. One screen: fill, 保存并测试 (upstream's test runs against the stored account, so a create saves first
+ * and the test starts at once; an edit only saves). A new account joins no group, so saving it before the test affects no traffic. The platform of a saved
  * account is fixed; an OpenAI one can still switch between its two protocols.
  */
 const props = defineProps<{ show: boolean; editing: ProviderItem | null }>()

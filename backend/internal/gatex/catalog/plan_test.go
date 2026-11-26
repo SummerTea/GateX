@@ -66,7 +66,7 @@ func TestTargetAllowlistAndPricing(t *testing.T) {
 		{Code: "a", Platform: "anthropic", Access: AccessGranted, BillingMode: BillingPerRequest, Prices: Prices{PerRequestPrice: f(0.1)},
 			Sources: []TargetSource{{AccountID: 1, Upstream: "a"}, {AccountID: 2, Upstream: "a"}}},
 	}}
-	require.Equal(t, []string{"a", "b"}, tg.Allowlist(), "every served code; the member projection narrows it")
+	require.Equal(t, []string{"b"}, tg.Allowlist(), "only the codes open to everybody: a granted code is not on the group allowlist")
 	require.Equal(t, []string{"a", "b"}, tg.Codes())
 	require.Equal(t, map[int64]map[string]string{1: {"b": "b-up", "a": "a"}, 2: {"a": "a"}}, tg.AccountWants())
 	p := tg.Pricing()

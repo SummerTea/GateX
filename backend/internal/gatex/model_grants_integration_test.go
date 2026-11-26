@@ -161,9 +161,11 @@ func TestModelGrantsScopeAndPassingOn(t *testing.T) {
 	// 转授: a team admin passes on only what they hold.
 	require.Empty(t, g.grantable(g.as))
 	r = g.grant(g.as, g.x, g.bob.MemberID)
-	require.Equal(t, 403, r.Status, r.raw)
-	require.Equal(t, "GATEX_GRANT_NOT_HELD", r.Reason)
-	require.Equal(t, 403, g.call("GET", fmt.Sprintf("/team/model-grants/%d/members", g.x), g.as, nil).Status)
+	require.Equal(t, 404, r.Status, r.raw)
+	require.Equal(t, "GATEX_GRANT_MODEL_NOT_FOUND", r.Reason, "a model not held answers like one that does not exist")
+	require.Equal(t, 404, g.call("GET", fmt.Sprintf("/team/model-grants/%d/members", g.x), g.as, nil).Status)
+	require.Equal(t, 404, g.grant(g.as, g.open, g.bob.MemberID).Status, "an open model: no hint either")
+	require.Equal(t, 404, g.grant(g.as, 999999, g.bob.MemberID).Status)
 
 	r = g.grant(g.adm, g.x, g.alice.MemberID)
 	require.Equal(t, 200, r.Status, r.raw)
@@ -188,7 +190,7 @@ func TestModelGrantsScopeAndPassingOn(t *testing.T) {
 	require.Equal(t, 403, r.Status, r.raw)
 	require.Equal(t, "GATEX_SELF_TARGET", r.Reason)
 	r = g.grant(g.as, g.y, g.bob.MemberID)
-	require.Equal(t, "GATEX_GRANT_NOT_HELD", r.Reason)
+	require.Equal(t, "GATEX_GRANT_MODEL_NOT_FOUND", r.Reason)
 	for _, u := range []created{g.bob, g.dave} {
 		require.Equal(t, []string{"pub-model", "secret-x"}, g.allowed(u.NativeUserID))
 	}
@@ -198,6 +200,7 @@ func TestModelGrantsScopeAndPassingOn(t *testing.T) {
 	hs := g.holders(g.as, g.x)
 	require.Equal(t, []int64{g.alice.MemberID, g.bob.MemberID, g.dave.MemberID}, memberIDs(hs))
 	require.Equal(t, "alice@example.com", hs[g.bob.MemberID]["granted_by_name"])
+	require.Equal(t, grants.UpperAdmin, hs[g.alice.MemberID]["granted_by_name"], "a granter outside the viewer's scope is not named")
 	require.Equal(t, true, hs[g.bob.MemberID]["effective"])
 	require.Equal(t, g.sub, int64(hs[g.dave.MemberID]["team_id"].(float64)))
 	require.Len(t, g.holders(g.adm, g.x), 3)
@@ -224,8 +227,8 @@ func TestModelGrantsScopeAndPassingOn(t *testing.T) {
 	require.NotContains(t, g.allowed(g.alice.NativeUserID), "secret-x")
 	require.Contains(t, g.allowed(g.bob.NativeUserID), "secret-x")
 	require.Empty(t, g.grantable(g.as))
-	require.Equal(t, "GATEX_GRANT_NOT_HELD", g.revoke(g.as, g.x, g.bob.MemberID).Reason)
-	require.Equal(t, "GATEX_GRANT_NOT_HELD", g.grant(g.as, g.x, g.dave.MemberID).Reason)
+	require.Equal(t, "GATEX_GRANT_MODEL_NOT_FOUND", g.revoke(g.as, g.x, g.bob.MemberID).Reason)
+	require.Equal(t, "GATEX_GRANT_MODEL_NOT_FOUND", g.grant(g.as, g.x, g.dave.MemberID).Reason)
 }
 
 func toAny(m map[string]map[string]any) map[string]any {
@@ -323,5 +326,7 @@ func TestModelGrantsReachOtherInstances(t *testing.T) {
 	_, err := g.db.Exec(`UPDATE users SET status = 'disabled' WHERE id = $1`, g.erin.NativeUserID)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !has(refresher, g.erin.NativeUserID, "pub-model") }, 3*time.Second, 20*time.Millisecond)
-	require.True(t, has(other, g.erin.NativeUserID, "pub-model"), "no marker moved: only the refresh sees it")
+	// The change log has a trigger on the upstream users' status: the instance
+	// that only polls sees it too, without waiting for a refresh.
+	require.Eventually(t, func() bool { return !has(other, g.erin.NativeUserID, "pub-model") }, 3*time.Second, 20*time.Millisecond)
 }

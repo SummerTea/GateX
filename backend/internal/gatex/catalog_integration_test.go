@@ -14,7 +14,7 @@ import (
 // its mock (gatex-web/src/api/mock/catalogData.ts) are written against these
 // keys; catalogContract.test.ts in gatex-web pins the same lists.
 var (
-	catalogModelKeys   = []string{"access", "code", "code_locked", "created_at", "id", "last_publish_error", "pending_action", "pending_draft", "platform", "published_at", "row_version", "status", "updated_at"}
+	catalogModelKeys   = []string{"access", "code", "code_locked", "created_at", "grant_count", "id", "last_publish_error", "pending_action", "pending_draft", "platform", "published_at", "row_version", "status", "updated_at"}
 	catalogDetailKeys  = append(append([]string{}, catalogModelKeys...), "draft", "published")
 	catalogListKeys    = append(append([]string{}, catalogModelKeys...), "version")
 	catalogVersionKeys = []string{"billing_mode", "context_window", "description", "display_name", "frozen", "id", "model_type", "prices", "sources", "updated_at", "vendor", "version_no"}

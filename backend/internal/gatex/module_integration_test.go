@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -46,6 +47,18 @@ func TestGuardInstalledBeforeRoutes(t *testing.T) {
 	e2 := newEnv(t, envOpts{noAdmin: true})
 	require.True(t, service.GatexTokenGuardInstalled())
 	require.False(t, e2.module.Available())
+}
+
+// The gateway's per-member model grants need their source: without it the
+// public group would serve its group allowlist, so the process must not start.
+func TestRoutesRefuseWithoutTheGrantSource(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	require.True(t, service.GatexTokenGuardInstalled())
+	require.True(t, servermiddleware.GatexModelGrantSourceInstalled(), "New installs the source")
+
+	servermiddleware.SetGatexModelGrantSource(nil)
+	defer servermiddleware.SetGatexModelGrantSource(e.module.Grants)
+	require.ErrorIs(t, (&gatex.Module{}).RegisterRoutes(nil), gatex.ErrGrantSourceNotInstalled)
 }
 
 func TestDrainLoopRunsAndStops(t *testing.T) {

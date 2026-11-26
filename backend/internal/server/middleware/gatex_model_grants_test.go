@@ -180,20 +180,36 @@ func TestGatexGrantsOtherGroupsPassThrough(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Same(t, key, seen.key, "untouched")
 
-	// No public group yet (id 0): nothing is projected.
-	src.group = 0
-	w = doJSON(t, grantRouter(publicKey(8, 1), &seen), http.MethodPost, "/v1/chat/completions", `{"model":"pub-a"}`)
-	require.Equal(t, http.StatusOK, w.Code)
+	// A stale or missing id (0, or another group's) never unprojects the group
+	// under the public name.
+	for _, stale := range []int64{0, 99} {
+		src.group = stale
+		seen = grantSeen{}
+		w = doJSON(t, grantRouter(publicKey(8, 1), &seen), http.MethodPost, "/v1/chat/completions", `{"model":"pub-a"}`)
+		require.Equal(t, http.StatusNotFound, w.Code, "stale id %d", stale)
+		require.Nil(t, seen.key)
+	}
 }
 
-func TestGatexGrantsWithoutSourceChangeNothing(t *testing.T) {
+func TestGatexGrantsWithoutSourceRefusesThePublicGroup(t *testing.T) {
 	SetGatexModelGrantSource(nil)
 	require.False(t, GatexModelGrantSourceInstalled())
-	key := publicKey(8, 1)
 	var seen grantSeen
-	w := doJSON(t, grantRouter(key, &seen), http.MethodPost, "/v1/chat/completions", `{"model":"granted-y"}`)
+	w := doJSON(t, grantRouter(publicKey(8, 1), &seen), http.MethodPost, "/v1/chat/completions", `{"model":"granted-y"}`)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, "the public group is never passed through")
+	require.Nil(t, seen.key)
+	// Any other group is not touched.
+	other := publicKey(3, 1)
+	other.Group.Name = "legacy"
+	w = doJSON(t, grantRouter(other, &seen), http.MethodPost, "/v1/chat/completions", `{"model":"granted-y"}`)
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Same(t, key, seen.key)
+	require.Same(t, other, seen.key)
+	// The re-projection of a later WebSocket turn: empty without a source.
+	require.False(t, GatexProjectGroup(publicKey(8, 1).Group, 1).ModelAllowlist.Allows("granted-y"))
+}
+
+func TestGatexPublicGroupNameMatchesTheCatalog(t *testing.T) {
+	require.Equal(t, "gatex-public", GatexPublicGroupName)
 }
 
 func TestGatexProjectGroupFollowsTheSnapshot(t *testing.T) {

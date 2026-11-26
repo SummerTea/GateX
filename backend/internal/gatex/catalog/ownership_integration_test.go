@@ -121,13 +121,13 @@ func TestGrantedCodesAreServedAndVariantsAreRefused(t *testing.T) {
 	require.Equal(t, catalog.AccessAll, e.get(pub.ID).Access)
 
 	// A granted code is served like a public one (slice S3): its route, price,
-	// binding and group allowlist entry are written; the member grant hook
-	// narrows the allowlist per member.
+	// and binding are written; it is NOT on the group allowlist (fail closed
+	// where the member grant hook is absent), the hook adds it per member.
 	g2 := e.createOn("private-model", "openai", catalog.AccessGranted, src(1, "gpt-5"))
 	e.publishOK(g2.ID)
 	require.Contains(t, e.up.routeMap(gid), "private-model")
 	require.Contains(t, e.up.pricedCodes(cid), "openai/private-model")
-	require.Contains(t, e.up.group(gid).ModelAllowlist.Models, "private-model")
+	require.NotContains(t, e.up.group(gid).ModelAllowlist.Models, "private-model")
 	require.Contains(t, e.summary().Accounts["1"].Uses, "private-model")
 	e.noDrift()
 }

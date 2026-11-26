@@ -464,8 +464,8 @@ const routes: Record<string, Handler> = {
       const { p, m } = accessMember(c as InternalAxiosRequestConfig)
       return { memberId: m.member_id, nativeId: nativeId(m), platform: p.upstream_role === 'admin', role: m.role, teamId: m.team_id }
     },
-    fail: (status, reason, message, data) => {
-      throw new MockHttpError(status, reason, message, data === undefined ? {} : { data })
+    fail: (status, reason, message, metadata) => {
+      throw new MockHttpError(status, reason, message, metadata === undefined ? {} : { metadata })
     }
   })
 }

@@ -4,6 +4,7 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { bumpMockCatalogModel, failNextMockPublish, mockCatalogModel, patchMockCatalogModel, setMockCatalogDrift } from '@/api/mock/catalogData'
+import { mockModelGrants } from '@/api/mock/modelGrantsData'
 import CatalogAdminView from '../CatalogAdminView.vue'
 import { $, $$, answered, btn, captureRequests, click, menuItem, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -266,6 +267,40 @@ describe('row actions', () => {
     expect(after.draft!.id).toBe(before.published!.id)
     expect(rowOf('gpt-5').querySelector('[data-test=row-pending]')).toBeNull()
     expect(cap.where('PUT', '/catalog/models/')).toHaveLength(0)
+  })
+
+  it('back to 仅授权成员 the confirmation says how many kept grants come back', async () => {
+    await mount()
+    click(await rowMenu('claude-opus-5-5', '设为所有人可用'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).not.toContain('恢复')
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => !rowOf('claude-opus-5-5').querySelector('[data-test=row-access]'))
+    expect(mockModelGrants().filter((g) => g.model_id === 4)).toHaveLength(3)
+    click(await rowMenu('claude-opus-5-5', '设为仅授权成员'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('恢复 3 条原授权')
+    // A model without kept grants asks the plain question.
+    click(btn('取消', $('.modal-content')!))
+    await waitFor(() => !$('.modal-content'))
+    click(await rowMenu('gpt-5', '设为仅授权成员'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).not.toContain('恢复')
+  })
+
+  it('a reconciliation failure after the access took effect is a warning, not a failure', async () => {
+    await mount()
+    setMockFault({
+      method: 'POST',
+      path: '/gatex/admin/catalog/models/:id/access',
+      status: 502,
+      body: { code: 502, message: 'gateway', reason: 'GATEX_MODEL_PUBLISH_FAILED', data: { model: { access: 'granted' } } },
+      times: 1
+    })
+    click(await rowMenu('gpt-5', '设为仅授权成员'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => toasts().includes('可用范围已生效，兜底白名单待重新对账'))
   })
 
   it('授权成员 is offered only on 仅授权成员 models and opens 模型授权 on that model', async () => {

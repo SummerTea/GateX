@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
+import { setMockFault } from '@/api/mock'
 import { patchMockCatalogModel } from '@/api/mock/catalogData'
 import { mockModelGrants } from '@/api/mock/modelGrantsData'
 import ModelGrantsView from '../ModelGrantsView.vue'
@@ -107,6 +108,27 @@ describe('模型授权: add', () => {
     expect($('[data-test=grant-error]')!.textContent!.trim()).toBe('这个模型对所有人开放，请先把可用范围设为仅授权成员')
     expect($('[data-test=grant-options]')).not.toBeNull()
     expect(mockModelGrants().some((g) => g.member_id === 10)).toBe(false)
+    // The model is no longer one to grant: the list of models is read again.
+    await waitFor(() => cap.calls.filter((c) => c.method === 'GET' && c.url === '/gatex/team/model-grants').length >= 2)
+  })
+
+  it('the member the request stopped at is marked in the list', async () => {
+    await mount()
+    await openAdd()
+    setMockFault({
+      method: 'POST',
+      path: '/gatex/team/model-grants/:id/members',
+      status: 404,
+      body: { code: 404, message: 'member not found', reason: 'GATEX_GRANT_MEMBER_NOT_FOUND', metadata: { member_id: '10' } },
+      times: 1
+    })
+    click(option(10))
+    click(option(11))
+    await waitFor(() => !!btn('添加（2）', modal()))
+    click($('[data-test=grant-save]'))
+    await waitFor(() => !!$('[data-test=grant-error]'))
+    expect(option(10)!.closest('label')!.hasAttribute('data-failed')).toBe(true)
+    expect(option(11)!.closest('label')!.hasAttribute('data-failed')).toBe(false)
   })
 
   it('a team administrator searches its own team and is not offered itself', async () => {

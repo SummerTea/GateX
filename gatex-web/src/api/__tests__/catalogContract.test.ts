@@ -22,7 +22,7 @@ import { failNextMockPublish } from '../mock/catalogData'
 import { useSessionStore } from '@/stores/session'
 import { formFromDetail, updateBody } from '@/views/platform/catalog/catalogForm'
 
-const MODEL_KEYS = ['access', 'code', 'code_locked', 'created_at', 'id', 'last_publish_error', 'pending_action', 'pending_draft', 'platform', 'published_at', 'row_version', 'status', 'updated_at']
+const MODEL_KEYS = ['access', 'code', 'code_locked', 'created_at', 'grant_count', 'id', 'last_publish_error', 'pending_action', 'pending_draft', 'platform', 'published_at', 'row_version', 'status', 'updated_at']
 /** TestCatalogPublishOverHTTP pins the same keys (JSONEq of the first GET /gateway). */
 const GATEWAY_KEYS = ['applied_rev', 'available', 'channel_id', 'desired_rev', 'drift', 'group_id', 'last_error', 'last_reconciled_at', 'pending_models']
 const DETAIL_KEYS = [...MODEL_KEYS, 'draft', 'published'].sort()

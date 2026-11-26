@@ -237,6 +237,13 @@ function viewVersion(v: StoredVersion | null): CatalogVersion | null {
   return v ? { ...JSON.parse(JSON.stringify(v)), sources: v.sources.map(viewSource) } : null
 }
 
+let grantCounter: (modelId: number) => number = () => 0
+
+/** modelGrantsData.ts tells the catalogue how many grants a model keeps (grant_count). */
+export function setMockGrantCounter(fn: (modelId: number) => number): void {
+  grantCounter = fn
+}
+
 function base(m: StoredModel) {
   return {
     id: m.id,
@@ -248,6 +255,7 @@ function base(m: StoredModel) {
     last_publish_error: m.last_publish_error,
     code_locked: m.published !== null,
     pending_draft: m.draft !== null && m.published !== null && m.draft.id !== m.published.id,
+    grant_count: grantCounter(m.id),
     pending_action: m.pending_action,
     published_at: m.published_at,
     created_at: m.created_at,

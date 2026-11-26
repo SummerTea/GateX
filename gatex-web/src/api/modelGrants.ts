@@ -6,9 +6,11 @@
  *   the ones a team admin holds a grant for themselves (转授). `holders` counts holders in the actor's scope.
  * - Holders are the members in scope; `effective: false` means the member, their team or an ancestor team is
  *   disabled, so the grant has no effect now.
- * - Errors: 404 GATEX_GRANT_MODEL_NOT_FOUND, 409 GATEX_GRANT_MODEL_OPEN (access `all`), 403 GATEX_GRANT_NOT_HELD,
- *   404 GATEX_GRANT_MEMBER_NOT_FOUND (outside the scope or removed), 403 GATEX_SELF_TARGET (a team admin themselves),
- *   400 GATEX_INVALID_REQUEST (1..100 distinct member ids).
+ * - A granter outside the viewer's scope is shown as 上级管理员 (`granted_by_name`).
+ * - Errors: 404 GATEX_GRANT_MODEL_NOT_FOUND (no such model, or a team admin does not hold it: not told apart),
+ *   409 GATEX_GRANT_MODEL_OPEN (access `all`), 404 GATEX_GRANT_MEMBER_NOT_FOUND (outside the scope or removed),
+ *   403 GATEX_SELF_TARGET (a team admin themselves), 403 GATEX_ROOT_RESERVED (an upstream administrator row),
+ *   400 GATEX_INVALID_REQUEST (1..100 distinct member ids). A refused member is named in `metadata.member_id`.
  */
 import { http } from './http'
 import type { CatalogStatus } from './catalog'

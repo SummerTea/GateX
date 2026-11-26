@@ -49,6 +49,7 @@
       :exclude-id="session.isPlatformAdmin ? 0 : selfMemberId"
       @close="addOpen = false"
       @saved="onAdded"
+      @stale="onStale"
     />
     <GxConfirmDialog
       :show="!!removing"
@@ -66,7 +67,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { errorMessage } from '@/api/errors'
+import { errorKey, errorMessage } from '@/api/errors'
 import { listGrantableModels, listGrantHolders, revokeModelMember, type GrantableModel, type GrantHolder } from '@/api/modelGrants'
 import { GxButton, GxConfirmDialog, GxDataTable, GxSelect, GxTag, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, showEmailUnder, TableEmpty } from '@/components/house'
@@ -170,6 +171,22 @@ async function onAdded(added: number): Promise<void> {
   await loadHolders()
 }
 
+function onStale(): void {
+  void refreshModels()
+}
+
+/** The model is gone from what the actor may grant (access changed, grant lost): read the list again. */
+const STALE_MODEL = new Set(['GATEX_GRANT_MODEL_NOT_FOUND', 'GATEX_GRANT_MODEL_OPEN'])
+
+async function refreshModels(): Promise<void> {
+  try {
+    models.value = await listGrantableModels()
+  } catch (e) {
+    toast.error(errorMessage(e))
+  }
+  await loadHolders()
+}
+
 async function confirmRemove(): Promise<void> {
   const h = removing.value
   const model = current.value
@@ -180,6 +197,7 @@ async function confirmRemove(): Promise<void> {
     toast.success(t('modelGrants.toast.removed'))
   } catch (e) {
     toast.error(errorMessage(e))
+    if (STALE_MODEL.has(errorKey(e))) return refreshModels()
   }
   await loadHolders()
 }

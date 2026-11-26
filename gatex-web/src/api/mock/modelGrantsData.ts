@@ -2,13 +2,15 @@
  * Mock of the member model grants API (backend/internal/gatex/httpapi/handlers_grants.go, grants/manage.go) under
  * /gatex/team, for team administrators and the platform administrator. The rules that bite: the platform admin may
  * grant every model with access `granted`, a team admin only the ones they hold (转授; a model they do not hold is
- * 404 when it is open to all, else 403 GATEX_GRANT_NOT_HELD); granting an open model is 409 GATEX_GRANT_MODEL_OPEN;
+ * always 404 GATEX_GRANT_MODEL_NOT_FOUND, held or existing not told apart); granting an open model is 409
+ * GATEX_GRANT_MODEL_OPEN; a granter outside the viewer's scope shows as 上级管理员; a failed grant names the member
+ * in the error metadata; grants are kept when a model's access turns `all` (grant_count);
  * members are scoped by team path (outside or removed: 404 GATEX_GRANT_MEMBER_NOT_FOUND); a team admin cannot target
  * themselves (403 GATEX_SELF_TARGET); one request grants all or nothing. Models come from the catalog mock, members
  * from the team mock.
  */
 import type { GrantableModel, GrantHolder } from '../modelGrants'
-import { mockCatalogGrantView } from './catalogData'
+import { mockCatalogGrantView, setMockGrantCounter } from './catalogData'
 import { mockGrantMember, mockScopePath, type TeamActor } from './teamData'
 
 interface Req {
@@ -20,7 +22,7 @@ type Handler = (config: Req, body: unknown) => unknown
 
 export interface GrantsCtx {
   actor: (config: Req) => TeamActor
-  fail: (status: number, reason: string, message: string, data?: unknown) => never
+  fail: (status: number, reason: string, message: string, metadata?: Record<string, string>) => never
 }
 
 interface StoredGrant {
@@ -46,6 +48,8 @@ export function resetModelGrantsData(): void {
   grants = seed()
 }
 
+setMockGrantCounter((modelId) => grants.filter((g) => g.model_id === modelId).length)
+
 /** Test hook: the grants the mock holds. */
 export const mockModelGrants = (): StoredGrant[] => grants.map((g) => ({ ...g }))
 
@@ -65,19 +69,17 @@ export function modelGrantRoutes(ctx: GrantsCtx): Record<string, Handler> {
   function checkModel(a: TeamActor, modelId: number, granting: boolean): void {
     const m = mockCatalogGrantView().find((x) => x.id === modelId)
     if (!m) fail(404, 'GATEX_GRANT_MODEL_NOT_FOUND', 'model not found')
-    if (!a.platform && !holds(modelId, a.memberId)) {
-      if (m!.access !== 'granted') fail(404, 'GATEX_GRANT_MODEL_NOT_FOUND', 'model not found')
-      fail(403, 'GATEX_GRANT_NOT_HELD', 'you can only pass on models granted to you')
-    }
+    if (!a.platform && !holds(modelId, a.memberId)) fail(404, 'GATEX_GRANT_MODEL_NOT_FOUND', 'model not found')
     if (granting && m!.access !== 'granted') fail(409, 'GATEX_GRANT_MODEL_OPEN', 'the model is open to every member; set its access to granted first')
   }
 
   /** grants.lockTarget: in scope, not the team admin themselves, not removed (a revoke tolerates removed). */
   function checkTarget(a: TeamActor, scope: string, memberId: number, revoking: boolean): void {
+    const meta = { member_id: String(memberId) }
     const m = mockGrantMember(memberId)
-    if (!m || !m.team_path.startsWith(scope)) fail(404, 'GATEX_GRANT_MEMBER_NOT_FOUND', 'member not found')
-    if (!a.platform && memberId === a.memberId) fail(403, 'GATEX_SELF_TARGET', 'you cannot target yourself')
-    if (m!.removed && !revoking) fail(404, 'GATEX_GRANT_MEMBER_NOT_FOUND', 'member not found')
+    if (!m || !m.team_path.startsWith(scope)) fail(404, 'GATEX_GRANT_MEMBER_NOT_FOUND', 'member not found', meta)
+    if (!a.platform && memberId === a.memberId) fail(403, 'GATEX_SELF_TARGET', 'you cannot target yourself', meta)
+    if (m!.removed && !revoking) fail(404, 'GATEX_GRANT_MEMBER_NOT_FOUND', 'member not found', meta)
   }
 
   return {
@@ -99,7 +101,8 @@ export function modelGrantRoutes(ctx: GrantsCtx): Record<string, Handler> {
         .sort((x, y) => (x.m.team_path < y.m.team_path ? -1 : x.m.team_path > y.m.team_path ? 1 : x.m.email.localeCompare(y.m.email)))
       const nameOf = (id: number | null) => {
         const b = id === null ? null : mockGrantMember(id)
-        return b ? b.display_name || b.email : ''
+        if (!b) return ''
+        return b.team_path.startsWith(scope) ? b.display_name || b.email : '上级管理员'
       }
       return {
         items: rows.map(({ g, m }) => ({
@@ -124,9 +127,11 @@ export function modelGrantRoutes(ctx: GrantsCtx): Record<string, Handler> {
       if (ids!.some((id) => !Number.isInteger(id) || (id as number) <= 0) || new Set(ids).size !== ids!.length) fail(400, 'GATEX_INVALID_REQUEST', 'invalid grant request')
       checkModel(a, modelId, true)
       // One transaction: every target is checked before anything is written.
-      for (const id of ids as number[]) checkTarget(a, scope, id, false)
+      // Ascending: the server locks the members in this order and stops at the first one it refuses.
+      const sorted = [...(ids as number[])].sort((x, y) => x - y)
+      for (const id of sorted) checkTarget(a, scope, id, false)
       let added = 0
-      for (const id of ids as number[]) {
+      for (const id of sorted) {
         if (holds(modelId, id)) continue
         grants.push({ model_id: modelId, member_id: id, granted_by_member_id: a.memberId || null, created_at: new Date().toISOString() })
         added++

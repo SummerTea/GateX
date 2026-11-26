@@ -12,7 +12,7 @@
       <p v-else-if="options.length === 0" class="py-6 text-center text-body text-fg-muted" data-test="grant-none">{{ t('modelGrants.noMatch') }}</p>
       <ul v-else class="max-h-80 divide-y divide-border overflow-y-auto rounded border border-border" :class="loading && 'opacity-60'" data-test="grant-options">
         <li v-for="m in options" :key="m.id">
-          <label :class="['flex items-center gap-3 px-3 py-2 text-body', held.has(m.id) ? 'cursor-default' : 'cursor-pointer']">
+          <label :class="['flex items-center gap-3 px-3 py-2 text-body', held.has(m.id) ? 'cursor-default' : 'cursor-pointer', failedMember === m.id && 'bg-warning-50']" :data-failed="failedMember === m.id ? '' : undefined">
             <input
               type="checkbox"
               :checked="held.has(m.id) || selected.has(m.id)"
@@ -42,7 +42,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { errorMessage } from '@/api/errors'
+import { errorKey, errorMessage } from '@/api/errors'
 import { grantModelMembers, MAX_GRANT_MEMBERS, type GrantableModel } from '@/api/modelGrants'
 import { listMembers } from '@/api/team'
 import type { MemberView } from '@/api/types'
@@ -59,13 +59,15 @@ const props = defineProps<{
   /** Left out of the results: a team administrator cannot target themselves (403 GATEX_SELF_TARGET). */
   excludeId: number
 }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', added: number): void }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', added: number): void; (e: 'stale'): void }>()
 const { t } = useI18n()
 
 const query = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const error = ref('')
+/** The member the last request stopped at (0: none); marked in the list. */
+const failedMember = ref(0)
 const submitting = ref(false)
 const results = ref<MemberView[]>([])
 const selected = ref(new Set<number>())
@@ -100,6 +102,7 @@ watch(
     }
     query.value = ''
     error.value = ''
+    failedMember.value = 0
     results.value = []
     selected.value = new Set()
     void search('')
@@ -123,11 +126,16 @@ async function save(): Promise<void> {
   if (!model || submitting.value || selected.value.size === 0) return
   submitting.value = true
   error.value = ''
+  failedMember.value = 0
   try {
     const res = await grantModelMembers(model.id, [...selected.value])
     emit('saved', res.added)
   } catch (e) {
     error.value = errorMessage(e)
+    const key = errorKey(e)
+    const m =Number((e as { metadata?: { member_id?: string } }).metadata?.member_id)
+    failedMember.value = m > 0 ? m : 0
+    if (key === 'GATEX_GRANT_MODEL_NOT_FOUND' || key === 'GATEX_GRANT_MODEL_OPEN') emit('stale')
   } finally {
     submitting.value = false
   }

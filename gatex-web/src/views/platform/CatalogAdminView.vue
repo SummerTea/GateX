@@ -196,7 +196,12 @@ function menuItems(row: CatalogListItem): RowMenuItem[] {
   if (gateway.value?.available && pk) {
     items.push({ key: 'publish', label: t(`catalogAdmin.publish.${pk}`), confirm: { title: t(`catalogAdmin.publish.${pk}`), message: t(`catalogAdmin.publishMessage.${pk}`, { code: row.code }) } })
   }
-  items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: t(`catalogAdmin.accessMessage.${next}`, { code: row.code }) } })
+  // Back to 仅授权成员: the grants kept from before come back into force.
+  const accessMessage =
+    next === 'granted' && row.grant_count > 0
+      ? t('catalogAdmin.accessMessage.grantedRestore', { code: row.code, n: row.grant_count })
+      : t(`catalogAdmin.accessMessage.${next}`, { code: row.code })
+  items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: accessMessage } })
   // Who holds a 仅授权成员 model is managed on 模型授权 (团队), opened on this model.
   if (row.access === 'granted') items.push({ key: 'grants', label: t('catalogAdmin.grantMembers') })
   if (gateway.value?.available && row.status === 'published') {
@@ -284,8 +289,16 @@ async function onAction(key: string, row: CatalogListItem): Promise<void> {
       toast.success(t(key === 'cancel' ? 'catalogAdmin.toast.cancelled' : 'catalogAdmin.toast.delisted'))
       await refresh()
     } else if (key === 'access-all' || key === 'access-granted') {
-      await setCatalogAccess(row.id, row.row_version, key === 'access-all' ? 'all' : 'granted')
-      toast.success(t('catalogAdmin.toast.access'))
+      const want: CatalogAccess = key === 'access-all' ? 'all' : 'granted'
+      try {
+        await setCatalogAccess(row.id, row.row_version, want)
+        toast.success(t('catalogAdmin.toast.access'))
+      } catch (e) {
+        // The access is in force once committed; only the group's fallback allowlist waits for a reconciliation.
+        const applied = (e as { data?: { model?: { access?: string } } }).data?.model?.access === want
+        if (errorKey(e) !== 'GATEX_MODEL_PUBLISH_FAILED' || !applied) throw e
+        toast.warning(t('catalogAdmin.toast.accessPending'))
+      }
       await refresh()
     } else if (key === 'delete') {
       await deleteCatalogModel(row.id, row.row_version)

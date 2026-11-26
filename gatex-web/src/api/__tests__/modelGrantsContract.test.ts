@@ -63,6 +63,16 @@ describe('model grants mock: a team administrator (转授)', () => {
     expect((await listGrantHolders(4)).map((h) => h.email)).toEqual(['alice@gatex.dev', 'bob@gatex.dev'])
   })
 
+  it('a granter outside its scope is not named; a refused member is named in the error metadata', async () => {
+    await loginAs('alice@gatex.dev', 0)
+    const holders = await listGrantHolders(4)
+    expect(holders.map((h) => [h.email, h.granted_by_name])).toEqual([
+      ['alice@gatex.dev', '上级管理员'],
+      ['bob@gatex.dev', 'Alice']
+    ])
+    await expect(grantModelMembers(4, [12, 10])).rejects.toMatchObject({ status: 404, metadata: { member_id: '12' } })
+  })
+
   it('cannot target itself or a member outside its scope; one bad member writes nothing', async () => {
     await loginAs('alice@gatex.dev', 0)
     await expect(grantModelMembers(4, [2])).rejects.toMatchObject({ status: 403, reason: 'GATEX_SELF_TARGET' })
@@ -75,18 +85,19 @@ describe('model grants mock: a team administrator (转授)', () => {
     expect(await revokeModelMember(4, 4)).toEqual({ removed: true })
   })
 
-  it('a model it does not hold: 404 when open to all, 403 GATEX_GRANT_NOT_HELD when granted', async () => {
+  it('a model it does not hold is 404 whether or not it exists, open or granted', async () => {
     await loginAs('alice@gatex.dev', 0)
     await expect(listGrantHolders(1)).rejects.toMatchObject({ status: 404, reason: 'GATEX_GRANT_MODEL_NOT_FOUND' })
+    await expect(listGrantHolders(999)).rejects.toMatchObject({ status: 404, reason: 'GATEX_GRANT_MODEL_NOT_FOUND' })
     patchMockCatalogModel(1, { access: 'granted' })
-    await expect(grantModelMembers(1, [10])).rejects.toMatchObject({ status: 403, reason: 'GATEX_GRANT_NOT_HELD' })
+    await expect(grantModelMembers(1, [10])).rejects.toMatchObject({ status: 404, reason: 'GATEX_GRANT_MODEL_NOT_FOUND' })
     expect((await listGrantableModels()).map((m) => m.code)).toEqual(['claude-opus-5-5'])
   })
 
   it('the same person at a team where it holds nothing sees no model', async () => {
     await loginAs('alice@gatex.dev', 1) // member 3, 平台组
     expect(await listGrantableModels()).toEqual([])
-    await expect(listGrantHolders(4)).rejects.toMatchObject({ status: 403, reason: 'GATEX_GRANT_NOT_HELD' })
+    await expect(listGrantHolders(4)).rejects.toMatchObject({ status: 404, reason: 'GATEX_GRANT_MODEL_NOT_FOUND' })
   })
 
   it('a plain member is refused', async () => {
@@ -99,7 +110,6 @@ describe('model grants: the refusals read in Chinese', () => {
   it.each([
     ['GATEX_GRANT_MODEL_NOT_FOUND', '模型不存在，或不在你可授权的范围内'],
     ['GATEX_GRANT_MODEL_OPEN', '这个模型对所有人开放，请先把可用范围设为仅授权成员'],
-    ['GATEX_GRANT_NOT_HELD', '只能转授你自己已获授权的模型'],
     ['GATEX_GRANT_MEMBER_NOT_FOUND', '成员不存在，或不在你的管理范围内'],
     ['GATEX_SELF_TARGET', '不能对自己执行该操作']
   ])('%s', (reason, text) => {

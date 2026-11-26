@@ -74,6 +74,8 @@ export interface CatalogModelBase {
   code_locked: boolean
   /** A draft differs from the published version. */
   pending_draft: boolean
+  /** Member grants kept for the model; they apply again whenever its access is `granted`. */
+  grant_count: number
   /** A publication not yet applied to the gateway (only after a failed reconciliation). */
   pending_action: CatalogPendingAction
   published_at: string | null

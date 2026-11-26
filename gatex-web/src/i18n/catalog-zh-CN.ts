@@ -24,7 +24,6 @@ export const catalogApiErrors = {
   // 模型授权 (S3)
   GATEX_GRANT_MODEL_NOT_FOUND: '模型不存在，或不在你可授权的范围内',
   GATEX_GRANT_MODEL_OPEN: '这个模型对所有人开放，请先把可用范围设为仅授权成员',
-  GATEX_GRANT_NOT_HELD: '只能转授你自己已获授权的模型',
   GATEX_GRANT_MEMBER_NOT_FOUND: '成员不存在，或不在你的管理范围内'
 }
 
@@ -72,6 +71,7 @@ export default {
   grantMembers: '授权成员',
   accessMessage: {
     granted: '「{code}」将只对已授权的成员开放，立即生效。确定继续吗？',
+    grantedRestore: '「{code}」将只对已授权的成员开放，并恢复 {n} 条原授权，立即生效。确定继续吗？',
     all: '「{code}」将对所有人开放，立即生效。确定继续吗？'
   },
   billing: { token: '按 Token', per_request: '按次', image: '按图片', video: '按视频' },
@@ -86,6 +86,7 @@ export default {
     cancelled: '已取消发布',
     reconciled: '对账完成',
     access: '可用范围已更新',
+    accessPending: '可用范围已生效，兜底白名单待重新对账',
     stale: '模型刚被修改过，已载入最新内容'
   },
   conflict: {

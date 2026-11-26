@@ -22,7 +22,8 @@
       </span>
     </button>
 
-    <Teleport to="body">
+    <!-- Into the open modal that holds the trigger, else body (useModalPortal). -->
+    <Teleport :to="portalTarget">
     <Transition name="date-picker-dropdown">
       <div v-if="isOpen" ref="panelRef" class="date-picker-dropdown" role="dialog" :style="panelStyle">
         <!-- Quick presets -->
@@ -85,6 +86,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxIcon } from '@/components/icons'
 import { useOverlayLayer } from './internal/overlayStack'
+import { useModalPortal } from './internal/modalPortal'
 
 interface DatePreset {
   labelKey: string
@@ -113,6 +115,7 @@ const containerRef = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 const triggerRect = ref<DOMRect | null>(null)
+const portalTarget = useModalPortal(containerRef, isOpen)
 
 const { zIndex } = useOverlayLayer(isOpen, {
   close: () => {

@@ -72,6 +72,8 @@ describe('overlay stack (real Teleport)', () => {
     $('.dd-trigger')!.click()
     await flush()
     expect($('[role="menu"]')).not.toBeNull()
+    // the menu is inside the drawer's aria-modal panel, where screen readers look
+    expect($('[role="menu"]')!.closest('[role="dialog"][aria-modal="true"]')).toBe($('.drawer-panel'))
     esc($('[role="menu"]')!)
     await flush()
     expect($('[role="menu"]')).toBeNull()
@@ -79,7 +81,7 @@ describe('overlay stack (real Teleport)', () => {
     w.unmount()
   })
 
-  it('Esc with a date picker open inside a modal closes only the picker (panel is teleported out of the modal body)', async () => {
+  it('Esc with a date picker open inside a modal closes only the picker (panel is in the modal, outside its scrolling body)', async () => {
     state.modal.value = true
     const w = mountReal(Host)
     await flush()
@@ -88,6 +90,7 @@ describe('overlay stack (real Teleport)', () => {
     const panel = $('.date-picker-dropdown')!
     expect(panel).not.toBeNull()
     expect($('.modal-body')!.contains(panel)).toBe(false)
+    expect($('.modal-content')!.contains(panel)).toBe(true)
     esc()
     await flush()
     expect($('.date-picker-dropdown')).toBeNull()
@@ -112,6 +115,26 @@ describe('overlay stack (real Teleport)', () => {
     await flush()
     expect(modalOpen()).toBe(false)
     expect(drawerOpen()).toBe(true)
+    w.unmount()
+  })
+
+  it('outside any modal, the menu and the date panel go to body', async () => {
+    const Bare = defineComponent({
+      setup: () => () =>
+        h('div', [
+          h(GxDropdown, { items: [{ key: 'x', label: 'X' }] }, { trigger: () => h('button', { class: 'dd-trigger' }, 'dd') }),
+          h(GxDateRangePicker, { startDate: '', endDate: '' })
+        ])
+    })
+    const w = mountReal(Bare)
+    await flush()
+    $('.dd-trigger')!.click()
+    await flush()
+    // (Transition is stubbed as an element in tests, so check the app root rather than the direct parent)
+    expect($('[role="menu"]')!.closest('[data-v-app]')).toBeNull()
+    $('.date-picker-trigger')!.click()
+    await flush()
+    expect($('.date-picker-dropdown')!.closest('[data-v-app]')).toBeNull()
     w.unmount()
   })
 

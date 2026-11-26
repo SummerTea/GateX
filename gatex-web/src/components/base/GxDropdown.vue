@@ -10,7 +10,8 @@
       <slot name="trigger" :open="isOpen" :trigger-attrs="triggerAttrs" />
     </div>
 
-    <Teleport to="body">
+    <!-- Into the open modal that holds the trigger, else body (useModalPortal). -->
+    <Teleport :to="portalTarget">
       <Transition name="gx-dropdown">
         <div
           v-if="isOpen"
@@ -42,6 +43,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref
 import GxDropdownItem from './GxDropdownItem.vue'
 import { dropdownCloseKey } from './dropdownContext'
 import { useOverlayLayer } from './internal/overlayStack'
+import { useModalPortal } from './internal/modalPortal'
 import { FOCUSABLE } from './internal/focusTrap'
 
 export interface DropdownItem {
@@ -78,6 +80,7 @@ const triggerRef = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
 const rect = ref<DOMRect | null>(null)
 const placeAbove = ref(false)
+const portalTarget = useModalPortal(rootRef, isOpen)
 
 const ITEM_SELECTOR = '[role="menuitem"]:not([disabled])'
 

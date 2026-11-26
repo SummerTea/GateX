@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
@@ -84,6 +85,12 @@ type Deps struct {
 	// Catalog is the model catalog. Optional: without it the /admin/catalog
 	// routes are not mounted.
 	Catalog *catalog.Service
+	// Providers onboards model providers. Optional: without it the
+	// /admin/providers routes are not mounted.
+	Providers *providers.Service
+	// AccountLoad reads the accounts' current concurrency for the provider list.
+	// Optional: without it the figure is 0.
+	AccountLoad AccountLoad
 }
 
 // API registers the GateX routes.
@@ -222,4 +229,5 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/error-days", a.d.Heavy, a.errorDays)
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
 	a.registerCatalog(ad)
+	a.registerProviders(ad)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/server"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -91,11 +92,15 @@ func ProvideModule(
 		Dashboard: dashboard, RedeemCodes: redeemCodes, Quotas: quotas, QuotaCache: quotaCache,
 		Accounts:        admin,
 		CatalogUpstream: catalogUp,
-		Captcha:         &captchaAdapter{auth: authService, settings: settings},
-		SystemSettings:  settings,
-		JWTAuth:         gin.HandlerFunc(jwtAuth),
-		AdminAuth:       gin.HandlerFunc(adminAuth),
-		AuditLog:        gin.HandlerFunc(auditLog),
+		Providers:       admin,
+		// The provider list shows each account's in-flight requests, read from
+		// the same Redis slots the gateway's concurrency limiter keeps.
+		AccountLoad:    service.NewConcurrencyService(repository.ProvideConcurrencyCache(rdb, cfg)),
+		Captcha:        &captchaAdapter{auth: authService, settings: settings},
+		SystemSettings: settings,
+		JWTAuth:        gin.HandlerFunc(jwtAuth),
+		AdminAuth:      gin.HandlerFunc(adminAuth),
+		AuditLog:       gin.HandlerFunc(auditLog),
 		LoginLimit: middleware.NewRateLimiter(rdb).LimitWithOptions("gatex-login", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
 		}),

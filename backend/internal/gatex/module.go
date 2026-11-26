@@ -26,6 +26,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
@@ -75,6 +76,13 @@ type ModuleDeps struct {
 	// CatalogUpstream writes the public gateway when a model is published
 	// (catalog.UpstreamServices). Optional: without it publication answers 503.
 	CatalogUpstream catalog.Upstream
+	// Providers creates and edits upstream accounts for the 模型供应商 page
+	// (service.AdminService). Optional: without it the provider routes are not
+	// mounted.
+	Providers providers.Accounts
+	// AccountLoad reads the accounts' current concurrency for the provider list
+	// (service.ConcurrencyService). Optional.
+	AccountLoad httpapi.AccountLoad
 
 	Captcha httpapi.Captcha
 
@@ -184,7 +192,9 @@ type Module struct {
 	Usage *usage.Service
 	// Catalog is the model catalog; nil without ModuleDeps.Accounts.
 	Catalog *catalog.Service
-	api     *httpapi.API
+	// Providers onboards model providers; nil without ModuleDeps.Providers.
+	Providers *providers.Service
+	api       *httpapi.API
 	// loginCaptcha is the built-in login CAPTCHA; nil unless the mode is math.
 	loginCaptcha *logincaptcha.Service
 
@@ -303,11 +313,21 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 			return nil, fmt.Errorf("gatex: catalog: %w", err)
 		}
 	}
+	if d.Providers != nil {
+		var drafts providers.Drafts
+		if m.Catalog != nil {
+			drafts = m.Catalog
+		}
+		if m.Providers, err = providers.New(d.DB, d.Providers, drafts, o.Logger); err != nil {
+			return nil, fmt.Errorf("gatex: providers: %w", err)
+		}
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
-		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys, Catalog: m.Catalog})
+		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys, Catalog: m.Catalog,
+		Providers: m.Providers, AccountLoad: d.AccountLoad})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}

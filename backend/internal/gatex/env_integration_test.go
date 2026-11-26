@@ -275,6 +275,10 @@ func newEnv(t *testing.T, eo envOpts) *env {
 
 	eo.opt.Logger = nil
 	e.upUsers = &failingUsers{UserRepository: users}
+	// The model catalog and the providers reach accounts through upstream's
+	// admin service and account repository, as in production.
+	accounts := service.NewAdminService(nil, nil, nil, repository.NewAdminAccountRepository(ent, svcDB, nil), nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, ent, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	e.deps = gatex.ModuleDeps{
 		Config: cfg, DB: svcDB, Redis: rdb, Users: e.upUsers, Admin: admin, Auth: auth, Settings: e.settings,
 		APIKeys: apiKeys, AuthCache: cache, BillingCache: cache, Totp: e.totp, RefreshTokens: refresh,
@@ -282,9 +286,8 @@ func newEnv(t *testing.T, eo envOpts) *env {
 		Quotas: repository.NewUserPlatformQuotaServiceAdapter(repository.NewUserPlatformQuotaRepository(ent)), QuotaCache: cache,
 		JWTAuth: jwtAuth, AdminAuth: adminAuth, LoginLimit: loginLimit, Heavy: noop, Global: noop, BackendModeGuard: backendGuard,
 		AdminCompliance: servermiddleware.AdminComplianceGuard(settingSvc),
-		// The model catalog reads accounts through upstream's admin service, as in production.
-		Accounts: service.NewAdminService(nil, nil, nil, repository.NewAdminAccountRepository(ent, svcDB, nil), nil, nil, nil, nil, nil, nil, nil, nil,
-			nil, ent, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+		Accounts:        accounts,
+		Providers:       accounts,
 	}
 	if eo.catalogUpstream {
 		e.deps.CatalogUpstream = newCatalogUpstream(cfg, ent, svcDB, users, apiKeys, redeem, cache)

@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
@@ -194,6 +195,14 @@ var errTable = []errEntry{
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
 	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published, with no publication in progress, can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
+
+	// --- providers
+	{err: providers.ErrNotFound, status: http.StatusNotFound, reason: "GATEX_PROVIDER_NOT_FOUND", msg: "account not found"},
+	{err: providers.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_PROVIDER_INVALID", msg: "invalid provider field", kind: kindWithData},
+	{err: providers.ErrExternalReadOnly, status: http.StatusConflict, reason: "GATEX_PROVIDER_EXTERNAL_READONLY", msg: "an external account's credentials and models are read-only; only its scheduling can be changed"},
+	{err: providers.ErrAlreadyManaged, status: http.StatusConflict, reason: "GATEX_PROVIDER_ALREADY_MANAGED", msg: "the account is already a provider"},
+	{err: providers.ErrNotClaimable, status: http.StatusBadRequest, reason: "GATEX_PROVIDER_NOT_CLAIMABLE", msg: "only API key accounts can be claimed"},
+	{err: providers.ErrCreateIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROVIDER_CREATE_INCOMPLETE", msg: "the account was created upstream but could not be recorded; it shows as an external account"},
 
 	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)
 	{err: ratelimit.ErrInvalidPolicy, status: http.StatusBadRequest, reason: "GATEX_RATE_INVALID_POLICY", msg: "invalid rate-limit policy"},

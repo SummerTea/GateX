@@ -1,0 +1,321 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// Model providers (slice S4), platform administrator only: the /admin group's
+// guards apply and its audit middleware records every write. The connection
+// test is upstream's (POST /api/v1/admin/accounts/:id/test, SSE); a failed test
+// can leave the account in error and out of scheduling, which needs_recovery
+// reports and POST /providers/:id/recover undoes.
+
+// AccountLoad reads the accounts' current concurrency (service.ConcurrencyService).
+type AccountLoad interface {
+	GetAccountConcurrencyBatch(ctx context.Context, accountIDs []int64) (map[int64]int, error)
+}
+
+func (a *API) registerProviders(ad gin.IRouter) {
+	if a.d.Providers == nil {
+		return
+	}
+	g := ad.Group("/providers")
+	// Reads every account with its credentials (redacted on the way out).
+	g.GET("", a.d.Heavy, a.listProviders)
+	g.POST("", a.createProvider)
+	g.GET("/:id", a.getProvider)
+	g.PUT("/:id", a.updateProvider)
+	g.POST("/:id/claim", a.claimProvider)
+	g.POST("/:id/recover", a.recoverProvider)
+}
+
+/* ---------------- DTOs ---------------- */
+
+type providerModelDTO struct {
+	Code          string `json:"code"`
+	Upstream      string `json:"upstream"`
+	ModelType     string `json:"model_type"`
+	ContextWindow int    `json:"context_window"`
+}
+
+type providerInfoDTO struct {
+	// Kind: self_hosted, vendor or external (no GateX row: credentials read-only).
+	Kind       string             `json:"kind"`
+	Vendor     string             `json:"vendor"`
+	VendorName string             `json:"vendor_name"`
+	MetricsURL string             `json:"metrics_url"`
+	Models     []providerModelDTO `json:"models"`
+	// NeedsRecovery: the account is in error or out of scheduling (a failed
+	// test leaves it so); POST /providers/:id/recover puts it back.
+	NeedsRecovery bool `json:"needs_recovery"`
+}
+
+// providerDTO is upstream's account object (credentials redacted, as upstream's
+// own admin API renders it) with the provider fields beside it.
+type providerDTO struct {
+	*dto.Account
+	CurrentConcurrency int             `json:"current_concurrency"`
+	Provider           providerInfoDTO `json:"provider"`
+}
+
+type providerDraftDTO struct {
+	Code    string `json:"code"`
+	ModelID int64  `json:"model_id,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type providerCreatedDTO struct {
+	providerDTO
+	// Drafts: one per model when create_drafts was asked for.
+	Drafts []providerDraftDTO `json:"drafts,omitempty"`
+}
+
+func toProvider(p *providers.Provider, load map[int64]int) providerDTO {
+	out := providerDTO{Account: dto.AccountFromService(p.Account), CurrentConcurrency: load[p.Account.ID],
+		Provider: providerInfoDTO{Kind: p.Kind, Models: make([]providerModelDTO, 0, len(p.Models)), NeedsRecovery: p.NeedsRecovery()}}
+	if p.Row != nil {
+		out.Provider.Vendor, out.Provider.VendorName, out.Provider.MetricsURL = p.Row.Vendor, p.Row.VendorName, p.Row.MetricsURL
+	}
+	for _, m := range p.Models {
+		out.Provider.Models = append(out.Provider.Models, providerModelDTO{Code: m.Code, Upstream: m.Upstream, ModelType: m.ModelType, ContextWindow: m.ContextWindow})
+	}
+	return out
+}
+
+func (a *API) loadOf(ctx context.Context, ps []*providers.Provider) map[int64]int {
+	if a.d.AccountLoad == nil || len(ps) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(ps))
+	for _, p := range ps {
+		ids = append(ids, p.Account.ID)
+	}
+	load, err := a.d.AccountLoad.GetAccountConcurrencyBatch(ctx, ids)
+	if err != nil {
+		return nil // a display figure: Redis trouble shows 0
+	}
+	return load
+}
+
+/* ---------------- requests ---------------- */
+
+type providerModelReq struct {
+	Code          string `json:"code"`
+	Upstream      string `json:"upstream"`
+	ModelType     string `json:"model_type"`
+	ContextWindow int    `json:"context_window"`
+}
+
+func modelInputs(rs []providerModelReq) []providers.ModelInput {
+	out := make([]providers.ModelInput, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, providers.ModelInput{Code: r.Code, Upstream: r.Upstream, ModelType: r.ModelType, ContextWindow: r.ContextWindow})
+	}
+	return out
+}
+
+type providerScheduleReq struct {
+	Priority    *int `json:"priority"`
+	Concurrency *int `json:"concurrency"`
+	// LoadFactor 0 clears it.
+	LoadFactor *int `json:"load_factor"`
+}
+
+func (r providerScheduleReq) input() providers.Schedule {
+	return providers.Schedule{Priority: r.Priority, Concurrency: r.Concurrency, LoadFactor: r.LoadFactor}
+}
+
+type providerCreateReq struct {
+	Kind        string             `json:"kind" binding:"required"`
+	Name        string             `json:"name"`
+	Platform    string             `json:"platform"`
+	AccountMode string             `json:"account_mode"`
+	Vendor      string             `json:"vendor"`
+	VendorName  string             `json:"vendor_name"`
+	BaseURL     string             `json:"base_url"`
+	APIKey      string             `json:"api_key"`
+	MetricsURL  string             `json:"metrics_url"`
+	Models      []providerModelReq `json:"models"`
+	providerScheduleReq
+	CreateDrafts bool `json:"create_drafts"`
+}
+
+// providerUpdateReq: the scheduling fields alone edit any account; any of the
+// other fields makes it a full edit (onboarded accounts only), which then needs
+// all of them except api_key (absent or empty keeps the stored key).
+type providerUpdateReq struct {
+	Name        *string             `json:"name"`
+	AccountMode *string             `json:"account_mode"`
+	Vendor      *string             `json:"vendor"`
+	VendorName  *string             `json:"vendor_name"`
+	BaseURL     *string             `json:"base_url"`
+	APIKey      *string             `json:"api_key"`
+	MetricsURL  *string             `json:"metrics_url"`
+	Models      *[]providerModelReq `json:"models"`
+	providerScheduleReq
+}
+
+func str(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func (r providerUpdateReq) input() providers.UpdateInput {
+	in := providers.UpdateInput{Schedule: r.providerScheduleReq.input(),
+		Credentials: r.Name != nil || r.AccountMode != nil || r.Vendor != nil || r.VendorName != nil || r.BaseURL != nil ||
+			r.APIKey != nil || r.MetricsURL != nil || r.Models != nil,
+		Name: str(r.Name), AccountMode: str(r.AccountMode), Vendor: str(r.Vendor), VendorName: str(r.VendorName),
+		BaseURL: str(r.BaseURL), APIKey: str(r.APIKey), MetricsURL: str(r.MetricsURL)}
+	if r.Models != nil {
+		in.Models = modelInputs(*r.Models)
+	}
+	return in
+}
+
+type providerClaimReq struct {
+	Vendor     string `json:"vendor" binding:"required"`
+	VendorName string `json:"vendor_name"`
+}
+
+/* ---------------- handlers ---------------- */
+
+// providerFail renders a providers error; data.field names an invalid field.
+func providerFail(c *gin.Context, err error) {
+	data := gin.H{}
+	var ie *providers.InputError
+	if errors.As(err, &ie) {
+		data["field"], data["reason"] = ie.Field, ie.Reason
+	}
+	fail(c, err, data)
+}
+
+func (a *API) listProviders(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	search, ok := queryText(c, "search", 100)
+	if !ok {
+		return
+	}
+	f := providers.ListFilter{Kind: strings.TrimSpace(c.Query("kind")), Platform: strings.TrimSpace(c.Query("platform")),
+		Type: strings.TrimSpace(c.Query("type")), Status: strings.TrimSpace(c.Query("status")), Search: search,
+		SortBy: strings.TrimSpace(c.Query("sort_by")), SortDesc: c.Query("sort_order") == "desc"}
+	switch g := strings.TrimSpace(c.Query("group")); g {
+	case "":
+	case "ungrouped":
+		f.GroupID = service.AccountListGroupUngrouped
+	default:
+		id, ok := parseID(g)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid group")
+			return
+		}
+		f.GroupID = id
+	}
+	ps, total, err := a.d.Providers.List(c.Request.Context(), f, pg.Size, (pg.Page-1)*pg.Size)
+	if err != nil {
+		providerFail(c, err)
+		return
+	}
+	load := a.loadOf(c.Request.Context(), ps)
+	out := make([]providerDTO, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, toProvider(p, load))
+	}
+	response.Paginated(c, out, int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) providerReply(c *gin.Context, p *providers.Provider, err error) {
+	if err != nil {
+		providerFail(c, err)
+		return
+	}
+	response.Success(c, toProvider(p, a.loadOf(c.Request.Context(), []*providers.Provider{p})))
+}
+
+func (a *API) getProvider(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	p, err := a.d.Providers.Get(c.Request.Context(), id)
+	a.providerReply(c, p, err)
+}
+
+func (a *API) createProvider(c *gin.Context) {
+	var req providerCreateReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	p, drafts, err := a.d.Providers.Create(c.Request.Context(), actorMemberID(c), providers.CreateInput{Kind: req.Kind, Name: req.Name,
+		Platform: req.Platform, AccountMode: req.AccountMode, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
+		APIKey: req.APIKey, MetricsURL: req.MetricsURL, Models: modelInputs(req.Models), Schedule: req.providerScheduleReq.input(),
+		CreateDrafts: req.CreateDrafts})
+	if err != nil {
+		providerFail(c, err)
+		return
+	}
+	out := providerCreatedDTO{providerDTO: toProvider(p, nil)}
+	for _, d := range drafts {
+		r := providerDraftDTO{Code: d.Code, ModelID: d.ModelID}
+		if d.Err != nil {
+			m := MapError(d.Err)
+			r.Reason, r.Message = m.Reason, m.Message
+			if errors.Is(d.Err, catalog.ErrCodeTaken) {
+				r.Message = "another catalog model already uses this code"
+			}
+		}
+		out.Drafts = append(out.Drafts, r)
+	}
+	response.Created(c, out)
+}
+
+func (a *API) updateProvider(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req providerUpdateReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	p, err := a.d.Providers.Update(c.Request.Context(), actorMemberID(c), id, req.input())
+	a.providerReply(c, p, err)
+}
+
+func (a *API) claimProvider(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req providerClaimReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	p, err := a.d.Providers.Claim(c.Request.Context(), actorMemberID(c), id, providers.ClaimInput{Vendor: req.Vendor, VendorName: req.VendorName})
+	a.providerReply(c, p, err)
+}
+
+func (a *API) recoverProvider(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	p, err := a.d.Providers.Recover(c.Request.Context(), id)
+	a.providerReply(c, p, err)
+}

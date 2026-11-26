@@ -5,7 +5,8 @@
  * Semantics that matter for every caller (docs/gatex/providers-routing-notes.md):
  * - PUT is a partial update: a scalar that is not sent is not changed; `group_ids: []` unbinds every group;
  *   a non-empty `credentials` deletes the non-sensitive keys it does not carry; `extra` is replaced as a whole.
- *   The form code therefore sends only what changed (see views/platform/providers/providerForm.ts).
+ *   The provider page therefore edits accounts through GateX's /gatex/admin/providers (api/providers.ts),
+ *   which applies those rules server side; this module keeps the list, the switch, delete and the test.
  * - POST /:id/test answers 200 with an SSE stream even when the test fails: the verdict is in the events.
  * - A 409 mixed channel warning is NOT the usual envelope: `{error:'mixed_channel_warning', message}`.
  */

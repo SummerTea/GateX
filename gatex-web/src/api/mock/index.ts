@@ -17,6 +17,7 @@ import { setMockServerTimezone } from './zone'
 
 export { setMockServerTimezone }
 import { MockText, platformRoutes, resetPlatformData } from './platformData'
+import { providerOnboardRoutes, resetProviderOnboardData } from './providerOnboardData'
 import { rateRoutes, resetRateData } from './rateData'
 import { resetRoutingData, routingRoutes } from './routingData'
 import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
@@ -234,6 +235,22 @@ const accountsCtx: AccountsCtx = {
   }
 }
 
+const catalogHandlers = catalogRoutes(accountsCtx)
+
+const providerHandlers = providerOnboardRoutes({
+  ...accountsCtx,
+  reply: (status, data) => new MockReply(status, { code: 0, message: 'success', data }),
+  createDraft: (config, body) => {
+    try {
+      const r = catalogHandlers['POST /gatex/admin/catalog/models'](config, body) as MockReply
+      return { model_id: Number((r.body.data as { id: number }).id) }
+    } catch (e) {
+      if (e instanceof MockHttpError) return { reason: e.reason, message: e.message }
+      throw e
+    }
+  }
+})
+
 const routes: Record<string, Handler> = {
   'GET /gatex/auth/login-options': () => {
     if (captcha) return { captcha: { provider: captcha.provider, required: false, ...(captcha.site_key ? { site_key: captcha.site_key } : {}), ...(captcha.region ? { extra: { region: captcha.region } } : {}) } }
@@ -389,7 +406,8 @@ const routes: Record<string, Handler> = {
     }
   }),
   ...accountsRoutes(accountsCtx),
-  ...catalogRoutes(accountsCtx),
+  ...catalogHandlers,
+  ...providerHandlers,
   ...platformRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     nativeId: (c) => nativeId(accessMember(c as InternalAxiosRequestConfig).m),
@@ -588,6 +606,7 @@ export function resetMockState(): void {
   resetAdminData()
   resetAccountsData()
   resetCatalogData()
+  resetProviderOnboardData()
   resetPlatformData()
   resetRoutingData()
   resetRateData()

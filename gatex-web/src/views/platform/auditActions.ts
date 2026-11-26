@@ -54,6 +54,10 @@ const ACTIONS: Record<string, string> = {
   'gatex.admin.rate_policies.delete': '删除限流策略',
   'gatex.admin.rate_bindings.update': '绑定限流策略',
   'gatex.admin.rate_bindings.delete': '解绑限流策略',
+  'gatex.admin.providers.create': '接入模型供应商',
+  'gatex.admin.providers.update': '修改模型供应商',
+  'gatex.admin.providers.claim.create': '纳管外部账号',
+  'gatex.admin.providers.recover.create': '恢复供应商调度',
 
   // upstream administration the GateX pages and the console use most
   'admin.announcements.create': '新建公告',

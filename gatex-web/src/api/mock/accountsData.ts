@@ -165,6 +165,41 @@ export function patchMockAccount(id: number, patch: Partial<StoredAccount>): voi
   if (a) Object.assign(a, patch)
 }
 
+/**
+ * The store as the GateX provider mock (providerOnboardData.ts) works on it: the live accounts, their redacted view,
+ * the list's runtime status filter, and an account created the way upstream's admin service creates one for GateX
+ * (no group at all: SkipDefaultGroupBind).
+ */
+export const mockAccountStore = {
+  all: (): StoredAccount[] => accounts,
+  find: (id: number): StoredAccount | undefined => accounts.find((x) => x.id === id),
+  view: (a: StoredAccount) => redact(a),
+  matchesStatus: (a: StoredAccount, status: string): boolean => matchesStatus(a, status),
+  create(a: Pick<StoredAccount, 'name' | 'platform' | 'credentials' | 'extra' | 'concurrency' | 'priority' | 'load_factor'>): StoredAccount {
+    const at = new Date().toISOString()
+    const row: StoredAccount = {
+      ...a,
+      id: nextId++,
+      notes: null,
+      type: 'apikey',
+      status: 'active',
+      error_message: '',
+      last_used_at: null,
+      schedulable: true,
+      rate_limit_reset_at: null,
+      overload_until: null,
+      temp_unschedulable_until: null,
+      temp_unschedulable_reason: '',
+      group_ids: [],
+      created_at: at,
+      updated_at: at
+    }
+    accounts.push(row)
+    return row
+  }
+}
+export type MockStoredAccount = StoredAccount
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const q = (c: Req) => (c.params ?? {}) as Record<string, string | undefined>
 const idOf = (c: Req): number => Number(/\/admin\/accounts\/(\d+)/.exec(String(c.url))?.[1])
@@ -429,6 +464,11 @@ export interface MockAccountTestPlan {
   hold?: Promise<void>
   /** A refusal before any stream (e.g. 404 account not found): the JSON error body's HTTP status. */
   refuse?: number
+  /**
+   * With outcome error: the upstream answered 403, which the real test service records on the account (status
+   * error, out of scheduling) and nothing undoes by itself.
+   */
+  breaks?: boolean
 }
 
 const testPlans = new Map<number | '*', MockAccountTestPlan>()
@@ -470,8 +510,12 @@ export function mockAccountTestFetch(ctx: AccountsCtx, config: Req, id: number, 
   const text = sse({ type: 'test_start', model }) + sse({ type: 'status', text: '正在连接上游' })
   const chunks = plan.chunks ?? ['你好，', '这是一次', '连通性测试。']
   const parts: string[] = [text]
-  if (outcome === 'error') parts.push(sse({ type: 'error', error: plan.error ?? 'API returned 401: invalid api key' }))
-  else {
+  if (outcome === 'error') {
+    const error = plan.error ?? 'API returned 401: invalid api key'
+    parts.push(sse({ type: 'error', error }))
+    // account_test_service.go: a 403 sets the account in error (accountRepo.SetError: unschedulable too).
+    if (plan.breaks) Object.assign(a, { status: 'error', error_message: error, schedulable: false })
+  } else {
     for (const c of chunks) parts.push(sse({ type: 'content', text: c }))
     if (outcome === 'success') parts.push(sse({ type: 'test_complete', success: true }))
   }

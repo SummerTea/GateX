@@ -1,6 +1,13 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★ 17:55 最新（用户关机前，以本节为准，下面旧内容仅供参考）
+## ★★ 22:35 重启后（以本节为准，其次是 17:55 节）
+
+- **环境恢复**：本机 PG17 因重启残留 `postmaster.pid`（PID 1199 已被 Safari 进程占用）起不来，删锁后 `brew services restart postgresql@17` 正常；Docker Desktop 已启动。walkenv 直接在备份目录 `/Users/qqz/work/ai-workspace/DIG/GateX-walkenv-backup/` 里跑（脚本用相对路径），后端是 `c538bcaf5` 构建。
+- **walkenv 走查补完（c538bcaf5）**：frank 在公共分组 9 建 Key 10；调 `deepseek-chat` 200，用量行按目录价计费正确（18×0.27 + 24×1.1 = 31.26 微美元，倍率 1）；未发布的 `deepseek-reasoner` 404；UI 下架 `deepseek-chat` 后立即 404，账号 8 退出分组 9、白名单回到 `gatex:none`、`applied_rev = desired_rev = 2`、供应商映射未动。截图 `catalog-walk-delisted.webp`。探测脚本 `scratchpad/walk/pub.mjs`（本会话 scratchpad）。
+- **`gpt-4o-mini` 疑点结论**：接口返回 `GATEX_MODEL_NOT_PUBLISHABLE`，`data.field = prices.cache_read_price`（缺缓存读价）。后端先查价格后查来源，价格补齐后才会报 `GATEX_MODEL_ACCOUNT_NOT_PROVIDER`，后端正确。两个小问题待 S3 合并后派修（与 S3 改的文件重叠）：①前端「不能发布」提示没用 `data.field`，看不出缺哪项；②`catalog.HealthOf` 不看是否供应商账号，非供应商来源也显示「1/1 可用」。
+- **S3**：`impl-s3`（executor）在新工作区 `scratchpad/s3/wt`（本会话 scratchpad `56d65e9c…`），分支 `wip/catalog-s3b`（从 `2425afa26` 开），任务：变基到 `c538bcaf5`、补完、全量验证、真实网关证明；测试库 `gatex_test_cat6`、证明库 `gatex_s3_proof3`（已建）。交付后 lead 复跑 → 独立评审（code-reviewer + security-reviewer）→ 修复退回 impl-s3 → cherry-pick → walkenv 走查。旧的 `wip/catalog-s3` 分支保留不动。
+
+## ★ 17:55（用户关机前）
 
 - **feat HEAD `c538bcaf5`**：S2 评审修复（`58261ac81`、`b35951dcc`）、S4 评审修复（`d521b6e2e`..`b5dabc941`）、测试数据修复（`c538bcaf5`）都已合入。feat 上串行集成 7 包全过，vitest 1808/1808，build / vue-tsc / tripwire 过。
 - **全新项目（greenfield）**：没有外部账号，所有账号都从「模型供应商」建；目录来源只能是供应商账号；发布只改分组成员；已发布编码不能在供应商编辑里删改（409）。

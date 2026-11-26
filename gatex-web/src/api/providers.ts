@@ -170,6 +170,17 @@ export async function updateProvider(id: number, body: UpdateProviderBody): Prom
 }
 
 /**
+ * The models an upstream offers (its live /models list): a saved provider by id, or a connection not saved yet.
+ * Nothing is stored. Failures carry their own reason: GATEX_PROVIDER_DISCOVERY_{UNSUPPORTED,CONFIG,AUTH,NO_LIST,
+ * UNREACHABLE,TIMEOUT,UPSTREAM,UNAVAILABLE}.
+ */
+export type DiscoverModelsBody = { account_id: number } | { platform: string; base_url: string; api_key: string; openai_protocol?: OpenAIProtocol }
+
+export async function discoverModels(body: DiscoverModelsBody, signal?: AbortSignal): Promise<string[]> {
+  return (await http.post<{ models: string[] }>('/gatex/admin/providers/discover-models', body, { signal })).data.models
+}
+
+/**
  * 恢复调度: clears the error and temporary state; scheduling is switched back on only if the account was in
  * error. 409 GATEX_PROVIDER_DISABLED for a disabled account.
  */

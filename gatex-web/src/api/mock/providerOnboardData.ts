@@ -53,6 +53,17 @@ interface Row {
 const VENDOR_RE = /^[a-z0-9-]{1,32}$/
 const SCHEDULE = ['priority', 'concurrency', 'load_factor', 'proxy_id']
 
+/** The models an upstream's list answers with, by platform (POST .../discover-models). */
+const DISCOVERED: Record<string, string[]> = {
+  openai: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4o-2024-08-06', 'text-embedding-3-large', 'tokengo-chat-pro'],
+  anthropic: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'],
+  gemini: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  kimi: ['kimi-k2-turbo-preview', 'kimi-for-coding'],
+  zhipu: ['glm-4.6', 'glm-4.5-air'],
+  minimax: ['MiniMax-M2']
+}
+
 /** Upstream's proxies (GET /admin/proxies/all). */
 const PROXIES = [
   { id: 1, name: '香港出口', protocol: 'http', host: '10.0.8.1', port: 3128, status: 'active' },
@@ -382,6 +393,33 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
         })
       }
       return ctx.reply(201, out)
+    },
+
+    // providers.Service.DiscoverModels: the models an upstream offers, nothing stored. An API Key containing
+    // "bad" is refused by the upstream (the failure branch); a saved provider is read from its account.
+    'POST /gatex/admin/providers/discover-models': (c, raw) => {
+      admin(c)
+      const b = isObject(raw) ? raw : {}
+      const id = b.account_id === undefined ? 0 : b.account_id
+      let platform: string
+      let key: string
+      if (id !== 0) {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || str(b.platform) || str(b.base_url) || str(b.api_key) || str(b.openai_protocol)) invalid('account_id', 'a positive id alone, or the connection without it')
+        const a = mockAccountStore.find(id as number)
+        if (!a || !store().has(a.id)) return ctx.fail(404, 'GATEX_PROVIDER_NOT_FOUND', 'provider not found')
+        platform = a.platform
+        key = str(a.credentials.api_key)
+      } else {
+        platform = str(b.platform)
+        if (!(VENDOR_PLATFORMS as readonly string[]).includes(platform)) invalid('platform', 'unsupported platform')
+        const protocol = str(b.openai_protocol)
+        if (protocol && (platform !== 'openai' || !(OPENAI_PROTOCOLS as readonly string[]).includes(protocol))) invalid('openai_protocol', 'chat_completions or responses, openai only')
+        url('base_url', b.base_url, true)
+        key = str(b.api_key)
+        if (!key) invalid('api_key', 'required')
+      }
+      if (key.includes('bad')) ctx.fail(502, 'GATEX_PROVIDER_DISCOVERY_AUTH', 'the upstream refused the API Key')
+      return { models: [...(DISCOVERED[platform] ?? DISCOVERED.openai)].sort() }
     },
 
     'PUT /gatex/admin/providers/:id': (c, raw) => {

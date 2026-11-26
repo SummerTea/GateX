@@ -912,6 +912,147 @@ describe('接供应商', () => {
     await start('DeepSeek')
     expect($('#vd-protocol')).toBeNull()
   })
+
+  describe('从上游获取', () => {
+    const discoverCalls = () => cap.where('POST', '/gatex/admin/providers/discover-models')
+    const items = () => $$('[data-test=dm-list] li[data-model]')
+    const itemOf = (m: string) => $(`[data-test=dm-list] li[data-model="${m}"]`)!
+    const pick = (m: string) => click(itemOf(m).querySelector('input'))
+    async function toModels(key = 'sk-open-form-010') {
+      await start('OpenAI')
+      setInput(input('#vd-api-key'), key)
+      await flushPromises()
+      next()
+      await waitFor(() => shown('[data-test=vd-step-2]'))
+    }
+
+    it('lists the upstream models; those in the table are marked and cannot be picked; the picked ones become rows', async () => {
+      await mount()
+      await start('OpenAI')
+      // Step 1: the key is not typed yet, so there is nothing to read with (and the button is on step 2 anyway).
+      expect(($('[data-test=dm-open]') as HTMLButtonElement).disabled).toBe(true)
+      setInput(input('#vd-api-key'), 'sk-open-form-010')
+      await flushPromises()
+      next()
+      await waitFor(() => shown('[data-test=vd-step-2]'))
+      expect(($('[data-test=dm-open]') as HTMLButtonElement).disabled).toBe(false)
+      click($('[data-test=dm-open]'))
+      await waitFor(() => items().length === 6)
+      expect(discoverCalls()).toHaveLength(1)
+      expect(discoverCalls()[0].body).toEqual({ platform: 'openai', base_url: 'https://api.openai.com/v1', api_key: 'sk-open-form-010', openai_protocol: 'responses' })
+      for (const m of ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'text-embedding-3-large']) {
+        expect(itemOf(m).hasAttribute('data-added')).toBe(true)
+        expect(itemOf(m).querySelector('input')!.disabled).toBe(true)
+        expect(itemOf(m).textContent).toContain('已添加')
+      }
+      expect(itemOf('tokengo-chat-pro').hasAttribute('data-added')).toBe(false)
+
+      setInput(input('[data-test=dm-search]'), 'tokengo')
+      await flushPromises()
+      expect(items().map((i) => i.getAttribute('data-model'))).toEqual(['tokengo-chat-pro'])
+      setInput(input('[data-test=dm-search]'), '')
+      await flushPromises()
+      pick('gpt-5') // already added: nothing happens
+      pick('tokengo-chat-pro')
+      pick('gpt-4o-2024-08-06')
+      await flushPromises()
+      expect($('[data-test=dm-confirm]')!.textContent!.trim()).toBe('添加 2 个')
+      click($('[data-test=dm-confirm]'))
+      await waitFor(() => !$('[data-test=dm-list]'))
+      expect(inputs('[data-test=vd-upstream]').map((i) => i.value)).toEqual(['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'text-embedding-3-large', 'gpt-4o-2024-08-06', 'tokengo-chat-pro'])
+      expect(inputs('[data-test=vd-code]').slice(4).map((i) => i.value)).toEqual(['gpt-4o-2024-08-06', 'tokengo-chat-pro'])
+      // Nothing is saved by reading the list.
+      expect(cap.calls.filter((c) => c.method === 'POST' && /\/gatex\/admin\/providers$/.test(c.url))).toHaveLength(0)
+    })
+
+    it('a failure is shown in place with a retry; the rows stay', async () => {
+      await mount()
+      await toModels('sk-bad-key')
+      const before = inputs('[data-test=vd-upstream]').map((i) => i.value)
+      click($('[data-test=dm-open]'))
+      await waitFor(() => !!$('[data-test=dm-error]'))
+      expect($('[data-test=dm-error]')!.textContent).toContain('上游拒绝了这个 API Key')
+      expect($('[data-test=dm-list]')).toBeNull()
+      click($('[data-test=dm-retry]'))
+      await waitFor(() => discoverCalls().length === 2)
+      await waitFor(() => !!$('[data-test=dm-error]'))
+      click($('[data-test=dm-cancel]'))
+      await waitFor(() => !$('[data-test=dm-error]'))
+      expect(inputs('[data-test=vd-upstream]').map((i) => i.value)).toEqual(before)
+    })
+
+    it('a model switched off in the table is switched on again, not added twice', async () => {
+      await mount()
+      await toModels()
+      click($$('[data-test=vd-pick]')[1]) // gpt-5-mini off
+      await flushPromises()
+      click($('[data-test=dm-open]'))
+      await waitFor(() => items().length === 6)
+      expect(itemOf('gpt-5-mini').hasAttribute('data-added')).toBe(false)
+      pick('gpt-5-mini')
+      await flushPromises()
+      click($('[data-test=dm-confirm]'))
+      await waitFor(() => !$('[data-test=dm-list]'))
+      expect(inputs('[data-test=vd-upstream]').filter((i) => i.value === 'gpt-5-mini')).toHaveLength(1)
+      expect(($$('[data-test=vd-pick]')[1] as HTMLInputElement).checked).toBe(true)
+    })
+
+    it('an edit reads the saved provider by id', async () => {
+      await mount()
+      click(rowOf('openai-main').querySelector('[data-test=row-inline]'))
+      await waitFor(() => !!$('#vd-name') && val('vd-name') === 'openai-main')
+      click($('[data-test=dm-open]'))
+      await waitFor(() => items().length > 0)
+      expect(discoverCalls()[0].body).toEqual({ account_id: 1 })
+      expect(itemOf('gpt-5').hasAttribute('data-added')).toBe(true)
+      pick('tokengo-chat-pro')
+      await flushPromises()
+      click($('[data-test=dm-confirm]'))
+      await waitFor(() => inputs('[data-test=vd-upstream]').length === 3)
+      expect(inputs('[data-test=vd-upstream]').map((i) => i.value)).toContain('tokengo-chat-pro')
+      click($('[data-test=vd-next]'))
+      await waitFor(() => !$('#vd-name'))
+      expect((cap.where('PUT', '/gatex/admin/providers/1')[0].body!.models as { upstream: string }[]).map((m) => m.upstream)).toContain('tokengo-chat-pro')
+    })
+  })
+})
+
+describe('私有化部署: 从上游获取', () => {
+  it('picks one model into 上游模型 ID; the code follows until it is typed', async () => {
+    await mount()
+    click(await createMenu('私有化部署'))
+    await waitFor(() => !!$('#sh-name'))
+    expect(($('[data-test=dm-open]') as HTMLButtonElement).disabled).toBe(true)
+    setInput(input('#sh-base-url'), 'http://10.0.0.5:8000/v1')
+    setInput(input('#sh-api-key'), 'sk-open-form-011')
+    await flushPromises()
+    click($('[data-test=dm-open]'))
+    await waitFor(() => $$('[data-test=dm-list] li[data-model]').length > 0)
+    expect(cap.where('POST', '/gatex/admin/providers/discover-models')[0].body).toEqual({ platform: 'openai', base_url: 'http://10.0.0.5:8000/v1', api_key: 'sk-open-form-011', openai_protocol: 'chat_completions' })
+    click($('[data-test=dm-list] li[data-model="gpt-5"] input'))
+    click($('[data-test=dm-list] li[data-model="gpt-4.1"] input')) // one only: this replaces the first pick
+    await flushPromises()
+    expect($('[data-test=dm-confirm]')!.textContent!.trim()).toBe('选用')
+    click($('[data-test=dm-confirm]'))
+    await waitFor(() => !$('[data-test=dm-list]'))
+    expect(val('sh-upstream')).toBe('gpt-4.1')
+    expect(val('sh-code')).toBe('gpt-4.1')
+  })
+
+  it('a failure stays in the dialog and the field keeps what it had', async () => {
+    await mount()
+    click(await createMenu('私有化部署'))
+    await waitFor(() => !!$('#sh-name'))
+    setInput(input('#sh-upstream'), 'Qwen/Qwen3-32B')
+    setInput(input('#sh-base-url'), 'http://10.0.0.5:8000/v1')
+    setInput(input('#sh-api-key'), 'sk-bad-key')
+    await flushPromises()
+    click($('[data-test=dm-open]'))
+    await waitFor(() => !!$('[data-test=dm-error]'))
+    click($('[data-test=dm-cancel]'))
+    await waitFor(() => !$('[data-test=dm-error]'))
+    expect(val('sh-upstream')).toBe('Qwen/Qwen3-32B')
+  })
 })
 
 describe('供应商: account mode, preset and proxy-free scheduling on an edit', () => {

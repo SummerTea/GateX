@@ -15,8 +15,9 @@
           data-test="sh-upstream"
           @update:model-value="onUpstream"
         >
-          <template v-if="form.model.locked" #suffix>
-            <span :title="t('platform.providers.onboard.locked')" :aria-label="t('platform.providers.onboard.locked')" role="img" data-test="sh-locked"><GxIcon name="lock" size="14px" /></span>
+          <template #suffix>
+            <span v-if="form.model.locked" :title="t('platform.providers.onboard.locked')" :aria-label="t('platform.providers.onboard.locked')" role="img" data-test="sh-locked"><GxIcon name="lock" size="14px" /></span>
+            <DiscoverModels v-else single compact size="sm" :body="discoverBody" :existing="[]" @pick="(ids) => onUpstream(ids[0])" />
           </template>
         </GxInput>
         <GxInput id="sh-code" :model-value="form.model.code" :label="t('platform.providers.onboard.code')" :error="msg('models.0.code')" :disabled="form.model.locked" required maxlength="128" data-test="sh-code" @update:model-value="onCode" />
@@ -85,11 +86,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
-import { createProvider, getProvider, MODEL_TYPES, updateProvider, type ProviderItem } from '@/api/providers'
+import { createProvider, getProvider, MODEL_TYPES, updateProvider, type DiscoverModelsBody, type ProviderItem } from '@/api/providers'
 import type { ApiError } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
+import DiscoverModels from './DiscoverModels.vue'
 import { blankSelfHosted, changesCredentials, groupCount, selfHostedCreate, selfHostedFrom, selfHostedUpdate, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
 import { codeOf } from './presets'
 
@@ -122,6 +124,15 @@ const protocolOptions = computed(() =>
   PROTOCOLS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`), disabled: !!current.value && current.value.platform === 'openai' && !isOpenAI(p) }))
 )
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
+
+/** 从上游获取: a saved account is read as stored; a new one from the connection typed so far. */
+const discoverBody = computed<DiscoverModelsBody | null>(() => {
+  if (current.value) return { account_id: current.value.id }
+  const base = form.base_url.trim()
+  const key = form.api_key.trim()
+  if (!base || !key) return null
+  return { platform: form.platform, base_url: base, api_key: key, ...(form.platform === 'openai' && form.openai_protocol ? { openai_protocol: form.openai_protocol } : {}) }
+})
 
 /** Fields a server refusal can be shown on; any other refusal is a toast. */
 const SHOWN = ['name', 'models.0.upstream', 'models.0.code', 'base_url', 'api_key', 'models.0.context_window', 'priority', 'load_factor', 'concurrency', 'metrics_url']

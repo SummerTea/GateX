@@ -97,10 +97,13 @@
             </table>
           </div>
           <p v-if="msg('models')" class="text-caption text-danger-500" data-test="vd-models-error">{{ msg('models') }}</p>
-          <GxButton size="sm" data-test="vd-add-model" @click="form.models.push(blankModel())">
-            <template #icon><GxIcon name="plus" /></template>
-            {{ t('platform.providers.onboard.addModel') }}
-          </GxButton>
+          <div class="flex flex-wrap gap-2">
+            <GxButton size="sm" data-test="vd-add-model" @click="form.models.push(blankModel())">
+              <template #icon><GxIcon name="plus" /></template>
+              {{ t('platform.providers.onboard.addModel') }}
+            </GxButton>
+            <DiscoverModels size="sm" :body="discoverBody" :existing="pickedUpstreams" @pick="onDiscovered" />
+          </div>
           <label v-if="!current" class="flex items-center gap-2 text-body text-fg">
             <GxToggle v-model="form.create_drafts" data-test="vd-drafts-toggle" />
             {{ t('platform.providers.onboard.createDrafts') }}
@@ -145,11 +148,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
-import { createProvider, getProvider, MODEL_TYPES, OPENAI_PROTOCOLS, updateProvider, type ProviderDraft, type ProviderItem } from '@/api/providers'
+import { createProvider, getProvider, MODEL_TYPES, OPENAI_PROTOCOLS, updateProvider, type DiscoverModelsBody, type ProviderDraft, type ProviderItem } from '@/api/providers'
 import type { ApiError } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxToggle, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
+import DiscoverModels from './DiscoverModels.vue'
 import {
   applyPreset,
   blankModel,
@@ -208,6 +212,32 @@ const presetOptions = computed(() => {
 })
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
 const protocolOptions = computed(() => OPENAI_PROTOCOLS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`) })))
+
+/** 从上游获取: a saved account is read as stored; a new one from the connection typed so far. */
+const discoverBody = computed<DiscoverModelsBody | null>(() => {
+  if (current.value) return { account_id: current.value.id }
+  const base = form.base_url.trim()
+  const key = form.api_key.trim()
+  if (!form.preset || !base || !key) return null
+  return { platform: platform.value, base_url: base, api_key: key, ...(platform.value === 'openai' && form.openai_protocol ? { openai_protocol: form.openai_protocol } : {}) }
+})
+const pickedUpstreams = computed(() => form.models.filter((m) => m.on).map((m) => m.upstream))
+
+/** The upstream's ids become rows: a row left off is switched on again, an untouched blank row makes room, the preset's type and window are kept. */
+function onDiscovered(ids: string[]): void {
+  const known = presetOf(form.preset)?.models ?? []
+  form.models = form.models.filter((m) => m.upstream.trim() || m.code.trim() || m.codeTouched || !m.manual)
+  for (const id of ids) {
+    const off = form.models.find((m) => !m.on && m.upstream.trim() === id)
+    if (off) {
+      off.on = true
+      continue
+    }
+    if (form.models.some((m) => m.on && m.upstream.trim() === id)) continue
+    const p = known.find((k) => k.upstream === id)
+    form.models.push({ ...blankModel(), upstream: id, code: codeOf(id), model_type: p?.model_type ?? 'chat', context_window: p?.context_window ? String(p.context_window) : '' })
+  }
+}
 
 /** Server fields with no place on the form: their refusal is a toast. */
 const NOT_SHOWN = ['kind', 'platform', 'vendor_name', 'account_mode', 'openai_protocol', 'version']

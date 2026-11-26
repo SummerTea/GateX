@@ -72,6 +72,7 @@
     <MemberKeysDrawer :show="keys.open" :member-id="keys.row?.id ?? null" :label="keys.row?.person.email ?? ''" @close="keys.open = false" />
     <MemberRoleDialog :show="role.open" :member-id="role.row?.id ?? null" :label="role.row?.person.email ?? ''" :current="role.row?.role ?? 'team_member'" @close="role.open = false" @saved="onSaved(() => (role.open = false))" />
     <BalanceDialog :show="balance.open" :mode="balance.mode" :member-id="balance.row?.id ?? null" :label="balance.row?.person.email ?? ''" :member-balance="balance.row?.balance ?? null" @close="balance.open = false" @done="onBalanceDone" />
+    <LimitsDialog :show="limits.open" :member-id="limits.row?.id ?? null" :label="limits.row?.person.email ?? ''" @close="limits.open = false" @saved="limits.open = false" />
     <TransfersDrawer :show="transfers.open" :member-id="transfers.row?.id ?? null" :team-id="transfers.row?.team_id ?? teamId" :team-name="transfers.row?.team.name ?? ''" :native-label="nativeLabel" @close="transfers.open = false" />
 
     <OneTimeSecretDialog
@@ -104,6 +105,7 @@ import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
 import BalanceDialog from './BalanceDialog.vue'
+import LimitsDialog from './LimitsDialog.vue'
 import MemberAddDrawer from './MemberAddDrawer.vue'
 import MemberKeysDrawer from './MemberKeysDrawer.vue'
 import MemberRoleDialog from './MemberRoleDialog.vue'
@@ -187,6 +189,8 @@ function menuItems(row: MemberView): RowMenuItem[] {
   const items: RowMenuItem[] = [
     { key: 'role', label: t('team.members.changeRole'), disabled: !!blocked, title: blocked },
     { key: 'balance', label: t('team.members.balance'), disabled: isSelf || !active, title: isSelf ? t('team.members.selfTarget') : inactiveReason(row) },
+    // 并发、每分钟请求数和平台费用限额; a team administrator's own limits are set by the one above them.
+    { key: 'limits', label: t('limits.menu'), disabled: (isSelf && !session.isPlatformAdmin) || removed, title: isSelf && !session.isPlatformAdmin ? t('limits.blocked.self') : removed ? t('team.members.removedRow') : undefined },
     { key: 'transfers', label: t('team.members.transfers') }
   ]
   if (session.isPlatformAdmin) items.push({ key: 'mint', label: t('team.members.mint'), disabled: !active, title: inactiveReason(row) })
@@ -234,6 +238,7 @@ const keys = reactive<{ open: boolean; row: MemberView | null }>({ open: false, 
 const role = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 const balance = reactive<{ open: boolean; mode: 'transfer' | 'mint'; row: MemberView | null }>({ open: false, mode: 'transfer', row: null })
 const transfers = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
+const limits = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 /** The one-time temporary password; dropped from memory when the user confirms. */
 const secret = ref<{ value: string; items: KeyValueItem[] } | null>(null)
 
@@ -270,6 +275,9 @@ async function onAction(key: string, row: MemberView): Promise<void> {
       balance.row = row
       balance.mode = key === 'mint' ? 'mint' : 'transfer'
       balance.open = true
+    } else if (key === 'limits') {
+      limits.row = row
+      limits.open = true
     } else if (key === 'transfers') {
       transfers.row = row
       transfers.open = true

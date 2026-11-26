@@ -21,7 +21,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   })
 
   it('a team admin adds 限流策略 and 团队管理 and nothing that has no page', () => {
-    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'limits', 'billing', 'usage', 'bills', 'team', 'team-manage'])
+    expect(keys(['team_admin'])).toEqual(['overview', 'dashboard', 'keys', 'models', 'catalog', 'billing', 'usage', 'bills', 'team', 'team-manage'])
   })
 
   it('a platform admin (who is also a team admin) sees every section; there is no 高级控制台 section', () => {
@@ -80,7 +80,7 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
   it('模型目录 is one entry per role: the platform administrator gets the managed catalog, after 模型供应商 and before 路由策略 (AIStack order)', () => {
     const models = (roles: Role[]) => visibleMenu(menu, roles).find((s) => s.key === 'models')!.children!.map((c) => c.key)
     expect(models(['platform_admin', 'team_admin'])).toEqual(['p-accounts', 'p-models', 'p-routing', 'limits'])
-    expect(models(['team_admin'])).toEqual(['catalog', 'limits'])
+    expect(models(['team_admin'])).toEqual(['catalog'])
     expect(models(['team_member'])).toEqual(['catalog'])
     const managed = menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'p-models')!
     expect(managed).toMatchObject({ to: '/platform/models', labelKey: 'nav.modelCatalog', roles: ['platform_admin'] })
@@ -101,11 +101,11 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
     expect(menu.flatMap((s) => s.children ?? []).find((i) => i.key === 'dashboard')!.activeFor).toEqual(['/dashboard', '/team/dashboard', '/platform/dashboard'])
   })
 
-  it('限流策略 is the native member-limits page for team and platform administrators; API 密钥 stays highlighted on its team tab', () => {
+  it('限流策略 is the platform administrator\'s policy page; API 密钥 stays highlighted on its team tab', () => {
     const all = menu.flatMap((s) => s.children ?? [])
     const limits = all.find((i) => i.key === 'limits')!
-    expect(limits).toMatchObject({ to: '/team/limits', roles: ['team_admin', 'platform_admin'] })
-    expect(keys(['team_admin'])).toContain('limits')
+    expect(limits).toMatchObject({ to: '/team/limits', roles: ['platform_admin'] })
+    expect(keys(['team_admin'])).not.toContain('limits')
     expect(keys(['platform_admin', 'team_admin'])).toContain('limits')
     expect(keys(['team_member'])).not.toContain('limits')
     expect(all.map((i) => i.key)).not.toContain('p-limits')

@@ -1,14 +1,12 @@
 <template>
-  <GxModal :show="show" :title="rebind ? t('rate.rebindTitle', { name: targetName(rebind) }) : t('rate.bindTitle')" size="md" @close="emit('close')">
+  <GxModal :show="show" :title="fixedType === 'member' ? t('rate.bindMember') : fixedType === 'api_key' ? t('rate.bindKey') : t('rate.bindTitle')" size="md" @close="emit('close')">
     <form id="rate-bind-form" class="space-y-4" novalidate data-test="rate-bind-form" @submit.prevent="submit">
-      <template v-if="!rebind">
-        <Segmented v-model="type" :options="typeOptions" :label="t('rate.col.type')" />
-        <div>
-          <MemberSelect v-if="type === 'member'" id="rate-bind-member" v-model="memberNative" :root-id="rootId" :placeholder="t('rate.pickMember')" :aria-label="t('rate.target.member')" :error="tried && !targetId" @select="(m) => (memberId = m?.id ?? null)" />
-          <KeySelect v-else id="rate-bind-key" v-model="keyId" :root-id="rootId" :placeholder="t('rate.pickKey')" :aria-label="t('rate.target.api_key')" :error="tried && !targetId" />
-          <p v-if="tried && !targetId" class="mt-1 text-caption text-danger-500">{{ t('rate.targetRequired') }}</p>
-        </div>
-      </template>
+      <Segmented v-if="!fixedType" v-model="type" :options="typeOptions" :label="t('rate.col.type')" />
+      <div>
+        <MemberSelect v-if="type === 'member'" id="rate-bind-member" v-model="memberNative" :root-id="rootId" :placeholder="t('rate.pickMember')" :aria-label="t('rate.target.member')" :error="tried && !targetId" @select="(m) => (memberId = m?.id ?? null)" />
+        <KeySelect v-else id="rate-bind-key" v-model="keyId" :root-id="rootId" :placeholder="t('rate.pickKey')" :aria-label="t('rate.target.api_key')" :error="tried && !targetId" />
+        <p v-if="tried && !targetId" class="mt-1 text-caption text-danger-500">{{ t('rate.targetRequired') }}</p>
+      </div>
       <div>
         <label for="rate-bind-policy" class="mb-1 block text-body text-fg">{{ t('rate.col.policyName') }}</label>
         <GxSelect id="rate-bind-policy" v-model="chosenPolicy" :options="policyOptions" :placeholder="t('rate.pickPolicy')" :aria-label="t('rate.col.policyName')" :error="tried && !chosenPolicy" />
@@ -28,19 +26,18 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
-import { effectiveRateLimits, putRateBinding, type RateBinding, type RatePolicy, type RateTargetType } from '@/api/ratePolicies'
+import { effectiveRateLimits, putRateBinding, type RatePolicy, type RateTargetType } from '@/api/ratePolicies'
 import { errorMessage } from '@/api/errors'
 import { GxButton, GxModal, GxSelect, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import MemberSelect from '@/views/billing/MemberSelect.vue'
 import KeySelect from './KeySelect.vue'
-import { targetName } from './target'
 
 /**
- * Bind a member row or an API key to a policy, replacing its binding if it has one. `rebind` changes the policy
- * of an existing binding; `policyId` preselects a policy.
+ * Bind a member row or an API key to a policy, replacing its binding if it has one. `policyId` preselects a
+ * policy; `fixedType` fixes the kind of target (the choice is then not offered).
  */
-const props = defineProps<{ show: boolean; policies: RatePolicy[]; rootId: number | null; rebind: RateBinding | null; policyId: number | null }>()
+const props = defineProps<{ show: boolean; policies: RatePolicy[]; rootId: number | null; policyId: number | null; fixedType: RateTargetType | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 const { t } = useI18n()
 const toast = useToast()
@@ -57,16 +54,16 @@ const current = ref('')
 
 const typeOptions = computed(() => (['member', 'api_key'] as const).map((v) => ({ value: v, label: t(`rate.target.${v}`) })))
 const policyOptions = computed(() => props.policies.map((p) => ({ value: p.id, label: p.is_default ? `${p.name}（${t('rate.defaultTag')}）` : p.name })))
-const targetType = computed<RateTargetType>(() => props.rebind?.target_type ?? type.value)
-const targetId = computed<number | null>(() => props.rebind?.target_id ?? (type.value === 'member' ? memberId.value : keyId.value))
+const targetType = computed<RateTargetType>(() => type.value)
+const targetId = computed<number | null>(() => (type.value === 'member' ? memberId.value : keyId.value))
 
 watch(
   () => props.show,
   (open) => {
     if (!open) return
-    type.value = props.rebind?.target_type ?? 'member'
+    type.value = props.fixedType ?? 'member'
     memberNative.value = memberId.value = keyId.value = null
-    chosenPolicy.value = props.rebind?.policy_id ?? props.policyId
+    chosenPolicy.value = props.policyId
     tried.value = false
     formError.value = ''
     current.value = ''

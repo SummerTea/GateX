@@ -7,22 +7,24 @@ import { useToast } from '@/components/base'
 import { getMemberLimits, patchMemberLimits, QUOTA_PLATFORMS, resetMemberQuota } from '@/api/limits'
 import { setMockFault } from '@/api/mock'
 import { mockLimitsVersion, mockOtherAdminSetsLimits } from '@/api/mock/teamData'
-import LimitsView from '../LimitsView.vue'
-import { $, $$, btn, captureRequests, click, loginAs, mountView, pickOption, setInput, spyConsole, waitFor } from './helpers'
+import MembersView from '../MembersView.vue'
+import { $, $$, btn, captureRequests, click, loginAs, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from './helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=limits-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
-const rowOf = (email: string) => rows().find((r) => r.textContent!.includes(email))!
-const lists = () => cap.calls.filter((c) => c.method === 'GET' && /^\/gatex\/team\/teams\/\d+\/limits$/.test(c.url))
+const rows = () => $$('[data-test=members-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
+const more = (email: string) => rowOf(email).querySelector('[data-test=row-more]')!
+const limitsItem = async (email: string) => menuItem(more(email), '限额')
 const reads = () => cap.calls.filter((c) => c.method === 'GET' && /^\/gatex\/team\/members\/\d+\/limits$/.test(c.url))
 const patches = () => cap.calls.filter((c) => c.method === 'PATCH' && /\/limits$/.test(c.url))
 const resets = () => cap.calls.filter((c) => c.method === 'POST' && /\/limits\/reset-quota$/.test(c.url))
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const input = (id: string) => document.getElementById(id) as HTMLInputElement
+const dialogEl = () => $$('[role=dialog]').at(-1)!
 const saveButton = () => $('[data-test=limits-save]') as HTMLButtonElement
 
 /** bob's quotas as the mock seeds them: the set every save must carry unless a platform is removed on purpose. */
@@ -33,18 +35,18 @@ const BOB_QUOTAS = [
 const quota = (platform: string, monthly: number, usage = 0) => ({ platform, daily_limit_usd: null, weekly_limit_usd: null, monthly_limit_usd: monthly, daily_usage_usd: 0, weekly_usage_usd: 0, monthly_usage_usd: usage })
 
 /** alice administers 研发中心 (team 2); bob is in its child team, so 含下级 lists him. */
-async function mount(url = '/team/limits?subtree=1', email = 'alice@gatex.dev', setup?: () => void) {
+async function mount(url = '/team/members?subtree=1', email = 'alice@gatex.dev', setup?: () => void) {
   cap = captureRequests()
-  const r = await mountView(LimitsView, '/team/limits', email, 0, url, async () => setup?.())
-  await waitFor(() => rows().length > 0 || !!$('[data-test=limits-table] [data-test^=list-]'))
+  const r = await mountView(MembersView, '/team/members', email, 0, url, async () => setup?.())
+  await waitFor(() => rows().length > 0 || !!$('[data-test=members-table] [data-test^=list-]'))
   await flushPromises()
   return r
 }
 /** The limits_version the dialog read when it was opened last (16 hex characters, opaque). */
 let read = ''
-/** Opens bob's dialog and waits for its own read of bob's limits. */
+/** Opens bob's dialog (行操作 → 限额) and waits for its own read of bob's limits. */
 async function editBob() {
-  click(rowOf('bob@gatex.dev').querySelector('[data-test=limit-edit]'))
+  click(await limitsItem('bob@gatex.dev'))
   await waitFor(() => !!input('limits-concurrency'))
   await flushPromises()
   read = mockLimitsVersion(4)
@@ -53,8 +55,8 @@ async function save() {
   click(saveButton())
   await flushPromises()
 }
-/** The save was answered and the list read again (a request still in flight would land in the next test's mock). */
-const settled = () => waitFor(() => lists().length === 2 && !input('limits-concurrency') && !$('[data-test=limits-table] .opacity-60'))
+/** The save was answered and the dialog closed. */
+const settled = () => waitFor(() => !input('limits-concurrency'))
 
 beforeEach(() => {
   useToast().clear()
@@ -66,85 +68,48 @@ afterEach(() => {
   cleanup()
 })
 
-describe('LimitsView: list', () => {
-  it('reads the limits of the administrator\'s team; 含下级 is sent to the server', async () => {
-    await mount('/team/limits')
-    expect(lists()).toHaveLength(1)
-    expect(lists()[0].url).toBe('/gatex/team/teams/2/limits')
-    expect(lists()[0].params).toMatchObject({ page: 1, page_size: 20 })
-    expect(lists()[0].params).not.toHaveProperty('subtree')
-    click($('[data-test=subtree]'))
-    await waitFor(() => lists().length === 2)
-    expect(lists()[1].params).toMatchObject({ subtree: 1 })
-    await waitFor(() => !!rowOf('bob@gatex.dev'))
-  })
-
-  it('the page size the pager shows is the one that is asked for (50 is not cut down)', async () => {
-    const { router } = await mount('/team/limits?subtree=1&page_size=50')
-    expect(lists()[0].params).toMatchObject({ page: 1, page_size: 50 })
-    expect(router.currentRoute.value.query.page_size).toBe('50')
-  })
-
-  it('shows concurrency, RPM (0 as 不限) and each platform quota as usage against its limit', async () => {
-    await mount()
-    const bob = rowOf('bob@gatex.dev')
-    expect(bob.querySelector('[data-test=limit-concurrency]')!.textContent).toBe('3')
-    expect(bob.querySelector('[data-test=limit-rpm]')!.textContent).toBe('60')
-    expect([...bob.querySelectorAll('[data-test=limit-quotas] li')].map((li) => [...li.children].map((s) => s.textContent!.replace(/\s+/g, ' ').trim()))).toEqual([
-      ['Anthropic', '日 $2.50 / $10.00', '月 $40.00 / $100.00'],
-      ['OpenAI', '月 $5.25 / $50.00']
-    ])
-    const carol = rowOf('carol@gatex.dev')
-    expect(carol.querySelector('[data-test=limit-rpm]')!.textContent).toBe('不限')
-    expect(carol.querySelector('[data-test=limit-quotas]')).toBeNull()
-  })
-
-  it('a usage below one cent keeps four decimals; a member whose team is disabled carries the status the server says to display', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => mockOtherAdminSetsLimits(4, { quotas: [quota('anthropic', 100, 0.001)] }))
-    expect(rowOf('bob@gatex.dev').querySelector('[data-test=limit-quotas]')!.textContent!.replace(/\s+/g, ' ')).toContain('月 $0.0010 / $100.00')
-    // active members carry no status tag
-    expect(rowOf('bob@gatex.dev').querySelector('[data-test=limit-member-status]')).toBeNull()
-  })
+describe('成员 → 限额: the row action', () => {
+  const state = async (email: string) => {
+    click(more(email))
+    await waitFor(() => $$('[role=menuitem]').length > 0)
+    const item = $$('[role=menuitem]').find((e) => e.querySelector('.truncate')?.textContent?.trim() === '限额')!
+    const out = { disabled: item.hasAttribute('disabled'), title: item.getAttribute('title') }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    return out
+  }
 
   it('a team administrator\'s own row cannot be edited, and says why; the platform administrator edits any row, their own too', async () => {
     await mount()
-    const own = rowOf('alice@gatex.dev')
-    expect(own.querySelector('[data-test=limit-edit]')).toBeNull()
-    expect(own.querySelector('[data-test=limit-blocked]')!.textContent).toBe('自己的限额由上级管理员设置')
-    expect(rowOf('bob@gatex.dev').querySelector('[data-test=limit-edit]')).not.toBeNull()
+    expect(await state('alice@gatex.dev')).toEqual({ disabled: true, title: '自己的限额由上级管理员设置' })
+    expect((await state('bob@gatex.dev')).disabled).toBe(false)
     cleanup()
     cap.stop()
-    await mount('/team/limits', 'admin@gatex.dev')
-    expect(lists()[0].url).toBe('/gatex/team/teams/1/limits')
-    expect($$('[data-test=limit-blocked]')).toHaveLength(0)
-    expect(rowOf('admin@gatex.dev').querySelector('[data-test=limit-edit]')).not.toBeNull()
+    await mount('/team/members', 'admin@gatex.dev')
+    expect((await state('admin@gatex.dev')).disabled).toBe(false)
   })
 
-  it('tabs: key quotas link to the team keys for every administrator; no tab leads into the console', async () => {
+  it('a removed member\'s row is closed', async () => {
+    await mount('/team/members?subtree=1&status=all')
+    expect(await state('frank@gatex.dev')).toMatchObject({ disabled: true })
+  })
+
+  it('the single-member read does not carry the rate policy (only the list did): the dialog says nothing about it rather than 不限', async () => {
     await mount()
-    expect($('[data-test=limits-tab-keys]')!.getAttribute('href')).toBe('/keys/team')
-    expect($('[data-test=limits-tab-groups]')).toBeNull()
-    expect($$('a[href^="/console"]')).toHaveLength(0)
-    cleanup()
-    cap.stop()
-    await mount('/team/limits', 'admin@gatex.dev')
-    expect($('[data-test=limits-tab-keys]')!.getAttribute('href')).toBe('/keys/team')
-    expect($('[data-test=limits-tab-groups]')).toBeNull()
-    expect($$('a[href^="/console"]')).toHaveLength(0)
+    await editBob()
+    expect($('[data-test=limits-rate-policy]')).toBeNull()
+    expect(dialogEl().textContent).not.toContain('限流策略')
   })
 
-  it('a failed read shows the error with a retry', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/limits', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
-    expect($('[data-test=list-error]')).not.toBeNull()
-    click(btn('重试'))
-    await waitFor(() => !!rowOf('bob@gatex.dev'))
+  it('the old limits page is gone: no request for a team\'s limits list is made', async () => {
+    await mount()
+    expect(cap.calls.filter((c) => /^\/gatex\/team\/teams\/\d+\/limits$/.test(c.url))).toHaveLength(0)
   })
 })
 
 describe('LimitsDialog: it starts from a fresh read of the member', () => {
-  it('opening reads GET /team/members/:id/limits; the form shows that answer, not the row of the list', async () => {
+  it('opening reads GET /team/members/:id/limits; the form shows that answer', async () => {
     await mount()
-    expect(rowOf('bob@gatex.dev').querySelector('[data-test=limit-concurrency]')!.textContent).toBe('3')
     // another administrator changes bob after the list was loaded
     mockOtherAdminSetsLimits(4, { concurrency: 9, quotas: [quota('gemini', 20, 1.5)] })
     await editBob()
@@ -157,8 +122,8 @@ describe('LimitsDialog: it starts from a fresh read of the member', () => {
   })
 
   it('shows a skeleton while reading and an error with a retry when the read fails; no form, no save', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/members/:id/limits', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
-    click(rowOf('bob@gatex.dev').querySelector('[data-test=limit-edit]'))
+    await mount('/team/members?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/members/:id/limits', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    click(await limitsItem('bob@gatex.dev'))
     await waitFor(() => !!$('[data-test=limits-load-error]'))
     expect(input('limits-concurrency')).toBeNull()
     expect(saveButton().disabled).toBe(true)
@@ -190,11 +155,12 @@ describe('LimitsDialog: what a save sends', () => {
     // rpm_limit was not touched, so it is not sent
     expect(patches()[0].body).toEqual({ limits_version: read, concurrency: 8, platform_quotas: BOB_QUOTAS })
     await settled()
-    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=limit-concurrency]')!.textContent === '8')
-    // nothing was lost on the server: both platforms and their usage are still there
-    expect(rowOf('bob@gatex.dev').querySelectorAll('[data-test=limit-quotas] li')).toHaveLength(2)
-    expect(rowOf('bob@gatex.dev').textContent).toContain('$5.25 / $50.00')
     expect(toasts()).toContain('限额已保存')
+    // read again: the new value, and nothing was lost on the server (both platforms and their usage are still there)
+    await editBob()
+    expect(input('limits-concurrency').value).toBe('8')
+    expect($('[data-test=quota-anthropic]')).not.toBeNull()
+    expect($('[data-test=quota-usage-openai-monthly]')!.textContent).toContain('已用 $5.2500')
   })
 
   it('with nothing changed, only the version and the full quota set go out', async () => {
@@ -234,7 +200,9 @@ describe('LimitsDialog: what a save sends', () => {
     await waitFor(() => patches().length === 1)
     expect(patches()[0].body).toEqual({ limits_version: read, platform_quotas: [BOB_QUOTAS[0]] })
     await settled()
-    await waitFor(() => rowOf('bob@gatex.dev').querySelectorAll('[data-test=limit-quotas] li').length === 1)
+    await editBob()
+    expect($('[data-test=quota-openai]')).toBeNull()
+    expect($('[data-test=quota-anthropic]')).not.toBeNull()
   })
 
   it('撤销移除 puts the platform back into the set that is sent', async () => {
@@ -298,7 +266,7 @@ describe('LimitsDialog: what a save sends', () => {
     [409, 'GATEX_INVALID_STATE', '当前状态下不能执行该操作'],
     [400, 'GATEX_INVALID_INPUT', '输入不合法']
   ])('a refused save (%i %s) keeps the dialog open with the reason', async (status, reason, message) => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'PATCH', path: '/gatex/team/members/:id/limits', status, body: { code: status, reason, message: 'x' }, times: 1 }))
+    await mount('/team/members?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'PATCH', path: '/gatex/team/members/:id/limits', status, body: { code: status, reason, message: 'x' }, times: 1 }))
     await editBob()
     await save()
     await waitFor(() => !!$('[data-test=limits-form-error]'))
@@ -384,8 +352,7 @@ describe('LimitsDialog: somebody else changed the limits in between (409 GATEX_L
 
 describe('LimitsDialog: a row made outside GateX', () => {
   it('stored concurrency 0 (no limit) does not block the edit: it reads 不限, is left alone unless a value from 1 is typed', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => mockOtherAdminSetsLimits(4, { concurrency: 0 }))
-    expect(rowOf('bob@gatex.dev').querySelector('[data-test=limit-concurrency]')!.textContent).toBe('不限')
+    await mount('/team/members?subtree=1', 'alice@gatex.dev', () => mockOtherAdminSetsLimits(4, { concurrency: 0 }))
     await editBob()
     expect(input('limits-concurrency').value).toBe('')
     expect(input('limits-concurrency').getAttribute('placeholder')).toBe('不限')
@@ -411,9 +378,7 @@ describe('LimitsDialog: a row made outside GateX', () => {
   })
 
   it('a stored platform the server no longer accepts is marked, and the save is blocked (with the reason) until it is removed', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => mockOtherAdminSetsLimits(4, { quotas: [quota('anthropic', 100, 40), quota('retired_platform', 30, 7)] }))
-    // the list shows the raw id for it
-    expect(rowOf('bob@gatex.dev').textContent).toContain('retired_platform')
+    await mount('/team/members?subtree=1', 'alice@gatex.dev', () => mockOtherAdminSetsLimits(4, { quotas: [quota('anthropic', 100, 40), quota('retired_platform', 30, 7)] }))
     await editBob()
     const row = $('[data-test=quota-retired_platform]')!
     expect(row.querySelector('[data-test=quota-unsupported]')!.textContent).toContain('已不支持的平台，保存前请移除')
@@ -496,7 +461,7 @@ describe('LimitsDialog: reset the usage of one window', () => {
   })
 
   it('404 GATEX_PLATFORM_QUOTA_NOT_FOUND is said in Chinese', async () => {
-    await mount('/team/limits?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'POST', path: '/gatex/team/members/:id/limits/reset-quota', status: 404, body: { code: 404, reason: 'GATEX_PLATFORM_QUOTA_NOT_FOUND', message: 'x' }, times: 1 }))
+    await mount('/team/members?subtree=1', 'alice@gatex.dev', () => setMockFault({ method: 'POST', path: '/gatex/team/members/:id/limits/reset-quota', status: 404, body: { code: 404, reason: 'GATEX_PLATFORM_QUOTA_NOT_FOUND', message: 'x' }, times: 1 }))
     await editBob()
     click($('[data-test=quota-reset-openai-monthly]'))
     await waitFor(() => document.body.textContent!.includes('已用量清零'))

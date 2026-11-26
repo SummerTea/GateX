@@ -83,16 +83,11 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/team/limits',
     name: 'team-limits',
-    component: () => import('@/views/team/LimitsView.vue'),
-    meta: { titleKey: 'nav.limits', access: 'member', roles: TEAM_ROLES, layout: 'app' }
-  },
-  {
-    // 限流策略 · policies and their bindings: the same menu entry, another tab, platform administrator only.
-    path: '/team/limits/policies',
-    name: 'team-limits-policies',
+    // 限流策略 · policies and their bindings, platform administrator only. A member's own limits are on 团队管理 → 成员.
     component: () => import('@/views/team/RatePoliciesView.vue'),
     meta: { titleKey: 'nav.limits', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
+  { path: '/team/limits/policies', redirect: (to) => ({ name: 'team-limits', query: to.query }) },
   {
     path: '/profile',
     name: 'profile',

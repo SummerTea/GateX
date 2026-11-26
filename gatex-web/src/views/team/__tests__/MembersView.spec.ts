@@ -56,10 +56,11 @@ describe('MembersView list', () => {
     expect(self.find((i) => i.label === '停用')).toMatchObject({ disabled: true, title: '不能对自己执行该操作' })
     expect(self.find((i) => i.label === '额度调拨')).toMatchObject({ disabled: true })
     expect(self.find((i) => i.label === '调拨记录')).toMatchObject({ disabled: false })
+    expect(self.find((i) => i.label === '限额')).toMatchObject({ disabled: true, title: '自己的限额由上级管理员设置' })
     expect(inline('alice@gatex.dev').hasAttribute('disabled')).toBe(false)
     const other = await items('dave@gatex.dev')
     expect(other.filter((i) => i.disabled)).toHaveLength(0)
-    expect(other.map((i) => i.label)).toEqual(['调整角色', '额度调拨', '调拨记录', '停用', '强制下线', '移除'])
+    expect(other.map((i) => i.label)).toEqual(['调整角色', '额度调拨', '限额', '调拨记录', '停用', '强制下线', '移除'])
   })
 
   it('platform admin: the own (platform) row cannot be modified; 发放额度 is offered only to the platform', async () => {

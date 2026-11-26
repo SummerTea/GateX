@@ -53,8 +53,8 @@ describe('AppSidebar menu per role (v1-plan section 2)', () => {
     await open('alice@gatex.dev', 0)
     expect(sections()).toEqual(['总览', '模型服务', '用量与计费', '团队'])
     // one 仪表盘 entry (no separate 工作台), opening on 团队
-    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '限流策略', '调用明细', '账单 & 充值', '团队管理'])
-    expect($$('nav a').find((a) => a.textContent!.trim() === '限流策略')!.getAttribute('href')).toBe('/team/limits')
+    // 限流策略 is the platform administrator's: a team administrator sets a member's limits on 团队管理 → 成员
+    expect(labels()).toEqual(['仪表盘', 'API 密钥', '模型目录', '调用明细', '账单 & 充值', '团队管理'])
     expect($$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!.getAttribute('href')).toBe('/team/dashboard')
     expect($$('[data-test=external-mark]')).toHaveLength(0)
   })

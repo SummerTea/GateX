@@ -24,6 +24,13 @@
         <GxButton size="sm" data-test="limits-reload" @click="takeCurrent">{{ t('limits.reload') }}</GxButton>
       </section>
 
+      <!-- Read only: the policy is bound on 限流策略 (platform administrator). Shown only when the read carries it: absent is not 不限. -->
+      <p v-if="base.rate_policy" class="flex flex-wrap items-center gap-2 text-body" data-test="limits-rate-policy">
+        <span class="text-fg-muted">{{ t('limits.ratePolicy') }}</span>
+        <span class="font-medium text-fg">{{ base.rate_policy.name }}</span>
+        <GxTag v-if="base.rate_policy.source === 'default'" tone="neutral">{{ t('rate.defaultTag') }}</GxTag>
+      </p>
+
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <GxInput id="limits-concurrency" v-model="form.concurrency" inputmode="numeric" :label="t('limits.concurrency')" :placeholder="base.concurrency > 0 ? undefined : t('limits.unlimited')" :hint="base.concurrency > 0 ? undefined : t('limits.concurrencyUnlimitedHint')" :error="errors.concurrency" autocomplete="off" />
         <GxInput id="limits-rpm" v-model="form.rpm" inputmode="numeric" :label="t('limits.rpm')" :hint="t('limits.rpmHint')" :error="errors.rpm" autocomplete="off" />
@@ -113,7 +120,7 @@ import {
   type PlatformQuotaInput,
   type QuotaWindow
 } from '@/api/limits'
-import { GxButton, GxConfirmDialog, GxInput, GxModal, GxSelect, GxSkeleton, useToast } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxInput, GxModal, GxSelect, GxSkeleton, GxTag, useToast } from '@/components/base'
 import { formatMoney } from '@/components/house'
 
 /**

@@ -1373,13 +1373,13 @@ export default {
     enabled: '密钥已启用，锁定已解除'
   },
   limits: {
-    tab: { members: '成员限额', keys: '密钥限额', policies: '限流策略' },
+    menu: '限额',
+    ratePolicy: '限流策略',
     concurrency: '并发数',
     rpm: '每分钟请求数',
     rpmHint: '0 表示不限',
     quotas: '平台费用限额',
     unlimited: '不限',
-    edit: '编辑',
     editTitle: '「{name}」的限额',
     blocked: { self: '自己的限额由上级管理员设置' },
     window: { daily: '每日限额（美元）', weekly: '每周限额（美元）', monthly: '每月限额（美元）' },
@@ -1473,7 +1473,12 @@ export default {
     unbindDefault: '解绑后「{name}」改用默认策略「{policy}」，立即生效。确定解绑吗？',
     unbindNone: '解绑后「{name}」不再受限流策略限制，立即生效。确定解绑吗？',
     unbound: '已解绑',
-    emptyBindings: '还没有绑定'
+    emptyBindings: '还没有绑定',
+    detail: '详情',
+    bindMember: '绑定成员',
+    bindKey: '绑定密钥',
+    emptyMembers: '还没有绑定成员',
+    emptyKeys: '还没有绑定密钥'
   },
   keys: {
     scope: '管理当前团队身份下的 API 密钥',

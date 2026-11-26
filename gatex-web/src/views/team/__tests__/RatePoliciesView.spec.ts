@@ -4,8 +4,7 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import RatePoliciesView from '../RatePoliciesView.vue'
-import LimitsView from '../LimitsView.vue'
-import { $, $$, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from './helpers'
+import { $, $$, btn, captureRequests, click, menuItem, mountView, setInput, spyConsole, waitFor } from './helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -17,7 +16,7 @@ const cells = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textCon
 const policyRows = () => bodyRows('[data-test=rate-policies]')
 const bindingRows = () => bodyRows('[data-test=rate-bindings]')
 const policyRow = (name: string) => policyRows().find((r) => cells(r)[0].startsWith(name))!
-const bindingRow = (text: string) => bindingRows().find((r) => cells(r)[0].includes(text))!
+const bound = (name: string) => cells(policyRow(name))[3]
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const dialog = () => $('[role=dialog]')!
 /** Pick the option whose label contains `text` (labels carry the team, the e-mail or 默认 too). */
@@ -32,10 +31,10 @@ async function addRule(kind: 'request' | 'token') {
   await flushPromises()
 }
 
-async function mount(url = '/team/limits/policies') {
+async function mount(url = '/team/limits') {
   cap = captureRequests()
-  const r = await mountView(RatePoliciesView, '/team/limits/policies', 'admin@gatex.dev', 0, url)
-  await waitFor(() => policyRows().length > 0 && bindingRows().length > 0)
+  const r = await mountView(RatePoliciesView, '/team/limits', 'admin@gatex.dev', 0, url)
+  await waitFor(() => policyRows().length > 0)
   await flushPromises()
   return r
 }
@@ -146,7 +145,7 @@ describe('RatePoliciesView: policies', () => {
 
   it('an empty list says so and offers no second 新建策略 (the header has it)', async () => {
     cap = captureRequests()
-    await mountView(RatePoliciesView, '/team/limits/policies', 'admin@gatex.dev', 0, '/team/limits/policies', async () =>
+    await mountView(RatePoliciesView, '/team/limits', 'admin@gatex.dev', 0, '/team/limits', async () =>
       setMockFault({ method: 'GET', path: '/gatex/admin/rate-policies', status: 200, body: { code: 0, message: 'success', data: [] } })
     )
     await waitFor(() => !!$('[data-test=rate-policies] [data-test=list-empty]'))
@@ -182,51 +181,103 @@ describe('RatePoliciesView: policies', () => {
   })
 })
 
-describe('RatePoliciesView: bindings', () => {
-  it('lists members and keys with their team and policy; a filter goes to the server', async () => {
-    await mount()
-    expect(bindingRows()).toHaveLength(3)
-    expect(cells(bindingRow('Alice')).slice(0, 4)).toEqual(['Alicealice@gatex.dev', '成员', '研发中心', '豁免'])
-    const key = bindingRows().find((r) => cells(r)[1] === '密钥')!
-    expect(cells(key)[0]).toContain('Bob')
-    expect(cells(key)[3]).toBe('高频')
+const drawerRows = () => bindingRows()
+const drawerRow = (text: string) => drawerRows().find((r) => cells(r)[0].includes(text))!
+const bindingGets = () => cap.where('GET', '/rate-bindings')
+async function openDetail(name: string) {
+  click(policyRow(name).querySelector('[data-test=rate-open]'))
+  await waitFor(() => !!$('[data-test=rate-detail]') && drawerRows().length > 0)
+  await flushPromises()
+}
+const tab = (type: 'member' | 'api_key') => $(`[data-test=rate-detail] [data-value=${type}]`)
 
-    await pickOption($$('label').find((l) => l.textContent!.trim() === '类型')!.getAttribute('for')!, '密钥')
-    await waitFor(() => bindingRows().length === 1)
-    expect(cap.where('GET', '/rate-bindings').at(-1)!.params).toMatchObject({ target_type: 'api_key', page: 1 })
+describe('RatePoliciesView: one page, no tabs; the policy detail holds the bindings', () => {
+  it('the page is the policy list: no tab strip, no bindings table, no binding read until a policy is opened', async () => {
+    await mount()
+    expect($('[data-test=limits-tabs]')).toBeNull()
+    expect($('[data-test=rate-bindings]')).toBeNull()
+    expect(bindingGets()).toHaveLength(0)
   })
 
-  it('binds a member: the dialog shows what applies now, then sends the binding', async () => {
+  it('opening a policy shows its rules and its members, read with the policy as the filter', async () => {
     await mount()
-    click($('[data-test=rate-bind]'))
+    await openDetail('高频')
+    expect($('[data-test=rate-detail] [data-test=rate-rules-request]')!.textContent).toContain('300 次 / 1 分钟')
+    expect(bindingGets()).toHaveLength(1)
+    expect(bindingGets()[0].params).toMatchObject({ policy_id: 2, target_type: 'member', page: 1 })
+    expect(drawerRows()).toHaveLength(1)
+    expect(cells(drawerRows()[0]).slice(0, 2)).toEqual(['Bobbob@gatex.dev', '平台组'])
+  })
+
+  it('the 密钥 tab lists the keys bound to the policy', async () => {
+    await mount()
+    await openDetail('高频')
+    click(tab('api_key'))
+    await waitFor(() => bindingGets().length === 2)
+    expect(bindingGets()[1].params).toMatchObject({ policy_id: 2, target_type: 'api_key' })
+    await waitFor(() => drawerRows().length === 1)
+  })
+
+  it('a policy with nothing bound says so', async () => {
+    await mount()
+    await waitFor(() => policyRows().length === 3)
+    click(await menuItem(policyRow('标准').querySelector('[data-test=row-more]')!, '详情'))
+    await waitFor(() => !!$('[data-test=rate-detail]') && !!$('[data-test=rate-detail] [data-test=list-empty]'))
+    expect($('[data-test=rate-detail] [data-test=list-empty]')!.textContent).toContain('还没有绑定成员')
+  })
+
+  it('unbinding says what applies afterwards, sends the delete, and the counts follow', async () => {
+    await mount()
+    await openDetail('豁免')
+    click(drawerRow('Alice').querySelector('[data-test=rate-unbind]'))
+    const top = () => $$('[role=dialog]').at(-1)!
+    await waitFor(() => !!top().querySelector('p') && top().textContent!.includes('解绑后'))
+    expect(top().querySelector('p')!.textContent).toBe('解绑后「Alice」改用默认策略「标准」，立即生效。确定解绑吗？')
+    click(btn('解绑', top()))
+    await waitFor(() => toasts().includes('已解绑') && bound('豁免') === '成员 0 · 密钥 0')
+    expect(cap.where('DELETE', '/rate-bindings/2')).toHaveLength(1)
+    await waitFor(() => !!$('[data-test=rate-detail] [data-test=list-empty]'))
+  })
+
+  it('绑定成员 in the row menu: the kind is fixed, the policy is preselected, the binding is sent and the count follows', async () => {
+    await mount()
+    click(await menuItem(policyRow('高频').querySelector('[data-test=row-more]')!, '绑定成员'))
     await waitFor(() => !!document.getElementById('rate-bind-member'))
+    expect(btn('密钥', dialog())).toBeUndefined()
     await choose('rate-bind-member', 'Newbie')
     await waitFor(() => !!$('[data-test=rate-bind-current]'))
     expect($('[data-test=rate-bind-current]')!.textContent).toBe('当前：标准（默认策略）')
-    await choose('rate-bind-policy', '高频')
     click($('[data-test=rate-bind-save]'))
     await waitFor(() => cap.where('PUT', '/rate-bindings').length === 1)
     expect(cap.where('PUT', '/rate-bindings')[0].body).toEqual({ target_type: 'member', target_id: 6, policy_id: 2 })
-    await waitFor(() => bindingRows().length === 4 && toasts().includes('已绑定'))
-    expect(cells(bindingRow('Newbie'))[3]).toBe('高频')
+    await waitFor(() => toasts().includes('已绑定') && bound('高频') === '成员 2 · 密钥 1')
   })
 
-  it('binds a key picked by search', async () => {
+  it('绑定密钥 picks a key by search', async () => {
     await mount()
-    click($('[data-test=rate-bind]'))
-    await waitFor(() => !!document.getElementById('rate-bind-member'))
-    click(btn('密钥', dialog()))
+    click(await menuItem(policyRow('豁免').querySelector('[data-test=row-more]')!, '绑定密钥'))
     await waitFor(() => !!document.getElementById('rate-bind-key'))
+    expect(document.getElementById('rate-bind-member')).toBeNull()
     await choose('rate-bind-key', 'Alice')
-    await choose('rate-bind-policy', '豁免')
     click($('[data-test=rate-bind-save]'))
     await waitFor(() => cap.where('PUT', '/rate-bindings').length === 1)
     expect(cap.where('PUT', '/rate-bindings')[0].body).toMatchObject({ target_type: 'api_key', policy_id: 3 })
   })
 
+  it('the bind button of the detail binds on the tab that is open, and the list reads again', async () => {
+    await mount()
+    await openDetail('高频')
+    click($('[data-test=rate-detail-bind]'))
+    await waitFor(() => !!document.getElementById('rate-bind-member'))
+    await choose('rate-bind-member', 'Newbie')
+    click($('[data-test=rate-bind-save]'))
+    await waitFor(() => cap.where('PUT', '/rate-bindings').length === 1)
+    await waitFor(() => drawerRows().length === 2)
+  })
+
   it('nothing is sent without a target', async () => {
     await mount()
-    click($('[data-test=rate-bind]'))
+    click(await menuItem(policyRow('高频').querySelector('[data-test=row-more]')!, '绑定成员'))
     await waitFor(() => !!document.getElementById('rate-bind-member'))
     click($('[data-test=rate-bind-save]'))
     await flushPromises()
@@ -234,60 +285,13 @@ describe('RatePoliciesView: bindings', () => {
     expect(cap.where('PUT', '/rate-bindings')).toHaveLength(0)
   })
 
-  it('更换策略 keeps the target and changes the policy', async () => {
-    await mount()
-    click(bindingRow('Alice').querySelector('[data-test=row-inline]')!)
-    await waitFor(() => !!$('[data-test=rate-bind-form]'))
-    expect(dialog().textContent).toContain('更换「Alice」的策略')
-    expect(document.getElementById('rate-bind-member')).toBeNull()
-    await waitFor(() => $('[data-test=rate-bind-current]')?.textContent === '当前：豁免')
-    await choose('rate-bind-policy', '标准')
-    click($('[data-test=rate-bind-save]'))
-    await waitFor(() => cap.where('PUT', '/rate-bindings').length === 1)
-    expect(cap.where('PUT', '/rate-bindings')[0].body).toEqual({ target_type: 'member', target_id: 2, policy_id: 1 })
-  })
-
-  it('unbinding says what applies afterwards', async () => {
-    await mount()
-    click(await menuItem(bindingRow('Alice').querySelector('[data-test=row-more]')!, '解绑'))
-    await waitFor(() => !!$('[data-test=confirm-ok]'))
-    expect($('[data-test=confirm-message]')!.textContent).toBe('解绑后「Alice」改用默认策略「标准」，立即生效。确定解绑吗？')
-    click($('[data-test=confirm-ok]'))
-    await waitFor(() => toasts().includes('已解绑') && bindingRows().length === 2)
-    expect(cap.where('DELETE', '/rate-bindings/2')).toHaveLength(1)
-  })
-
-  it('a failed read shows the error with a retry', async () => {
+  it('a failed read in the detail shows the error with a retry', async () => {
     cap = captureRequests()
-    await mountView(RatePoliciesView, '/team/limits/policies', 'admin@gatex.dev', 0, '/team/limits/policies', async () => setMockFault({ method: 'GET', path: '/gatex/admin/rate-bindings', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await mountView(RatePoliciesView, '/team/limits', 'admin@gatex.dev', 0, '/team/limits', async () => setMockFault({ method: 'GET', path: '/gatex/admin/rate-bindings', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await waitFor(() => policyRows().length > 0)
+    click(policyRow('高频').querySelector('[data-test=rate-open]'))
     await waitFor(() => !!$('[data-test=rate-bindings] [data-test=list-error]'))
     click(btn('重试', $('[data-test=rate-bindings]')!))
-    await waitFor(() => bindingRows().length === 3)
-  })
-})
-
-describe('成员限额 shows the rate-limit policy of each row', () => {
-  it('a binding by name, the default marked, read-only', async () => {
-    cap = captureRequests()
-    await mountView(LimitsView, '/team/limits', 'alice@gatex.dev', 0, '/team/limits?subtree=1')
-    await waitFor(() => $$('[data-test=limit-rate-policy]').length > 0)
-    const byMember = new Map(
-      bodyRows('[data-test=limits-table]').map((r) => [cells(r)[0], r.querySelector('[data-test=limit-rate-policy]')!.textContent!.replace(/\s+/g, ' ').trim()])
-    )
-    expect(byMember.get('Bobbob@gatex.dev')).toBe('高频')
-    expect(byMember.get('Newbienewbie@gatex.dev')).toBe('标准 默认')
-  })
-})
-
-describe('限流策略 tabs', () => {
-  it('the policies tab is the platform administrator’s', async () => {
-    cap = captureRequests()
-    await mountView(LimitsView, '/team/limits', 'alice@gatex.dev', 0, '/team/limits')
-    await waitFor(() => !!$('[data-test=limits-tabs]'))
-    expect($('[data-test=limits-tab-policies]')).toBeNull()
-    cleanup()
-    await mountView(LimitsView, '/team/limits', 'admin@gatex.dev', 0, '/team/limits')
-    await waitFor(() => !!$('[data-test=limits-tab-policies]'))
-    expect($('[data-test=limits-tab-policies]')!.getAttribute('href')).toBe('/team/limits/policies')
+    await waitFor(() => drawerRows().length === 1)
   })
 })

@@ -202,16 +202,12 @@ var errTable = []errEntry{
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
 
 	// --- providers
-	{err: providers.ErrNotFound, status: http.StatusNotFound, reason: "GATEX_PROVIDER_NOT_FOUND", msg: "account not found"},
+	{err: providers.ErrNotFound, status: http.StatusNotFound, reason: "GATEX_PROVIDER_NOT_FOUND", msg: "provider not found"},
 	{err: providers.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_PROVIDER_INVALID", msg: "invalid provider field", kind: kindWithData},
-	{err: providers.ErrExternalReadOnly, status: http.StatusConflict, reason: "GATEX_PROVIDER_EXTERNAL_READONLY", msg: "an external account's credentials and models are read-only; only its scheduling can be changed"},
-	{err: providers.ErrAlreadyManaged, status: http.StatusConflict, reason: "GATEX_PROVIDER_ALREADY_MANAGED", msg: "the account is already a provider"},
-	{err: providers.ErrNotClaimable, status: http.StatusBadRequest, reason: "GATEX_PROVIDER_NOT_CLAIMABLE", msg: "only API key accounts can be claimed"},
-	{err: providers.ErrUnsupportedPlatform, status: http.StatusBadRequest, reason: "GATEX_PROVIDER_PLATFORM_UNSUPPORTED", msg: "accounts on this platform cannot be claimed as a vendor"},
 	{err: providers.ErrCodePublished, status: http.StatusConflict, reason: "GATEX_PROVIDER_CODE_PUBLISHED", msg: "a code published in the model catalog from this account cannot be removed or sent to another upstream model; delist it or change its source first", kind: kindWithData},
 	{err: providers.ErrChanged, status: http.StatusConflict, reason: "GATEX_PROVIDER_CHANGED", msg: "the provider was changed in the meantime; reload it and try again"},
 	{err: providers.ErrDisabled, status: http.StatusConflict, reason: "GATEX_PROVIDER_DISABLED", msg: "the account is disabled; enable it instead of recovering it"},
-	{err: providers.ErrCreateIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROVIDER_CREATE_INCOMPLETE", msg: "the account was created upstream but could not be recorded; it shows as an external account"},
+	{err: providers.ErrCreateIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROVIDER_CREATE_INCOMPLETE", msg: "the account was created upstream but could not be recorded nor removed again; it is not a provider (its id is in the server log)"},
 	{err: providers.ErrEditIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROVIDER_EDIT_INCOMPLETE", msg: "the account was changed upstream but its provider record was not, and the change could not be undone; check the account"},
 
 	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)

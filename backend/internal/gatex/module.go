@@ -320,7 +320,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		}
 		var cat providers.Catalog
 		if m.Catalog != nil {
-			cat = providerCatalog{db: d.DB}
+			cat = publishLock{db: d.DB}
 		}
 		if m.Providers, err = providers.New(d.DB, d.Providers, drafts, cat, o.Logger); err != nil {
 			return nil, fmt.Errorf("gatex: providers: %w", err)
@@ -669,3 +669,32 @@ type noCaptcha struct{}
 func (noCaptcha) Info(context.Context) httpapi.CaptchaInfo { return httpapi.CaptchaInfo{} }
 
 func (noCaptcha) Verify(context.Context, service.CaptchaProof, string) error { return nil }
+
+// publishLock is providers.Catalog over the catalog's publication helpers.
+type publishLock struct{ db *sql.DB }
+
+// WithPublishLock runs fn in a transaction holding catalog.LockPublish. fn
+// undoes its own account write before it returns an error; the transaction
+// then rolls back.
+func (p publishLock) WithPublishLock(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("gatex: provider edit: begin: %w", err)
+	}
+	if err := catalog.LockPublish(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("gatex: provider edit: commit: %w", err)
+	}
+	return nil
+}
+
+func (publishLock) PublishedCodesOnAccount(ctx context.Context, q catalog.Querier, accountID int64) (map[string]string, error) {
+	return catalog.PublishedCodesOnAccount(ctx, q, accountID)
+}

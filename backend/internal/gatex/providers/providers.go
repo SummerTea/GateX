@@ -11,16 +11,18 @@
 // Accounts are created through upstream's admin service with no group: a new
 // account serves nobody until catalog publication (S2) adds it to the public
 // group. What upstream has no field for (kind, vendor, per-model type and
-// context window, metrics address) lives in gatex_providers. An account without
-// a row is external: listed, its scheduling fields editable, its credentials
-// read-only; an external API key account can be claimed as a vendor.
+// context window, metrics address) lives in gatex_providers.
 //
-// The model_mapping keys GateX manages are exactly the codes in the row's models;
-// an edit replaces those and keeps every other key. The mapping of an onboarded
-// account belongs to its provider record: the catalog only reads it, so a code
-// that is published from the account cannot be removed or pointed at another
-// upstream model here (ErrCodePublished). Edits, creates and claims run under
-// the lock catalog reconciliation takes, so neither sees the other half-done.
+// GateX is greenfield: every upstream account is created here and has its row.
+// An account without one is not a provider (ErrNotFound) and is never listed.
+//
+// The model_mapping keys GateX manages are exactly the codes in the row's
+// models; an edit replaces those and keeps every other key. The mapping belongs
+// to the provider record: the catalog only reads it, so a code that is
+// published from the account cannot be removed or pointed at another upstream
+// model here (ErrCodePublished). Such edits run in a transaction holding the
+// catalog's publication lock (catalog.LockPublish), so reconciliation never
+// plans from a mapping that is about to change.
 package providers
 
 import (
@@ -42,8 +44,6 @@ import (
 const (
 	KindSelfHosted = "self_hosted"
 	KindVendor     = "vendor"
-	// KindExternal is an account without a gatex_providers row.
-	KindExternal = "external"
 )
 
 // Account modes of upstream's native CN platforms (credentials.account_mode).
@@ -73,20 +73,11 @@ var VendorPlatforms = []string{domain.PlatformOpenAI, domain.PlatformAnthropic, 
 	domain.PlatformKimi, domain.PlatformZhipu, domain.PlatformDeepseek, domain.PlatformMiniMax}
 
 var (
-	// ErrNotFound: no account with this id.
+	// ErrNotFound: no provider with this id (no account, or an account without
+	// a gatex_providers row).
 	ErrNotFound = errors.New("gatex providers: account not found")
 	// ErrInvalidInput: a field is invalid (see InputError for which).
 	ErrInvalidInput = errors.New("gatex providers: invalid input")
-	// ErrExternalReadOnly: an external account's credentials and models are
-	// upstream's; only its scheduling fields can be changed here.
-	ErrExternalReadOnly = errors.New("gatex providers: an external account's credentials are read-only")
-	// ErrAlreadyManaged: the account is already onboarded (claim).
-	ErrAlreadyManaged = errors.New("gatex providers: the account is already a provider")
-	// ErrNotClaimable: only an API key account (not a shadow) can be claimed.
-	ErrNotClaimable = errors.New("gatex providers: only API key accounts can be claimed")
-	// ErrUnsupportedPlatform: claim of an account on a platform a vendor cannot
-	// be on (VendorPlatforms).
-	ErrUnsupportedPlatform = errors.New("gatex providers: the account's platform is not supported")
 	// ErrCreateIncomplete: upstream created the account but its provider row
 	// could not be stored and the account could not be removed again.
 	ErrCreateIncomplete = errors.New("gatex providers: the account was created but not recorded")
@@ -157,7 +148,7 @@ type Row struct {
 }
 
 // Model is one model of a provider as shown: the mapping key, what it is sent
-// upstream as, and GateX's metadata (empty for an external account).
+// upstream as, and GateX's metadata.
 type Model struct {
 	Code          string
 	Upstream      string
@@ -204,9 +195,8 @@ type CreateInput struct {
 	CreateDrafts bool
 }
 
-// UpdateInput edits an onboarded account. APIKey empty keeps the stored key,
-// AccountMode and OpenAIProtocol empty keep the stored ones. For an external
-// account only Schedule may be set (Credentials false).
+// UpdateInput edits a provider. APIKey empty keeps the stored key,
+// AccountMode and OpenAIProtocol empty keep the stored ones.
 type UpdateInput struct {
 	// Credentials says the body carries the credential and model fields below
 	// (false: a scheduling-only edit).
@@ -224,12 +214,6 @@ type UpdateInput struct {
 	MetricsURL     string
 	Models         []ModelInput
 	Schedule       Schedule
-}
-
-// ClaimInput turns an external API key account into a vendor.
-type ClaimInput struct {
-	Vendor     string
-	VendorName string
 }
 
 // DraftResult is the outcome of one catalog draft (CreateDrafts).
@@ -504,69 +488,15 @@ func metasOf(models []ModelInput) []ModelMeta {
 	return out
 }
 
-// modelsOf is what a provider serves: for an onboarded account its managed
-// codes (with their current upstream model; "" when the key was removed
-// upstream), for an external one the concrete keys of its mapping.
+// modelsOf is what a provider serves: its managed codes with their current
+// upstream model ("" when the key was removed upstream).
 func modelsOf(row *Row, creds map[string]any) []Model {
 	mapping := mappingOf(creds)
-	if row != nil && row.Kind != KindExternal {
-		out := make([]Model, 0, len(row.Models))
-		for _, m := range row.Models {
-			out = append(out, Model{Code: m.Code, Upstream: mapping[m.Code], ModelType: m.ModelType, ContextWindow: m.ContextWindow})
-		}
-		return out
+	out := make([]Model, 0, len(row.Models))
+	for _, m := range row.Models {
+		out = append(out, Model{Code: m.Code, Upstream: mapping[m.Code], ModelType: m.ModelType, ContextWindow: m.ContextWindow})
 	}
-	out := make([]Model, 0, len(mapping))
-	for k, v := range mapping {
-		if strings.TrimSpace(k) == "" || strings.Contains(k, "*") {
-			continue
-		}
-		up := strings.TrimSpace(v)
-		if up == "" || strings.Contains(up, "*") {
-			up = k
-		}
-		out = append(out, Model{Code: k, Upstream: up})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out
-}
-
-func validCodeOn(platform, code string) bool {
-	return codeRe.MatchString(code) && !(platform == domain.PlatformGemini && strings.Contains(code, "/"))
-}
-
-// claimModels derives what a claim takes over. The managed models are every
-// concrete mapping key that is a valid code (catalog entries included: from now
-// on they are the provider's) and every published code of the account. add are
-// the published codes the mapping lacks; on a pass-through account (no mapping)
-// those are served implicitly, and the claim writes them as explicit entries so
-// that the account's first edit, which turns the mapping into an allowlist,
-// cannot cut them off. Keys that are not valid codes stay, unmanaged.
-func claimModels(platform string, creds map[string]any, published map[string]string) (metas []ModelMeta, add map[string]string) {
-	mapping := mappingOf(creds)
-	seen := map[string]bool{}
-	for _, m := range modelsOf(nil, creds) {
-		if validCodeOn(platform, m.Code) {
-			seen[m.Code] = true
-		}
-	}
-	for code, up := range published {
-		if _, ok := mapping[code]; !ok {
-			if add == nil {
-				add = map[string]string{}
-			}
-			add[code] = up
-		}
-		if validCodeOn(platform, code) {
-			seen[code] = true
-		}
-	}
-	metas = make([]ModelMeta, 0, len(seen))
-	for code := range seen {
-		metas = append(metas, ModelMeta{Code: code, ModelType: catalog.ModelTypes[0]})
-	}
-	sort.Slice(metas, func(i, j int) bool { return metas[i].Code < metas[j].Code })
-	return metas, add
 }
 
 // publishedConflicts lists the published codes an edit would take away from
@@ -638,33 +568,35 @@ func protocolOf(platform string, extra map[string]any) string {
 	return ProtocolResponses
 }
 
-// openAIExtra sets the Responses handling of an OpenAI API key account
-// (upstream probes it only when an account is created through its own handler).
+// openAIExtra sets the protocol and WebSocket handling of an OpenAI API key
+// account (upstream probes it only when an account is created through its own
+// handler). The provider record owns these extras; the catalog writes none.
 //
-//   - Chat Completions: /v1/responses requests are converted to Chat
-//     Completions. Such a server has no Responses WebSocket, and upstream's WS
-//     account selection does not look at the responses mode, so the account is
-//     kept out of WS both ways upstream decides it: openai_ws_force_http (the
-//     legacy resolver) and the WS v2 mode off (mode router v2, where the mode
-//     string wins over the enabled flag the catalog sets on publication).
-//   - Responses: sent as Responses; OpenAI's own API also gets its WebSocket
-//     flag (S0: required for WS through the public group).
+//   - The protocol: Chat Completions (/v1/responses requests are converted) or
+//     Responses (sent as they are).
+//   - WebSocket: only OpenAI's own API on Responses has the Responses
+//     WebSocket (S0: required for WS through the public group), and gets the
+//     WS v2 flag. Every other account is kept out of WS both ways upstream
+//     decides it, since its WS account selection does not look at the
+//     protocol: openai_ws_force_http (the legacy resolver) and the WS v2 mode
+//     off (mode router v2).
 func openAIExtra(extra map[string]any, protocol, baseURL string) map[string]any {
 	out := make(map[string]any, len(extra)+3)
 	for k, v := range extra {
 		out[k] = v
 	}
+	out[extraResponsesMode] = modeResponses
 	if protocol == ProtocolChat {
 		out[extraResponsesMode] = modeChatOnly
-		out[extraWSForceHTTP] = true
-		out[extraWSv2Mode] = wsModeOff
+	}
+	if protocol == ProtocolResponses && isOfficialOpenAI(baseURL) {
+		out[extraWSv2] = true
+		delete(out, extraWSForceHTTP)
+		delete(out, extraWSv2Mode)
 		return out
 	}
-	out[extraResponsesMode] = modeResponses
-	delete(out, extraWSForceHTTP)
-	delete(out, extraWSv2Mode)
-	if isOfficialOpenAI(baseURL) {
-		out[extraWSv2] = true
-	}
+	delete(out, extraWSv2)
+	out[extraWSForceHTTP] = true
+	out[extraWSv2Mode] = wsModeOff
 	return out
 }

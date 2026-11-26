@@ -175,32 +175,29 @@ func TestProvidersOnboarding(t *testing.T) {
 	require.Equal(t, 9, p.Priority)
 	require.Equal(t, map[string]any{"qwen3-32b": "Qwen/Qwen3-32B"}, k.storedCreds(selfID)["model_mapping"])
 
-	// External accounts: listed, scheduling editable, credentials read-only.
-	var ext, extOAuth int64
-	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
-VALUES ('legacy-openai','openai','apikey','{"api_key":"sk-legacy","base_url":"https://api.openai.com","model_mapping":{"gpt-4o":"gpt-4o","Bad Key":"x","gpt-*":"gpt-5"}}','active',true) RETURNING id`).Scan(&ext))
-	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
-VALUES ('legacy-oauth','anthropic','oauth','{}','active',true) RETURNING id`).Scan(&extOAuth))
-	r = k.call("GET", fmt.Sprintf("/admin/providers/%d", ext), k.adm, nil)
-	require.Equal(t, 200, r.Status, r.raw)
-	require.NotContains(t, r.raw, "sk-legacy")
-	r.into(t, &p)
-	require.Equal(t, "external", p.Provider.Kind)
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"base_url": "https://evil.example", "api_key": "sk-new"})
-	require.Equal(t, 409, r.Status, r.raw)
-	require.Equal(t, "GATEX_PROVIDER_EXTERNAL_READONLY", r.Reason)
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"models": []map[string]any{}})
-	require.Equal(t, 409, r.Status, r.raw)
-	creds = k.storedCreds(ext)
-	require.Equal(t, "sk-legacy", creds["api_key"])
+	// An account without a provider row (not made through 模型供应商) is no
+	// provider: 404 for reads, edits of any kind and recovery; never listed.
+	var stray int64
+	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable, priority)
+VALUES ('stray-openai','openai','apikey','{"api_key":"sk-stray","base_url":"https://api.openai.com","model_mapping":{"gpt-4o":"gpt-4o"}}','error',false,1) RETURNING id`).Scan(&stray))
+	strayPath := fmt.Sprintf("/admin/providers/%d", stray)
+	for name, call := range map[string]*reply{
+		"get":        k.call("GET", strayPath, k.adm, nil),
+		"scheduling": k.call("PUT", strayPath, k.adm, map[string]any{"concurrency": 7}),
+		"full edit": k.call("PUT", strayPath, k.adm, map[string]any{"version": p.Provider.Version, "name": "x", "base_url": "https://evil.example",
+			"api_key": "sk-new", "models": []map[string]any{{"code": "gpt-4o", "upstream": "gpt-4o"}}}),
+		"recover": k.call("POST", strayPath+"/recover", k.adm, nil),
+	} {
+		require.Equal(t, 404, call.Status, name+": "+call.raw)
+		require.Equal(t, "GATEX_PROVIDER_NOT_FOUND", call.Reason, name)
+		require.NotContains(t, call.raw, "sk-stray", name)
+	}
+	creds = k.storedCreds(stray)
+	require.Equal(t, "sk-stray", creds["api_key"])
 	require.Equal(t, "https://api.openai.com", creds["base_url"])
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"concurrency": 7, "load_factor": 2})
-	require.Equal(t, 200, r.Status, r.raw)
-	r.into(t, &p)
-	require.Equal(t, 7, p.Concurrency)
-	require.Equal(t, 2, *p.LoadFactor)
+	require.Equal(t, "error", k.statusOf(stray), "not recovered")
 
-	// The list: every account, a kind column, the kind filter.
+	// The list: the providers only, a kind column, the kind filter.
 	kinds := func(q string) map[int64]string {
 		t.Helper()
 		r := k.call("GET", "/admin/providers?page_size=100"+q, k.adm, nil)
@@ -217,50 +214,22 @@ VALUES ('legacy-oauth','anthropic','oauth','{}','active',true) RETURNING id`).Sc
 		}
 		return out
 	}
-	require.Equal(t, map[int64]string{selfID: "self_hosted", vendorID: "vendor", ext: "external", extOAuth: "external"}, kinds(""))
+	require.Equal(t, map[int64]string{selfID: "self_hosted", vendorID: "vendor"}, kinds(""))
 	require.Equal(t, map[int64]string{selfID: "self_hosted"}, kinds("&kind=self_hosted"))
 	require.Equal(t, map[int64]string{vendorID: "vendor"}, kinds("&kind=vendor"))
-	require.Equal(t, map[int64]string{ext: "external", extOAuth: "external"}, kinds("&kind=external"))
-	require.Equal(t, map[int64]string{selfID: "self_hosted", ext: "external"}, kinds("&platform=openai"))
-	require.Equal(t, 400, k.call("GET", "/admin/providers?kind=oauth", k.adm, nil).Status)
+	require.Equal(t, map[int64]string{selfID: "self_hosted"}, kinds("&platform=openai"))
+	require.Equal(t, map[int64]string{}, kinds("&status=error"), "the stray account in error is no provider")
+	for _, kind := range []string{"external", "oauth"} {
+		r = k.call("GET", "/admin/providers?kind="+kind, k.adm, nil)
+		require.Equal(t, 400, r.Status, r.raw)
+		require.Equal(t, "kind", r.field(t, "field"))
+	}
 	r = k.call("GET", "/admin/providers?page=2&page_size=1&sort_by=priority", k.adm, nil)
 	require.Equal(t, 200, r.Status, r.raw)
-	require.Contains(t, r.raw, `"name":"Qwen3 内部"`, "priorities 5, 9, 50, 50: the second page of one is 9")
-	require.Contains(t, r.raw, `"total":4`)
-	require.NotContains(t, r.raw, "sk-legacy")
+	require.Contains(t, r.raw, `"name":"Qwen3 内部"`, "priorities 5 and 9 (the stray account's 1 is not listed): the second page of one is 9")
+	require.Contains(t, r.raw, `"total":2`)
+	require.NotContains(t, r.raw, "sk-stray")
 	require.NotContains(t, r.raw, secret)
-
-	// Claim: an external API key account becomes a vendor; its valid concrete
-	// mapping keys become its managed models. OAuth accounts cannot be claimed,
-	// nor can an account twice.
-	r = k.call("POST", fmt.Sprintf("/admin/providers/%d/claim", extOAuth), k.adm, map[string]any{"vendor": "anthropic"})
-	require.Equal(t, 400, r.Status, r.raw)
-	require.Equal(t, "GATEX_PROVIDER_NOT_CLAIMABLE", r.Reason)
-	var extOther int64
-	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
-VALUES ('legacy-antigravity','antigravity','apikey','{"api_key":"sk-ag"}','active',true) RETURNING id`).Scan(&extOther))
-	r = k.call("POST", fmt.Sprintf("/admin/providers/%d/claim", extOther), k.adm, map[string]any{"vendor": "other"})
-	require.Equal(t, 400, r.Status, r.raw)
-	require.Equal(t, "GATEX_PROVIDER_PLATFORM_UNSUPPORTED", r.Reason, "a vendor is on one of the vendor platforms only")
-	_, err = k.db.Exec(`DELETE FROM accounts WHERE id = $1`, extOther)
-	require.NoError(t, err)
-	r = k.call("POST", fmt.Sprintf("/admin/providers/%d/claim", ext), k.adm, map[string]any{"vendor": "openai", "vendor_name": "OpenAI"})
-	require.Equal(t, 200, r.Status, r.raw)
-	r.into(t, &p)
-	require.Equal(t, "vendor", p.Provider.Kind)
-	require.Len(t, p.Provider.Models, 1)
-	require.Equal(t, "gpt-4o", p.Provider.Models[0].Code)
-	r = k.call("POST", fmt.Sprintf("/admin/providers/%d/claim", ext), k.adm, map[string]any{"vendor": "openai"})
-	require.Equal(t, 409, r.Status, r.raw)
-	require.Equal(t, "GATEX_PROVIDER_ALREADY_MANAGED", r.Reason)
-	// Claimed, it takes full edits; its unmanaged keys stay.
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"name": "legacy-openai", "vendor": "openai", "vendor_name": "OpenAI",
-		"version": p.Provider.Version, "base_url": "https://api.openai.com/v1", "models": []map[string]any{{"code": "gpt-4o", "upstream": "gpt-4o-2024-08-06"}}})
-	require.Equal(t, 200, r.Status, r.raw)
-	creds = k.storedCreds(ext)
-	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o-2024-08-06", "Bad Key": "x", "gpt-*": "gpt-5"}, creds["model_mapping"])
-	require.Equal(t, "sk-legacy", creds["api_key"])
-	require.Equal(t, 404, k.call("POST", "/admin/providers/999999/claim", k.adm, map[string]any{"vendor": "x"}).Status)
 
 	// Recovery: a failed test leaves the account in error and out of scheduling.
 	_, err = k.db.Exec(`UPDATE accounts SET status = 'error', error_message = 'API returned 403', schedulable = false WHERE id = $1`, selfID)
@@ -329,10 +298,9 @@ func (k *keysEnv) provider(id int64) providerView {
 	return p
 }
 
-// The mapping of an onboarded account is its provider record's: a code
-// published from it cannot be removed or sent elsewhere; every other code is
-// free. A claim takes the whole mapping over, the implicit codes of a
-// pass-through account included.
+// The mapping of a provider's account is its provider record's: a code
+// published from it (or queued for publication) cannot be removed or sent
+// elsewhere; every other code is free.
 func TestProvidersPublishedCodes(t *testing.T) {
 	k := newKeysEnv(t)
 	body := map[string]any{"kind": "vendor", "name": "OpenAI 主账号", "platform": "openai", "vendor": "openai", "vendor_name": "OpenAI",
@@ -367,25 +335,38 @@ func TestProvidersPublishedCodes(t *testing.T) {
 	require.Equal(t, 200, r.Status, r.raw)
 	require.Equal(t, map[string]any{"gpt-a": "gpt-a-up", "gpt-c": "gpt-c-up"}, k.storedCreds(id)["model_mapping"])
 
-	// A pass-through account (no mapping) serving a published code implicitly:
-	// the claim writes the code as an explicit entry and manages it.
-	var pass int64
-	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
-VALUES ('pass-openai','openai','apikey','{"api_key":"sk-pass","base_url":"https://api.openai.com"}','active',true) RETURNING id`).Scan(&pass))
-	k.publishFake("gpt-4o", "openai", pass, "gpt-4o")
-	r = k.call("POST", fmt.Sprintf("/admin/providers/%d/claim", pass), k.adm, map[string]any{"vendor": "openai", "vendor_name": "OpenAI"})
+	// A queued publication counts too, and its upstream model is the one held.
+	k.queueFake("gpt-c", "openai", id, "gpt-c-up")
+	require.Equal(t, map[string]string{"gpt-a": "gpt-a-up", "gpt-c": "gpt-c-up"}, k.provider(id).Provider.PublishedCodes)
+	r = edit([]map[string]any{{"code": "gpt-a", "upstream": "gpt-a-up"}})
+	require.Equal(t, 409, r.Status, r.raw)
+	require.Equal(t, []any{"gpt-c"}, r.field(t, "codes"))
+
+	// Moving the base URL off OpenAI's own API takes the account out of WS.
+	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", id), k.adm, map[string]any{"version": k.provider(id).Provider.Version,
+		"name": "OpenAI 主账号", "vendor": "openai", "vendor_name": "OpenAI", "base_url": "https://gateway.example.com/v1",
+		"models": []map[string]any{{"code": "gpt-a", "upstream": "gpt-a-up"}, {"code": "gpt-c", "upstream": "gpt-c-up"}}})
 	require.Equal(t, 200, r.Status, r.raw)
 	r.into(t, &p)
-	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o"}, k.storedCreds(pass)["model_mapping"])
-	require.Equal(t, "sk-pass", k.storedCreds(pass)["api_key"], "the key is kept")
-	require.Len(t, p.Provider.Models, 1)
-	require.Equal(t, "gpt-4o", p.Provider.Models[0].Code)
-	// Its first edit adds a model: the published one stays served.
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", pass), k.adm, map[string]any{"version": p.Provider.Version, "name": "pass-openai",
-		"vendor": "openai", "vendor_name": "OpenAI", "base_url": "https://api.openai.com",
-		"models": []map[string]any{{"code": "gpt-4o", "upstream": "gpt-4o"}, {"code": "gpt-5", "upstream": "gpt-5"}}})
-	require.Equal(t, 200, r.Status, r.raw)
-	require.Equal(t, map[string]any{"gpt-4o": "gpt-4o", "gpt-5": "gpt-5"}, k.storedCreds(pass)["model_mapping"])
+	require.Equal(t, "responses", p.Provider.OpenAIProtocol, "the protocol stays")
+	require.Equal(t, true, p.Extra["openai_ws_force_http"])
+	require.Equal(t, "off", p.Extra["openai_apikey_responses_websockets_v2_mode"])
+	require.Nil(t, p.Extra["openai_apikey_responses_websockets_v2_enabled"])
+}
+
+// queueFake makes code a draft whose publication is queued, served by account
+// as upstream (catalog.PublishedCodesOnAccount reads such a version too).
+func (k *keysEnv) queueFake(code, platform string, account int64, upstream string) {
+	k.t.Helper()
+	var mid, vid int64
+	require.NoError(k.t, k.db.QueryRow(`INSERT INTO gatex_models (code, platform) VALUES ($1, $2) RETURNING id`, code, platform).Scan(&mid))
+	require.NoError(k.t, k.db.QueryRow(`INSERT INTO gatex_model_versions (model_id, version_no) VALUES ($1, 1) RETURNING id`, mid).Scan(&vid))
+	_, err := k.db.Exec(`INSERT INTO gatex_model_sources (version_id, account_id, upstream_model) VALUES ($1, $2, $3)`, vid, account, upstream)
+	require.NoError(k.t, err)
+	_, err = k.db.Exec(`UPDATE gatex_model_versions SET frozen_at = NOW() WHERE id = $1`, vid)
+	require.NoError(k.t, err)
+	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'publish', pending_version_id = $2 WHERE id = $1`, mid, vid)
+	require.NoError(k.t, err)
 }
 
 // Two full edits from the same version: one wins, the other is told the
@@ -406,6 +387,9 @@ func TestProvidersEditAtomicity(t *testing.T) {
 	require.Equal(t, proxy, *p.ProxyID, "the proxy is saved")
 	require.Equal(t, "responses", p.Provider.OpenAIProtocol, "the protocol picked wins over the address")
 	require.Equal(t, "force_responses", p.Extra["openai_responses_mode"])
+	require.Equal(t, true, p.Extra["openai_ws_force_http"], "a Responses server other than OpenAI's own stays out of WS")
+	require.Equal(t, "off", p.Extra["openai_apikey_responses_websockets_v2_mode"])
+	require.Nil(t, p.Extra["openai_apikey_responses_websockets_v2_enabled"])
 
 	full := func(name, key, metrics string) []byte {
 		raw, err := json.Marshal(map[string]any{"version": p.Provider.Version, "name": name, "base_url": "http://10.0.0.6:8000/v1",
@@ -458,7 +442,7 @@ END $$ LANGUAGE plpgsql`)
 }
 
 // A Kimi Coding Plan account keeps its mode on an edit that does not send one;
-// scheduling edits set and clear the proxy, on external accounts too.
+// scheduling edits set and clear the proxy.
 func TestProvidersModeAndProxy(t *testing.T) {
 	k := newKeysEnv(t)
 	var proxy int64
@@ -482,24 +466,24 @@ func TestProvidersModeAndProxy(t *testing.T) {
 	require.Equal(t, 200, r.Status, r.raw)
 	r.into(t, &p)
 	require.Equal(t, proxy, *p.ProxyID)
-	var ext int64
-	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
-VALUES ('legacy','anthropic','apikey','{"api_key":"sk-l"}','active',true) RETURNING id`).Scan(&ext))
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"proxy_id": proxy})
+	require.Equal(t, "coding", k.storedCreds(p.ID)["account_mode"], "a scheduling edit leaves the credentials alone")
+	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", p.ID), k.adm, map[string]any{"proxy_id": 0})
 	require.Equal(t, 200, r.Status, r.raw)
 	r.into(t, &p)
-	require.Equal(t, proxy, *p.ProxyID, "an external account's proxy is a scheduling field")
-	r = k.call("PUT", fmt.Sprintf("/admin/providers/%d", ext), k.adm, map[string]any{"proxy_id": 0})
-	require.Equal(t, 200, r.Status, r.raw)
-	r.into(t, &p)
-	require.Nil(t, p.ProxyID)
+	require.Nil(t, p.ProxyID, "proxy_id 0 clears it")
 
-	// The table keeps its shape: a vendor needs its vendor, models are objects.
-	_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor) VALUES ($1, 'vendor', '')`, ext)
-	require.Error(t, err)
-	_, err = k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, models) VALUES ($1, 'vendor', 'x', '[{"code": 1}]')`, ext)
-	require.Error(t, err)
-	_, err = k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, models) VALUES ($1, 'vendor', 'x', '[{"code": "a", "model_type": "chat", "context_window": 0}]')`, ext)
+	// The table keeps its shape: two kinds, a vendor needs its vendor, models
+	// are objects.
+	const bare = int64(900001) // no foreign key: any account id will do
+	for _, bad := range []string{
+		`INSERT INTO gatex_providers (account_id, kind) VALUES ($1, 'external')`,
+		`INSERT INTO gatex_providers (account_id, kind, vendor) VALUES ($1, 'vendor', '')`,
+		`INSERT INTO gatex_providers (account_id, kind, vendor, models) VALUES ($1, 'vendor', 'x', '[{"code": 1}]')`,
+	} {
+		_, err := k.db.Exec(bad, bare)
+		require.Error(t, err, bad)
+	}
+	_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, models) VALUES ($1, 'vendor', 'x', '[{"code": "a", "model_type": "chat", "context_window": 0}]')`, bare)
 	require.NoError(t, err)
 }
 

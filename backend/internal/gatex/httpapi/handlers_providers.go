@@ -31,12 +31,12 @@ func (a *API) registerProviders(ad gin.IRouter) {
 		return
 	}
 	g := ad.Group("/providers")
-	// Reads every account with its credentials (redacted on the way out).
+	// Reads every provider with its credentials (redacted on the way out). An
+	// account without a provider row is no provider: not listed, 404 by id.
 	g.GET("", a.d.Heavy, a.listProviders)
 	g.POST("", a.createProvider)
 	g.GET("/:id", a.getProvider)
 	g.PUT("/:id", a.updateProvider)
-	g.POST("/:id/claim", a.claimProvider)
 	g.POST("/:id/recover", a.recoverProvider)
 }
 
@@ -50,7 +50,7 @@ type providerModelDTO struct {
 }
 
 type providerInfoDTO struct {
-	// Kind: self_hosted, vendor or external (no GateX row: credentials read-only).
+	// Kind: self_hosted or vendor.
 	Kind       string             `json:"kind"`
 	Vendor     string             `json:"vendor"`
 	VendorName string             `json:"vendor_name"`
@@ -60,8 +60,7 @@ type providerInfoDTO struct {
 	// a temporary state; POST /providers/:id/recover clears it. A manual pause
 	// or a disabled account is not.
 	NeedsRecovery bool `json:"needs_recovery"`
-	// Version: sent back by a full edit (409 GATEX_PROVIDER_CHANGED when stale);
-	// "" for an external account.
+	// Version: sent back by a full edit (409 GATEX_PROVIDER_CHANGED when stale).
 	Version string `json:"version"`
 	// OpenAIProtocol: chat_completions or responses ("" off openai).
 	OpenAIProtocol string `json:"openai_protocol"`
@@ -98,9 +97,7 @@ func toProvider(p *providers.Provider, load map[int64]int) providerDTO {
 	if out.Provider.PublishedCodes == nil {
 		out.Provider.PublishedCodes = map[string]string{}
 	}
-	if p.Row != nil {
-		out.Provider.Vendor, out.Provider.VendorName, out.Provider.MetricsURL = p.Row.Vendor, p.Row.VendorName, p.Row.MetricsURL
-	}
+	out.Provider.Vendor, out.Provider.VendorName, out.Provider.MetricsURL = p.Row.Vendor, p.Row.VendorName, p.Row.MetricsURL
 	for _, m := range p.Models {
 		out.Provider.Models = append(out.Provider.Models, providerModelDTO{Code: m.Code, Upstream: m.Upstream, ModelType: m.ModelType, ContextWindow: m.ContextWindow})
 	}
@@ -170,8 +167,8 @@ type providerCreateReq struct {
 	CreateDrafts bool `json:"create_drafts"`
 }
 
-// providerUpdateReq: the scheduling fields alone edit any account; any of the
-// other fields makes it a full edit (onboarded accounts only), which then needs
+// providerUpdateReq: the scheduling fields alone are a scheduling edit; any of
+// the other fields makes it a full edit, which then needs
 // version and all of them except api_key (absent or empty keeps the stored
 // key), account_mode and openai_protocol (absent or empty keep the stored ones).
 type providerUpdateReq struct {
@@ -205,11 +202,6 @@ func (r providerUpdateReq) input() providers.UpdateInput {
 		in.Models = modelInputs(*r.Models)
 	}
 	return in
-}
-
-type providerClaimReq struct {
-	Vendor     string `json:"vendor" binding:"required"`
-	VendorName string `json:"vendor_name"`
 }
 
 /* ---------------- handlers ---------------- */
@@ -321,19 +313,6 @@ func (a *API) updateProvider(c *gin.Context) {
 		return
 	}
 	p, err := a.d.Providers.Update(c.Request.Context(), actorMemberID(c), id, req.input())
-	a.providerReply(c, p, err)
-}
-
-func (a *API) claimProvider(c *gin.Context) {
-	id, ok := pathID(c, "id")
-	if !ok {
-		return
-	}
-	var req providerClaimReq
-	if !bindJSON(c, &req) {
-		return
-	}
-	p, err := a.d.Providers.Claim(c.Request.Context(), actorMemberID(c), id, providers.ClaimInput{Vendor: req.Vendor, VendorName: req.VendorName})
 	a.providerReply(c, p, err)
 }
 

@@ -113,27 +113,8 @@ func TestMergeMapping(t *testing.T) {
 func TestModelsOf(t *testing.T) {
 	creds := map[string]any{"model_mapping": map[string]any{"m1": "up-1", "gpt-*": "gpt-4o", "plain": "", "m2": "up-2"}}
 	row := &Row{Kind: KindVendor, Models: []ModelMeta{{Code: "m2", ModelType: "embedding", ContextWindow: 8192}, {Code: "gone", ModelType: "chat"}}}
-	require.Equal(t, []Model{{Code: "m2", Upstream: "up-2", ModelType: "embedding", ContextWindow: 8192}, {Code: "gone", ModelType: "chat"}}, modelsOf(row, creds))
-	require.Equal(t, []Model{{Code: "m1", Upstream: "up-1"}, {Code: "m2", Upstream: "up-2"}, {Code: "plain", Upstream: "plain"}}, modelsOf(nil, creds),
-		"external: the concrete keys, sorted")
-	metas, add := claimModels("openai", creds, nil)
-	require.Equal(t, []ModelMeta{{Code: "m1", ModelType: "chat"}, {Code: "m2", ModelType: "chat"}, {Code: "plain", ModelType: "chat"}}, metas)
-	require.Empty(t, add)
-	metas, _ = claimModels("openai", map[string]any{"model_mapping": map[string]any{"Upper": "x"}}, nil)
-	require.Equal(t, []ModelMeta{}, metas, "invalid codes stay unmanaged")
-}
-
-// A claim takes over every concrete code, catalog entries included; a
-// pass-through account's published codes become explicit entries.
-func TestClaimModels(t *testing.T) {
-	creds := map[string]any{"model_mapping": map[string]any{"own": "up-own", "pub-x": "up-x"}}
-	metas, add := claimModels("openai", creds, map[string]string{"pub-x": "up-x"})
-	require.Equal(t, []ModelMeta{{Code: "own", ModelType: "chat"}, {Code: "pub-x", ModelType: "chat"}}, metas)
-	require.Empty(t, add, "entries already in the mapping are not written again")
-
-	metas, add = claimModels("openai", map[string]any{}, map[string]string{"gpt-4o": "gpt-4o", "gpt-5": "gpt-5"})
-	require.Equal(t, []ModelMeta{{Code: "gpt-4o", ModelType: "chat"}, {Code: "gpt-5", ModelType: "chat"}}, metas)
-	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o", "gpt-5": "gpt-5"}, add)
+	require.Equal(t, []Model{{Code: "m2", Upstream: "up-2", ModelType: "embedding", ContextWindow: 8192}, {Code: "gone", ModelType: "chat"}}, modelsOf(row, creds),
+		"the managed codes only, in the row's order; a key removed upstream shows no upstream model")
 }
 
 func TestPublishedConflicts(t *testing.T) {
@@ -156,10 +137,17 @@ func TestOpenAIExtra(t *testing.T) {
 	official := openAIExtra(in, ProtocolResponses, "https://api.openai.com/v1")
 	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeResponses, extraWSv2: true}, official)
 	compat := openAIExtra(official, ProtocolChat, "http://10.0.0.5:8000/v1")
-	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff, extraWSv2: true}, compat,
-		"chat-only stays out of WS whatever the enabled flag says")
+	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, compat,
+		"chat-only: out of WS, the WS flag gone")
 	vllmResponses := openAIExtra(nil, ProtocolResponses, "http://10.0.0.5:8000/v1")
-	require.Equal(t, map[string]any{extraResponsesMode: modeResponses}, vllmResponses)
+	require.Equal(t, map[string]any{extraResponsesMode: modeResponses, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, vllmResponses,
+		"a Responses server other than OpenAI's own: out of WS too")
+	officialChat := openAIExtra(official, ProtocolChat, "https://api.openai.com/v1")
+	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, officialChat,
+		"OpenAI's own API on Chat Completions: no WS")
+	moved := openAIExtra(official, ProtocolResponses, "https://gateway.example.com/v1")
+	require.Equal(t, vllmResponses[extraWSForceHTTP], moved[extraWSForceHTTP], "a base URL moved off api.openai.com leaves WS")
+	require.NotContains(t, moved, extraWSv2)
 	require.Equal(t, map[string]any{"keep": 1, extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, in, "the input is not changed")
 
 	require.Equal(t, ProtocolResponses, defaultProtocol("https://api.openai.com/v1"))

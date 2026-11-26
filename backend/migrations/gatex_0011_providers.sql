@@ -1,13 +1,12 @@
 -- GateX model providers (docs/gatex/models-catalog-design.md §3, slice S4).
 --
--- One row per upstream account that GateX onboarded or claimed, holding what
--- upstream's account has no field for. kind says how the account came in:
+-- One row per upstream account GateX created (every account is created through
+-- 模型供应商, together with its row), holding what upstream's account has no
+-- field for. kind is what the account is:
 --   self_hosted: a private deployment serving one model (one model_mapping entry);
 --   vendor:      one vendor credential serving many models (one entry per model).
--- An account without a row is an external account (added in upstream's own
--- console): visible, its scheduling editable, its credentials read-only.
--- 'external' is accepted by the CHECK for completeness; the service never
--- writes it.
+-- An account without a row is not a provider: never listed, not editable here,
+-- not a catalog source.
 --
 -- models is the per-model metadata of the account's model_mapping keys:
 -- [{"code": "...", "model_type": "chat", "context_window": 128000}, ...]. The
@@ -27,7 +26,7 @@ SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS gatex_providers (
   account_id BIGINT PRIMARY KEY CHECK (account_id > 0),
-  kind VARCHAR(16) NOT NULL CHECK (kind IN ('self_hosted','vendor','external')),
+  kind VARCHAR(16) NOT NULL CHECK (kind IN ('self_hosted','vendor')),
   -- Preset id of the vendor (frontend preset table): required for a vendor,
   -- '' for a private deployment.
   vendor VARCHAR(32) NOT NULL DEFAULT '' CHECK (vendor ~ '^[a-z0-9-]{0,32}$'),

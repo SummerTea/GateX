@@ -85,7 +85,8 @@ func (in *DiscoverInput) account() (*service.Account, error) {
 // DiscoverModels reads the live model ids of an upstream: sorted, without
 // duplicates. An unsaved connection is only used for the request; a saved
 // provider is read from its account (ErrNotFound for an account that is not a
-// provider).
+// provider, a field error on account_id for a private deployment: only vendors
+// have a model list to pick from).
 func (s *Service) DiscoverModels(ctx context.Context, in DiscoverInput) ([]string, error) {
 	if s.fetcher == nil {
 		return nil, ErrDiscoverUnavailable
@@ -95,8 +96,13 @@ func (s *Service) DiscoverModels(ctx context.Context, in DiscoverInput) ([]strin
 		if in.AccountID < 0 || in.Platform != "" || in.BaseURL != "" || in.APIKey != "" || in.OpenAIProtocol != "" {
 			return nil, invalid("account_id", "a positive id alone, or the connection without it")
 		}
-		if _, err := s.row(ctx, s.db, in.AccountID, false); err != nil {
+		row, err := s.row(ctx, s.db, in.AccountID, false)
+		if err != nil {
 			return nil, err
+		}
+		// A private deployment is set up the other way round (the model is known, the key may be a stand-in).
+		if row.Kind != KindVendor {
+			return nil, invalid("account_id", "a vendor provider")
 		}
 		a, err := s.account(ctx, in.AccountID)
 		if err != nil {

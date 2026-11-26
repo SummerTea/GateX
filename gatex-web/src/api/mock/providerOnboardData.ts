@@ -407,6 +407,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || str(b.platform) || str(b.base_url) || str(b.api_key) || str(b.openai_protocol)) invalid('account_id', 'a positive id alone, or the connection without it')
         const a = mockAccountStore.find(id as number)
         if (!a || !store().has(a.id)) return ctx.fail(404, 'GATEX_PROVIDER_NOT_FOUND', 'provider not found')
+        if (store().get(a.id)!.kind !== 'vendor') invalid('account_id', 'a vendor provider')
         platform = a.platform
         key = str(a.credentials.api_key)
       } else {

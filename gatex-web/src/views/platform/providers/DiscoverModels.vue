@@ -1,14 +1,7 @@
 <template>
-  <GxButton
-    :size="size"
-    :disabled="!body"
-    :title="body ? (compact ? t('platform.providers.discover.open') : undefined) : t('platform.providers.discover.needKey')"
-    :aria-label="compact ? t('platform.providers.discover.open') : undefined"
-    data-test="dm-open"
-    @click="open"
-  >
+  <GxButton :size="size" :disabled="!body" :title="body ? undefined : t('platform.providers.discover.needKey')" data-test="dm-open" @click="open">
     <template #icon><GxIcon name="download" /></template>
-    <template v-if="!compact">{{ t('platform.providers.discover.open') }}</template>
+    {{ t('platform.providers.discover.open') }}
   </GxButton>
 
   <GxModal :show="show" :title="t('platform.providers.discover.title')" size="md" @close="close">
@@ -25,7 +18,7 @@
           <li v-for="m in shown" :key="m" :data-model="m" :data-added="added.has(m) || undefined">
             <label :class="['flex items-center gap-2 px-3 py-1.5 text-body', added.has(m) ? 'text-fg-muted' : 'cursor-pointer text-fg hover:bg-canvas-hover']">
               <input
-                :type="single ? 'radio' : 'checkbox'"
+                type="checkbox"
                 name="dm-pick"
                 class="h-4 w-4 accent-brand-600"
                 :checked="added.has(m) || picked.has(m)"
@@ -46,7 +39,7 @@
     <template #footer>
       <GxButton data-test="dm-cancel" @click="close">{{ t('common.cancel') }}</GxButton>
       <GxButton variant="primary" :disabled="picked.size === 0" data-test="dm-confirm" @click="confirm">
-        {{ single ? t('platform.providers.discover.use') : t('platform.providers.discover.add', { n: picked.size }) }}
+        {{ t('platform.providers.discover.add', { n: picked.size }) }}
       </GxButton>
     </template>
   </GxModal>
@@ -62,10 +55,10 @@ import { GxIcon } from '@/components/icons'
 
 /**
  * 从上游获取: the models the upstream offers (its live list, nothing saved), to pick from. Ids in `existing` are
- * shown as added and cannot be picked; `single` picks one (a radio) instead of many. A failure is shown in the
+ * shown as added and cannot be picked. Only 接供应商 uses it (a private deployment knows its model first). A failure is shown in the
  * dialog with 重试 and leaves whatever the form holds as it is.
  */
-const props = defineProps<{ body: DiscoverModelsBody | null; existing: string[]; single?: boolean; compact?: boolean; size?: 'sm' | 'md' }>()
+const props = defineProps<{ body: DiscoverModelsBody | null; existing: string[]; size?: 'sm' | 'md' }>()
 const emit = defineEmits<{ (e: 'pick', ids: string[]): void }>()
 const { t } = useI18n()
 
@@ -122,13 +115,10 @@ function close(): void {
 
 function toggle(m: string): void {
   if (added.value.has(m)) return
-  if (props.single) picked.value = new Set([m])
-  else {
-    const next = new Set(picked.value)
-    if (next.has(m)) next.delete(m)
-    else next.add(m)
-    picked.value = next
-  }
+  const next = new Set(picked.value)
+  if (next.has(m)) next.delete(m)
+  else next.add(m)
+  picked.value = next
 }
 
 function confirm(): void {

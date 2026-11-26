@@ -122,6 +122,17 @@ func TestDiscoverNotAProvider(t *testing.T) {
 	require.NoError(t, f.mock.ExpectationsWereMet())
 }
 
+// A private deployment is refused by field, and nobody asks its upstream.
+func TestDiscoverRefusesSelfHosted(t *testing.T) {
+	f, ff := newDiscoverFixture(t, "m")
+	f.mock.ExpectQuery(selectRow).WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows(rowColumns).AddRow(int64(7), KindSelfHosted, "", "", []byte(`[]`), "", f.version, f.version))
+	_, err := f.svc.DiscoverModels(context.Background(), DiscoverInput{AccountID: 7})
+	var ie *InputError
+	require.ErrorAs(t, err, &ie)
+	require.Equal(t, "account_id", ie.Field)
+	require.Empty(t, ff.seen)
+}
+
 func TestDiscoverWithoutFetcher(t *testing.T) {
 	f := newEditFixture(t, nil)
 	_, err := f.svc.DiscoverModels(context.Background(), DiscoverInput{Platform: "openai", BaseURL: "https://h", APIKey: "k"})

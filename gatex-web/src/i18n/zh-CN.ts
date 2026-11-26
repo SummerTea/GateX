@@ -810,8 +810,7 @@ export default {
         added: '已添加',
         empty: '上游没有返回任何模型',
         noMatch: '没有匹配的模型',
-        add: '添加 {n} 个',
-        use: '选用'
+        add: '添加 {n} 个'
       },
       recover: '恢复调度',
       recovered: '已恢复调度',

@@ -146,6 +146,17 @@ func TestDiscoverModelsOfASavedProvider(t *testing.T) {
 	require.NoError(t, d.mock.ExpectationsWereMet())
 }
 
+// A private deployment has no model list to pick from: refused by field, no request.
+func TestDiscoverModelsRefusesSelfHosted(t *testing.T) {
+	d := newDiscoverFixture(t, true)
+	now := time.Now()
+	d.mock.ExpectQuery(discoverSelectRow).WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows(discoverRowColumns).AddRow(int64(7), providers.KindSelfHosted, "", "", []byte(`[]`), "", now, now))
+	w := d.post(t, allow, `{"account_id":7}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"field":"account_id"`)
+	require.Zero(t, d.f.calls)
+}
+
 func TestDiscoverModelsRefusesBadInput(t *testing.T) {
 	d := newDiscoverFixture(t, true)
 	for _, tc := range []struct{ body, field string }{

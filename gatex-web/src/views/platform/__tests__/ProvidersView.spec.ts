@@ -1017,41 +1017,17 @@ describe('接供应商', () => {
   })
 })
 
-describe('私有化部署: 从上游获取', () => {
-  it('picks one model into 上游模型 ID; the code follows until it is typed', async () => {
+describe('私有化部署: no 从上游获取', () => {
+  it('the model is known first: there is no way to read the upstream list, new or saved', async () => {
     await mount()
     click(await createMenu('私有化部署'))
     await waitFor(() => !!$('#sh-name'))
-    expect(($('[data-test=dm-open]') as HTMLButtonElement).disabled).toBe(true)
-    setInput(input('#sh-base-url'), 'http://10.0.0.5:8000/v1')
-    setInput(input('#sh-api-key'), 'sk-open-form-011')
-    await flushPromises()
-    click($('[data-test=dm-open]'))
-    await waitFor(() => $$('[data-test=dm-list] li[data-model]').length > 0)
-    expect(cap.where('POST', '/gatex/admin/providers/discover-models')[0].body).toEqual({ platform: 'openai', base_url: 'http://10.0.0.5:8000/v1', api_key: 'sk-open-form-011', openai_protocol: 'chat_completions' })
-    click($('[data-test=dm-list] li[data-model="gpt-5"] input'))
-    click($('[data-test=dm-list] li[data-model="gpt-4.1"] input')) // one only: this replaces the first pick
-    await flushPromises()
-    expect($('[data-test=dm-confirm]')!.textContent!.trim()).toBe('选用')
-    click($('[data-test=dm-confirm]'))
-    await waitFor(() => !$('[data-test=dm-list]'))
-    expect(val('sh-upstream')).toBe('gpt-4.1')
-    expect(val('sh-code')).toBe('gpt-4.1')
-  })
-
-  it('a failure stays in the dialog and the field keeps what it had', async () => {
-    await mount()
-    click(await createMenu('私有化部署'))
-    await waitFor(() => !!$('#sh-name'))
-    setInput(input('#sh-upstream'), 'Qwen/Qwen3-32B')
-    setInput(input('#sh-base-url'), 'http://10.0.0.5:8000/v1')
-    setInput(input('#sh-api-key'), 'sk-bad-key')
-    await flushPromises()
-    click($('[data-test=dm-open]'))
-    await waitFor(() => !!$('[data-test=dm-error]'))
-    click($('[data-test=dm-cancel]'))
-    await waitFor(() => !$('[data-test=dm-error]'))
-    expect(val('sh-upstream')).toBe('Qwen/Qwen3-32B')
+    expect($('[data-test=dm-open]')).toBeNull()
+    click($('[data-test=sh-cancel]'))
+    await waitFor(() => !$('#sh-name'))
+    click(rowOf('Qwen3-32B 内部').querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#sh-name') && val('sh-name') === 'Qwen3-32B 内部')
+    expect($('[data-test=dm-open]')).toBeNull()
   })
 })
 

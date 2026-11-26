@@ -41,8 +41,10 @@ type keysEnv struct {
 	bobKey, bobOff, daveKey, erinKey int64
 }
 
-func newKeysEnv(t *testing.T) *keysEnv {
-	e := newEnv(t, envOpts{})
+func newKeysEnv(t *testing.T) *keysEnv { return newKeysEnvOpts(t, envOpts{}) }
+
+func newKeysEnvOpts(t *testing.T, eo envOpts) *keysEnv {
+	e := newEnv(t, eo)
 	k := &keysEnv{env: e, adm: e.admin(), raw: map[int64]string{}}
 	k.alpha = e.createTeam(k.adm, k.adm.teamID, "alpha")
 	k.sub = e.createTeam(k.adm, k.alpha, "sub")

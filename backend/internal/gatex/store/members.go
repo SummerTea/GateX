@@ -940,7 +940,10 @@ type MemberTruth struct {
 	Detail domain.MemberDetail
 	// ChainActive: the team and every ancestor are live and active.
 	ChainActive bool
-	// Grants are the team's current group grants (non-deleted groups).
+	// Grants are the groups the row may use: the team's current group grants
+	// (non-deleted groups) plus the public gateway group once it exists (models
+	// design §4 M0: every member can bind keys to it; which of its models a
+	// member may call is the member-grant hook's business, slice S3).
 	Grants []int64
 }
 
@@ -981,7 +984,10 @@ func (s *Store) ReadMemberTruth(ctx context.Context, ex Executor, nativeUserID i
 		var id int64
 		return id, r.Scan(&id)
 	}, `SELECT tg.group_id FROM gatex_team_groups tg JOIN groups g ON g.id = tg.group_id AND g.deleted_at IS NULL
-WHERE tg.team_id = $1 ORDER BY tg.group_id`, d.Team.ID)
+WHERE tg.team_id = $1
+UNION
+SELECT pg.group_id FROM gatex_public_gateway pg JOIN groups g ON g.id = pg.group_id AND g.deleted_at IS NULL
+ORDER BY 1`, d.Team.ID)
 	if err != nil {
 		return nil, err
 	}

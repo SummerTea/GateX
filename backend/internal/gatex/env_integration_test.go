@@ -171,6 +171,9 @@ type envOpts struct {
 	// noLoginLimit leaves the per-IP login route limiter out, so a test can reach
 	// the login handler while Redis is down.
 	noLoginLimit bool
+	// catalogUpstream wires publication to upstream's real admin and channel
+	// services over the test database (catalog.UpstreamServices).
+	catalogUpstream bool
 }
 
 type env struct {
@@ -282,6 +285,9 @@ func newEnv(t *testing.T, eo envOpts) *env {
 		// The model catalog reads accounts through upstream's admin service, as in production.
 		Accounts: service.NewAdminService(nil, nil, nil, repository.NewAdminAccountRepository(ent, svcDB, nil), nil, nil, nil, nil, nil, nil, nil, nil,
 			nil, ent, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+	}
+	if eo.catalogUpstream {
+		e.deps.CatalogUpstream = newCatalogUpstream(cfg, ent, svcDB, users, apiKeys, redeem, cache)
 	}
 	e.module, err = gatex.New(context.Background(), e.deps, eo.opt)
 	require.NoError(t, err)

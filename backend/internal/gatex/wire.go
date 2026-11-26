@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
@@ -64,6 +65,7 @@ func ProvideModule(
 	jwtAuth servermiddleware.JWTAuthMiddleware,
 	adminAuth servermiddleware.AdminAuthMiddleware,
 	auditLog servermiddleware.AuditLogMiddleware,
+	channels *service.ChannelService,
 ) (*Module, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleStartTimeout)
 	defer cancel()
@@ -76,17 +78,24 @@ func ProvideModule(
 		return nil, err
 	}
 	panel := servermiddleware.NewPanelRateLimiter(rdb, settings)
+	// Publication writes a composite group, which upstream refuses in simple
+	// mode: there the catalog stays read/write but cannot publish.
+	var catalogUp catalog.Upstream
+	if cfg.RunMode != config.RunModeSimple && channels != nil {
+		catalogUp = catalog.UpstreamServices{Admin: admin, Channels: channels}
+	}
 	return New(ctx, ModuleDeps{
 		Config: cfg, DB: db, Redis: rdb,
 		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys,
 		AuthCache: authCache, BillingCache: billingCache, Totp: totp, RefreshTokens: refreshTokens,
 		Dashboard: dashboard, RedeemCodes: redeemCodes, Quotas: quotas, QuotaCache: quotaCache,
-		Accounts:       admin,
-		Captcha:        &captchaAdapter{auth: authService, settings: settings},
-		SystemSettings: settings,
-		JWTAuth:        gin.HandlerFunc(jwtAuth),
-		AdminAuth:      gin.HandlerFunc(adminAuth),
-		AuditLog:       gin.HandlerFunc(auditLog),
+		Accounts:        admin,
+		CatalogUpstream: catalogUp,
+		Captcha:         &captchaAdapter{auth: authService, settings: settings},
+		SystemSettings:  settings,
+		JWTAuth:         gin.HandlerFunc(jwtAuth),
+		AdminAuth:       gin.HandlerFunc(adminAuth),
+		AuditLog:        gin.HandlerFunc(auditLog),
 		LoginLimit: middleware.NewRateLimiter(rdb).LimitWithOptions("gatex-login", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
 		}),

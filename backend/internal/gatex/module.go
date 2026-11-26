@@ -72,6 +72,9 @@ type ModuleDeps struct {
 	// Accounts reads upstream accounts for the model catalog (service.AdminService).
 	// Optional: without it the catalog routes are not mounted.
 	Accounts catalog.Accounts
+	// CatalogUpstream writes the public gateway when a model is published
+	// (catalog.UpstreamServices). Optional: without it publication answers 503.
+	CatalogUpstream catalog.Upstream
 
 	Captcha httpapi.Captcha
 
@@ -123,7 +126,10 @@ type Options struct {
 	RequestLog reqlog.Config
 	// RateLimits tunes the policy snapshot refresh (zero value = defaults).
 	RateLimits RateLimitOptions
-	Logger     *slog.Logger
+	// DriftInterval is the period of the public gateway drift check, which only
+	// logs (default 5 minutes).
+	DriftInterval time.Duration
+	Logger        *slog.Logger
 }
 
 // RateLimitOptions are ratelimit.Options without the logger (the module's).
@@ -152,6 +158,9 @@ func (o *Options) defaults() {
 	}
 	if o.PendingWarnAttempts <= 0 {
 		o.PendingWarnAttempts = 10
+	}
+	if o.DriftInterval <= 0 {
+		o.DriftInterval = 5 * time.Minute
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -290,7 +299,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		sys = m.sysSettings
 	}
 	if d.Accounts != nil {
-		if m.Catalog, err = catalog.New(d.DB, d.Accounts); err != nil {
+		if m.Catalog, err = catalog.New(d.DB, d.Accounts, d.CatalogUpstream, o.Logger); err != nil {
 			return nil, fmt.Errorf("gatex: catalog: %w", err)
 		}
 	}
@@ -409,8 +418,24 @@ func (m *Module) logPreflight(ctx context.Context) {
 // run is the single background goroutine: startup tasks, then the drain loop.
 func (m *Module) run(ctx context.Context, startupDone chan<- struct{}) {
 	defer close(m.done)
+	var watchers sync.WaitGroup
+	defer watchers.Wait()
 	m.startupTasks(ctx)
 	close(startupDone)
+	if m.Catalog != nil && m.deps.CatalogUpstream != nil {
+		watchers.Add(1)
+		go func() {
+			defer watchers.Done()
+			// A publication left unapplied (a failure, a stop mid-way) converges
+			// at startup; drift is only ever reported.
+			if st, err := m.Catalog.Gateway(ctx); err == nil && (st.PendingModels > 0 || st.DesiredRev > st.AppliedRev) {
+				if _, err := m.Catalog.Reconcile(ctx); err != nil {
+					m.log.Error("gatex: startup catalog reconcile failed", "error", err)
+				}
+			}
+			m.Catalog.WatchDrift(ctx, m.opt.DriftInterval)
+		}()
+	}
 	for {
 		timer := time.NewTimer(jitter(m.opt.DrainInterval))
 		select {

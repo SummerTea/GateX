@@ -5,6 +5,7 @@ package catalog_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -46,20 +47,23 @@ func (f *fakeAccounts) GetAccountsByIDs(_ context.Context, ids []int64) ([]*serv
 	var out []*service.Account
 	for _, id := range ids {
 		if a := f.byID[id]; a != nil {
-			cp := *a
-			out = append(out, &cp)
+			out = append(out, copyAccount(a))
 		}
 	}
 	return out, nil
 }
 
-func (f *fakeAccounts) ListAccountsForSchedulerScoreFilter(_ context.Context, platform, accountType, _, _ string, _ int64, _ string) ([]service.Account, error) {
+func (f *fakeAccounts) ListAccountsForSchedulerScoreFilter(_ context.Context, platform, accountType, _, _ string, groupID int64, _ string) ([]service.Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []service.Account
 	for _, a := range f.byID {
-		if (platform == "" || a.Platform == platform) && (accountType == "" || a.Type == accountType) {
-			out = append(out, *a)
+		inGroup := groupID == 0
+		for _, g := range a.GroupIDs {
+			inGroup = inGroup || g == groupID
+		}
+		if inGroup && (platform == "" || a.Platform == platform) && (accountType == "" || a.Type == accountType) {
+			out = append(out, *copyAccount(a))
 		}
 	}
 	return out, nil
@@ -69,6 +73,7 @@ type env struct {
 	t   *testing.T
 	db  *sql.DB
 	acc *fakeAccounts
+	up  *fakeUpstream
 	svc *catalog.Service
 	ctx context.Context
 }
@@ -84,9 +89,10 @@ func newEnv(t *testing.T) *env {
 	acc.put(service.Account{ID: 4, Name: "claude-oauth", Platform: "anthropic", Type: "oauth", Status: "active", Schedulable: true})
 	acc.put(service.Account{ID: 5, Name: "openai-shadow", Platform: "openai", Type: "apikey", Status: "active", Schedulable: true, ParentAccountID: &parent})
 	acc.put(service.Account{ID: 6, Name: "openai-paused", Platform: "openai", Type: "apikey", Status: "active", Schedulable: false})
-	svc, err := catalog.New(db.DB, acc)
+	up := newFakeUpstream(acc)
+	svc, err := catalog.New(db.DB, acc, up, nil)
 	require.NoError(t, err)
-	return &env{t: t, db: db.DB, acc: acc, svc: svc, ctx: context.Background()}
+	return &env{t: t, db: db.DB, acc: acc, up: up, svc: svc, ctx: context.Background()}
 }
 
 func f(v float64) *float64 { return &v }
@@ -545,10 +551,10 @@ func TestFreezeBlocksAConcurrentSourceInsert(t *testing.T) {
 func TestStatusAndDelete(t *testing.T) {
 	e := newEnv(t)
 	d := e.create("gpt-4o")
-	_, err := e.svc.SetStatus(e.ctx, 8, d.ID, d.RowVersion, catalog.StatusDelisted)
+	_, err := e.svc.Delist(e.ctx, 8, d.ID, d.RowVersion)
 	require.ErrorIs(t, err, catalog.ErrInvalidTransition, "a draft cannot be delisted")
-	_, err = e.svc.SetStatus(e.ctx, 8, d.ID, d.RowVersion, catalog.StatusPublished)
-	require.ErrorIs(t, err, catalog.ErrInvalidTransition, "publishing is S2's")
+	_, err = e.svc.Publish(e.ctx, 8, d.ID, d.RowVersion)
+	require.ErrorIs(t, err, catalog.ErrNotPublishable, "no source")
 
 	// A never-published draft is deleted for good.
 	require.ErrorIs(t, e.svc.Delete(e.ctx, d.ID, d.RowVersion+1), catalog.ErrStale)
@@ -561,18 +567,29 @@ func TestStatusAndDelete(t *testing.T) {
 	// ... and its code is free again.
 	d = e.create("gpt-4o", src(1, "gpt-4o"))
 
-	e.publish(d.ID)
-	d = e.get(d.ID)
+	// A publication that never completed blocks the delete until it is cancelled.
+	e.up.failNext("CreateGroup", 1, errors.New("boom"))
+	d, err = e.svc.Publish(e.ctx, 8, d.ID, d.RowVersion)
+	require.ErrorIs(t, err, catalog.ErrReconcileFailed)
+	require.Equal(t, catalog.PendingPublish, d.PendingAction)
 	require.ErrorIs(t, e.svc.Delete(e.ctx, d.ID, d.RowVersion), catalog.ErrNotDeletable)
-	d, err = e.svc.SetStatus(e.ctx, 8, d.ID, d.RowVersion, catalog.StatusDelisted)
-	require.NoError(t, err)
-	require.Equal(t, catalog.StatusDelisted, d.Status)
-	_, err = e.svc.SetStatus(e.ctx, 8, d.ID, d.RowVersion, catalog.StatusDelisted)
-	require.ErrorIs(t, err, catalog.ErrInvalidTransition)
-	require.ErrorIs(t, e.svc.Delete(e.ctx, d.ID, d.RowVersion), catalog.ErrNotDeletable)
-	d, err = e.svc.SetStatus(e.ctx, 8, d.ID, d.RowVersion, catalog.StatusPublished)
+
+	d, err = e.svc.Publish(e.ctx, 8, d.ID, d.RowVersion)
 	require.NoError(t, err)
 	require.Equal(t, catalog.StatusPublished, d.Status)
+	require.ErrorIs(t, e.svc.Delete(e.ctx, d.ID, d.RowVersion), catalog.ErrNotDeletable)
+	d, err = e.svc.Delist(e.ctx, 8, d.ID, d.RowVersion)
+	require.NoError(t, err)
+	require.Equal(t, catalog.StatusDelisted, d.Status)
+	_, err = e.svc.Delist(e.ctx, 8, d.ID, d.RowVersion)
+	require.ErrorIs(t, err, catalog.ErrInvalidTransition)
+	require.ErrorIs(t, e.svc.Delete(e.ctx, d.ID, d.RowVersion), catalog.ErrNotDeletable)
+	// Relisting is publishing again (the same frozen version: no new one).
+	n0 := e.versions(d.ID)
+	d, err = e.svc.Publish(e.ctx, 8, d.ID, d.RowVersion)
+	require.NoError(t, err)
+	require.Equal(t, catalog.StatusPublished, d.Status)
+	require.Equal(t, n0, e.versions(d.ID))
 
 	var by sql.NullInt64
 	require.NoError(t, e.db.QueryRow(`SELECT updated_by_member_id FROM gatex_models WHERE id = $1`, d.ID).Scan(&by))

@@ -30,9 +30,14 @@ func (a *API) registerCatalog(ad gin.IRouter) {
 	g.DELETE("/models/:id", a.deleteCatalogModel)
 	g.POST("/models/:id/sources", a.addCatalogSource)
 	g.DELETE("/models/:id/sources/:account_id", a.removeCatalogSource)
-	g.POST("/models/:id/delist", a.setCatalogStatus(catalog.StatusDelisted))
-	g.POST("/models/:id/relist", a.setCatalogStatus(catalog.StatusPublished))
+	// Publication (S2): publish (also relists a delisted model) and delist record
+	// the intent and reconcile the public gateway; reconcile retries; gateway
+	// reads its state and the drift from upstream (several upstream reads).
+	g.POST("/models/:id/publish", a.publishCatalogModel(false))
+	g.POST("/models/:id/delist", a.publishCatalogModel(true))
 	g.POST("/models/:id/access", a.setCatalogAccess)
+	g.POST("/reconcile", a.reconcileCatalog)
+	g.GET("/gateway", a.d.Heavy, a.catalogGateway)
 	// Reads the platform's accounts with their credentials: rate-limited like
 	// the other heavy admin reads, and only one platform at a time.
 	g.GET("/source-candidates", a.d.Heavy, a.catalogCandidates)
@@ -74,10 +79,33 @@ type catalogModelDTO struct {
 	RowVersion       int64  `json:"row_version"`
 	LastPublishError string `json:"last_publish_error"`
 	// CodeLocked: the model was published once; code and platform are fixed.
-	CodeLocked   bool      `json:"code_locked"`
-	PendingDraft bool      `json:"pending_draft"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	CodeLocked   bool `json:"code_locked"`
+	PendingDraft bool `json:"pending_draft"`
+	// PendingAction: a publication not yet applied upstream ("" none, publish,
+	// delist); last_publish_error says why when a reconciliation failed.
+	PendingAction string     `json:"pending_action"`
+	PublishedAt   *time.Time `json:"published_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+type catalogDriftDTO struct {
+	Kind   string `json:"kind"`
+	Ref    string `json:"ref"`
+	Detail string `json:"detail"`
+}
+
+type catalogGatewayDTO struct {
+	// Available: publication is wired on this server.
+	Available        bool              `json:"available"`
+	GroupID          *int64            `json:"group_id"`
+	ChannelID        *int64            `json:"channel_id"`
+	DesiredRev       int64             `json:"desired_rev"`
+	AppliedRev       int64             `json:"applied_rev"`
+	PendingModels    int               `json:"pending_models"`
+	LastError        string            `json:"last_error"`
+	LastReconciledAt *time.Time        `json:"last_reconciled_at"`
+	Drift            []catalogDriftDTO `json:"drift"`
 }
 
 type catalogListItemDTO struct {
@@ -117,6 +145,8 @@ func toCatalogModel(m *catalog.Model) catalogModelDTO {
 		LastPublishError: m.LastPublishError,
 		CodeLocked:       m.PublishedVersionID != nil,
 		PendingDraft:     catalog.PendingDraft(m),
+		PendingAction:    m.PendingAction,
+		PublishedAt:      m.PublishedAt,
 		CreatedAt:        m.CreatedAt,
 		UpdatedAt:        m.UpdatedAt,
 	}
@@ -387,7 +417,10 @@ func (a *API) removeCatalogSource(c *gin.Context) {
 	response.Success(c, toCatalogDetail(d))
 }
 
-func (a *API) setCatalogStatus(status string) gin.HandlerFunc {
+// publishCatalogModel publishes (or delists) a model. A reconciliation failure
+// is a 502 whose data carries the model as it now is (the intent kept, with
+// last_publish_error) so the page can show it and retry.
+func (a *API) publishCatalogModel(delist bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := pathID(c, "id")
 		if !ok {
@@ -397,13 +430,32 @@ func (a *API) setCatalogStatus(status string) gin.HandlerFunc {
 		if !bindJSON(c, &req) {
 			return
 		}
-		d, err := a.d.Catalog.SetStatus(c.Request.Context(), actorMemberID(c), id, req.RowVersion, status)
-		if err != nil {
-			catalogFail(c, err)
-			return
+		run := a.d.Catalog.Publish
+		if delist {
+			run = a.d.Catalog.Delist
 		}
-		response.Success(c, toCatalogDetail(d))
+		d, err := run(c.Request.Context(), actorMemberID(c), id, req.RowVersion)
+		catalogDone(c, d, err)
 	}
+}
+
+// catalogDone renders a write that may have been kept with a failed
+// reconciliation behind it.
+func catalogDone(c *gin.Context, d *catalog.Detail, err error) {
+	if err != nil && errors.Is(err, catalog.ErrReconcileFailed) && d != nil {
+		data := gin.H{"model": toCatalogDetail(d)}
+		var se *catalog.SourceError
+		if errors.As(err, &se) {
+			data["account_id"] = se.AccountID
+		}
+		fail(c, err, data)
+		return
+	}
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	response.Success(c, toCatalogDetail(d))
 }
 
 func (a *API) setCatalogAccess(c *gin.Context) {
@@ -416,11 +468,53 @@ func (a *API) setCatalogAccess(c *gin.Context) {
 		return
 	}
 	d, err := a.d.Catalog.SetAccess(c.Request.Context(), actorMemberID(c), id, req.RowVersion, strings.TrimSpace(req.Access))
+	catalogDone(c, d, err)
+}
+
+// reconcileCatalog (重新对账) writes the whole target state again.
+func (a *API) reconcileCatalog(c *gin.Context) {
+	res, err := a.d.Catalog.Reconcile(c.Request.Context())
 	if err != nil {
 		catalogFail(c, err)
 		return
 	}
-	response.Success(c, toCatalogDetail(d))
+	changes := res.Changes
+	if changes == nil {
+		changes = []string{}
+	}
+	response.Success(c, gin.H{"changes": changes, "published": idsOrEmpty(res.Published), "delisted": idsOrEmpty(res.Delisted)})
+}
+
+func idsOrEmpty(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
+}
+
+// catalogGateway reports the public gateway and its drift from upstream.
+func (a *API) catalogGateway(c *gin.Context) {
+	ctx := c.Request.Context()
+	st, err := a.d.Catalog.Gateway(ctx)
+	if err != nil {
+		catalogFail(c, err)
+		return
+	}
+	out := catalogGatewayDTO{Available: true, GroupID: st.GroupID, ChannelID: st.ChannelID, DesiredRev: st.DesiredRev,
+		AppliedRev: st.AppliedRev, PendingModels: st.PendingModels, LastError: st.LastError,
+		LastReconciledAt: st.LastReconciledAt, Drift: []catalogDriftDTO{}}
+	ds, err := a.d.Catalog.Drift(ctx)
+	switch {
+	case errors.Is(err, catalog.ErrNoUpstream):
+		out.Available = false
+	case err != nil:
+		catalogFail(c, err)
+		return
+	}
+	for _, x := range ds {
+		out.Drift = append(out.Drift, catalogDriftDTO{Kind: x.Kind, Ref: x.Ref, Detail: x.Detail})
+	}
+	response.Success(c, out)
 }
 
 func (a *API) catalogCandidates(c *gin.Context) {

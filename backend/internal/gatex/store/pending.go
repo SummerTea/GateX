@@ -36,6 +36,17 @@ func (s *Store) EnqueueProjectionIDs(ctx context.Context, ids []int64, reason st
 	return mapErr(err)
 }
 
+// EnqueueAllMembers enqueues every non-removed member row on ex (a caller's
+// *sql.Tx). Used when the public gateway group is created: every member's
+// allowed groups gain it (ReadMemberTruth), so every row needs projecting.
+func EnqueueAllMembers(ctx context.Context, ex Executor, reason string) error {
+	_, err := ex.ExecContext(ctx,
+		`INSERT INTO gatex_projection_pending (native_user_id, reason)
+SELECT m.native_user_id, $1 FROM gatex_members m WHERE m.deleted_at IS NULL AND m.status <> 'removed'`+enqueueTail,
+		reason)
+	return mapErr(err)
+}
+
 // EnqueueProjectionMember enqueues one member's upstream row.
 func (s *Store) EnqueueProjectionMember(ctx context.Context, memberID int64, reason string) error {
 	_, err := s.ex(ctx).ExecContext(ctx,

@@ -152,7 +152,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	jwtAuthMiddleware := middleware.NewJWTAuthMiddleware(authService, userService, settingService, auditLogService)
 	adminAuthMiddleware := middleware.NewAdminAuthMiddleware(authService, userService, settingService, auditLogService)
 	auditLogMiddleware := middleware.NewAuditLogMiddleware(auditLogService)
-	module, err := gatex.ProvideModule(configConfig, db, redisClient, userRepository, adminService, authService, settingService, apiKeyRepository, apiKeyAuthCacheInvalidator, billingCacheService, totpService, refreshTokenCache, dashboardService, redeemCodeRepository, serviceUserPlatformQuotaRepository, billingCache, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware)
+	module, err := gatex.ProvideModule(configConfig, db, redisClient, userRepository, adminService, authService, settingService, apiKeyRepository, apiKeyAuthCacheInvalidator, billingCacheService, totpService, refreshTokenCache, dashboardService, redeemCodeRepository, serviceUserPlatformQuotaRepository, billingCache, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware, channelService)
 	if err != nil {
 		return nil, err
 	}

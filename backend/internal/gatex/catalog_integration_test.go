@@ -14,7 +14,7 @@ import (
 // its mock (gatex-web/src/api/mock/catalogData.ts) are written against these
 // keys; catalogContract.test.ts in gatex-web pins the same lists.
 var (
-	catalogModelKeys   = []string{"access", "code", "code_locked", "created_at", "id", "last_publish_error", "pending_draft", "platform", "row_version", "status", "updated_at"}
+	catalogModelKeys   = []string{"access", "code", "code_locked", "created_at", "id", "last_publish_error", "pending_action", "pending_draft", "platform", "published_at", "row_version", "status", "updated_at"}
 	catalogDetailKeys  = append(append([]string{}, catalogModelKeys...), "draft", "published")
 	catalogListKeys    = append(append([]string{}, catalogModelKeys...), "version")
 	catalogVersionKeys = []string{"billing_mode", "context_window", "description", "display_name", "frozen", "id", "model_type", "prices", "sources", "updated_at", "vendor", "version_no"}
@@ -29,9 +29,9 @@ func sortedKeys(keys []string) []string {
 
 // The model catalog over HTTP: platform admin only, the account reads go
 // through upstream's admin service and account repository, nothing upstream is
-// written.
+// written until a model is published (TestCatalogPublishOverHTTP).
 func TestCatalogOverHTTP(t *testing.T) {
-	k := newKeysEnv(t)
+	k := newKeysEnvOpts(t, envOpts{catalogUpstream: true})
 	var main, other, oauth int64
 	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
 VALUES ('cat-openai','openai','apikey','{"api_key":"sk-cat-secret","model_mapping":{"gpt-4o":"gpt-4o-2024-08-06","gpt-*":"gpt-5"}}','active',true) RETURNING id`).Scan(&main))

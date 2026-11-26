@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -37,7 +38,7 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 	pass := func(c *gin.Context) { c.Next() }
 	api, err := New(Deps{
 		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{}, RateLimits: &ratelimit.Service{},
-		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{},
+		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{}, Catalog: &catalog.Service{},
 		Ready:     func() error { return nil },
 		Preflight: func(context.Context) []WarningDTO { return nil },
 		JWTAuth:   pass, LoginLimit: pass, Heavy: pass, BackendModeGuard: pass,
@@ -65,6 +66,11 @@ func TestAdminPeopleRoutesShareTheAdminChain(t *testing.T) {
 		{"PUT", "/admin/rate-bindings", "/admin/rate-bindings"},
 		{"DELETE", "/admin/rate-bindings/7", "/admin/rate-bindings/:id"},
 		{"GET", "/admin/rate-limits/effective", "/admin/rate-limits/effective"},
+		// Publication (catalog S2): every write is audited like the rest.
+		{"POST", "/admin/catalog/models/7/publish", "/admin/catalog/models/:id/publish"},
+		{"POST", "/admin/catalog/models/7/delist", "/admin/catalog/models/:id/delist"},
+		{"POST", "/admin/catalog/reconcile", "/admin/catalog/reconcile"},
+		{"GET", "/admin/catalog/gateway", "/admin/catalog/gateway"},
 	} {
 		trail = nil
 		w := httptest.NewRecorder()

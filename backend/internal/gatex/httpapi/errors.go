@@ -171,6 +171,13 @@ var errTable = []errEntry{
 	{err: usage.ErrBodyUnavailable, status: http.StatusServiceUnavailable, reason: ReasonRequestLogUnavailable, msg: "the request log store is unavailable; try again later", kind: kindRetryable},
 
 	// --- catalog
+	// A reconciliation failure first: it wraps the step's cause, which may be a
+	// source error. data carries the model (its last_publish_error) and the
+	// account the step was about.
+	{err: catalog.ErrReconcileFailed, status: http.StatusBadGateway, reason: "GATEX_MODEL_PUBLISH_FAILED", msg: "the public gateway could not be updated; the change is kept and a retry completes it", kind: kindWithData},
+	{err: catalog.ErrNoUpstream, status: http.StatusServiceUnavailable, reason: "GATEX_MODEL_PUBLISH_UNAVAILABLE", msg: "publication is not available on this server"},
+	{err: catalog.ErrNotPublishable, status: http.StatusBadRequest, reason: "GATEX_MODEL_NOT_PUBLISHABLE", msg: "the model cannot be published yet", kind: kindWithData},
+	{err: catalog.ErrSourceNeedsMapping, status: http.StatusBadRequest, reason: "GATEX_MODEL_SOURCE_NEEDS_MAPPING", msg: "the account has no model mapping; publish under the upstream model name or give the account a mapping", kind: kindWithData},
 	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code", kind: kindWithData},
@@ -185,7 +192,7 @@ var errTable = []errEntry{
 	{err: catalog.ErrPlatformMismatch, status: http.StatusBadRequest, reason: "GATEX_MODEL_PLATFORM_MISMATCH", msg: "a source account is on another platform than the model", kind: kindWithData},
 	{err: catalog.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_MODEL_INVALID", msg: "invalid model field", kind: kindWithData},
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
-	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published can be deleted"},
+	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published, with no publication in progress, can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
 
 	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)

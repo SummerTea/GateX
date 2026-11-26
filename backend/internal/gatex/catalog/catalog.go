@@ -233,6 +233,11 @@ type Model struct {
 	RowVersion         int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// PendingAction is the publication intent not yet applied upstream
+	// ("" none, publish, delist); PendingVersionID the version a publish names.
+	PendingAction    string
+	PendingVersionID *int64
+	PublishedAt      *time.Time
 }
 
 // Version is one snapshot of a model's content.

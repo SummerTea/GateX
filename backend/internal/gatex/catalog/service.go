@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lib/pq"
 
@@ -26,20 +28,28 @@ type Accounts interface {
 type Service struct {
 	db       *sql.DB
 	accounts Accounts
+	// up writes the public gateway (nil: publication unavailable, ErrNoUpstream).
+	up      Upstream
+	log     *slog.Logger
+	reconMu sync.Mutex
 }
 
-// New builds the service.
-func New(db *sql.DB, accounts Accounts) (*Service, error) {
+// New builds the service. up may be nil (publication then answers
+// ErrNoUpstream); log nil means slog.Default().
+func New(db *sql.DB, accounts Accounts, up Upstream, log *slog.Logger) (*Service, error) {
 	if db == nil || accounts == nil {
 		return nil, errors.New("gatex catalog: missing dependency")
 	}
-	return &Service{db: db, accounts: accounts}, nil
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Service{db: db, accounts: accounts, up: up, log: log}, nil
 }
 
 /* ---------------- reads ---------------- */
 
 const modelCols = `m.id, m.code, m.platform, m.status, m.access, m.draft_version_id, m.published_version_id,
-  m.last_publish_error, m.row_version, m.created_at, m.updated_at`
+  m.last_publish_error, m.row_version, m.created_at, m.updated_at, m.pending_action, m.pending_version_id, m.published_at`
 
 const versionCols = `v.id, v.model_id, v.version_no, v.display_name, v.vendor, v.model_type, v.context_window,
   v.description, v.billing_mode, v.prices, v.frozen_at, v.created_at, v.updated_at`
@@ -47,13 +57,21 @@ const versionCols = `v.id, v.model_id, v.version_no, v.display_name, v.vendor, v
 type scanner interface{ Scan(dest ...any) error }
 
 func scanModel(r scanner, m *Model) error {
-	var draft, pub sql.NullInt64
+	var draft, pub, pv sql.NullInt64
+	var action sql.NullString
+	var at sql.NullTime
 	if err := r.Scan(&m.ID, &m.Code, &m.Platform, &m.Status, &m.Access, &draft, &pub,
-		&m.LastPublishError, &m.RowVersion, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		&m.LastPublishError, &m.RowVersion, &m.CreatedAt, &m.UpdatedAt, &action, &pv, &at); err != nil {
 		return err
 	}
 	m.DraftVersionID = nullID(draft)
 	m.PublishedVersionID = nullID(pub)
+	m.PendingAction = action.String
+	m.PendingVersionID = nullID(pv)
+	if at.Valid {
+		t := at.Time
+		m.PublishedAt = &t
+	}
 	return nil
 }
 
@@ -543,20 +561,30 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 
 // SetAccess sets who may use the model. It is the model's, not a version's:
 // it applies at once and creates no draft. Setting the current value writes
-// nothing.
+// nothing. On a served model the group allowlist follows at once (a model for
+// granted members only stays out of it, Target.Allowlist).
 func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion int64, access string) (*Detail, error) {
 	if err := validAccess(access); err != nil {
 		return nil, err
 	}
+	served := false
 	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		if m.Access == access {
 			return false, nil
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE gatex_models SET access = $2 WHERE id = $1`, m.ID, access)
-		return true, mapPG(err)
+		if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET access = $2 WHERE id = $1`, m.ID, access); err != nil {
+			return false, mapPG(err)
+		}
+		if served = m.Status == StatusPublished || m.PendingAction == PendingPublish; served {
+			return true, bumpDesired(ctx, tx)
+		}
+		return true, nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if served && s.up != nil {
+		return s.afterIntent(ctx, id)
 	}
 	return s.Get(ctx, id)
 }
@@ -622,34 +650,16 @@ func (s *Service) RemoveSource(ctx context.Context, actorMemberID, id, rowVersio
 	return s.Get(ctx, id)
 }
 
-// SetStatus delists a published model or relists a delisted one. It changes
-// the status only; the gateway follows in S2.
-func (s *Service) SetStatus(ctx context.Context, actorMemberID, id, rowVersion int64, status string) (*Detail, error) {
-	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
-		switch {
-		case status == StatusDelisted && m.Status == StatusPublished,
-			status == StatusPublished && m.Status == StatusDelisted && m.PublishedVersionID != nil:
-		default:
-			return false, ErrInvalidTransition
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE gatex_models SET status = $2 WHERE id = $1`, m.ID, status)
-		return true, mapPG(err)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.Get(ctx, id)
-}
-
 // Delete removes a model that was never published, with its versions and
-// sources (a hard delete; a published model is delisted instead).
+// sources (a hard delete; a published model is delisted instead). A model with
+// a publication in progress is delisted (cancelled) first.
 func (s *Service) Delete(ctx context.Context, id, rowVersion int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		m, err := lockModel(ctx, tx, id, rowVersion)
 		if err != nil {
 			return err
 		}
-		if m.PublishedVersionID != nil || m.Status != StatusDraft {
+		if m.PublishedVersionID != nil || m.Status != StatusDraft || m.PendingAction != "" {
 			return ErrNotDeletable
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM gatex_models WHERE id = $1`, id)

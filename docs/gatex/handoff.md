@@ -1,6 +1,14 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★ 22:35 重启后（以本节为准，其次是 17:55 节）
+## ★★★ 11-27 02:15（以本节为准）
+
+- **feat HEAD `3f0e11ca1`**（本节提交之前）：S3 成员级模型授权已合入（`b71e66b0d`..`3f0e11ca1`，两份评审 A–O 全修，迁移 0012、0013，上游 `users` 表加了语句级触发器，只监听 status/deleted_at）；决定 12 供应商表单、13 限流策略单页、14 成员限额总览（`384a50039`）、15 改回授权时恢复原授权。复验：go build、tripwire、vue-tsc、vitest 110 文件 1844 用例全过；feat 串行集成 8 包全过（`scratchpad/feat-integration-3f0e11ca1.log`）。
+- **walkenv 已换成 `3f0e11ca1`**（旧二进制留为 `sub2api.c538bcaf5`）：供应商两步表单、限流策略单页+详情抽屉、成员限额页签、模型授权端到端都走过：`deepseek-chat` 设为仅授权并重新发布，兜底白名单仍是 `gatex:none`；未授权 frank 404 → 授权后 200；erin 404。截图 `walk2-*.webp`。
+- **公网预览实例**：http://159.195.233.148:38090/ （netcup，token-go 公网机），compose 项目 `gatex-preview` 在 `/opt/gatex-preview`，只开 38090，PG/Redis 无主机端口。管理员账号在 `/Users/qqz/work/ai-workspace/DIG/GateX-preview-deploy/admin-credentials.txt`（不入库）。运维与更新步骤见同目录 `README.md`。本机 v2rayN 转发明文 HTTP 不稳（并发 13/30 出错，直连 0/30），浏览器要对这个 IP 直连。
+- 没有代理在跑任务；impl-s3、fe-prov2、fe-limits2、s3-review、s3-sec 都已交付、空闲。
+- 小问题待派（上次走查发现）：目录「不能发布」提示不读 `data.field`；`catalog.HealthOf` 不看是否供应商账号。
+
+## ★★ 22:35 重启后
 
 - **环境恢复**：本机 PG17 因重启残留 `postmaster.pid`（PID 1199 已被 Safari 进程占用）起不来，删锁后 `brew services restart postgresql@17` 正常；Docker Desktop 已启动。walkenv 直接在备份目录 `/Users/qqz/work/ai-workspace/DIG/GateX-walkenv-backup/` 里跑（脚本用相对路径），后端是 `c538bcaf5` 构建。
 - **walkenv 走查补完（c538bcaf5）**：frank 在公共分组 9 建 Key 10；调 `deepseek-chat` 200，用量行按目录价计费正确（18×0.27 + 24×1.1 = 31.26 微美元，倍率 1）；未发布的 `deepseek-reasoner` 404；UI 下架 `deepseek-chat` 后立即 404，账号 8 退出分组 9、白名单回到 `gatex:none`、`applied_rev = desired_rev = 2`、供应商映射未动。截图 `catalog-walk-delisted.webp`。探测脚本 `scratchpad/walk/pub.mjs`（本会话 scratchpad）。

@@ -8,6 +8,12 @@
 2. 机器只有 16GB 内存：**同一时间只跑一套集成测试**（先 `pgrep -fl "go test -tags integration"`），一律带 `-p 1`；vitest 用 `--maxWorkers=2`。新会话全局有 `GOFLAGS=-p=2`、`VITEST_MAX_FORKS=2`。
 3. 等 S2、S4 的报告，按第 3 节流程复验合并。
 
+## 0a. 13:13 更新：团队已按用户要求全部停下
+
+- **S2 已 cherry-pick 到 feat**（`2107ef36f` 后端、`83b30effc` 前端；原提交 `8589d0b6d`、`f93f04b3d`），go build、vue-tsc、tripwire 通过；**还没做**：feat 上的集成测试、独立评审（`s2-review` 刚启动就按用户要求停了，需重开）、walkenv 走查。b-catalog 自测：集成全过；真实网关证明发布后 200、下架后 404，用量行计费正确（`scratchpad/catalog-s2/proof/`）。
+- b-catalog 报告里要裁决的点：空映射账号只允许同名编码（别名 400）；非空映射账号新增的编码在该账号的其他分组也可用（上游映射按账号，不加钩子避免不了）；access=granted 的模型在 S3 之前不进白名单（失败关闭）；下架后 WS 开关不恢复；凭据读改写与管理员并发编辑会竞争（漂移检测能发现）；公共分组被管理员删掉后不重建；空白名单用哨兵 `gatex:none`；简易模式发布返回 503。
+- S4（b-rate）的集成测试已停，工作区可能有未提交改动，重启后先看它的一行回报和 `git -C scratchpad/rate/wt status`。
+
 ## 1. 仓库与分支
 
 - 仓库 `/Users/qqz/work/ai-workspace/DIG/GateX`；`upstream` = `Wei-Shaw/sub2api`（推送已禁用），基线 v0.2.24（`5c2982a81`）。

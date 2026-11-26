@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
-import { bumpMockCatalogModel, mockCatalogModel } from '@/api/mock/catalogData'
+import { bumpMockCatalogModel, failNextMockPublish, mockCatalogModel, setMockCatalogDrift } from '@/api/mock/catalogData'
 import CatalogAdminView from '../CatalogAdminView.vue'
 import { $, $$, answered, btn, captureRequests, click, menuItem, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -33,12 +33,23 @@ const dialogButton = (title: string, label: string) => {
   return dialog ? btn(label, dialog) : undefined
 }
 
-async function mount(url = '/platform/models') {
+const gatewayReads = () => cap.calls.filter((c) => c.method === 'GET' && c.url.endsWith('/catalog/gateway'))
+
+async function mount(url = '/platform/models', before?: () => Promise<void>) {
   cap = captureRequests()
-  const r = await mountView(CatalogAdminView, '/platform/models', 'admin@gatex.dev', 0, url)
+  const r = await mountView(CatalogAdminView, '/platform/models', 'admin@gatex.dev', 0, url, before)
   await waitFor(() => rows().length > 0 || !!$('[data-test^=list-]'))
+  await waitFor(() => gatewayReads().length > 0)
+  await answered()
   await flushPromises()
   return r
+}
+
+/** A row action behind a confirmation. */
+async function confirmed(code: string, label: string) {
+  click(await rowMenu(code, label))
+  await waitFor(() => !!$('[data-test=confirm-ok]'))
+  click($('[data-test=confirm-ok]'))
 }
 
 async function openEdit(code: string) {
@@ -101,13 +112,17 @@ describe('list (GET /gatex/admin/catalog/models)', () => {
     expect(cell('text-embedding-3-large', 'row-sources')).toBe('1 / 2 可用')
     expect(cell('kimi-k2', 'row-sources')).toBe('无')
     expect(rowOf('gpt-5').querySelector('[data-test=row-sources]')!.getAttribute('title')).toContain('openai-limited · gpt-5 · 暂停调度')
-    expect(cell('gpt-4o', 'row-status')).toBe('已上架待发布')
+    expect(cell('gpt-4o', 'row-status')).toBe('已发布待发布')
     expect(rowOf('gpt-4o').querySelector('[data-test=row-pending]')).not.toBeNull()
-    expect(cell('gpt-5', 'row-status')).toBe('已上架')
+    expect(cell('gpt-5', 'row-status')).toBe('已发布')
     expect(cell('claude-opus-5-5', 'row-status')).toBe('已下架仅授权成员')
     expect(rowOf('claude-opus-5-5').querySelector('[data-test=row-access]')).not.toBeNull()
     expect(rowOf('gpt-5').querySelector('[data-test=row-access]')).toBeNull()
     expect(cell('gemini-2.5-pro', 'row-status')).toBe('草稿')
+    // A publication whose reconciliation failed: the error is on the row.
+    expect(cell('gpt-image-1', 'row-status')).toBe('草稿发布失败')
+    expect(cell('gpt-image-1', 'row-error')).toBe('create route gpt-image-1: upstream error')
+    expect(rowOf('gpt-5').querySelector('[data-test=row-error]')).toBeNull()
   })
 
   it('filters come from the address and go to the server', async () => {
@@ -133,11 +148,70 @@ describe('list (GET /gatex/admin/catalog/models)', () => {
 })
 
 describe('row actions', () => {
-  it('access on every row; published: 下架; delisted: 重新上架; never-published draft: 删除; nothing else', async () => {
+  it('the publish action fits the row; access on every row; 下架 when published; 删除 for a never-published draft', async () => {
     await mount()
     expect(await menuLabels('gpt-5')).toEqual(['设为仅授权成员', '下架'])
-    expect(await menuLabels('claude-opus-5-5')).toEqual(['设为所有人可用', '重新上架'])
+    expect(await menuLabels('gpt-4o')).toEqual(['发布更新', '设为仅授权成员', '下架'])
+    expect(await menuLabels('claude-opus-5-5')).toEqual(['重新发布', '设为所有人可用'])
+    expect(await menuLabels('gemini-2.5-pro')).toEqual(['发布', '设为仅授权成员', '删除'])
+    expect(await menuLabels('gpt-image-1')).toEqual(['重试发布', '设为仅授权成员', '取消发布'])
+  })
+
+  it('发布 asks first, sends the row version, and the row is 已发布', async () => {
+    await mount()
+    click(await rowMenu('gemini-2.5-pro', '发布'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('「gemini-2.5-pro」将发布到公共网关')
+    expect(cap.where('POST', '/publish')).toHaveLength(0)
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => cell('gemini-2.5-pro', 'row-status') === '已发布')
+    expect(cap.where('POST', '/catalog/models/5/publish')[0].body).toEqual({ row_version: 1 })
+    expect(toasts()).toContain('已发布')
+    expect(mockCatalogModel(5)!.published!.frozen).toBe(true)
+  })
+
+  it('a failed publication keeps the change: the row shows the error, the banner offers 重新对账', async () => {
+    await mount()
+    setMockCatalogDrift([])
+    failNextMockPublish('create route gemini-2.5-pro: upstream error')
+    await confirmed('gemini-2.5-pro', '发布')
+    await waitFor(() => !!rowOf('gemini-2.5-pro').querySelector('[data-test=row-error]'))
+    await answered()
+    expect(cell('gemini-2.5-pro', 'row-status')).toBe('草稿发布失败')
+    expect(cell('gemini-2.5-pro', 'row-error')).toBe('create route gemini-2.5-pro: upstream error')
+    expect(toasts()).toContain('网关更新失败，改动已保留，重新对账即可完成')
+    expect($('[data-test=drift-title]')!.textContent).toBe('上次对账失败：create route gemini-2.5-pro: upstream error')
+  })
+
+  it('the drift banner lists what differs; 重新对账 clears it and applies what was queued', async () => {
+    await mount()
+    expect($('[data-test=drift-title]')!.textContent).toBe('公共网关与目录不一致（1 处）')
+    expect($$('[data-test=drift-item]').map((e) => e.textContent!.trim())).toEqual(['账号 6 · mapping gpt-5 is "gpt-5-mini", applied "gpt-5"'])
+    click($('[data-test=catalog-reconcile]'))
+    await waitFor(() => !$('[data-test=catalog-drift]'))
+    await answered()
+    expect(cap.where('POST', '/catalog/reconcile')).toHaveLength(1)
+    expect(toasts()).toContain('对账完成')
+    expect(cell('gpt-image-1', 'row-status')).toBe('已发布')
+    expect(rowOf('gpt-image-1').querySelector('[data-test=row-error]')).toBeNull()
+  })
+
+  it('取消发布 drops a publication that never completed', async () => {
+    await mount()
+    await confirmed('gpt-image-1', '取消发布')
+    await waitFor(() => !rowOf('gpt-image-1').querySelector('[data-test=row-error]'))
+    expect(cap.where('POST', '/catalog/models/7/delist')).toHaveLength(1)
+    expect(cell('gpt-image-1', 'row-status')).toBe('草稿')
+    expect(toasts()).toContain('已取消发布')
+  })
+
+  it('no publication on a server without it: the actions are not offered', async () => {
+    await mount('/platform/models', async () => {
+      setMockFault({ method: 'GET', path: '/gatex/admin/catalog/gateway', status: 200, body: { code: 0, message: 'success', data: { available: false, group_id: null, channel_id: null, desired_rev: 0, applied_rev: 0, pending_models: 0, last_error: '', last_reconciled_at: null, drift: [] } }, times: 1 })
+    })
+    expect($('[data-test=catalog-drift]')).toBeNull()
     expect(await menuLabels('gemini-2.5-pro')).toEqual(['设为仅授权成员', '删除'])
+    expect(await menuLabels('gpt-5')).toEqual(['设为仅授权成员'])
   })
 
   it('access applies at once and makes no draft (nothing to publish)', async () => {
@@ -169,11 +243,11 @@ describe('row actions', () => {
     expect(toasts()).toContain('已下架')
   })
 
-  it('重新上架 needs no confirmation', async () => {
+  it('重新发布 lists a delisted model again', async () => {
     await mount()
-    click(await rowMenu('claude-opus-5-5', '重新上架'))
-    await waitFor(() => cell('claude-opus-5-5', 'row-status') === '已上架仅授权成员')
-    expect(cap.where('POST', '/catalog/models/4/relist')).toHaveLength(1)
+    await confirmed('claude-opus-5-5', '重新发布')
+    await waitFor(() => cell('claude-opus-5-5', 'row-status') === '已发布仅授权成员')
+    expect(cap.where('POST', '/catalog/models/4/publish')).toHaveLength(1)
   })
 
   it('删除 of a draft asks first, then the row is gone', async () => {
@@ -195,7 +269,7 @@ describe('row actions', () => {
     await waitFor(() => toasts().includes('模型刚被修改过，已载入最新内容'))
     await answered()
     expect(lists().length).toBe(2)
-    expect(cell('gpt-5', 'row-status')).toBe('已上架')
+    expect(cell('gpt-5', 'row-status')).toBe('已发布')
   })
 })
 
@@ -211,7 +285,7 @@ describe('the drawer: edit the draft', () => {
     expect(val('cf-cache_read_price')).toBe('1')
     const sources = $$('[data-test=cf-source-list] li').map((li) => li.querySelector('.truncate')!.textContent!.trim())
     expect(sources).toEqual(['openai-main', 'openai-limited'])
-    // No publish here (slice S2); access is not the draft's (a row action).
+    // Publishing is a row action, not the drawer's; access is not the draft's either.
     expect(btn('发布')).toBeUndefined()
     expect($('form#catalog-form')!.textContent).not.toContain('可用范围')
     expect($('form#catalog-form')!.textContent).not.toContain('仅授权成员')
@@ -240,7 +314,7 @@ describe('the drawer: edit the draft', () => {
     expect(after.row_version).toBe(before.row_version)
     expect(after.draft!.id).toBe(before.published!.id)
     await waitFor(() => lists().length === 2)
-    expect(cell('gpt-5', 'row-status')).toBe('已上架')
+    expect(cell('gpt-5', 'row-status')).toBe('已发布')
   })
 
   it('saves the whole draft per token with the row version; the list keeps the published price', async () => {

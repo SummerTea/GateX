@@ -9,6 +9,16 @@
       </template>
     </PageHeader>
 
+    <div v-if="gatewayIssue" class="mb-4 flex items-start justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-drift">
+      <div class="min-w-0">
+        <p class="font-medium" data-test="drift-title">{{ gatewayIssue }}</p>
+        <ul v-if="gateway?.drift.length" class="mt-1 space-y-0.5 text-caption">
+          <li v-for="(d, i) in gateway.drift.slice(0, 5)" :key="i" class="truncate" :title="d.detail" data-test="drift-item">{{ t(`catalogAdmin.gateway.kind.${d.kind}`) }} {{ d.ref }} · {{ d.detail }}</li>
+        </ul>
+      </div>
+      <GxButton size="sm" :loading="reconciling" data-test="catalog-reconcile" @click="onReconcile">{{ t('catalogAdmin.gateway.reconcile') }}</GxButton>
+    </div>
+
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('catalogAdmin.filter.search')">
         <template #default="{ id }">
@@ -54,9 +64,11 @@
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5" data-test="row-status">
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
-              <GxTag v-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
+              <GxTag v-if="row.pending_action && row.last_publish_error" tone="danger" data-test="row-failed">{{ t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed') }}</GxTag>
+              <GxTag v-else-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
               <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>
+            <span v-if="row.pending_action && row.last_publish_error" class="mt-0.5 block max-w-[280px] truncate text-caption text-danger-700" :title="row.last_publish_error" data-test="row-error">{{ row.last_publish_error }}</span>
           </template>
           <template #cell-updated="{ row }">
             <span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span>
@@ -77,9 +89,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { deleteCatalogModel, listCatalogModels, setCatalogAccess, setCatalogListed, type CatalogAccess, type CatalogListItem, type CatalogSource, type CatalogStatus } from '@/api/catalog'
+import {
+  deleteCatalogModel,
+  delistCatalogModel,
+  getCatalogGateway,
+  listCatalogModels,
+  publishCatalogModel,
+  reconcileCatalog,
+  setCatalogAccess,
+  type CatalogAccess,
+  type CatalogGateway,
+  type CatalogListItem,
+  type CatalogSource,
+  type CatalogStatus
+} from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
@@ -147,18 +172,74 @@ function statusBadge(s: CatalogStatus): string {
   return s === 'published' ? 'success' : s === 'delisted' ? 'inactive' : 'neutral'
 }
 
-/** Access is the model's, applied at once (not a draft change): its own action, confirmed. */
+/** Which publish action a row offers: none when its published version is current. */
+function publishKind(row: CatalogListItem): 'first' | 'update' | 'again' | 'retry' | null {
+  if (row.pending_action === 'publish') return 'retry'
+  if (row.status === 'draft') return 'first'
+  if (row.status === 'delisted') return 'again'
+  return row.pending_draft ? 'update' : null
+}
+
+/** Access is the model's, applied at once (not a draft change): its own action, confirmed. Publication needs the gateway. */
 function menuItems(row: CatalogListItem): RowMenuItem[] {
   const next: CatalogAccess = row.access === 'granted' ? 'all' : 'granted'
-  const items: RowMenuItem[] = [
-    { key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: t(`catalogAdmin.accessMessage.${next}`, { code: row.code }) } }
-  ]
-  if (row.status === 'published') items.push({ key: 'delist', label: t('catalogAdmin.delist'), confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
-  if (row.status === 'delisted') items.push({ key: 'relist', label: t('catalogAdmin.relist'), confirm: false })
-  if (row.status === 'draft' && !row.code_locked) {
+  const items: RowMenuItem[] = []
+  const pk = publishKind(row)
+  if (gateway.value?.available && pk) {
+    items.push({ key: 'publish', label: t(`catalogAdmin.publish.${pk}`), confirm: { title: t(`catalogAdmin.publish.${pk}`), message: t(`catalogAdmin.publishMessage.${pk}`, { code: row.code }) } })
+  }
+  items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: t(`catalogAdmin.accessMessage.${next}`, { code: row.code }) } })
+  if (gateway.value?.available && row.status === 'published') {
+    items.push({ key: 'delist', label: t('catalogAdmin.delist'), danger: true, confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
+  }
+  if (gateway.value?.available && row.status === 'draft' && row.pending_action === 'publish') {
+    items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
+  }
+  if (row.status === 'draft' && !row.code_locked && !row.pending_action) {
     items.push({ key: 'delete', label: t('catalogAdmin.delete'), danger: true, confirm: { title: t('catalogAdmin.delete'), message: t('catalogAdmin.deleteMessage', { code: row.code }) } })
   }
   return items
+}
+
+/* ---------------- the public gateway ---------------- */
+
+const gateway = ref<CatalogGateway | null>(null)
+const reconciling = ref(false)
+
+const gatewayIssue = computed(() => {
+  const g = gateway.value
+  if (!g?.available) return ''
+  if (g.drift.length) return t('catalogAdmin.gateway.drift', { n: g.drift.length })
+  if (g.last_error) return t('catalogAdmin.gateway.lastError', { error: g.last_error })
+  return ''
+})
+
+/** The banner is advisory: a failed read leaves the page as it is. */
+async function loadGateway(): Promise<void> {
+  try {
+    gateway.value = await getCatalogGateway()
+  } catch {
+    /* keep the last state */
+  }
+}
+
+onMounted(loadGateway)
+
+async function refresh(): Promise<void> {
+  await Promise.all([list.reload(), loadGateway()])
+}
+
+async function onReconcile(): Promise<void> {
+  reconciling.value = true
+  try {
+    await reconcileCatalog()
+    toast.success(t('catalogAdmin.toast.reconciled'))
+  } catch (e) {
+    toast.error(errorMessage(e))
+  } finally {
+    reconciling.value = false
+    await refresh()
+  }
 }
 
 const drawerOpen = ref(false)
@@ -179,22 +260,27 @@ async function onAction(key: string, row: CatalogListItem): Promise<void> {
     if (key === 'edit') {
       editingId.value = row.id
       drawerOpen.value = true
-    } else if (key === 'delist' || key === 'relist') {
-      await setCatalogListed(row.id, row.row_version, key === 'relist')
-      toast.success(t(key === 'relist' ? 'catalogAdmin.toast.relisted' : 'catalogAdmin.toast.delisted'))
-      await list.reload()
+    } else if (key === 'publish') {
+      await publishCatalogModel(row.id, row.row_version)
+      toast.success(t('catalogAdmin.toast.published'))
+      await refresh()
+    } else if (key === 'delist' || key === 'cancel') {
+      await delistCatalogModel(row.id, row.row_version)
+      toast.success(t(key === 'cancel' ? 'catalogAdmin.toast.cancelled' : 'catalogAdmin.toast.delisted'))
+      await refresh()
     } else if (key === 'access-all' || key === 'access-granted') {
       await setCatalogAccess(row.id, row.row_version, key === 'access-all' ? 'all' : 'granted')
       toast.success(t('catalogAdmin.toast.access'))
-      await list.reload()
+      await refresh()
     } else if (key === 'delete') {
       await deleteCatalogModel(row.id, row.row_version)
       toast.success(t('catalogAdmin.toast.deleted'))
       await list.reload()
     }
   } catch (e) {
+    // A failed reconciliation keeps the change: the row shows the error, the banner offers 重新对账.
     toast.error(errorKey(e) === 'GATEX_MODEL_CHANGED' ? t('catalogAdmin.toast.stale') : errorMessage(e))
-    await list.reload()
+    await refresh()
   }
 }
 </script>

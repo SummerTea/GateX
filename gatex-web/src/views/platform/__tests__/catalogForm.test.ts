@@ -28,6 +28,8 @@ const detail = (over: Partial<CatalogDetail> = {}): CatalogDetail => ({
   last_publish_error: '',
   code_locked: true,
   pending_draft: true,
+  pending_action: '',
+  published_at: '2026-11-02T00:00:00Z',
   created_at: '2026-11-01T00:00:00Z',
   updated_at: '2026-11-25T00:00:00Z',
   draft: version(),

@@ -5,12 +5,26 @@
  */
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { getCatalogModel, listCatalogModels, listSourceCandidates, setCatalogAccess, updateCatalogModel, type CatalogDetail } from '../catalog'
+import {
+  delistCatalogModel,
+  getCatalogGateway,
+  getCatalogModel,
+  listCatalogModels,
+  listSourceCandidates,
+  publishCatalogModel,
+  reconcileCatalog,
+  setCatalogAccess,
+  updateCatalogModel,
+  type CatalogDetail
+} from '../catalog'
 import { installMock, resetMockState } from '../mock'
+import { failNextMockPublish } from '../mock/catalogData'
 import { useSessionStore } from '@/stores/session'
 import { formFromDetail, updateBody } from '@/views/platform/catalog/catalogForm'
 
-const MODEL_KEYS = ['access', 'code', 'code_locked', 'created_at', 'id', 'last_publish_error', 'pending_draft', 'platform', 'row_version', 'status', 'updated_at']
+const MODEL_KEYS = ['access', 'code', 'code_locked', 'created_at', 'id', 'last_publish_error', 'pending_action', 'pending_draft', 'platform', 'published_at', 'row_version', 'status', 'updated_at']
+/** TestCatalogPublishOverHTTP pins the same keys (JSONEq of the first GET /gateway). */
+const GATEWAY_KEYS = ['applied_rev', 'available', 'channel_id', 'desired_rev', 'drift', 'group_id', 'last_error', 'last_reconciled_at', 'pending_models']
 const DETAIL_KEYS = [...MODEL_KEYS, 'draft', 'published'].sort()
 const LIST_KEYS = [...MODEL_KEYS, 'version'].sort()
 const VERSION_KEYS = ['billing_mode', 'context_window', 'description', 'display_name', 'frozen', 'id', 'model_type', 'prices', 'sources', 'updated_at', 'vendor', 'version_no']
@@ -43,6 +57,14 @@ describe('catalog mock: the wire shape of the handler', () => {
     expect(keys(d.draft)).toEqual(VERSION_KEYS)
     expect(keys(d.published)).toEqual(VERSION_KEYS)
     expect(keys(d.draft!.sources[0])).toEqual(SOURCE_KEYS)
+  })
+
+  it('gateway keys; reconcile reports what it did', async () => {
+    const g = await getCatalogGateway()
+    expect(keys(g)).toEqual(GATEWAY_KEYS)
+    for (const d of g.drift) expect(keys(d)).toEqual(['detail', 'kind', 'ref'])
+    const r = await reconcileCatalog()
+    expect(keys(r)).toEqual(['changes', 'delisted', 'published'])
   })
 
   it('candidates need the platform', async () => {
@@ -98,6 +120,36 @@ describe('catalog mock: drafts', () => {
     await expect(setCatalogAccess(1, d.row_version, 'all')).rejects.toMatchObject({ status: 409, reason: 'GATEX_MODEL_CHANGED' })
     // The draft save does not carry it.
     expect(updateBody(formFromDetail(a), a.row_version)).not.toHaveProperty('access')
+  })
+
+  it('publish freezes the draft; a failed reconciliation keeps the intent until 重新对账', async () => {
+    // A draft without a source cannot be published.
+    const kimi = await getCatalogModel(6)
+    await expect(publishCatalogModel(6, kimi.row_version)).rejects.toMatchObject({ status: 400, reason: 'GATEX_MODEL_NOT_PUBLISHABLE' })
+
+    const g = await getCatalogModel(5)
+    failNextMockPublish('create route gemini-2.5-pro: upstream error')
+    const err = await publishCatalogModel(5, g.row_version).catch((e: unknown) => e)
+    expect(err).toMatchObject({ status: 502, reason: 'GATEX_MODEL_PUBLISH_FAILED' })
+    const kept = (err as { data: { model: CatalogDetail } }).data.model
+    expect(kept).toMatchObject({ status: 'draft', pending_action: 'publish', last_publish_error: 'create route gemini-2.5-pro: upstream error' })
+    expect(kept.draft!.frozen).toBe(true)
+    expect((await getCatalogGateway()).last_error).toBe('create route gemini-2.5-pro: upstream error')
+
+    const r = await reconcileCatalog()
+    expect(r.published).toContain(5)
+    const done = await getCatalogModel(5)
+    expect(done).toMatchObject({ status: 'published', pending_action: '', last_publish_error: '', code_locked: true })
+    expect(done.published_at).not.toBeNull()
+    const gw = await getCatalogGateway()
+    expect(gw.drift).toEqual([])
+    expect(gw.last_error).toBe('')
+
+    // Delist, then publish again (relist).
+    const off = await delistCatalogModel(5, done.row_version)
+    expect(off.status).toBe('delisted')
+    const on = await publishCatalogModel(5, off.row_version)
+    expect(on.status).toBe('published')
   })
 
   it('errors name their field or source account', async () => {

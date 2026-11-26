@@ -5,7 +5,10 @@
  * - Every write carries the model's `row_version`; another write in between answers 409 GATEX_MODEL_CHANGED.
  * - Prices use upstream's channel pricing units: token prices in USD per token, `per_request_price` in USD per
  *   request. The page shows token prices per million tokens (see views/platform/catalog/catalogForm.ts).
- * - Nothing is published here (slice S2); delist / relist only change the status.
+ * - Publishing (S2) freezes the draft and reconciles the public gateway (one composite group upstream). A
+ *   reconciliation that fails keeps the intent: 502 GATEX_MODEL_PUBLISH_FAILED with `data.model`, the row shows
+ *   `pending_action` and `last_publish_error`, and 重新对账 (reconcileCatalog) completes it. Publishing a delisted
+ *   model lists it again.
  * - Error data: `field` names an invalid field (`code` for a taken code), `account_id` the source an error is about.
  */
 import { http } from './http'
@@ -71,8 +74,40 @@ export interface CatalogModelBase {
   code_locked: boolean
   /** A draft differs from the published version. */
   pending_draft: boolean
+  /** A publication not yet applied to the gateway (only after a failed reconciliation). */
+  pending_action: CatalogPendingAction
+  published_at: string | null
   created_at: string
   updated_at: string
+}
+
+export type CatalogPendingAction = '' | 'publish' | 'delist'
+
+export interface CatalogDrift {
+  kind: 'group' | 'channel' | 'route' | 'pricing' | 'account'
+  ref: string
+  detail: string
+}
+
+/** The public gateway: the composite group and channel publication maintains upstream. */
+export interface CatalogGateway {
+  /** Publication is wired on this server (not in simple mode). */
+  available: boolean
+  group_id: number | null
+  channel_id: number | null
+  desired_rev: number
+  applied_rev: number
+  pending_models: number
+  last_error: string
+  last_reconciled_at: string | null
+  /** Upstream differs from what the last reconciliation wrote. */
+  drift: CatalogDrift[]
+}
+
+export interface ReconcileResult {
+  changes: string[]
+  published: number[]
+  delisted: number[]
 }
 
 /** A list row: `version` is the published version when there is one, else the draft. */
@@ -167,9 +202,23 @@ export async function removeCatalogSource(id: number, rowVersion: number, accoun
   return (await http.delete<CatalogDetail>(`${C}/models/${id}/sources/${accountId}`, { params: { row_version: rowVersion } })).data
 }
 
-/** Status only (published -> delisted, delisted -> published); the gateway follows in S2. */
-export async function setCatalogListed(id: number, rowVersion: number, listed: boolean): Promise<CatalogDetail> {
-  return (await http.post<CatalogDetail>(`${C}/models/${id}/${listed ? 'relist' : 'delist'}`, { row_version: rowVersion })).data
+/** Publishes the draft (or lists a delisted model again) and reconciles the gateway. */
+export async function publishCatalogModel(id: number, rowVersion: number): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models/${id}/publish`, { row_version: rowVersion })).data
+}
+
+/** Takes a published model off the gateway (or cancels a publication that did not complete). */
+export async function delistCatalogModel(id: number, rowVersion: number): Promise<CatalogDetail> {
+  return (await http.post<CatalogDetail>(`${C}/models/${id}/delist`, { row_version: rowVersion })).data
+}
+
+/** 重新对账: writes the whole published state to the gateway again. */
+export async function reconcileCatalog(): Promise<ReconcileResult> {
+  return (await http.post<ReconcileResult>(`${C}/reconcile`)).data
+}
+
+export async function getCatalogGateway(signal?: AbortSignal): Promise<CatalogGateway> {
+  return (await http.get<CatalogGateway>(`${C}/gateway`, { signal })).data
 }
 
 /** Who may use the model; applies at once (no draft, nothing to publish). */

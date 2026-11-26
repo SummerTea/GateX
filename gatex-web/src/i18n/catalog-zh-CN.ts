@@ -13,7 +13,11 @@ export const catalogApiErrors = {
   GATEX_MODEL_PLATFORM_MISMATCH: '来源账号的平台与模型不一致',
   GATEX_MODEL_NOT_DELETABLE: '只有从未发布过的草稿可以删除',
   GATEX_MODEL_INVALID_STATE: '当前状态下不能这样操作',
-  GATEX_MODEL_VERSION_FROZEN: '这个版本刚被发布，请刷新后重试'
+  GATEX_MODEL_VERSION_FROZEN: '这个版本刚被发布，请刷新后重试',
+  GATEX_MODEL_PUBLISH_FAILED: '网关更新失败，改动已保留，重新对账即可完成',
+  GATEX_MODEL_PUBLISH_UNAVAILABLE: '当前服务器不支持发布模型',
+  GATEX_MODEL_NOT_PUBLISHABLE: '模型还不能发布：需要启用的来源和完整的价格',
+  GATEX_MODEL_SOURCE_NEEDS_MAPPING: '来源账号没有模型映射，别名无法生效：请用上游模型名作为编码，或先给账号配置映射'
 }
 
 /** Messages of the 模型目录 management page (platform administrator): merged into the catalogue as `catalogAdmin` by ./index.ts. */
@@ -22,12 +26,29 @@ export default {
   edit: '编辑',
   delete: '删除',
   delist: '下架',
-  relist: '重新上架',
+  // Publication (S2): one action, named for what it does to this row.
+  publish: { first: '发布', update: '发布更新', again: '重新发布', retry: '重试发布' },
+  cancelPublish: '取消发布',
+  publishMessage: {
+    first: '「{code}」将发布到公共网关，立即生效。确定继续吗？',
+    update: '「{code}」的草稿将替换当前已发布的版本，立即生效。确定继续吗？',
+    again: '「{code}」将重新发布，立即生效。确定继续吗？',
+    retry: '将再次把「{code}」写入公共网关。确定继续吗？'
+  },
+  cancelPublishMessage: '「{code}」的发布将被取消，已写入网关的部分会被移除。确定继续吗？',
+  publishFailed: '发布失败',
+  delistFailed: '下架失败',
+  gateway: {
+    drift: '公共网关与目录不一致（{n} 处）',
+    lastError: '上次对账失败：{error}',
+    reconcile: '重新对账',
+    kind: { group: '分组', channel: '渠道', route: '路由', pricing: '定价', account: '账号' }
+  },
   empty: '目录里还没有模型',
   filter: { search: '搜索', searchPlaceholder: '模型编码、名称或厂商', platform: '平台', status: '状态' },
   // The column carries the unit of token prices once; a per-request row says its own unit.
   col: { model: '模型', platform: '平台', price: '价格（$ / 百万 Token）', sources: '来源', status: '状态', updated: '更新时间', actions: '操作' },
-  status: { draft: '草稿', published: '已上架', delisted: '已下架' },
+  status: { draft: '草稿', published: '已发布', delisted: '已下架' },
   pending: '待发布',
   price: { token: '${input} / ${output}', request: '${price} / 次', none: '未定价' },
   sourcesTitle: '{healthy} / {total} 可用',
@@ -44,8 +65,18 @@ export default {
   },
   billing: { token: '按 Token', per_request: '按次', image: '按图片', video: '按视频' },
   deleteMessage: '草稿「{code}」将被永久删除。确定继续吗？',
-  delistMessage: '「{code}」将标记为已下架。确定继续吗？',
-  toast: { created: '已创建', saved: '已保存', deleted: '已删除', delisted: '已下架', relisted: '已重新上架', access: '可用范围已更新', stale: '模型刚被修改过，已载入最新内容' },
+  delistMessage: '「{code}」将从公共网关移除，之后调用它的请求会失败。确定继续吗？',
+  toast: {
+    created: '已创建',
+    saved: '已保存',
+    deleted: '已删除',
+    published: '已发布',
+    delisted: '已下架',
+    cancelled: '已取消发布',
+    reconciled: '对账完成',
+    access: '可用范围已更新',
+    stale: '模型刚被修改过，已载入最新内容'
+  },
   conflict: {
     message: '这个模型刚被别人修改过。你的修改还在，再次保存将以你的内容为准。',
     useLatest: '改用最新内容'

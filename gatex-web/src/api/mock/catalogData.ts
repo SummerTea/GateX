@@ -6,9 +6,25 @@
  * (its own call, no draft), code and platform are fixed once published, sources must be API key accounts of the
  * model's platform (errors name the account), prices are per token and unknown price keys are refused. Source
  * health comes from the accounts mock (the 模型供应商 page's data).
+ *
+ * Publication (S2): publish freezes the version and, unless a failure is armed (failNextMockPublish), applies it
+ * at once; a failure keeps the intent (pending_action, last_publish_error, 502 GATEX_MODEL_PUBLISH_FAILED with
+ * data.model) until 重新对账 applies it. The gateway reports drift (setMockCatalogDrift) until a reconcile.
  */
 import { PLATFORMS } from '@/views/platform/providers/labels'
-import type { CatalogCandidate, CatalogDetail, CatalogListItem, CatalogPrices, CatalogSource, CatalogVersion, SourceHealth } from '../catalog'
+import type {
+  CatalogCandidate,
+  CatalogDetail,
+  CatalogDrift,
+  CatalogGateway,
+  CatalogListItem,
+  CatalogPendingAction,
+  CatalogPrices,
+  CatalogSource,
+  CatalogVersion,
+  ReconcileResult,
+  SourceHealth
+} from '../catalog'
 import { mockAccountsSnapshot } from './accountsData'
 import { MockReply } from './teamData'
 
@@ -42,6 +58,10 @@ interface StoredModel {
   last_publish_error: string
   draft: StoredVersion | null
   published: StoredVersion | null
+  pending_action: CatalogPendingAction
+  /** The version a pending publish names. */
+  pending: StoredVersion | null
+  published_at: string | null
   created_at: string
   updated_at: string
 }
@@ -81,6 +101,9 @@ function seed(): StoredModel[] {
     last_publish_error: '',
     draft,
     published,
+    pending_action: '',
+    pending: null,
+    published_at: published ? ago(updatedAgo + DAY) : null,
     created_at: ago(updatedAgo + 20 * DAY),
     updated_at: ago(updatedAgo),
     ...extra
@@ -92,7 +115,8 @@ function seed(): StoredModel[] {
   const opus = version(1, { display_name: 'Claude Opus 5.5', vendor: 'Anthropic', context_window: 200000, prices: { input_price: perM(15), output_price: perM(75), cache_write_price: perM(18.75), cache_read_price: perM(1.5) } }, [src(7, 'claude-opus-5-5')], true, ago(6 * DAY))
   const gemini = version(1, { display_name: 'Gemini 2.5 Pro', vendor: 'Google', context_window: 1048576, prices: { input_price: perM(1.25), output_price: perM(10) } }, [src(3, 'gemini-2.5-pro')], false, ago(5 * 3600_000))
   const kimi = version(1, { display_name: 'Kimi K2', vendor: '月之暗面', context_window: 256000 }, [], false, ago(40 * 60_000))
-  const image = version(1, { display_name: 'GPT Image 1', vendor: 'OpenAI', model_type: 'image', billing_mode: 'image', prices: { per_request_price: 0.04 } }, [src(1, 'gpt-image-1')], false, ago(4 * DAY))
+  // A publication whose reconciliation failed: frozen, queued, the error on the row until 重新对账.
+  const image = version(1, { display_name: 'GPT Image 1', vendor: 'OpenAI', model_type: 'image', billing_mode: 'image', prices: { per_request_price: 0.04 } }, [src(1, 'gpt-image-1')], true, ago(4 * DAY))
   const embed = version(1, { display_name: 'Text Embedding 3 Large', vendor: 'OpenAI', model_type: 'embedding', context_window: 8191, prices: { input_price: perM(0.13), output_price: 0 } }, [src(1, 'text-embedding-3-large'), src(6, 'text-embedding-3-large', false)], true, ago(12 * DAY))
   return [
     m(1, 'gpt-5', 'openai', 'published', gpt5, gpt5, 2 * DAY),
@@ -101,17 +125,47 @@ function seed(): StoredModel[] {
     m(4, 'claude-opus-5-5', 'anthropic', 'delisted', opus, opus, 6 * DAY, { access: 'granted' }),
     m(5, 'gemini-2.5-pro', 'gemini', 'draft', gemini, null, 5 * 3600_000, { row_version: 1 }),
     m(6, 'kimi-k2', 'kimi', 'draft', kimi, null, 40 * 60_000, { row_version: 1 }),
-    m(7, 'gpt-image-1', 'openai', 'draft', image, null, 4 * DAY, { row_version: 2 }),
+    m(7, 'gpt-image-1', 'openai', 'draft', image, null, 4 * DAY, { row_version: 2, pending_action: 'publish', pending: image, last_publish_error: PUBLISH_ERROR }),
     m(8, 'text-embedding-3-large', 'openai', 'published', embed, embed, 12 * DAY)
   ]
 }
 
+const PUBLISH_ERROR = 'create route gpt-image-1: upstream error'
+
+function seedGateway(): CatalogGateway {
+  return {
+    available: true,
+    group_id: 41,
+    channel_id: 12,
+    desired_rev: 9,
+    applied_rev: 8,
+    pending_models: 1,
+    last_error: PUBLISH_ERROR,
+    last_reconciled_at: ago(2 * DAY),
+    drift: [{ kind: 'account', ref: '6', detail: 'mapping gpt-5 is "gpt-5-mini", applied "gpt-5"' }]
+  }
+}
+
 let models: StoredModel[] = seed()
 let nextId = 100
+let gateway: CatalogGateway = seedGateway()
+let failNext = ''
 
 export function resetCatalogData(): void {
   models = seed()
   nextId = 100
+  gateway = seedGateway()
+  failNext = ''
+}
+
+/** Test hook: the next publish or delist fails its reconciliation with this message (kept on the row). */
+export function failNextMockPublish(message: string): void {
+  failNext = message
+}
+
+/** Test hook: what the gateway reports as drift (and its last error). */
+export function setMockCatalogDrift(drift: CatalogDrift[], lastError = ''): void {
+  gateway = { ...gateway, drift: JSON.parse(JSON.stringify(drift)), last_error: lastError }
 }
 
 /** Test hook: what the mock holds for a model. */
@@ -183,6 +237,8 @@ function base(m: StoredModel) {
     last_publish_error: m.last_publish_error,
     code_locked: m.published !== null,
     pending_draft: m.draft !== null && m.published !== null && m.draft.id !== m.published.id,
+    pending_action: m.pending_action,
+    published_at: m.published_at,
     created_at: m.created_at,
     updated_at: m.updated_at
   }
@@ -296,6 +352,55 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     if (models.some((x) => x.code === code && x.id !== except)) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code', { field: 'code' })
   }
 
+  /** catalog.publishable: an enabled source and the prices upstream bills by. */
+  function publishable(v: StoredVersion): void {
+    const fail = (field: string, reason: string): never => ctx.fail(400, 'GATEX_MODEL_NOT_PUBLISHABLE', 'the model cannot be published yet', { field, reason })
+    if (v.billing_mode === 'token') {
+      if (v.prices.input_price === undefined) fail('prices.input_price', 'required to publish')
+      if (v.prices.output_price === undefined) fail('prices.output_price', 'required to publish')
+    } else if (v.prices.per_request_price === undefined) fail('prices.per_request_price', 'required to publish')
+    if (!v.sources.some((s) => s.enabled)) fail('sources', 'an enabled source is required to publish')
+  }
+
+  /** Applies every queued intent (the whole published state, as Reconcile does). */
+  function reconcile(): ReconcileResult {
+    const res: ReconcileResult = { changes: [], published: [], delisted: [] }
+    for (const m of models) {
+      if (m.pending_action === 'publish' && m.pending) {
+        m.published = m.pending
+        m.status = 'published'
+        m.published_at = new Date().toISOString()
+        res.published.push(m.id)
+        res.changes.push(`route ${m.code} created`)
+      } else if (m.pending_action === 'delist') {
+        m.status = 'delisted'
+        res.delisted.push(m.id)
+        res.changes.push(`route ${m.code} deleted`)
+      } else {
+        continue
+      }
+      m.pending_action = ''
+      m.pending = null
+      m.last_publish_error = ''
+      touch(m)
+    }
+    for (const d of gateway.drift) res.changes.push(`${d.kind} ${d.ref} restored`)
+    gateway = { ...gateway, drift: [], last_error: '', applied_rev: gateway.desired_rev, last_reconciled_at: new Date().toISOString() }
+    return res
+  }
+
+  /** The reconciliation behind publish and delist: a failure keeps the intent and answers 502 with the model. */
+  function settle(m: StoredModel): CatalogDetail {
+    if (failNext) {
+      m.last_publish_error = failNext
+      gateway.last_error = failNext
+      failNext = ''
+      ctx.fail(502, 'GATEX_MODEL_PUBLISH_FAILED', 'the public gateway could not be updated; the change is kept and a retry completes it', { model: detail(m) })
+    }
+    reconcile()
+    return detail(m)
+  }
+
   /** The editable draft: in place when not published yet, else a copy of the newest version. */
   function ensureDraft(m: StoredModel): StoredVersion {
     if (m.draft && !m.draft.frozen) return m.draft
@@ -339,7 +444,21 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       codeTaken(head.code)
       const now = new Date().toISOString()
       const draft: StoredVersion = { ...v, id: ++versionSeq, version_no: 1, frozen: false, updated_at: now, sources }
-      const m: StoredModel = { id: ++nextId, ...head, access, status: 'draft', row_version: 1, last_publish_error: '', draft, published: null, created_at: now, updated_at: now }
+      const m: StoredModel = {
+        id: ++nextId,
+        ...head,
+        access,
+        status: 'draft',
+        row_version: 1,
+        last_publish_error: '',
+        draft,
+        published: null,
+        pending_action: '',
+        pending: null,
+        published_at: null,
+        created_at: now,
+        updated_at: now
+      }
       models.push(m)
       return new MockReply(201, { code: 0, message: 'success', data: detail(m) })
     },
@@ -387,7 +506,7 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       guard(c)
       const m = modelOf(c)
       checkRowVersion(m, q(c).row_version)
-      if (m.published || m.status !== 'draft') ctx.fail(409, 'GATEX_MODEL_NOT_DELETABLE', 'only a draft that was never published can be deleted')
+      if (m.published || m.status !== 'draft' || m.pending_action) ctx.fail(409, 'GATEX_MODEL_NOT_DELETABLE', 'only a draft that was never published, with no publication in progress, can be deleted')
       models = models.filter((x) => x.id !== m.id)
       return {}
     },
@@ -418,23 +537,44 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       touch(m)
       return detail(m)
     },
+    'POST /gatex/admin/catalog/models/:id/publish': (c, body) => {
+      guard(c)
+      const m = modelOf(c)
+      checkRowVersion(m, isObject(body) ? body.row_version : undefined)
+      const v = (m.draft ?? m.published)!
+      publishable(v)
+      v.frozen = true
+      m.pending_action = 'publish'
+      m.pending = v
+      m.last_publish_error = ''
+      touch(m)
+      gateway.desired_rev++
+      return settle(m)
+    },
     'POST /gatex/admin/catalog/models/:id/delist': (c, body) => {
       guard(c)
       const m = modelOf(c)
       checkRowVersion(m, isObject(body) ? body.row_version : undefined)
-      if (m.status !== 'published') ctx.fail(409, 'GATEX_MODEL_INVALID_STATE', 'this status change is not allowed now')
-      m.status = 'delisted'
+      if (m.status === 'published') {
+        m.pending_action = 'delist'
+      } else if (m.pending_action === 'publish') {
+        m.pending_action = '' // a publication that never completed: cancelled
+      } else {
+        ctx.fail(409, 'GATEX_MODEL_INVALID_STATE', 'this status change is not allowed now')
+      }
+      m.pending = null
+      m.last_publish_error = ''
       touch(m)
-      return detail(m)
+      gateway.desired_rev++
+      return settle(m)
     },
-    'POST /gatex/admin/catalog/models/:id/relist': (c, body) => {
+    'POST /gatex/admin/catalog/reconcile': (c): ReconcileResult => {
       guard(c)
-      const m = modelOf(c)
-      checkRowVersion(m, isObject(body) ? body.row_version : undefined)
-      if (m.status !== 'delisted' || !m.published) ctx.fail(409, 'GATEX_MODEL_INVALID_STATE', 'this status change is not allowed now')
-      m.status = 'published'
-      touch(m)
-      return detail(m)
+      return reconcile()
+    },
+    'GET /gatex/admin/catalog/gateway': (c): CatalogGateway => {
+      guard(c)
+      return { ...JSON.parse(JSON.stringify(gateway)), pending_models: models.filter((x) => x.pending_action).length }
     },
     'GET /gatex/admin/catalog/source-candidates': (c): CatalogCandidate[] => {
       guard(c)

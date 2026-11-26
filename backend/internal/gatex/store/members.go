@@ -44,6 +44,10 @@ const effectiveCond = `(m.status = 'active' AND m.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM users nu WHERE nu.id = m.native_user_id
         AND nu.deleted_at IS NULL AND nu.status = 'active'))`
 
+// EffectiveMemberCond is effectiveCond for other GateX packages: a SQL
+// condition over gatex_members m, its gatex_teams t and its gatex_users u.
+const EffectiveMemberCond = effectiveCond
+
 func scanMemberDetail(r scanner) (domain.MemberDetail, error) {
 	var d domain.MemberDetail
 	m, t, u := &d.Member, &d.Team, &d.User

@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/grants"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
@@ -211,6 +212,12 @@ var errTable = []errEntry{
 	{err: providers.ErrEditIncomplete, status: http.StatusInternalServerError, reason: "GATEX_PROVIDER_EDIT_INCOMPLETE", msg: "the account was changed upstream but its provider record was not, and the change could not be undone; check the account"},
 
 	// --- ratelimit (ErrInvalidPolicy is rendered with its detail by failRate)
+	// --- member model grants
+	{err: grants.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_GRANT_MODEL_NOT_FOUND", msg: "model not found"},
+	{err: grants.ErrNotGrantable, status: http.StatusConflict, reason: "GATEX_GRANT_MODEL_OPEN", msg: "the model is open to every member; set its access to granted first"},
+	{err: grants.ErrNotHeld, status: http.StatusForbidden, reason: "GATEX_GRANT_NOT_HELD", msg: "you can only pass on models granted to you"},
+	{err: grants.ErrMemberNotFound, status: http.StatusNotFound, reason: "GATEX_GRANT_MEMBER_NOT_FOUND", msg: "member not found"},
+	{err: grants.ErrInvalidInput, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "invalid grant request"},
 	{err: ratelimit.ErrInvalidPolicy, status: http.StatusBadRequest, reason: "GATEX_RATE_INVALID_POLICY", msg: "invalid rate-limit policy"},
 	{err: ratelimit.ErrNameTaken, status: http.StatusConflict, reason: "GATEX_RATE_POLICY_NAME_TAKEN", msg: "a policy with this name already exists"},
 	{err: ratelimit.ErrDefaultConflict, status: http.StatusConflict, reason: "GATEX_RATE_DEFAULT_CONFLICT", msg: "another policy became the default at the same time; reload and retry"},

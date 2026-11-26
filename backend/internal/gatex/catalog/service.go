@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lib/pq"
 
@@ -32,6 +33,25 @@ type Service struct {
 	up      Upstream
 	log     *slog.Logger
 	reconMu sync.Mutex
+	// onChange runs after a change of what the public group serves or who may
+	// use it (a reconciliation, an access change): the member grants snapshot.
+	onChange atomic.Pointer[func(context.Context)]
+}
+
+// SetChangeHook installs the hook run after every reconciliation and access
+// change (nil removes it). It runs synchronously, detached from the request.
+func (s *Service) SetChangeHook(fn func(context.Context)) {
+	if fn == nil {
+		s.onChange.Store(nil)
+		return
+	}
+	s.onChange.Store(&fn)
+}
+
+func (s *Service) notifyChange(ctx context.Context) {
+	if fn := s.onChange.Load(); fn != nil {
+		(*fn)(context.WithoutCancel(ctx))
+	}
 }
 
 // New builds the service. up may be nil (publication then answers
@@ -583,19 +603,24 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 
 // SetAccess sets who may use the model. It is the model's, not a version's:
 // it applies at once and creates no draft. Setting the current value writes
-// nothing. On a served model the public gateway follows at once (a model for
-// granted members only is not served upstream until slice S3, Target), and a
+// nothing. The member grants snapshot follows at once (the change hook), and a
 // change that would make the code a variant of a served code with other
 // access is refused (ErrAccessConflict).
 func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion int64, access string) (*Detail, error) {
 	if err := validAccess(access); err != nil {
 		return nil, err
 	}
-	served := false
+	served, changed := false, false
+	defer func() {
+		if changed {
+			s.notifyChange(ctx)
+		}
+	}()
 	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		if m.Access == access {
 			return false, nil
 		}
+		changed = true
 		served = m.Status == StatusPublished || m.PendingAction == PendingPublish
 		if served {
 			if err := accessConflict(ctx, tx, m.ID, m.Code, access); err != nil {

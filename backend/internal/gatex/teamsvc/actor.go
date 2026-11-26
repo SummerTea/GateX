@@ -158,6 +158,10 @@ func (idempotencyError) Is(target error) bool {
 	return target == ErrIdempotencyConflict || target == domain.ErrConflict
 }
 
+// RequireAdmin rejects team members and malformed actors (for services
+// outside teamsvc that act on the actor's scope).
+func (a Actor) RequireAdmin() error { return a.requireAdmin() }
+
 // requireAdmin rejects team members and malformed actors.
 func (a Actor) requireAdmin() error {
 	if err := a.valid(); err != nil {

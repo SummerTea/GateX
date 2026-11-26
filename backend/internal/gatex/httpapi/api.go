@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/grants"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
@@ -91,6 +92,9 @@ type Deps struct {
 	// AccountLoad reads the accounts' current concurrency for the provider list.
 	// Optional: without it the figure is 0.
 	AccountLoad AccountLoad
+	// Grants manages the member model grants. Optional: without it the
+	// /team/model-grants routes are not mounted.
+	Grants *grants.Service
 }
 
 // API registers the GateX routes.
@@ -179,6 +183,7 @@ func (a *API) Register(r gin.IRouter) {
 	mgr.GET("/members/:id/keys", a.memberKeys)
 	mgr.POST("/members/:id/balance", a.memberBalance)
 	mgr.GET("/members/:id/transfers", a.memberTransfers)
+	a.registerGrants(mgr)
 
 	ad := root.Group("/admin", a.d.AdminAuth, a.d.Global)
 	if a.d.AuditLog != nil {

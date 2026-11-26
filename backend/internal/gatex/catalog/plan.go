@@ -56,23 +56,20 @@ type TargetSource struct {
 }
 
 // Target is the whole desired state: every model that is (or is about to be)
-// served upstream, sorted by code. Models for granted members only are not
-// part of it until the member-grant hook (slice S3) exists: an allowlist
-// candidate form of a public code (the -thinking suffix, an OpenAI effort
-// suffix) would pass the group allowlist, so a granted code gets no route,
-// price or group binding at all.
+// served upstream, sorted by code, whatever its access. Who may call a model
+// for granted members is decided per request by the member grants hook
+// (server/middleware/gatex_model_grants.go), which replaces the group
+// allowlist with the caller's own; the group allowlist is the backstop.
 type Target struct {
 	Models []TargetModel
 }
 
-// Allowlist is the group allowlist of the target: the published codes open to
-// everybody. Empty -> the sentinel.
+// Allowlist is the group allowlist of the target: every served code (the
+// per-member projection narrows it). Empty -> the sentinel.
 func (t Target) Allowlist() []string {
 	var out []string
 	for _, m := range t.Models {
-		if m.Access == AccessAll {
-			out = append(out, m.Code)
-		}
+		out = append(out, m.Code)
 	}
 	if len(out) == 0 {
 		return []string{NoModelsSentinel}

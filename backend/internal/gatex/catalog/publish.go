@@ -364,7 +364,8 @@ type intent struct {
 // loadTarget reads the target from the catalog: published models keep their
 // published version unless a delist is pending; a pending publish serves the
 // pending version, falling back to the published one. Models for granted
-// members only are left out (Target). codes maps every model read to its code.
+// members are served like the others (Target). codes maps every model read to
+// its code.
 func loadTarget(ctx context.Context, q querier) (Target, []intent, map[int64]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, code, platform, access, status, published_version_id, pending_action, pending_version_id
 FROM gatex_models WHERE status = 'published' OR pending_action IS NOT NULL ORDER BY code`)
@@ -433,7 +434,7 @@ FROM gatex_models WHERE status = 'published' OR pending_action IS NOT NULL ORDER
 	var t Target
 	for _, r := range rs {
 		v := vs[r.serve]
-		if r.serve == 0 || v == nil || r.m.Access != AccessAll {
+		if r.serve == 0 || v == nil {
 			continue
 		}
 		m := build(r.m, v)
@@ -464,6 +465,9 @@ func (s *Service) Reconcile(ctx context.Context) (*ReconcileResult, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReconcileTimeout)
 	defer cancel()
+	// What the public group serves (or its id) may have changed: the member
+	// grants snapshot reloads once the lock is released.
+	defer s.notifyChange(ctx)
 	s.reconMu.Lock()
 	defer s.reconMu.Unlock()
 	res := &ReconcileResult{}

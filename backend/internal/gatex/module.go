@@ -24,6 +24,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/grants"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
@@ -137,7 +138,10 @@ type Options struct {
 	// DriftInterval is the period of the public gateway drift check, which only
 	// logs (default 5 minutes).
 	DriftInterval time.Duration
-	Logger        *slog.Logger
+	// Grants tunes the model grants snapshot refresh (zero value = defaults:
+	// poll 2s, full reload 30s).
+	Grants grants.Options
+	Logger *slog.Logger
 }
 
 // RateLimitOptions are ratelimit.Options without the logger (the module's).
@@ -207,6 +211,10 @@ type Module struct {
 	// RateLimits holds the rate-limit policies; installed as the gateway's
 	// limiter unless the server runs in simple mode.
 	RateLimits *ratelimit.Service
+
+	// Grants holds the member model grants; its snapshot is the gateway's
+	// model grant source (server/middleware/gatex_model_grants.go).
+	Grants *grants.Service
 
 	// unavailable is set when the backfill found no usable admin: every GateX
 	// route then answers 503 while the rest of the server runs.
@@ -308,10 +316,16 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		m.sysSettings = syssettings.New(d.SystemSettings, !d.Config.Ops.Enabled)
 		sys = m.sysSettings
 	}
+	gopt := o.Grants
+	if gopt.Logger == nil {
+		gopt.Logger = o.Logger
+	}
+	m.Grants = grants.New(d.DB, d.Redis, gopt)
 	if d.Accounts != nil {
 		if m.Catalog, err = catalog.New(d.DB, d.Accounts, d.CatalogUpstream, o.Logger); err != nil {
 			return nil, fmt.Errorf("gatex: catalog: %w", err)
 		}
+		m.Catalog.SetChangeHook(m.Grants.Changed)
 	}
 	if d.Providers != nil {
 		var drafts providers.Drafts
@@ -331,7 +345,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys, Catalog: m.Catalog,
-		Providers: m.Providers, AccountLoad: d.AccountLoad})
+		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}
@@ -344,6 +358,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	// team system: they run even when the team endpoints are unavailable.
 	m.startRequestLog()
 	m.startRateLimits(ctx)
+	m.startGrants(ctx)
 
 	if m.unavailable.Load() != nil {
 		close(m.done)
@@ -582,6 +597,7 @@ func (m *Module) Stop(ctx context.Context) {
 		}
 		m.stopRequestLog(ctx)
 		m.stopRateLimits(ctx)
+		m.Grants.Stop(ctx)
 	})
 	select {
 	case <-m.done:
@@ -627,6 +643,15 @@ func (m *Module) startRateLimits(ctx context.Context) {
 		return
 	}
 	service.SetGatexRateLimiter(m.RateLimits)
+}
+
+// startGrants loads the member model grants and installs them as the
+// gateway's model grant source. The source stays installed after Stop: the
+// gateway keeps serving the last snapshot, and the public group must never
+// fall back to the group-wide allowlist (which lists granted codes too).
+func (m *Module) startGrants(ctx context.Context) {
+	m.Grants.Start(ctx)
+	servermiddleware.SetGatexModelGrantSource(m.Grants)
 }
 
 func (m *Module) stopRateLimits(ctx context.Context) {

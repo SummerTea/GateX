@@ -359,3 +359,33 @@
 - 「限流策略」菜单下新增页签「限流策略」（`/team/limits/policies`，仅平台管理员）：上半部分是策略列表（新建、编辑、设为默认、删除；有绑定的策略不能删），下半部分是绑定列表（按类型、策略、关键词筛选；绑定成员或密钥、更换策略、解绑）。绑定对话框选中对象后显示它当前生效的策略（绑定 / 默认 / 不限）。
 - 「成员限额」页签：并发、每分钟请求数（上游 `users.rpm_limit`）和平台费用限额仍由团队管理员维护，与限流策略同时生效。每行只读显示其生效的限流策略（列表接口的 `rate_policy`，取自本实例快照）。
 - 页面没有展示实时用量；`/rate-limits/effective` 已返回各窗口的已用量和重置时间，需要时可在绑定对话框或成员详情里展示。
+
+## 2026-11-26 模型目录 S3：成员级模型授权
+
+### 对上游的改动（都带 `GATEX-HOOK`，已登记在 `gatex_tripwire_test.go`）
+
+- `routes/gateway.go`：`groupModelAllowlist := middleware.GatexModelGrants(middleware.GroupModelAllowlist())`。所有网关链路都用这个变量，所以都被覆盖。
+- `openai_gateway_handler.go`：Responses WebSocket 后续每一轮的白名单检查改为按当前快照重新投影（`middleware2.GatexProjectGroup(apiKey.Group, apiKey.UserID)`），撤销在下一轮生效，连接以 1008 关闭。
+
+### 语义
+
+- 公共分组（`gatex-public`）上的请求：包装中间件复制一份 APIKey 和 Group（不改缓存里的对象），白名单设为「所有已发布的 access=all 模型 + 该成员被授权的已发布模型」，`/v1/models` 随之按成员过滤。其他分组原样放行。
+- 公共分组 id 从 `gatex_public_gateway` 单独读取。快照未加载时公共分组返回 503；id 还没读到时，名为 `gatex-public` 的分组同样 503。
+- 发布现在也为 access=granted 的模型写路由、定价和分组白名单；分组白名单是全部已发布模型，作为兜底（钩子缺席时不至于把授权模型锁死，但也意味着钩子缺席时授权模型对所有人开放，见已知缺口）。H2 的「变体编码 access 不同」拒绝保留。
+- 授权按成员行：`gatex_model_grants(model_id, member_id, granted_by_member_id, created_at)`，(model_id, member_id) 唯一（迁移 `gatex_0012_model_grants.sql`）。成员被移除（status=removed 或 deleted_at）时触发器删掉其授权。
+- 谁能授权 / 撤销：平台管理员对任何成员；团队管理员只对本团队及下级团队成员，且只能转授自己持有的模型（转授），不能对自己操作。撤销范围相同，重复撤销返回 `removed:false`。
+- **不级联**：团队管理员失去自己的授权后，他发出的授权保留；他不能再转授或撤销这些授权，需要平台管理员处理。
+- 成员、所在团队或任一上级团队停用，或上游用户停用：快照里该用户什么都没有（包括 access=all 的模型）。授权保留，列表里显示为未生效。
+- 快照刷新：本实例的授权改动和目录改动（发布、下架、access 变更）立即重载并递增 Redis 计数 `gatex:grants:version`；每个实例每 2 秒看一次计数和一个数据库指纹（成员、团队、人员、上游用户、模型、授权各表的行数和最大 updated_at/created_at，加公共分组 id），变了就重载；另外每 30 秒无条件重载。这沿用限流策略的「计数 + 轮询」做法，不是 Redis pub/sub。
+- 写操作（授予、撤销）由 `/team` 组的审计中间件记录：`gatex.team.model_grants.members.create` / `.delete`。读接口不审计（与其他 `/team` 读接口一致）。
+
+### 已知缺口
+
+- 钩子缺席（中间件未装源，例如 GateX 模块没启动）时，公共分组退回上游的分组白名单，授权模型对所有能用公共分组的人开放。模块启动后源一直装着，`Stop` 不卸载。
+- 不移动任何 updated_at 的直接改库（如手工 `UPDATE users SET status=...`）只能等 30 秒的无条件重载。
+- 指纹每 2 秒对上述各表做一次 count/max 全表扫描，团队规模（千级成员）下可接受；规模大了需要加索引或改成变更计数。
+
+### 前端
+
+- 「团队」下新增「模型授权」（`/team/model-grants`，团队管理员和平台管理员）：选模型（只列自己可转授的 access=granted 模型），看范围内的持有人，按范围搜索成员添加、确认后移除。
+- 「模型目录」（`/platform/models`）access=granted 的行多一个「授权成员」操作，跳到该页并选中该模型（`?model=<id>`）。

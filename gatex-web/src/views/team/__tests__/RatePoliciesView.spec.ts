@@ -53,11 +53,24 @@ afterEach(() => {
 describe('RatePoliciesView: policies', () => {
   it('lists every policy with its rules, the default marked, and the binding counts', async () => {
     await mount()
+    // The description is read with the cell (sr-only) but is not a visible second line.
     expect(policyRows().map((r) => cells(r).slice(0, 4))).toEqual([
-      ['标准默认未单独绑定的成员', '60 次 / 1 分钟1,000 次 / 1 小时', '200,000 Token / 1 分钟', '成员 0 · 密钥 0'],
+      ['标准未单独绑定的成员默认', '60 次 / 1 分钟1,000 次 / 1 小时', '200,000 Token / 1 分钟', '成员 0 · 密钥 0'],
       ['豁免不受默认策略限制', '不限', '不限', '成员 1 · 密钥 0'],
       ['高频批量任务与评测', '300 次 / 1 分钟', '1,000,000 Token / 1 分钟20,000,000 Token / 1 天', '成员 1 · 密钥 1']
     ])
+  })
+
+  it('a policy is one line: its description shows on hover over the name', async () => {
+    await mount()
+    const cell = policyRow('高频').querySelector('td')!
+    expect(cell.querySelector('p')).toBeNull()
+    expect([...cell.querySelectorAll('span')].filter((s) => s.textContent === '批量任务与评测').every((s) => s.classList.contains('sr-only'))).toBe(true)
+    const tip = () => $$('[role=tooltip]').find((x) => x.textContent!.includes('批量任务与评测'))!
+    expect(tip().style.display).toBe('none')
+    cell.querySelector('[data-test=rate-policy-desc]')!.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    expect(tip().style.display).toBe('')
   })
 
   it('create: nothing is sent while the name is missing or two rules share a window; then the rules go sorted', async () => {
@@ -117,7 +130,7 @@ describe('RatePoliciesView: policies', () => {
     expect(cap.where('PUT', '/rate-policies/2')[0].body).toMatchObject({ name: '高频', is_default: true, token_rules: [{ limit: 1000000, window_seconds: 60 }, { limit: 20000000, window_seconds: 86400 }] })
     await waitFor(() => toasts().includes('策略已保存'))
     // The flag moved: 高频 is now first and marked.
-    await waitFor(() => cells(policyRows()[0])[0].startsWith('高频默认'))
+    await waitFor(() => cells(policyRows()[0])[0] === '高频批量任务与评测默认')
   })
 
   it('设为默认策略 has no caption under it: the rule is on hover and describes the switch', async () => {

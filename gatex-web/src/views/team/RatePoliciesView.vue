@@ -15,12 +15,17 @@
       <div class="overflow-hidden rounded-lg border border-border bg-surface" :aria-busy="policies.loading.value" data-test="rate-policies">
         <GxDataTable :columns="policyColumns" :data="policyRows" :loading="policies.loading.value && policyRows.length === 0" row-key="id">
           <template #cell-policy="{ row }">
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="truncate font-medium text-fg">{{ row.name }}</span>
-                <GxTag v-if="row.is_default" tone="brand" data-test="rate-default-tag">{{ t('rate.defaultTag') }}</GxTag>
-              </div>
-              <p v-if="row.description" class="truncate text-caption text-fg-muted">{{ row.description }}</p>
+            <!-- One line per policy: the description is on hover over the name (and read with the cell), not a second line. -->
+            <div class="flex min-w-0 items-center gap-2">
+              <GxTooltip v-if="row.description" width-class="w-56" class="!ml-0 min-w-0" data-test="rate-policy-desc">
+                <template #trigger>
+                  <span class="cursor-help truncate font-medium text-fg underline decoration-ink-300 decoration-dotted underline-offset-4">{{ row.name }}</span>
+                </template>
+                {{ row.description }}
+              </GxTooltip>
+              <span v-else class="truncate font-medium text-fg">{{ row.name }}</span>
+              <span v-if="row.description" class="sr-only">{{ row.description }}</span>
+              <GxTag v-if="row.is_default" tone="brand" data-test="rate-default-tag">{{ t('rate.defaultTag') }}</GxTag>
             </div>
           </template>
           <template #cell-request="{ row }"><RuleList :rules="(row as RatePolicy).request_rules" kind="request" /></template>
@@ -104,7 +109,7 @@ import { computed, defineComponent, h, reactive, type PropType } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { deleteRateBinding, deleteRatePolicy, listRateBindings, listRatePolicies, type RateBinding, type RatePolicy, type RateRule } from '@/api/ratePolicies'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxTag, GxTooltip, useToast, type Column } from '@/components/base'
 import { formatDateTime, formatNumber, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, idField, textField } from '@/composables/listFields'

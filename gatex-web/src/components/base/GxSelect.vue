@@ -47,12 +47,15 @@
     </button>
 
     <!--
-      Teleport dropdown to body to escape stacking context.
+      Teleport dropdown out of the trigger's clipping/stacking context: into the open modal (GxModal / GxDrawer
+      panel, role=dialog aria-modal) that holds the select, else to body. Inside the modal the options stay within
+      the aria-modal subtree, which screen readers limit themselves to; the panel has no transform or overflow
+      clipping once shown, so position: fixed still places the dropdown against the viewport.
       ARIA: the list itself is the listbox (named after the trigger); focus stays on the search box (a combobox) or
       on the listbox, and aria-activedescendant names the highlighted option, so ↑/↓ move and Enter picks. Each
       option is focusable (tabindex -1) so assistive tools that list only focusable nodes still see it.
     -->
-    <Teleport to="body">
+    <Teleport :to="portalTarget">
       <Transition name="select-dropdown">
         <div
           v-if="isOpen"
@@ -214,6 +217,9 @@ const dropdownRef = ref<HTMLElement | null>(null)
 const optionsListRef = ref<HTMLElement | null>(null)
 const dropdownPosition = ref<'bottom' | 'top'>('bottom')
 const triggerRect = ref<DOMRect | null>(null)
+/** Where the dropdown is teleported: the enclosing modal dialog when there is one, else body (chosen on open). */
+const portalTarget = ref<HTMLElement | 'body'>('body')
+const modalRoot = (): HTMLElement | null => containerRef.value?.closest<HTMLElement>('[role="dialog"][aria-modal="true"]') ?? null
 const dropdownViewportPadding = 8
 const dropdownMinimumWidth = 120
 
@@ -418,6 +424,8 @@ watch(() => props.disabled, (disabled) => {
 
 watch(isOpen, (open) => {
   if (open) {
+    // Pre-flush watcher: the target is set before the dropdown renders, so it mounts straight into it.
+    portalTarget.value = modalRoot() ?? 'body'
     calculateDropdownPosition()
     // Reset focused index to current selection or first item
     if (filteredOptions.value.length === 0) {
@@ -510,7 +518,10 @@ const onDropdownKeyDown = (e: KeyboardEvent) => {
       triggerRef.value?.focus()
       break
     case 'Tab':
+      // Back to the trigger first, so the browser's Tab moves on from the select (not from the dropdown, which
+      // sits at the end of the modal or body) and a modal's focus trap doesn't wrap to its first field.
       isOpen.value = false
+      triggerRef.value?.focus()
       break
   }
 }

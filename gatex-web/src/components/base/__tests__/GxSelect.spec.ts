@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
+import GxDrawer from '../GxDrawer.vue'
+import GxModal from '../GxModal.vue'
 import GxSelect from '../GxSelect.vue'
 import { $, $$, cleanup, flush, mountReal } from './real'
 
@@ -97,5 +99,50 @@ describe('GxSelect accessibility', () => {
     key(box, 'Enter')
     await nextTick()
     expect(picked.value).toBe(3)
+  })
+
+  it('Tab closes the dropdown and hands focus back to the trigger (the browser moves on from there)', async () => {
+    host(MANY)
+    await open()
+    key(document.activeElement!, 'Tab')
+    await nextTick()
+    await flush()
+    expect($('[role=listbox]')).toBeNull()
+    expect(document.activeElement).toBe($('.select-trigger'))
+  })
+})
+
+describe('GxSelect dropdown placement', () => {
+  const inside = (overlay: typeof GxModal | typeof GxDrawer) =>
+    defineComponent({
+      setup: () => () =>
+        h(overlay, { show: true, title: 'T' }, { default: () => h(GxSelect, { modelValue: null, options: OPTIONS, ariaLabel: '平台' }) })
+    })
+
+  it('outside a modal it goes to body', async () => {
+    host(OPTIONS)
+    await open()
+    // (the test mount stubs <Transition> as an element, so look up the tree rather than at the direct parent)
+    const portal = $('.select-dropdown-portal')!
+    expect(portal.closest('[data-v-app]')).toBeNull()
+    expect(portal.closest('[role=dialog]')).toBeNull()
+  })
+
+  it.each([
+    ['GxModal', GxModal],
+    ['GxDrawer', GxDrawer]
+  ] as const)('inside an open %s it goes into the aria-modal dialog, and still closes and picks', async (_n, overlay) => {
+    mountReal(inside(overlay))
+    await flush()
+    await open()
+    const dialog = $('[role=dialog][aria-modal=true]')!
+    expect($('.select-dropdown-portal')!.closest('[role=dialog]')).toBe(dialog)
+    expect(dialog.contains($('[role=listbox]'))).toBe(true)
+    // Escape closes only the dropdown, not the dialog around it
+    key(document.activeElement!, 'Escape')
+    await nextTick()
+    await flush()
+    expect($('[role=listbox]')).toBeNull()
+    expect($('[role=dialog]')).not.toBeNull()
   })
 })

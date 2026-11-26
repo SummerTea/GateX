@@ -192,6 +192,16 @@ func TestPlatformRecordFilters(t *testing.T) {
 		require.Equal(t, c.want, list(c.f), name)
 	}
 
+	// The rows carry the stored mismatch flag the filter reads (nil when the row has none), so a marker
+	// drawn from it means what the filter means.
+	flags := map[int64]*bool{}
+	for _, r := range e.ppage(usage.PlatformRecordQuery{}).Items {
+		flags[r.ID] = r.UpstreamModelMismatch
+	}
+	require.Equal(t, &yes, flags[str])
+	require.Equal(t, &no, flags[sync])
+	require.Nil(t, flags[img])
+
 	// Invalid filters.
 	for name, f := range map[string]usage.PlatformRecordFilter{
 		"min over max":    {DurationMin: ms(5), DurationMax: ms(4)},
@@ -273,29 +283,70 @@ func TestPlatformRecordsPlan(t *testing.T) {
 	a := e.team(root.ID, "alpha")
 	alice := e.first(a.ID, "alice@x.co")
 	key := e.key(alice.NativeUserID, "bulk")
-	_, err := e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, total_cost, actual_cost, created_at, ip_address)
-SELECT $1, $2, $3, 'bulk-' || g, 'm', 0, 0, $4::timestamptz - (g || ' seconds')::interval, '10.0.' || (g % 200) || '.' || (g % 250)
+	// 500 models, so one of them is selective; requested_model is set on half the rows (with stray blanks) so the
+	// filter has to go through the effective-model expression.
+	_, err := e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, requested_model, total_cost, actual_cost, created_at, ip_address, duration_ms)
+SELECT $1, $2, $3, 'bulk-' || g, 'm' || (g % 500), CASE WHEN g % 2 = 0 THEN ' m' || (g % 500) || ' ' ELSE NULL END, 0, 0,
+       $4::timestamptz - (g || ' seconds')::interval, '10.0.' || (g % 200) || '.' || (g % 250), g % 3000
 FROM generate_series(1, 60000) g`, alice.NativeUserID, key, e.acct, t2)
 	require.NoError(t, err)
 	_, err = e.db.Exec(`ANALYZE usage_logs`)
 	require.NoError(t, err)
 
-	for name, f := range map[string]usage.PlatformRecordFilter{
-		"range only": {},
-		"account":    {AccountID: e.acct},
-		"ip":         {ClientIP: "10.0.1.1"},
-		"tokens":     {TokensMin: ms(1)},
-	} {
+	plan := func(name string, f usage.PlatformRecordFilter) string {
 		query, args := usage.PlatformPageQueryForTest(f, t2.Add(-6*time.Hour), t2, 21)
-		var plan string
+		var out string
 		rows, err := e.db.Query(`EXPLAIN `+query, args...)
 		require.NoError(t, err, name)
 		for rows.Next() {
 			var line string
 			require.NoError(t, rows.Scan(&line))
-			plan += line + "\n"
+			out += line + "\n"
 		}
 		require.NoError(t, rows.Close())
-		require.NotContains(t, plan, "Seq Scan on usage_logs", "%s:\n%s", name, plan)
+		return out
 	}
+	for _, c := range []struct {
+		name string
+		f    usage.PlatformRecordFilter
+		// want is an index the plan must use; "" = any index, as long as usage_logs is not read sequentially.
+		want string
+	}{
+		{"range only", usage.PlatformRecordFilter{}, "idx_usage_logs_created_at"},
+		{"account", usage.PlatformRecordFilter{AccountID: e.acct}, ""},
+		{"ip", usage.PlatformRecordFilter{ClientIP: "10.0.1.1"}, ""},
+		{"tokens", usage.PlatformRecordFilter{TokensMin: ms(1)}, ""},
+		// The model filter is upstream's effective requested model, the expression of migration 226's index.
+		{"model", usage.PlatformRecordFilter{Model: "m7"}, "idx_usage_logs_effective_requested_model_created"},
+		// A residual filter that matches almost nothing still walks an index, never the table.
+		{"selective residual", usage.PlatformRecordFilter{DurationMin: ms(2990), TokensMax: ms(0)}, ""},
+	} {
+		p := plan(c.name, c.f)
+		require.NotContains(t, p, "Seq Scan on usage_logs", "%s:\n%s", c.name, p)
+		require.Contains(t, p, "Index", "%s:\n%s", c.name, p)
+		if c.want != "" {
+			require.Contains(t, p, c.want, "%s:\n%s", c.name, p)
+		}
+	}
+}
+
+// The model filter matches the effective requested model as upstream does: a trimmed requested_model, else model.
+func TestPlatformRecordsModelIsTheEffectiveRequestedModel(t *testing.T) {
+	e := newEnv(t)
+	root := e.team(0, "")
+	a := e.team(root.ID, "alpha")
+	alice := e.first(a.ID, "alice@x.co")
+	key := e.key(alice.NativeUserID, "k")
+	_, err := e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, requested_model, total_cost, actual_cost, created_at) VALUES
+($1, $2, $4, 'r1', 'served-a', '  asked  ', 0, 0, $3),
+($1, $2, $4, 'r2', 'asked', NULL, 0, 0, $3),
+($1, $2, $4, 'r3', 'asked', '   ', 0, 0, $3),
+($1, $2, $4, 'r4', 'asked', 'other', 0, 0, $3)`, alice.NativeUserID, key, t2.Add(-time.Minute), e.acct)
+	require.NoError(t, err)
+	page := e.ppage(usage.PlatformRecordQuery{Start: t2.Add(-time.Hour), End: t2, Filter: usage.PlatformRecordFilter{Model: "asked"}, PageSize: 10})
+	got := []string{}
+	for _, r := range page.Items {
+		got = append(got, r.RequestID+"="+r.Model)
+	}
+	require.ElementsMatch(t, []string{"r1=asked", "r2=asked", "r3=asked"}, got)
 }

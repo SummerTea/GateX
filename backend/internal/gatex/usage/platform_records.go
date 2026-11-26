@@ -86,6 +86,11 @@ type PlatformRecord struct {
 	UpstreamEndpoint *string `json:"upstream_endpoint"`
 	ReasoningEffort  *string `json:"reasoning_effort"`
 	ImageCount       int64   `json:"image_count"`
+	// UpstreamModelMismatch is the stored flag the mismatch filter reads (nil on
+	// rows written before it existed); UpstreamResponseModel is the model the
+	// upstream answered with.
+	UpstreamModelMismatch *bool   `json:"upstream_model_mismatch"`
+	UpstreamResponseModel *string `json:"upstream_response_model"`
 }
 
 // PlatformRecordPage is one page of a platform listing.
@@ -103,8 +108,10 @@ type PlatformRecordPage struct {
 var ErrInvalidFilter = errors.New("gatex usage: invalid filter")
 
 var platformView = recordView{
-	cols:  recordCols + `, ul.account_id, ul.upstream_model, ul.upstream_endpoint, ul.reasoning_effort, COALESCE(ul.image_count, 0)`,
-	alias: strings.TrimSuffix(recordAlias, ")") + `, account_id, upstream_model, upstream_endpoint, reasoning_effort, image_count)`,
+	cols: recordCols + `, ul.account_id, ul.upstream_model, ul.upstream_endpoint, ul.reasoning_effort, COALESCE(ul.image_count, 0),
+  ul.upstream_model_mismatch, ul.upstream_response_model`,
+	alias: strings.TrimSuffix(recordAlias, ")") + `, account_id, upstream_model, upstream_endpoint, reasoning_effort, image_count,
+  upstream_model_mismatch, upstream_response_model)`,
 	joins: recordJoins + `
 LEFT JOIN accounts a ON a.id = r.account_id
 LEFT JOIN users nu ON nu.id = r.user_id`,
@@ -252,6 +259,27 @@ func (s *Service) PlatformRecords(ctx context.Context, actorScopePath string, q 
 	}
 
 	cond, args := q.Filter.where(q.Start, q.End)
+
+	// The count (asked for on a query's first page) runs beside the page on its
+	// own connection, so the first page costs max(page, count) instead of the sum;
+	// it is cancelled when the page fails.
+	type counted struct {
+		total    int64
+		timedOut bool
+		err      error
+	}
+	var countDone chan counted
+	if q.WithTotal {
+		countDone = make(chan counted, 1)
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cargs := append([]any(nil), args...)
+		go func() {
+			total, timedOut, err := s.countPlatform(cctx, ids, form, cond, cargs)
+			countDone <- counted{total, timedOut, err}
+		}()
+	}
+
 	query, pageArgs := viewPageQuery(platformView, cond, args, cur, q.Asc, size+1, form)
 
 	var rows []PlatformRecord
@@ -291,15 +319,15 @@ func (s *Service) PlatformRecords(ctx context.Context, actorScopePath string, q 
 	}
 	page.Items = append(page.Items, rows...)
 
-	if q.WithTotal {
-		total, timedOut, err := s.countPlatform(ctx, ids, form, cond, args)
-		if err != nil {
-			return nil, fmt.Errorf("gatex usage: count platform records: %w", err)
+	if countDone != nil {
+		c := <-countDone
+		if c.err != nil {
+			return nil, fmt.Errorf("gatex usage: count platform records: %w", c.err)
 		}
-		if timedOut {
+		if c.timedOut {
 			page.TotalTimedOut = true
 		} else {
-			page.Total = &total
+			page.Total = &c.total
 		}
 	}
 	return page, nil
@@ -337,12 +365,16 @@ func queryPlatformRecords(ctx context.Context, tx *sql.Tx, query string, args ..
 	var out []PlatformRecord
 	for rows.Next() {
 		var (
-			r                          PlatformRecord
-			account                    sql.NullInt64
-			upstream, endpoint, effort sql.NullString
+			r                                    PlatformRecord
+			account                              sql.NullInt64
+			upstream, endpoint, effort, response sql.NullString
+			mismatch                             sql.NullBool
 		)
-		if err := scanRecordView(rows, &r.Record, []any{&account, &upstream, &endpoint, &effort, &r.ImageCount}, &r.AccountName, &r.UserEmail); err != nil {
+		if err := scanRecordView(rows, &r.Record, []any{&account, &upstream, &endpoint, &effort, &r.ImageCount, &mismatch, &response}, &r.AccountName, &r.UserEmail); err != nil {
 			return nil, err
+		}
+		if mismatch.Valid {
+			r.UpstreamModelMismatch = &mismatch.Bool
 		}
 		r.UserID = r.nativeUserID
 		if account.Valid {
@@ -354,7 +386,7 @@ func queryPlatformRecords(ctx context.Context, tx *sql.Tx, query string, args ..
 			}
 			return &v.String
 		}
-		r.UpstreamModel, r.UpstreamEndpoint, r.ReasoningEffort = str(upstream), str(endpoint), str(effort)
+		r.UpstreamModel, r.UpstreamEndpoint, r.ReasoningEffort, r.UpstreamResponseModel = str(upstream), str(endpoint), str(effort), str(response)
 		out = append(out, r)
 	}
 	return out, rows.Err()

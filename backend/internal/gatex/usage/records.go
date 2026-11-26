@@ -147,7 +147,10 @@ type RecordPage struct {
 }
 
 // modelExpr is the model a user sees: the requested one (older rows only have model).
-const modelExpr = `COALESCE(NULLIF(ul.requested_model, ''), ul.model)`
+// It is upstream's effective requested model (usage_log_repo: the trimmed requested_model, else model), written
+// exactly as the expression of migration 226's index idx_usage_logs_effective_requested_model_created, so a
+// model filter can use that index.
+const modelExpr = `COALESCE(NULLIF(BTRIM(ul.requested_model), ''), ul.model)`
 
 // streamExpr is upstream's effective stream flag (service.UsageLog
 // EffectiveRequestType + ApplyLegacyRequestFields) for filtering.

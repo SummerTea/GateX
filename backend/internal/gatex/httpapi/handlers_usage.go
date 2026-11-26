@@ -175,8 +175,12 @@ func queryBound(c *gin.Context, name string) (*int64, bool) {
 
 // platformRecordFilter reads the filters of GET /admin/usage-records.
 func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool) {
-	for name, dst := range map[string]*int64{"team_id": &f.TeamID, "user_id": &f.UserID, "api_key_id": &f.APIKeyID, "account_id": &f.AccountID, "group_id": &f.GroupID} {
-		if *dst, ok = queryID(c, name); !ok {
+	// Fixed order (not a map): with several bad values the answer always names the same one.
+	for _, p := range []struct {
+		name string
+		dst  *int64
+	}{{"team_id", &f.TeamID}, {"user_id", &f.UserID}, {"api_key_id", &f.APIKeyID}, {"account_id", &f.AccountID}, {"group_id", &f.GroupID}} {
+		if *p.dst, ok = queryID(c, p.name); !ok {
 			return f, false
 		}
 	}
@@ -223,12 +227,15 @@ func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool
 		}
 		f.UpstreamModelMismatch = &v
 	}
-	for name, dst := range map[string]**int64{
-		"duration_min": &f.DurationMin, "duration_max": &f.DurationMax,
-		"first_token_min": &f.FirstTokenMin, "first_token_max": &f.FirstTokenMax,
-		"tokens_min": &f.TokensMin, "tokens_max": &f.TokensMax,
+	for _, p := range []struct {
+		name string
+		dst  **int64
+	}{
+		{"duration_min", &f.DurationMin}, {"duration_max", &f.DurationMax},
+		{"first_token_min", &f.FirstTokenMin}, {"first_token_max", &f.FirstTokenMax},
+		{"tokens_min", &f.TokensMin}, {"tokens_max", &f.TokensMax},
 	} {
-		if *dst, ok = queryBound(c, name); !ok {
+		if *p.dst, ok = queryBound(c, p.name); !ok {
 			return f, false
 		}
 	}

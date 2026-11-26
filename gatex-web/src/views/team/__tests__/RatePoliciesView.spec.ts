@@ -120,6 +120,27 @@ describe('RatePoliciesView: policies', () => {
     await waitFor(() => cells(policyRows()[0])[0].startsWith('高频默认'))
   })
 
+  it('设为默认策略 has no caption under it: the rule is on hover and describes the switch', async () => {
+    await mount()
+    click($('[data-test=rate-create]'))
+    await waitFor(() => !!document.getElementById('rate-name'))
+    const hint = '没有绑定策略的成员使用默认策略；密钥只按自己的绑定限流'
+    expect($$('[role=dialog] p').some((p) => p.textContent!.includes(hint))).toBe(false)
+    expect($('[data-test=rate-default-hint]')!.getAttribute('aria-label')).toBe(hint)
+    const desc = $('[data-test=rate-default]')!.getAttribute('aria-describedby')!
+    expect(document.getElementById(desc)!.textContent).toBe(hint)
+  })
+
+  it('an empty list says so and offers no second 新建策略 (the header has it)', async () => {
+    cap = captureRequests()
+    await mountView(RatePoliciesView, '/team/limits/policies', 'admin@gatex.dev', 0, '/team/limits/policies', async () =>
+      setMockFault({ method: 'GET', path: '/gatex/admin/rate-policies', status: 200, body: { code: 0, message: 'success', data: [] } })
+    )
+    await waitFor(() => !!$('[data-test=rate-policies] [data-test=list-empty]'))
+    expect($('[data-test=rate-policies] [data-test=list-empty]')!.querySelector('button')).toBeNull()
+    expect($$('button').filter((b) => b.textContent!.trim() === '新建策略')).toHaveLength(1)
+  })
+
   it('a server refusal stays in the dialog', async () => {
     await mount()
     click($('[data-test=rate-create]'))

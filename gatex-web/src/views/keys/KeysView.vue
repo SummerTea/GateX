@@ -94,10 +94,8 @@
               :filtered="list.filtered.value"
               :title="noGroups ? t('keys.noGroupTitle') : t('keys.emptyTitle')"
               :description="noGroups ? noGroupDesc : t('keys.emptyDesc')"
-              :action-text="noGroups ? undefined : t('keys.create')"
               @retry="list.reload"
               @reset="list.reset"
-              @action="openCreate"
             />
           </template>
         </GxDataTable>

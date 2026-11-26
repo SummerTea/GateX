@@ -6,7 +6,8 @@
       @click="toggle"
       :disabled="disabled"
       :aria-expanded="isOpen"
-      :aria-haspopup="true"
+      aria-haspopup="listbox"
+      :aria-controls="isOpen ? listboxId : undefined"
       :id="id"
       :aria-label="ariaLabel ?? t('common.selectedOption')"
       :aria-describedby="ariaDescribedby"
@@ -45,7 +46,12 @@
       </span>
     </button>
 
-    <!-- Teleport dropdown to body to escape stacking context -->
+    <!--
+      Teleport dropdown to body to escape stacking context.
+      ARIA: the list itself is the listbox (named after the trigger); focus stays on the search box (a combobox) or
+      on the listbox, and aria-activedescendant names the highlighted option, so ↑/↓ move and Enter picks. Each
+      option is focusable (tabindex -1) so assistive tools that list only focusable nodes still see it.
+    -->
     <Teleport to="body">
       <Transition name="select-dropdown">
         <div
@@ -54,8 +60,6 @@
           class="select-dropdown-portal"
           :class="[instanceId]"
           :style="dropdownStyle"
-          role="listbox"
-          tabindex="-1"
           @click.stop
           @mousedown.stop
           @keydown="onDropdownKeyDown"
@@ -67,6 +71,11 @@
               ref="searchInputRef"
               v-model="searchQuery"
               type="text"
+              role="combobox"
+              aria-expanded="true"
+              aria-autocomplete="list"
+              :aria-controls="listboxId"
+              :aria-activedescendant="activeOptionId"
               :placeholder="searchPlaceholderText"
               :aria-label="searchPlaceholderText"
               class="select-search-input"
@@ -75,13 +84,24 @@
           </div>
 
           <!-- Options list -->
-          <div class="select-options" ref="optionsListRef">
+          <div
+            :id="listboxId"
+            ref="optionsListRef"
+            class="select-options"
+            role="listbox"
+            :tabindex="isSearchable ? undefined : -1"
+            :aria-label="listboxLabel"
+            :aria-activedescendant="isSearchable ? undefined : activeOptionId"
+          >
             <div
               v-for="(option, index) in filteredOptions"
+              :id="optionId(index)"
               :key="`${typeof getOptionValue(option)}:${String(getOptionValue(option) ?? '')}`"
-              role="option"
-              :aria-selected="isSelected(option)"
-              :aria-disabled="isOptionDisabled(option)"
+              :role="isGroupHeaderOption(option) ? 'presentation' : 'option'"
+              :aria-selected="isGroupHeaderOption(option) ? undefined : isSelected(option)"
+              :aria-disabled="isGroupHeaderOption(option) ? undefined : isOptionDisabled(option)"
+              :aria-label="isGroupHeaderOption(option) || $slots.option ? undefined : getOptionLabel(option) || undefined"
+              :tabindex="isGroupHeaderOption(option) ? undefined : -1"
               @click.stop="!isOptionDisabled(option) && selectOption(option)"
               @mouseenter="handleOptionMouseEnter(option, index)"
               :class="[
@@ -129,6 +149,9 @@ const { t } = useI18n()
 
 // Instance ID for unique click-outside detection
 const instanceId = `select-${Math.random().toString(36).substring(2, 9)}`
+/** ids of the listbox and its options (aria-controls / aria-activedescendant). */
+const listboxId = `${instanceId}-listbox`
+const optionId = (index: number): string => `${instanceId}-option-${index}`
 
 export interface SelectOption {
   value: string | number | boolean | null
@@ -321,6 +344,13 @@ const isSelected = (option: any): boolean => {
   return getOptionValue(option) === props.modelValue
 }
 
+/** The highlighted option, for aria-activedescendant (none while nothing is highlighted). */
+const activeOptionId = computed(() =>
+  focusedIndex.value >= 0 && focusedIndex.value < filteredOptions.value.length ? optionId(focusedIndex.value) : undefined
+)
+/** The listbox is named like the trigger. */
+const listboxLabel = computed(() => props.ariaLabel ?? placeholderText.value)
+
 const findNextEnabledIndex = (startIndex: number): number => {
   const opts = filteredOptions.value
   if (opts.length === 0) return -1
@@ -403,7 +433,7 @@ watch(isOpen, (open) => {
     if (isSearchable.value) {
       nextTick(() => searchInputRef.value?.focus())
     } else {
-      nextTick(() => dropdownRef.value?.focus())
+      nextTick(() => optionsListRef.value?.focus())
     }
     // Add scroll listener to update position
     window.addEventListener('scroll', updateTriggerRect, { capture: true, passive: true })

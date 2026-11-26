@@ -90,7 +90,7 @@ function onEnter(e: KeyboardEvent) {
 function onPointerDown(e: PointerEvent) {
   if (!expanded.value) return
   const el = e.target
-  if (!(el instanceof Element) || root.value?.contains(el) || el.closest('[role=listbox],[role=menu]')) return
+  if (!(el instanceof Element) || root.value?.contains(el) || el.closest('.select-dropdown-portal,[role=listbox],[role=menu]')) return
   expanded.value = false
 }
 onMounted(() => document.addEventListener('pointerdown', onPointerDown))

@@ -33,7 +33,7 @@
             <RowActions :inline="{ key: 'edit', label: t('rate.edit') }" :items="policyMenu(row as RatePolicy)" :handler="(k) => onPolicy(k, row as RatePolicy)" />
           </template>
           <template #empty>
-            <TableEmpty :error="policies.error.value" :title="t('rate.emptyPolicies')" :action-text="t('rate.create')" @retry="policies.reload" @action="openForm(null)" />
+            <TableEmpty :error="policies.error.value" :title="t('rate.emptyPolicies')" @retry="policies.reload" />
           </template>
         </GxDataTable>
       </div>

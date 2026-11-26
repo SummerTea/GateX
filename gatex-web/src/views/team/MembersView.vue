@@ -61,7 +61,7 @@
             <RowActions :inline="{ key: 'keys', label: t('team.members.viewKeys') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
-            <TableEmpty :error="list.error.value" :filtered="hasFilters" :title="t('team.members.empty')" :action-text="t('team.members.add')" @retry="list.reload" @reset="list.reset(['team'])" @action="addOpen = true" />
+            <TableEmpty :error="list.error.value" :filtered="hasFilters" :title="t('team.members.empty')" @retry="list.reload" @reset="list.reset(['team'])" />
           </template>
         </GxDataTable>
         <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />

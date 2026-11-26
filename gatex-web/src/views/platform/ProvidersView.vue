@@ -88,7 +88,7 @@
             <RowActions :inline="{ key: 'edit', label: t('platform.providers.edit') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
-            <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('platform.providers.empty')" :action-text="t('platform.providers.create')" @retry="list.reload" @reset="list.reset()" @action="openCreate" />
+            <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('platform.providers.empty')" @retry="list.reload" @reset="list.reset()" />
           </template>
         </GxDataTable>
         <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />

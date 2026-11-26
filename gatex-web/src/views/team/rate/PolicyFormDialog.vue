@@ -5,12 +5,19 @@
         <GxInput id="rate-name" v-model="form.name" :label="t('rate.name')" :error="tried ? nameError : undefined" required :maxlength="POLICY_NAME_MAX" autocomplete="off" />
         <GxInput id="rate-description" v-model="form.description" :label="t('rate.description')" :maxlength="POLICY_DESCRIPTION_MAX" autocomplete="off" />
       </div>
-      <div class="flex items-start justify-between gap-4">
-        <div>
-          <p id="rate-default-label" class="text-body text-fg">{{ t('rate.isDefault') }}</p>
-          <p class="mt-0.5 text-caption text-fg-muted">{{ t('rate.defaultHint') }}</p>
+      <!-- The rule behind 默认策略 is on hover (and read to assistive tech), not a second line under the label. -->
+      <div class="flex items-center justify-between gap-4">
+        <div class="flex items-center gap-1.5">
+          <span id="rate-default-label" class="text-body text-fg">{{ t('rate.isDefault') }}</span>
+          <GxTooltip width-class="w-64">
+            <template #trigger>
+              <span tabindex="0" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="t('rate.defaultHint')" data-test="rate-default-hint"><GxIcon name="infoCircle" size="14px" /></span>
+            </template>
+            {{ t('rate.defaultHint') }}
+          </GxTooltip>
+          <span id="rate-default-desc" class="sr-only">{{ t('rate.defaultHint') }}</span>
         </div>
-        <GxToggle v-model="form.is_default" aria-labelledby="rate-default-label" data-test="rate-default" />
+        <GxToggle v-model="form.is_default" aria-labelledby="rate-default-label" aria-describedby="rate-default-desc" data-test="rate-default" />
       </div>
       <RuleEditor v-for="kind in KINDS" :key="kind" :kind="kind" :rules="form[kind]" :errors="tried ? errorsOf[kind] : []" @add="form[kind].push(emptyRule())" @remove="(i) => form[kind].splice(i, 1)" @patch="(i, p) => Object.assign(form[kind][i], p)" />
       <p v-if="formError" class="text-caption text-danger-500" data-test="rate-form-error">{{ formError }}</p>
@@ -27,7 +34,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createRatePolicy, POLICY_DESCRIPTION_MAX, POLICY_NAME_MAX, updateRatePolicy, type RatePolicy } from '@/api/ratePolicies'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxInput, GxModal, GxToggle, useToast } from '@/components/base'
+import { GxButton, GxInput, GxModal, GxToggle, GxTooltip, useToast } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import RuleEditor from './RuleEditor.vue'
 import { checkRules, draftOf, emptyRule, rulesOf, type RuleDraft, type RuleError, type RuleKind } from './rules'
 

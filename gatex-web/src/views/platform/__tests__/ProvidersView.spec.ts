@@ -5,7 +5,7 @@ import { useToast } from '@/components/base'
 import { createAccount } from '@/api/accounts'
 import { setMockFault } from '@/api/mock'
 import { addMockDefaultGroup, mockAccountRecord, mockAccountsSnapshot, mockAccountTestCalls, patchMockAccount, setMockAccountTest } from '@/api/mock/accountsData'
-import { mockProviderRow } from '@/api/mock/providerOnboardData'
+import { bumpMockProvider, mockProviderRow, setMockPublishedCodes } from '@/api/mock/providerOnboardData'
 import ProvidersView from '../ProvidersView.vue'
 import { $, $$, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -219,6 +219,56 @@ describe('row actions', () => {
     expect(item.textContent).toContain('没有可清除的错误或限流')
   })
 
+  const recoverItem = async (name: string) => {
+    click(rowOf(name).querySelector('[data-test=row-more]'))
+    await waitFor(() => $$('[role=menuitem]').length > 0)
+    return $$('[role=menuitem]').find((e) => e.textContent!.includes('恢复调度'))!
+  }
+
+  it('恢复调度 is not offered for a paused account: pausing by hand is not something to recover from', async () => {
+    await mount()
+    // gemini-labs: active, schedulable off.
+    const item = await recoverItem('gemini-labs')
+    expect(item.hasAttribute('disabled')).toBe(true)
+    expect(item.textContent).toContain('没有可清除的错误或限流')
+  })
+
+  it('恢复调度 is not offered for a disabled account, even in error; it says to enable it first', async () => {
+    await mount('/platform/providers', async () => {
+      patchMockAccount(7, { status: 'inactive' })
+    })
+    const item = await recoverItem('anthropic-broken')
+    expect(item.hasAttribute('disabled')).toBe(true)
+    expect(item.textContent).toContain('账号已停用，先启用才能恢复调度')
+  })
+
+  it('a rate-limited account can be recovered; its scheduling switch is left as it was', async () => {
+    await mount('/platform/providers', async () => {
+      patchMockAccount(6, { schedulable: false })
+    })
+    click(await rowMenu('openai-limited', '恢复调度'))
+    await waitFor(() => toasts().some((x) => x.type === 'success'))
+    expect(mockAccountRecord(6)).toMatchObject({ rate_limit_reset_at: null, schedulable: false })
+  })
+
+  it('a refused recovery (409 GATEX_PROVIDER_DISABLED) says to enable the account first', async () => {
+    await mount()
+    // Disabled after the list was read: the row still offers it.
+    patchMockAccount(7, { status: 'inactive' })
+    click(await rowMenu('anthropic-broken', '恢复调度'))
+    await waitFor(() => toasts().some((x) => x.type === 'error'))
+    expect(toasts().find((x) => x.type === 'error')!.message).toBe('账号已停用，请先启用再恢复调度')
+  })
+
+  it('the schedulable switch recomputes needs_recovery the server way: a pause is not one', async () => {
+    await mount()
+    const sw = () => rowOf('anthropic-pool').querySelector<HTMLButtonElement>('[data-test=row-schedulable]')!
+    click(sw())
+    await waitFor(() => sw().getAttribute('aria-checked') === 'false' && !sw().disabled)
+    const item = await recoverItem('anthropic-pool')
+    expect(item.hasAttribute('disabled')).toBe(true)
+  })
+
   it('纳管 is offered for external API key accounts only', async () => {
     await mount()
     const labels = async (name: string) => {
@@ -362,6 +412,7 @@ describe('私有化部署', () => {
       kind: 'self_hosted',
       name: 'Qwen3 内部',
       platform: 'openai',
+      openai_protocol: 'chat_completions',
       base_url: 'http://10.0.0.5:8000/v1',
       api_key: 'sk-created-key-000',
       metrics_url: 'http://10.0.0.5:8000/metrics',
@@ -398,6 +449,51 @@ describe('私有化部署', () => {
     click($('[data-test=ct-run]'))
     await waitFor(() => $('[data-test=ct-result]')?.getAttribute('data-state') === 'success')
     expect($('[data-test=ct-recovery]')).toBeNull()
+  })
+
+  it('the protocol select has the two OpenAI protocols, Anthropic and Gemini; the proxy is sent when one is picked', async () => {
+    await mount()
+    await fill()
+    click($('#sh-platform'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['OpenAI Chat Completions', 'OpenAI Responses', 'Anthropic', 'Gemini'])
+    click($$('[role=option]').find((o) => o.textContent!.trim() === 'OpenAI Responses'))
+    await flushPromises()
+    await waitFor(() => !!$('#sh-proxy'))
+    await pickOption('sh-proxy', '新加坡出口')
+    await flushPromises()
+    click($('[data-test=sh-save]'))
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(cap.where('GET', '/admin/proxies/all')).toHaveLength(1)
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', openai_protocol: 'responses', proxy_id: 2 })
+    const a = accountNamed('Qwen3 内部')
+    expect(a.proxy_id).toBe(2)
+    expect(a.extra).toMatchObject({ openai_responses_mode: 'force_responses' })
+  })
+
+  it('Anthropic sends no OpenAI protocol; no proxy picked sends none', async () => {
+    await mount()
+    await fill()
+    await pickOption('sh-platform', 'Anthropic')
+    await flushPromises()
+    click($('[data-test=sh-save]'))
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    const body = cap.where('POST', '/gatex/admin/providers')[0].body!
+    expect(body.platform).toBe('anthropic')
+    expect(body).not.toHaveProperty('openai_protocol')
+    expect(body).not.toHaveProperty('proxy_id')
+  })
+
+  it('a failed proxy list leaves only 不使用代理', async () => {
+    await mount()
+    setMockFault({ method: 'GET', path: '/admin/proxies/all', status: 500, body: { code: 500, message: 'boom', reason: 'INTERNAL_ERROR' }, times: 1 })
+    click(await createMenu('私有化部署'))
+    await waitFor(() => !!$('#sh-proxy'))
+    await flushPromises()
+    click($('#sh-proxy'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['不使用代理'])
+    expect(toasts().some((x) => x.type === 'error')).toBe(false)
   })
 
   it('checks what it shows and sends nothing while it is wrong', async () => {
@@ -438,16 +534,50 @@ describe('私有化部署', () => {
     expect(val('sh-base-url')).toBe('http://10.20.0.8:8000/v1')
     expect(val('sh-api-key')).toBe('')
     expect(val('sh-metrics')).toBe('http://10.20.0.8:8000/metrics')
-    expect(($('#sh-platform') as HTMLButtonElement).disabled).toBe(true)
+    // The platform is fixed: an OpenAI account switches between the two OpenAI protocols only.
+    expect($('#sh-platform')!.textContent).toContain('OpenAI Chat Completions')
+    expect(($('#sh-platform') as HTMLButtonElement).disabled).toBe(false)
+    click($('#sh-platform'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    const disabledOptions = $$('[role=option]')
+      .filter((o) => o.getAttribute('aria-disabled') === 'true')
+      .map((o) => o.textContent!.trim())
+    expect(disabledOptions).toEqual(['Anthropic', 'Gemini'])
+    click($('#sh-platform'))
     expect($('[data-test=connection-test]')).toBeTruthy()
     setInput(input('#sh-concurrency'), '20')
+    // No group: a new address needs no confirmation.
+    setInput(input('#sh-base-url'), 'http://10.20.0.9:8000/v1')
+    await flushPromises()
+    const loaded = mockProviderRow(id)!.version
     click($('[data-test=sh-save]'))
     await waitFor(() => !$('#sh-name'))
     const body = cap.where('PUT', `/gatex/admin/providers/${id}`)[0].body!
     expect(body).not.toHaveProperty('api_key')
-    expect(body).toMatchObject({ concurrency: 20, models: [{ code: 'qwen3-32b', upstream: 'Qwen/Qwen3-32B', model_type: 'chat', context_window: 32768 }] })
+    expect(body).toMatchObject({
+      version: loaded,
+      concurrency: 20,
+      proxy_id: 0,
+      openai_protocol: 'chat_completions',
+      models: [{ code: 'qwen3-32b', upstream: 'Qwen/Qwen3-32B', model_type: 'chat', context_window: 32768 }]
+    })
+    expect(loaded).not.toBe('')
+    expect(mockProviderRow(id)!.version).not.toBe(loaded)
     expect(mockAccountRecord(id)!.credentials.api_key).toBe('sk-mock-vllm-secret-0000')
     expect(mockAccountRecord(id)!.concurrency).toBe(20)
+  })
+
+  it('a published model is locked: its upstream id and code cannot change', async () => {
+    await mount('/platform/providers', async () => {
+      mockProviderRow(0) // the provider seed (and its deployment account) is made on first use
+      setMockPublishedCodes(accountNamed('Qwen3-32B 内部').id, { 'qwen3-32b': 'Qwen/Qwen3-32B' })
+    })
+    click(rowOf('Qwen3-32B 内部').querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#sh-name') && val('sh-name') === 'Qwen3-32B 内部')
+    expect(input('#sh-upstream')!.disabled).toBe(true)
+    expect(input('#sh-code')!.disabled).toBe(true)
+    expect($('[data-test=sh-locked]')!.getAttribute('title')).toBe('已发布到模型目录：不能移除或更换上游模型')
+    expect(input('#sh-context')!.disabled).toBe(false)
   })
 
   it('closing a changed form asks before discarding', async () => {
@@ -569,7 +699,7 @@ describe('接供应商', () => {
     await flushPromises()
     next()
     await waitFor(() => !!$('[data-test=vd-drafts]'))
-    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', create_drafts: true })
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', openai_protocol: 'responses', create_drafts: true })
     const line = (code: string) => $(`[data-test=vd-drafts] li[data-code="${code}"]`)!.textContent!
     expect(line('gpt-5')).toContain('未生成：这个模型编码已被使用')
     expect(line('text-embedding-3-large')).toContain('未生成')
@@ -596,16 +726,139 @@ describe('接供应商', () => {
     // The platform of a saved account cannot change: only the presets of its platform.
     expect($$('[role=option]').map((o) => o.textContent!.trim())).not.toContain('DeepSeek')
     click($('#vd-preset'))
-    click($$('[data-test=vd-remove]')[1])
+    // gpt-5 is published from this account: locked (no remove, fixed code and upstream); gpt-4o is not.
+    const row0 = $('[data-test=vd-step-2] tr[data-row="0"]')!
+    expect(row0.getAttribute('data-locked')).toBe('true')
+    expect(row0.querySelector('[data-test=vd-remove]')).toBeNull()
+    expect(row0.querySelector('[data-test=vd-locked]')!.getAttribute('title')).toBe('已发布到模型目录：不能移除或更换上游模型')
+    expect(inputs('[data-test=vd-upstream]')[0].disabled).toBe(true)
+    expect(inputs('[data-test=vd-code]')[0].disabled).toBe(true)
+    expect(inputs('[data-test=vd-context]')[0].disabled).toBe(false)
+    expect(inputs('[data-test=vd-code]')[1].disabled).toBe(false)
+    expect($$('[data-test=vd-remove]')).toHaveLength(1)
+    expect($('#vd-protocol')!.textContent).toContain('OpenAI Responses')
+    expect($('#vd-proxy')!.textContent).toContain('不使用代理')
+    click($$('[data-test=vd-remove]')[0])
     await flushPromises()
     click($('[data-test=vd-next]'))
     await waitFor(() => !$('#vd-name'))
     const body = cap.where('PUT', '/gatex/admin/providers/1')[0].body!
     expect(body).not.toHaveProperty('api_key')
+    // Untouched preset: the stored vendor and no account mode (openai has none); the loaded version; the proxy as is.
+    expect(body).toMatchObject({ vendor: 'openai', vendor_name: 'OpenAI', openai_protocol: 'responses', proxy_id: 0 })
+    expect(body).not.toHaveProperty('account_mode')
+    expect(typeof body.version === 'string' && body.version !== '').toBe(true)
     expect(body.models).toEqual([{ code: 'gpt-5', upstream: 'gpt-5', model_type: 'chat', context_window: 400000 }])
     const creds = mockAccountRecord(1)!.credentials
     expect(creds.model_mapping).toEqual({ 'gpt-5': 'gpt-5', 'published-x': 'gpt-5' })
     expect(creds).toMatchObject({ api_key: 'sk-mock-openai-secret-0000000000', pool_mode: true, custom_error_codes: [429, 503] })
+  })
+
+  const openEdit = async (name: string) => {
+    click(rowOf(name).querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#vd-name') && val('vd-name') === name)
+    await flushPromises()
+  }
+  const liveDialog = () => $$('.modal-content').find((x) => x.textContent!.includes('凭据将立即生效'))
+
+  it('someone saved in between (409 GATEX_PROVIDER_CHANGED): a toast, and the drawer shows what is stored now', async () => {
+    await mount()
+    await openEdit('openai-main')
+    // Another administrator renames it meanwhile.
+    patchMockAccount(1, { name: 'openai-renamed' })
+    bumpMockProvider(1)
+    setInput(input('#vd-name'), 'mine')
+    await flushPromises()
+    const gets = () => cap.where('GET', '/gatex/admin/providers/1').length
+    const before = gets()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => toasts().some((x) => x.type === 'error'))
+    expect(toasts().find((x) => x.type === 'error')!.message).toBe('其他人刚保存过这个供应商，已载入最新内容，请核对后重新保存')
+    await waitFor(() => val('vd-name') === 'openai-renamed')
+    expect(gets()).toBe(before + 1)
+    expect(mockAccountRecord(1)!.name).toBe('openai-renamed')
+    // Saving again carries the new version and goes through.
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/1')).toHaveLength(2)
+  })
+
+  it('a code published while editing (409 GATEX_PROVIDER_CODE_PUBLISHED) is named in the toast', async () => {
+    await mount()
+    await openEdit('openai-main')
+    setMockPublishedCodes(1, { 'gpt-5': 'gpt-5', 'gpt-4o': 'gpt-4o-2024-08-06' })
+    click($$('[data-test=vd-remove]')[0])
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => toasts().some((x) => x.type === 'error'))
+    expect(toasts().find((x) => x.type === 'error')!.message).toBe('gpt-4o 已发布到模型目录，不能移除或更换上游模型')
+    expect($('#vd-name')).toBeTruthy()
+    expect(mockAccountRecord(1)!.credentials.model_mapping).toMatchObject({ 'gpt-4o': 'gpt-4o-2024-08-06' })
+  })
+
+  it('a new key on an account in groups asks first; 继续编辑 keeps the form, 保存 saves', async () => {
+    await mount()
+    await openEdit('openai-main')
+    setInput(input('#vd-api-key'), 'sk-typed-new-key')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !!liveDialog())
+    expect(liveDialog()!.textContent).toContain('该账号在 1 个分组中，保存后新凭据立即用于线上请求。')
+    click(btn('继续编辑', liveDialog()!))
+    await waitFor(() => !liveDialog())
+    expect(cap.where('PUT', '/gatex/admin/providers/1')).toHaveLength(0)
+    expect($('#vd-name')).toBeTruthy()
+    // Another address asks too.
+    setInput(input('#vd-api-key'), '')
+    setInput(input('#vd-base-url'), 'https://api.openai.com/v2')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !!liveDialog())
+    click(btn('保存', liveDialog()!))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/1')[0].body).toMatchObject({ base_url: 'https://api.openai.com/v2' })
+  })
+
+  it('a protocol change on an account in groups asks first; a scheduling change does not', async () => {
+    await mount()
+    await openEdit('openai-main')
+    setInput(input('#vd-priority'), '3')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    expect(liveDialog()).toBeUndefined()
+    await openEdit('openai-main')
+    await pickOption('vd-protocol', 'OpenAI Chat Completions')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !!liveDialog())
+    click(btn('保存', liveDialog()!))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/1')[1].body).toMatchObject({ openai_protocol: 'chat_completions' })
+    expect(mockAccountRecord(1)!.extra).toMatchObject({ openai_responses_mode: 'force_chat_completions' })
+  })
+
+  it('an OpenAI-platform preset other than OpenAI starts on Chat Completions; a proxy is sent from step 1', async () => {
+    await mount()
+    await start('阿里云百炼（通义千问）')
+    expect($('#vd-protocol')!.textContent).toContain('OpenAI Chat Completions')
+    setInput(input('#vd-api-key'), 'sk-created-key-004')
+    await waitFor(() => !!$('#vd-proxy'))
+    await pickOption('vd-proxy', '香港出口')
+    await flushPromises()
+    next()
+    await waitFor(() => shown('[data-test=vd-step-2]'))
+    next()
+    await waitFor(() => shown('[data-test=vd-step-3]'))
+    next()
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', vendor: 'qwen', openai_protocol: 'chat_completions', proxy_id: 1 })
+  })
+
+  it('a non-OpenAI preset shows no protocol and sends none', async () => {
+    await mount()
+    await start('DeepSeek')
+    expect($('#vd-protocol')).toBeNull()
   })
 })
 
@@ -623,20 +876,101 @@ describe('外部账号', () => {
     await flushPromises()
     click($('[data-test=ext-save]'))
     await waitFor(() => !$('#ext-priority'))
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toEqual({ priority: 7, concurrency: 10, load_factor: 0 })
+    // A scheduling-only edit: the proxy goes with it (the stored one here).
+    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toEqual({ priority: 7, concurrency: 10, load_factor: 0, proxy_id: 1 })
     expect(mockAccountRecord(2)!.priority).toBe(7)
+  })
+
+  it('the proxy of an external account can be changed and cleared', async () => {
+    await mount()
+    click(rowOf('anthropic-pool').querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#ext-proxy'))
+    await waitFor(() => $('#ext-proxy')!.textContent!.includes('香港出口'))
+    await pickOption('ext-proxy', '新加坡出口')
+    await flushPromises()
+    click($('[data-test=ext-save]'))
+    await waitFor(() => !$('#ext-priority'))
+    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toEqual({ priority: 2, concurrency: 10, load_factor: 0, proxy_id: 2 })
+    expect(mockAccountRecord(2)!.proxy_id).toBe(2)
+    click(rowOf('anthropic-pool').querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#ext-proxy') && $('#ext-proxy')!.textContent!.includes('新加坡出口'))
+    await pickOption('ext-proxy', '不使用代理')
+    await flushPromises()
+    click($('[data-test=ext-save]'))
+    await waitFor(() => !$('#ext-priority'))
+    expect(cap.where('PUT', '/gatex/admin/providers/2')[1].body).toMatchObject({ proxy_id: 0 })
+    expect(mockAccountRecord(2)!.proxy_id).toBeNull()
   })
 
   it('纳管 makes an external API key account a vendor and opens it in the vendor drawer', async () => {
     await mount()
     click(await rowMenu('kimi-coding', '纳管'))
     await waitFor(() => !!$('#claim-preset'))
-    expect($('#claim-preset')!.textContent).toContain('Moonshot Kimi')
+    // No explanation paragraph; the preset is the one of the account's mode (its Base URL matches none).
+    expect($$('#claim-form p')).toHaveLength(0)
+    expect($('#claim-preset')!.textContent).toContain('Kimi Coding Plan（套餐）')
     click($('[data-test=claim-confirm]'))
     await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
-    expect(cap.where('POST', '/gatex/admin/providers/4/claim')[0].body).toEqual({ vendor: 'moonshot', vendor_name: 'Moonshot Kimi' })
-    expect(mockProviderRow(4)).toMatchObject({ kind: 'vendor', vendor: 'moonshot' })
+    expect(cap.where('POST', '/gatex/admin/providers/4/claim')[0].body).toEqual({ vendor: 'kimi-coding-plan', vendor_name: 'Kimi Coding Plan（套餐）' })
+    expect(mockProviderRow(4)).toMatchObject({ kind: 'vendor', vendor: 'kimi-coding-plan' })
     expect($('[data-test=vd-no-models]')).toBeTruthy()
     await waitFor(() => rowOf('kimi-coding').querySelector('[data-test=row-access]')!.getAttribute('data-kind') === 'vendor')
+  })
+
+  it('纳管 picks the preset whose Base URL the account has (host case and a trailing slash aside)', async () => {
+    await mount('/platform/providers', async () => {
+      const a = mockAccountRecord(4)!
+      patchMockAccount(4, { credentials: { ...a.credentials, base_url: 'https://API.Moonshot.cn/v1/' } })
+    })
+    click(await rowMenu('kimi-coding', '纳管'))
+    await waitFor(() => !!$('#claim-preset'))
+    expect($('#claim-preset')!.textContent).toContain('Moonshot Kimi')
+  })
+
+  it('a claimed coding account stays coding when saved with its preset untouched, even under a pay-as-you-go preset', async () => {
+    await mount('/platform/providers', async () => {
+      const a = mockAccountRecord(4)!
+      patchMockAccount(4, { credentials: { ...a.credentials, model_mapping: { 'kimi-for-coding': 'kimi-for-coding' } } })
+    })
+    click(await rowMenu('kimi-coding', '纳管'))
+    await waitFor(() => !!$('#claim-preset'))
+    await pickOption('claim-preset', 'Moonshot Kimi')
+    await flushPromises()
+    click($('[data-test=claim-confirm]'))
+    await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
+    await flushPromises()
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    const body = cap.where('PUT', '/gatex/admin/providers/4')[0].body!
+    expect(body).toMatchObject({ vendor: 'moonshot', account_mode: 'coding', base_url: 'https://api.kimi.com/coding' })
+    expect(mockAccountRecord(4)!.credentials.account_mode).toBe('coding')
+  })
+
+  it('another preset on an edit fills its Base URL and account mode', async () => {
+    await mount('/platform/providers', async () => {
+      const a = mockAccountRecord(4)!
+      patchMockAccount(4, { credentials: { ...a.credentials, model_mapping: { 'kimi-for-coding': 'kimi-for-coding' } } })
+    })
+    click(await rowMenu('kimi-coding', '纳管'))
+    await waitFor(() => !!$('#claim-preset'))
+    click($('[data-test=claim-confirm]'))
+    await waitFor(() => !!$('#vd-name') && val('vd-name') === 'kimi-coding')
+    await pickOption('vd-preset', 'Moonshot Kimi')
+    await flushPromises()
+    expect(val('vd-base-url')).toBe('https://api.moonshot.cn/v1')
+    // No group: no confirmation.
+    click($('[data-test=vd-next]'))
+    await waitFor(() => !$('#vd-name'))
+    expect(cap.where('PUT', '/gatex/admin/providers/4')[0].body).toMatchObject({ vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
+    expect(mockAccountRecord(4)!.credentials).toMatchObject({ account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
+  })
+
+  it('纳管 is not offered on a platform a vendor cannot be on', async () => {
+    await mount('/platform/providers', async () => {
+      await createAccount({ name: 'grok-key', platform: 'grok', type: 'apikey', credentials: { base_url: 'https://api.x.ai', api_key: 'k' }, group_ids: [] })
+    })
+    click(rowOf('grok-key').querySelector('[data-test=row-more]'))
+    await waitFor(() => $$('[role=menuitem]').length > 0)
+    expect($$('[role=menuitem]').some((e) => e.textContent!.includes('纳管'))).toBe(false)
   })
 })

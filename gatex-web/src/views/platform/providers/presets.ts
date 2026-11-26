@@ -8,7 +8,7 @@
  * Base URL and offers its common models; the list is a convenience (the admin adds any model by hand) because
  * upstream's model listing of an account is not reliable.
  */
-import type { ModelType } from '@/api/providers'
+import type { ModelType, OpenAIProtocol } from '@/api/providers'
 
 export interface PresetModel {
   /** The model id the vendor expects. */
@@ -117,6 +117,15 @@ export const VENDOR_PRESETS: readonly VendorPreset[] = [
     ]
   },
   {
+    // domain_constants.go DefaultKimiCodingBaseURL
+    id: 'kimi-coding-plan',
+    label: 'Kimi Coding Plan（套餐）',
+    platform: 'kimi',
+    base_url: 'https://api.kimi.com/coding/v1',
+    account_mode: 'coding',
+    models: [{ upstream: 'kimi-for-coding', context_window: 256 * K }]
+  },
+  {
     id: 'qwen',
     label: '阿里云百炼（通义千问）',
     platform: 'openai',
@@ -221,6 +230,32 @@ export const VENDOR_PRESETS: readonly VendorPreset[] = [
 ]
 
 export const presetOf = (id: string): VendorPreset | undefined => VENDOR_PRESETS.find((p) => p.id === id)
+
+/** The OpenAI protocol a preset starts with: Responses for OpenAI itself, Chat Completions for everything else. */
+export const presetProtocol = (id: string): OpenAIProtocol => (id === 'openai' ? 'responses' : 'chat_completions')
+
+/** A URL compared loosely: the host case-insensitive, trailing slashes ignored. */
+function sameUrl(a: string, b: string): boolean {
+  const norm = (s: string): string => {
+    const v = s.trim()
+    try {
+      const u = new URL(v)
+      return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`
+    } catch {
+      return v.replace(/\/+$/, '')
+    }
+  }
+  return !!a.trim() && !!b.trim() && norm(a) === norm(b)
+}
+
+/**
+ * The preset an existing account most likely came from (纳管): of its platform, the one with its Base URL, else
+ * the one with its account mode, else the first.
+ */
+export function guessPreset(platform: string, baseUrl: string, accountMode: string): VendorPreset | undefined {
+  const list = VENDOR_PRESETS.filter((p) => p.platform === platform)
+  return list.find((p) => sameUrl(p.base_url, baseUrl)) ?? (accountMode ? list.find((p) => p.account_mode === accountMode) : undefined) ?? list[0]
+}
 
 /** The public code a model starts with: its upstream id lower-cased, spaces and colons made dashes. */
 export const codeOf = (upstream: string): string =>

@@ -19,7 +19,7 @@
     </p>
 
     <div v-if="needsRecovery" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="ct-recovery">
-      <span>{{ t('platform.providers.onboard.paused') }}</span>
+      <span>{{ t('platform.providers.onboard.needsRecovery') }}</span>
       <GxButton size="sm" :loading="recovering" data-test="ct-recover" @click="recover">{{ t('platform.providers.recover') }}</GxButton>
     </div>
   </section>
@@ -35,8 +35,8 @@ import { GxButton, GxSelect, useToast } from '@/components/base'
 
 /**
  * 测试连接 of a saved account (upstream's test reads the stored account, so it runs after the save). A failed
- * test can take the account out of scheduling for good; the account is read again after every test and
- * 恢复调度 is offered when that happened.
+ * test can leave the account in error for good; the account is read again after every test and 恢复调度 is
+ * offered while it needs recovery.
  */
 const props = defineProps<{ accountId: number; models: string[]; needsRecovery?: boolean }>()
 const emit = defineEmits<{ (e: 'changed', item: ProviderItem): void }>()

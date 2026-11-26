@@ -24,6 +24,9 @@ export function errorMessage(e: unknown, fallback = ''): string {
   if (key && te(`apiError.${key}`)) {
     const seconds = err.retry_after_seconds
     if (key === 'RATE_LIMITED' && typeof seconds === 'number' && seconds > 0) return t('apiError.rateLimitedRetry', { seconds })
+    // A refusal that names codes (409 GATEX_PROVIDER_CODE_PUBLISHED data.codes) names them in its text.
+    const codes = (err.data as { codes?: unknown } | undefined)?.codes
+    if (Array.isArray(codes)) return t(`apiError.${key}`, { codes: codes.map(String).join('、') })
     return t(`apiError.${key}`)
   }
   return (typeof err.message === 'string' && err.message) || fallback || t('http.requestFailed')

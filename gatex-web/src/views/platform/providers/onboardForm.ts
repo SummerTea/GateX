@@ -2,8 +2,8 @@
  * The forms of 私有化部署 and 接供应商: blank and loaded values, the checks the server makes (gatex/providers
  * providers.go, same field names), and the request bodies. Numbers are typed as text and checked here.
  */
-import { CODE_RE, PROVIDER_LIMITS, type CreateProviderBody, type ProviderItem, type UpdateProviderBody } from '@/api/providers'
-import { codeOf, presetOf, type VendorPreset } from './presets'
+import { CODE_RE, PROVIDER_LIMITS, type CreateProviderBody, type OpenAIProtocol, type ProviderItem, type UpdateProviderBody } from '@/api/providers'
+import { codeOf, presetOf, presetProtocol, type VendorPreset } from './presets'
 
 export interface ModelRow {
   /** Picked: sent. Preset rows start picked; a row added by hand is always picked. */
@@ -16,17 +16,23 @@ export interface ModelRow {
   context_window: string
   /** Added by hand: it can be removed. */
   manual: boolean
+  /** Published from this account (provider.published_codes): its code and upstream model are fixed, it stays. */
+  locked: boolean
 }
 
 export interface ScheduleForm {
   priority: string
   concurrency: string
   load_factor: string
+  /** Upstream proxy id, 0 for none. */
+  proxy_id: number
 }
 
 export interface SelfHostedForm extends ScheduleForm {
   name: string
   platform: string
+  /** openai platform only, else ''. */
+  openai_protocol: OpenAIProtocol | ''
   base_url: string
   api_key: string
   metrics_url: string
@@ -36,6 +42,8 @@ export interface SelfHostedForm extends ScheduleForm {
 export interface VendorForm extends ScheduleForm {
   preset: string
   name: string
+  /** openai platform only, else ''. */
+  openai_protocol: OpenAIProtocol | ''
   base_url: string
   api_key: string
   models: ModelRow[]
@@ -45,39 +53,54 @@ export interface VendorForm extends ScheduleForm {
 /** Field → message key under platform.providers.onboard.error. */
 export type FormErrors = Record<string, string>
 
-const schedule = (): ScheduleForm => ({ priority: '1', concurrency: '3', load_factor: '' })
+const schedule = (): ScheduleForm => ({ priority: '1', concurrency: '3', load_factor: '', proxy_id: 0 })
 
-export const blankModel = (manual = true): ModelRow => ({ on: true, upstream: '', code: '', codeTouched: false, model_type: 'chat', context_window: '', manual })
+export const blankModel = (manual = true): ModelRow => ({ on: true, upstream: '', code: '', codeTouched: false, model_type: 'chat', context_window: '', manual, locked: false })
 
-export const blankSelfHosted = (): SelfHostedForm => ({ ...schedule(), concurrency: '8', name: '', platform: 'openai', base_url: '', api_key: '', metrics_url: '', model: blankModel(false) })
+export const blankSelfHosted = (): SelfHostedForm => ({ ...schedule(), concurrency: '8', name: '', platform: 'openai', openai_protocol: 'chat_completions', base_url: '', api_key: '', metrics_url: '', model: blankModel(false) })
 
-export const blankVendor = (): VendorForm => ({ ...schedule(), concurrency: '10', preset: '', name: '', base_url: '', api_key: '', models: [], create_drafts: false })
+export const blankVendor = (): VendorForm => ({ ...schedule(), concurrency: '10', preset: '', name: '', openai_protocol: '', base_url: '', api_key: '', models: [], create_drafts: false })
 
 /** The preset's models as rows, all picked. */
 export const presetRows = (p: VendorPreset): ModelRow[] =>
-  p.models.map((m) => ({ on: true, upstream: m.upstream, code: m.code ?? codeOf(m.upstream), codeTouched: false, model_type: m.model_type ?? 'chat', context_window: m.context_window ? String(m.context_window) : '', manual: false }))
+  p.models.map((m) => ({ on: true, upstream: m.upstream, code: m.code ?? codeOf(m.upstream), codeTouched: false, model_type: m.model_type ?? 'chat', context_window: m.context_window ? String(m.context_window) : '', manual: false, locked: false }))
 
-/** A preset fills the address, the name while it is untouched, and the model list. */
+/** A preset fills the address, the protocol, the name while it is untouched, and the model list. */
 export function applyPreset(f: VendorForm, id: string, nameTouched: boolean): void {
   const p = presetOf(id)
   if (!p) return
   f.preset = id
   f.base_url = p.base_url
+  f.openai_protocol = p.platform === 'openai' ? presetProtocol(id) : ''
   if (!nameTouched) f.name = p.id === 'other' ? '' : p.label
   f.models = presetRows(p)
 }
 
-const scheduleOf = (p: ProviderItem): ScheduleForm => ({ priority: String(p.priority), concurrency: String(p.concurrency), load_factor: p.load_factor ? String(p.load_factor) : '' })
+/** Another preset on an edit: its address (when it has one) and protocol; the models and the name stay. */
+export function switchPreset(f: VendorForm, id: string): void {
+  const p = presetOf(id)
+  f.preset = id
+  if (!p) return
+  if (p.base_url) f.base_url = p.base_url
+  if (p.platform === 'openai') f.openai_protocol = presetProtocol(id)
+}
 
-const rowOf = (m: ProviderItem['provider']['models'][number]): ModelRow => ({
+const scheduleOf = (p: ProviderItem): ScheduleForm => ({ priority: String(p.priority), concurrency: String(p.concurrency), load_factor: p.load_factor ? String(p.load_factor) : '', proxy_id: p.proxy_id ?? 0 })
+
+const rowOf = (m: ProviderItem['provider']['models'][number], published: Record<string, string>): ModelRow => ({
   on: true,
   upstream: m.upstream,
   code: m.code,
   codeTouched: true,
   model_type: m.model_type || 'chat',
   context_window: m.context_window ? String(m.context_window) : '',
-  manual: true
+  manual: true,
+  locked: Object.prototype.hasOwnProperty.call(published, m.code)
 })
+
+const publishedOf = (p: ProviderItem): Record<string, string> => p.provider.published_codes ?? {}
+
+const protocolOf = (p: ProviderItem): OpenAIProtocol | '' => (p.platform === 'openai' ? p.provider.openai_protocol || 'chat_completions' : '')
 
 export function selfHostedFrom(p: ProviderItem): SelfHostedForm {
   const m = p.provider.models[0]
@@ -85,32 +108,51 @@ export function selfHostedFrom(p: ProviderItem): SelfHostedForm {
     ...scheduleOf(p),
     name: p.name,
     platform: p.platform,
+    openai_protocol: protocolOf(p),
     base_url: String(p.credentials?.base_url ?? ''),
     api_key: '',
     metrics_url: p.provider.metrics_url,
-    model: m ? rowOf(m) : blankModel(false)
+    model: m ? { ...rowOf(m, publishedOf(p)), manual: false } : blankModel(false)
   }
 }
 
 export function vendorFrom(p: ProviderItem): VendorForm {
+  const published = publishedOf(p)
   return {
     ...scheduleOf(p),
     preset: p.provider.vendor,
     name: p.name,
+    openai_protocol: protocolOf(p),
     base_url: String(p.credentials?.base_url ?? ''),
     api_key: '',
-    models: p.provider.models.map(rowOf),
+    models: p.provider.models.map((m) => rowOf(m, published)),
     create_drafts: false
   }
 }
 
-/** The platform and account mode a vendor form sends: the preset's, else the stored account's. */
+/**
+ * The platform, account mode and vendor a vendor form sends. A create takes the preset's. An edit keeps the
+ * stored mode and vendor name unless the admin picked another preset (of the same platform: it cannot change).
+ */
 export function vendorTarget(f: VendorForm, stored?: ProviderItem | null): { platform: string; account_mode?: string; vendor: string; vendor_name: string } {
   const p = presetOf(f.preset)
-  const platform = stored?.platform ?? p?.platform ?? 'openai'
-  const storedMode = typeof stored?.credentials?.account_mode === 'string' ? (stored.credentials.account_mode as string) : undefined
-  const mode = p && p.platform === platform ? p.account_mode : storedMode
-  return { platform, ...(mode ? { account_mode: mode } : {}), vendor: f.preset || stored?.provider.vendor || 'other', vendor_name: p?.label ?? stored?.provider.vendor_name ?? '' }
+  if (!stored) return { platform: p?.platform ?? 'openai', ...(p?.account_mode ? { account_mode: p.account_mode } : {}), vendor: f.preset || 'other', vendor_name: p?.label ?? '' }
+  const platform = stored.platform
+  const storedMode = typeof stored.credentials?.account_mode === 'string' ? (stored.credentials.account_mode as string) : ''
+  const changed = !!f.preset && f.preset !== stored.provider.vendor
+  const mode = changed && p && p.platform === platform ? (p.account_mode ?? '') : storedMode
+  const vendorName = changed ? (p?.label ?? stored.provider.vendor_name) : stored.provider.vendor_name || p?.label || ''
+  return { platform, ...(mode ? { account_mode: mode } : {}), vendor: f.preset || stored.provider.vendor || 'other', vendor_name: vendorName }
+}
+
+/** The account serves traffic now: how many groups it is in. */
+export const groupCount = (p: ProviderItem): number => p.group_ids?.length || p.groups?.length || 0
+
+/** The edit changes what live requests are sent with: a new key, another address, another OpenAI protocol. */
+export function changesCredentials(f: { api_key: string; base_url: string; openai_protocol: string }, stored: ProviderItem): boolean {
+  if (f.api_key.trim()) return true
+  if (f.base_url.trim() !== String(stored.credentials?.base_url ?? '').trim()) return true
+  return stored.platform === 'openai' && f.openai_protocol !== protocolOf(stored)
 }
 
 const isInt = (s: string, min: number, max: number): boolean => /^\d+$/.test(s.trim()) && Number(s) >= min && Number(s) <= max
@@ -196,29 +238,46 @@ export function validateVendor(f: VendorForm, editing: boolean, platform: string
 }
 
 /** Which step a field belongs to (a server refusal opens that step). */
-export const stepOf = (field: string): 1 | 2 | 3 => (field.startsWith('models') ? 2 : ['priority', 'concurrency', 'load_factor'].includes(field) ? 3 : 1)
+export const stepOf = (field: string): 1 | 2 | 3 => (field.startsWith('models') ? 2 : ['priority', 'concurrency', 'load_factor', 'proxy_id'].includes(field) ? 3 : 1)
 
 const modelBody = (m: ModelRow) => ({ code: m.code.trim().toLowerCase(), upstream: m.upstream.trim(), model_type: m.model_type, context_window: m.context_window.trim() ? Number(m.context_window) : 0 })
-const scheduleBody = (f: ScheduleForm) => ({ priority: Number(f.priority), concurrency: Number(f.concurrency), load_factor: f.load_factor.trim() ? Number(f.load_factor) : 0 })
+
+/** A create sends a proxy only when one is picked; an edit always sends it (0 clears it). */
+const scheduleBody = (f: ScheduleForm, create: boolean) => ({
+  priority: Number(f.priority),
+  concurrency: Number(f.concurrency),
+  load_factor: f.load_factor.trim() ? Number(f.load_factor) : 0,
+  ...(create && !f.proxy_id ? {} : { proxy_id: f.proxy_id })
+})
+
+const protocolBody = (platform: string, protocol: OpenAIProtocol | ''): { openai_protocol?: OpenAIProtocol } => (platform === 'openai' && protocol ? { openai_protocol: protocol } : {})
 
 export function selfHostedCreate(f: SelfHostedForm): CreateProviderBody {
   return {
     kind: 'self_hosted',
     name: f.name.trim(),
     platform: f.platform,
+    ...protocolBody(f.platform, f.openai_protocol),
     base_url: f.base_url.trim(),
     api_key: f.api_key.trim(),
     metrics_url: f.metrics_url.trim(),
     models: [modelBody(f.model)],
-    ...scheduleBody(f)
+    ...scheduleBody(f, true)
   }
 }
 
-export function selfHostedUpdate(f: SelfHostedForm): UpdateProviderBody {
-  const { kind: _k, platform: _p, api_key, ...rest } = selfHostedCreate(f)
-  void _k
-  void _p
-  return { ...rest, ...(api_key ? { api_key } : {}) }
+export function selfHostedUpdate(f: SelfHostedForm, stored: ProviderItem): UpdateProviderBody {
+  const key = f.api_key.trim()
+  return {
+    version: stored.provider.version,
+    name: f.name.trim(),
+    ...protocolBody(stored.platform, f.openai_protocol),
+    base_url: f.base_url.trim(),
+    ...(key ? { api_key: key } : {}),
+    metrics_url: f.metrics_url.trim(),
+    models: [modelBody(f.model)],
+    ...scheduleBody(f, false)
+  }
 }
 
 /** The models sent, in the rows' order. A server field `models.N` names the N-th model SENT. */
@@ -240,23 +299,33 @@ export function vendorCreate(f: VendorForm): CreateProviderBody {
     kind: 'vendor',
     name: f.name.trim(),
     ...target,
+    ...protocolBody(target.platform, f.openai_protocol),
     base_url: f.base_url.trim(),
     api_key: f.api_key.trim(),
     models: picked(f).map(modelBody),
-    ...scheduleBody(f),
+    ...scheduleBody(f, true),
     ...(f.create_drafts ? { create_drafts: true } : {})
   }
 }
 
 export function vendorUpdate(f: VendorForm, stored: ProviderItem): UpdateProviderBody {
-  const { platform: _p, ...target } = vendorTarget(f, stored)
-  void _p
+  const { platform, ...target } = vendorTarget(f, stored)
   const key = f.api_key.trim()
-  return { name: f.name.trim(), ...target, base_url: f.base_url.trim(), ...(key ? { api_key: key } : {}), models: picked(f).map(modelBody), ...scheduleBody(f) }
+  return {
+    version: stored.provider.version,
+    name: f.name.trim(),
+    ...target,
+    ...protocolBody(platform, f.openai_protocol),
+    base_url: f.base_url.trim(),
+    ...(key ? { api_key: key } : {}),
+    models: picked(f).map(modelBody),
+    ...scheduleBody(f, false)
+  }
 }
 
 export const scheduleFrom = (p: ProviderItem): ScheduleForm => scheduleOf(p)
-export const scheduleUpdate = (f: ScheduleForm): UpdateProviderBody => scheduleBody(f)
+/** The scheduling-only edit (any account, external included). */
+export const scheduleUpdate = (f: ScheduleForm): UpdateProviderBody => scheduleBody(f, false)
 export function validateSchedule(f: ScheduleForm): FormErrors {
   const e: FormErrors = {}
   checkSchedule(e, f)

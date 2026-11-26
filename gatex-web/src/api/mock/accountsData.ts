@@ -56,6 +56,7 @@ interface StoredAccount {
   type: string
   credentials: Record<string, unknown>
   extra: Record<string, unknown>
+  proxy_id: number | null
   concurrency: number
   load_factor: number | null
   priority: number
@@ -80,7 +81,7 @@ const iso = (offsetMs: number): string => new Date(Date.now() + offsetMs).toISOS
  * keys the form does not show (pool_mode, header_overrides, temp_unschedulable_*, extra keys): editing must keep them.
  */
 function seed(): StoredAccount[] {
-  const base = { notes: null, concurrency: 10, load_factor: null, priority: 1, status: 'active' as const, error_message: '', last_used_at: null, schedulable: true, rate_limit_reset_at: null, overload_until: null, temp_unschedulable_until: null, temp_unschedulable_reason: '', created_at: '2026-11-01T08:00:00Z', updated_at: '2026-11-01T08:00:00Z' }
+  const base = { notes: null, proxy_id: null, concurrency: 10, load_factor: null, priority: 1, status: 'active' as const, error_message: '', last_used_at: null, schedulable: true, rate_limit_reset_at: null, overload_until: null, temp_unschedulable_until: null, temp_unschedulable_reason: '', created_at: '2026-11-01T08:00:00Z', updated_at: '2026-11-01T08:00:00Z' }
   return [
     {
       ...base,
@@ -109,7 +110,7 @@ function seed(): StoredAccount[] {
       last_used_at: iso(-5 * 60 * 1000),
       group_ids: [2]
     },
-    { ...base, id: 2, name: 'anthropic-pool', platform: 'anthropic', type: 'apikey', credentials: { base_url: 'https://api.anthropic.com', api_key: 'sk-ant-mock-secret-0000000000', model_mapping: { 'claude-sonnet-5-5': 'claude-sonnet-5-5' } }, extra: {}, priority: 2, group_ids: [1] },
+    { ...base, id: 2, name: 'anthropic-pool', platform: 'anthropic', type: 'apikey', credentials: { base_url: 'https://api.anthropic.com', api_key: 'sk-ant-mock-secret-0000000000', model_mapping: { 'claude-sonnet-5-5': 'claude-sonnet-5-5' } }, extra: {}, proxy_id: 1, priority: 2, group_ids: [1] },
     { ...base, id: 3, name: 'gemini-labs', platform: 'gemini', type: 'apikey', credentials: { base_url: 'https://generativelanguage.googleapis.com', api_key: 'AIza-mock-secret-0000000000', tier_id: 'aistudio_free' }, extra: {}, schedulable: false, group_ids: [3] },
     { ...base, id: 4, name: 'kimi-coding', platform: 'kimi', type: 'apikey', credentials: { base_url: 'https://api.kimi.com/coding', api_key: 'sk-kimi-mock-secret-0000000000', account_mode: 'coding', api_protocol: 'anthropic' }, extra: {}, group_ids: [] },
     { ...base, id: 5, name: 'claude-max-oauth', platform: 'anthropic', type: 'oauth', credentials: { access_token: 'at-mock-secret', refresh_token: 'rt-mock-secret', plan_type: 'max' }, extra: {}, group_ids: [1] },
@@ -181,6 +182,7 @@ export const mockAccountStore = {
       ...a,
       id: nextId++,
       notes: null,
+      proxy_id: null,
       type: 'apikey',
       status: 'active',
       error_message: '',
@@ -368,6 +370,7 @@ export function accountsRoutes(ctx: AccountsCtx): Record<string, Handler> {
         type: String(b.type),
         credentials: { ...b.credentials },
         extra: isObject(b.extra) ? { ...b.extra } : {},
+        proxy_id: typeof b.proxy_id === 'number' && b.proxy_id > 0 ? b.proxy_id : null,
         concurrency: typeof b.concurrency === 'number' && b.concurrency > 0 ? b.concurrency : 3,
         load_factor: typeof b.load_factor === 'number' && b.load_factor > 0 ? b.load_factor : null,
         priority: typeof b.priority === 'number' ? b.priority : 50,

@@ -35,6 +35,8 @@ export interface ProviderAccount {
   /** `has_api_key` and friends: whether a secret is stored. */
   credentials_status?: Record<string, boolean>
   extra?: Record<string, unknown>
+  /** Upstream proxy the account's requests go through; null for none. */
+  proxy_id?: number | null
   concurrency: number
   load_factor?: number | null
   current_concurrency?: number

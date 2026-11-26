@@ -11,6 +11,9 @@
  * - The connection test is upstream's SSE test (api/accounts.ts streamAccountTest). A failed test can leave the
  *   account in error and out of scheduling; nothing undoes that by itself: `provider.needs_recovery`, and
  *   recoverProvider puts it back.
+ * - A full edit carries the `provider.version` it was loaded with (409 GATEX_PROVIDER_CHANGED when someone saved
+ *   in between); it cannot remove a code published from the account or change its upstream model (409
+ *   GATEX_PROVIDER_CODE_PUBLISHED, data.codes).
  */
 import type { ProviderAccount } from './accounts'
 import { http } from './http'
@@ -23,6 +26,13 @@ export type ProviderKind = (typeof PROVIDER_KINDS)[number]
 
 /** Protocols a private deployment speaks (providers.SelfHostedPlatforms). */
 export const SELF_HOSTED_PLATFORMS = ['openai', 'anthropic', 'gemini'] as const
+
+/** The platforms a vendor (and a claimed account) can be on: the self-hosted ones plus upstream's native CN ones. */
+export const VENDOR_PLATFORMS = [...SELF_HOSTED_PLATFORMS, 'kimi', 'zhipu', 'deepseek', 'minimax'] as const
+
+/** How an openai-platform account is spoken to. */
+export const OPENAI_PROTOCOLS = ['chat_completions', 'responses'] as const
+export type OpenAIProtocol = (typeof OPENAI_PROTOCOLS)[number]
 
 /** providers.go limits. */
 export const PROVIDER_LIMITS = { name: 100, url: 500, apiKey: 2000, models: 100, concurrency: 10000, loadFactor: 10000, priority: 10000, upstream: 200, contextWindow: 100_000_000 } as const
@@ -46,8 +56,17 @@ export interface ProviderInfo {
   vendor_name: string
   metrics_url: string
   models: ProviderModel[]
-  /** In error or out of scheduling: a failed test leaves an account so, recoverProvider puts it back. */
+  /**
+   * In error, or in a temporary state that is still running (rate limit, overload, temporary pause, a model rate
+   * limit): recoverProvider clears it. Never for a paused (schedulable off) or disabled account.
+   */
   needs_recovery: boolean
+  /** The GateX record's updated_at, opaque; sent back by a full edit. '' for an external account. */
+  version: string
+  /** '' unless the platform is openai. */
+  openai_protocol: OpenAIProtocol | ''
+  /** Code → upstream model of the catalog models published (or being published) with this account as a source. */
+  published_codes: Record<string, string>
 }
 
 /** Upstream's account object (credentials redacted) with the provider fields beside it. */
@@ -77,6 +96,8 @@ export interface ProviderSchedule {
   concurrency?: number
   /** 0 clears it. */
   load_factor?: number
+  /** Upstream proxy; on create absent = none, on an edit 0 clears it and absent keeps it. */
+  proxy_id?: number
 }
 
 export interface CreateProviderBody extends ProviderSchedule {
@@ -85,6 +106,8 @@ export interface CreateProviderBody extends ProviderSchedule {
   platform: string
   /** Native CN platforms only: payg (default) or coding. */
   account_mode?: string
+  /** openai platform only; absent = responses for api.openai.com, chat_completions otherwise. */
+  openai_protocol?: OpenAIProtocol
   vendor?: string
   vendor_name?: string
   base_url: string
@@ -96,12 +119,15 @@ export interface CreateProviderBody extends ProviderSchedule {
 }
 
 /**
- * The scheduling fields alone edit any account; any other field makes it a full edit (self_hosted and vendor
- * only), which then carries all of them; api_key empty or absent keeps the stored key.
+ * The scheduling fields alone (proxy_id included) edit any account; any other field makes it a full edit
+ * (self_hosted and vendor only), which then carries all of them and the `version` it was loaded with; api_key or
+ * account_mode empty or absent keeps the stored one, openai_protocol absent keeps the current one.
  */
 export interface UpdateProviderBody extends ProviderSchedule {
+  version?: string
   name?: string
   account_mode?: string
+  openai_protocol?: OpenAIProtocol
   vendor?: string
   vendor_name?: string
   base_url?: string
@@ -142,12 +168,32 @@ export async function updateProvider(id: number, body: UpdateProviderBody): Prom
   return (await http.put<ProviderItem>(`/gatex/admin/providers/${id}`, body)).data
 }
 
-/** 409 GATEX_PROVIDER_ALREADY_MANAGED, 400 GATEX_PROVIDER_NOT_CLAIMABLE (not an API key account). */
+/**
+ * 409 GATEX_PROVIDER_ALREADY_MANAGED, 400 GATEX_PROVIDER_NOT_CLAIMABLE (not an API key account), 400
+ * GATEX_PROVIDER_PLATFORM_UNSUPPORTED (not one of VENDOR_PLATFORMS).
+ */
 export async function claimProvider(id: number, body: { vendor: string; vendor_name?: string }): Promise<ProviderItem> {
   return (await http.post<ProviderItem>(`/gatex/admin/providers/${id}/claim`, body)).data
 }
 
-/** 恢复调度: clears the error and rate-limit state and switches scheduling back on. */
+/**
+ * 恢复调度: clears the error and temporary state; scheduling is switched back on only if the account was in
+ * error. 409 GATEX_PROVIDER_DISABLED for a disabled account.
+ */
 export async function recoverProvider(id: number): Promise<ProviderItem> {
   return (await http.post<ProviderItem>(`/gatex/admin/providers/${id}/recover`)).data
+}
+
+/** Upstream's proxy (GET /admin/proxies/all), the fields the picker shows. */
+export interface UpstreamProxy {
+  id: number
+  name: string
+  protocol: string
+  host: string
+  port: number
+  status: string
+}
+
+export async function listAllProxies(signal?: AbortSignal): Promise<UpstreamProxy[]> {
+  return (await http.get<UpstreamProxy[]>('/admin/proxies/all', { signal })).data
 }

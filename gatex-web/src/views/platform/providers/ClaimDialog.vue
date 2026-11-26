@@ -1,7 +1,6 @@
 <template>
   <GxModal :show="show" :title="t('platform.providers.claim.title', { name: account?.name ?? '' })" size="sm" @close="emit('close')">
     <form id="claim-form" class="space-y-3" novalidate @submit.prevent="submit">
-      <p class="text-body text-fg">{{ t('platform.providers.claim.message') }}</p>
       <div>
         <label for="claim-preset" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.preset') }}</label>
         <GxSelect id="claim-preset" v-model="preset" :options="options" searchable data-test="claim-preset" />
@@ -20,9 +19,12 @@ import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { claimProvider, type ProviderItem } from '@/api/providers'
 import { GxButton, GxModal, GxSelect, useToast } from '@/components/base'
-import { presetOf, VENDOR_PRESETS } from './presets'
+import { guessPreset, presetOf, VENDOR_PRESETS } from './presets'
 
-/** 纳管: an external API key account becomes a vendor; its concrete model mapping keys become its models. */
+/**
+ * 纳管: an external API key account becomes a vendor; its concrete model mapping keys become its models. The preset
+ * offered first is the one the account most likely came from (its Base URL, else its account mode).
+ */
 const props = defineProps<{ show: boolean; account: ProviderItem | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'claimed', item: ProviderItem): void }>()
 const { t } = useI18n()
@@ -36,7 +38,10 @@ const options = computed(() => VENDOR_PRESETS.filter((p) => p.platform === props
 watch(
   () => [props.show, props.account?.id] as const,
   ([open]) => {
-    if (open) preset.value = options.value[0]?.value ?? ''
+    const a = props.account
+    if (!open || !a) return
+    const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+    preset.value = guessPreset(a.platform, str(a.credentials?.base_url), str(a.credentials?.account_mode))?.id ?? ''
   },
   { immediate: true }
 )

@@ -43,3 +43,12 @@ export function modelLimits(a: ProviderAccount, now = Date.now()): Array<{ model
 export function hasClearable(a: ProviderAccount, now = Date.now()): boolean {
   return a.status === 'error' || later(a.rate_limit_reset_at, now) || later(a.overload_until, now) || later(a.temp_unschedulable_until, now) || modelLimits(a, now).length > 0
 }
+
+/**
+ * Switched off by an administrator. Upstream's account status for it is `inactive`; `disabled` is accepted too
+ * (the GateX contract names it so).
+ */
+export const isDisabled = (a: ProviderAccount): boolean => (a.status as string) === 'inactive' || (a.status as string) === 'disabled'
+
+/** provider.needs_recovery as the server derives it: something to clear, on an account that is not disabled. A pause is not one. */
+export const needsRecovery = (a: ProviderAccount, now = Date.now()): boolean => !isDisabled(a) && hasClearable(a, now)

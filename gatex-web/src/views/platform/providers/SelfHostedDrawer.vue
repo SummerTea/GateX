@@ -3,11 +3,26 @@
     <form id="self-hosted-form" class="space-y-5 p-4" novalidate autocomplete="off" @submit.prevent="submit">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <GxInput id="sh-name" v-model="form.name" :label="t('platform.providers.onboard.modelName')" :error="msg('name')" required maxlength="100" data-test="sh-name" />
-        <GxInput id="sh-upstream" :model-value="form.model.upstream" :label="t('platform.providers.onboard.upstream')" :error="msg('models.0.upstream')" placeholder="Qwen/Qwen3-32B" required maxlength="200" data-test="sh-upstream" @update:model-value="onUpstream" />
-        <GxInput id="sh-code" :model-value="form.model.code" :label="t('platform.providers.onboard.code')" :error="msg('models.0.code')" required maxlength="128" data-test="sh-code" @update:model-value="onCode" />
+        <GxInput
+          id="sh-upstream"
+          :model-value="form.model.upstream"
+          :label="t('platform.providers.onboard.upstream')"
+          :error="msg('models.0.upstream')"
+          :disabled="form.model.locked"
+          placeholder="Qwen/Qwen3-32B"
+          required
+          maxlength="200"
+          data-test="sh-upstream"
+          @update:model-value="onUpstream"
+        >
+          <template v-if="form.model.locked" #suffix>
+            <span :title="t('platform.providers.onboard.locked')" :aria-label="t('platform.providers.onboard.locked')" role="img" data-test="sh-locked"><GxIcon name="lock" size="14px" /></span>
+          </template>
+        </GxInput>
+        <GxInput id="sh-code" :model-value="form.model.code" :label="t('platform.providers.onboard.code')" :error="msg('models.0.code')" :disabled="form.model.locked" required maxlength="128" data-test="sh-code" @update:model-value="onCode" />
         <div>
           <label for="sh-platform" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.protocol') }} <span class="text-danger-500">*</span></label>
-          <GxSelect id="sh-platform" v-model="form.platform" :options="protocolOptions" :searchable="false" :disabled="!!current" />
+          <GxSelect id="sh-platform" :model-value="protocol" :options="protocolOptions" :searchable="false" :disabled="!!current && current.platform !== 'openai'" data-test="sh-platform" @update:model-value="onProtocol" />
         </div>
         <GxInput id="sh-base-url" v-model="form.base_url" class="sm:col-span-2" :label="t('platform.providers.onboard.baseUrl')" :error="msg('base_url')" placeholder="http://10.0.0.5:8000/v1" required maxlength="500" data-test="sh-base-url" />
         <GxInput
@@ -29,7 +44,8 @@
         </div>
         <GxInput id="sh-context" v-model="form.model.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('models.0.context_window')" inputmode="numeric" placeholder="32768" data-test="sh-context" />
         <GxInput id="sh-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="sh-concurrency" />
-        <GxInput id="sh-metrics" v-model="form.metrics_url" :label="t('platform.providers.onboard.metricsUrl')" :error="msg('metrics_url')" placeholder="http://10.0.0.5:8000/metrics" maxlength="500" data-test="sh-metrics" />
+        <ProxySelect id="sh-proxy" v-model="form.proxy_id" />
+        <GxInput id="sh-metrics" v-model="form.metrics_url" class="sm:col-span-2" :label="t('platform.providers.onboard.metricsUrl')" :error="msg('metrics_url')" placeholder="http://10.0.0.5:8000/metrics" maxlength="500" data-test="sh-metrics" />
       </div>
 
       <ConnectionTest v-if="current" :key="current.id" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
@@ -51,23 +67,35 @@
     @confirm="discard"
     @cancel="confirmDiscard = false"
   />
+  <GxConfirmDialog
+    :show="confirmLive"
+    :title="t('platform.providers.onboard.liveTitle')"
+    :message="current ? t('platform.providers.onboard.liveMessage', { n: groupCount(current) }) : ''"
+    :confirm-text="t('common.save')"
+    :cancel-text="t('house.form.keepEditing')"
+    @confirm="onConfirmLive"
+    @cancel="confirmLive = false"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
-import { createProvider, MODEL_TYPES, SELF_HOSTED_PLATFORMS, updateProvider, type ProviderItem } from '@/api/providers'
+import { createProvider, getProvider, MODEL_TYPES, updateProvider, type ProviderItem } from '@/api/providers'
 import type { ApiError } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, useToast } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
-import { blankSelfHosted, selfHostedCreate, selfHostedFrom, selfHostedUpdate, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
+import { blankSelfHosted, changesCredentials, groupCount, selfHostedCreate, selfHostedFrom, selfHostedUpdate, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
 import { codeOf } from './presets'
+import ProxySelect from './ProxySelect.vue'
 
 /**
- * 私有化部署: one model served by one OpenAI-, Anthropic- or Gemini-compatible endpoint. One screen: fill, save,
- * then test the saved account here (upstream's test runs against the stored account). A new account joins no
- * group, so saving it before the test affects no traffic.
+ * 私有化部署: one model served by one OpenAI- (Chat Completions or Responses), Anthropic- or Gemini-compatible
+ * endpoint. One screen: fill, save, then test the saved account here (upstream's test runs against the stored
+ * account). A new account joins no group, so saving it before the test affects no traffic. The platform of a saved
+ * account is fixed; an OpenAI one can still switch between its two protocols.
  */
 const props = defineProps<{ show: boolean; editing: ProviderItem | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', item: ProviderItem): void }>()
@@ -82,8 +110,15 @@ const created = ref(false)
 const errors = ref<FormErrors>({})
 const submitting = ref(false)
 const confirmDiscard = ref(false)
+const confirmLive = ref(false)
 
-const protocolOptions = computed(() => SELF_HOSTED_PLATFORMS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`) })))
+/** One select for platform and OpenAI protocol: chat_completions, responses (both openai), anthropic, gemini. */
+const PROTOCOLS = ['chat_completions', 'responses', 'anthropic', 'gemini'] as const
+const isOpenAI = (v: string): boolean => v === 'chat_completions' || v === 'responses'
+const protocol = computed(() => (form.platform === 'openai' ? form.openai_protocol || 'chat_completions' : form.platform))
+const protocolOptions = computed(() =>
+  PROTOCOLS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`), disabled: !!current.value && current.value.platform === 'openai' && !isOpenAI(p) }))
+)
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
 
 /** Fields a server refusal can be shown on; any other refusal is a toast. */
@@ -118,6 +153,18 @@ watch(
   { flush: 'sync' }
 )
 
+function onProtocol(v: unknown): void {
+  const p = String(v ?? '')
+  if (!p) return
+  if (isOpenAI(p)) {
+    form.platform = 'openai'
+    form.openai_protocol = p as SelfHostedForm['openai_protocol']
+  } else if (!current.value) {
+    form.platform = p
+    form.openai_protocol = ''
+  }
+}
+
 function onUpstream(v: string): void {
   form.model.upstream = v
   if (!form.model.codeTouched) form.model.code = codeOf(v)
@@ -145,10 +192,36 @@ async function submit(): Promise<void> {
     errors.value = e
     return
   }
+  // An account in groups serves traffic now: a new key, address or protocol is used as soon as it is saved.
+  if (current.value && groupCount(current.value) > 0 && changesCredentials(form, current.value)) {
+    confirmLive.value = true
+    return
+  }
+  await save()
+}
+
+async function onConfirmLive(): Promise<void> {
+  confirmLive.value = false
+  await save()
+}
+
+/** Someone saved the account since it was loaded: the drawer shows what is stored now. */
+async function reload(id: number): Promise<void> {
+  try {
+    const item = await getProvider(id)
+    current.value = item
+    reset(selfHostedFrom(item))
+    emit('saved', item)
+  } catch {
+    /* the toast already says what happened */
+  }
+}
+
+async function save(): Promise<void> {
   submitting.value = true
   try {
     if (current.value) {
-      const item = await updateProvider(current.value.id, selfHostedUpdate(form))
+      const item = await updateProvider(current.value.id, selfHostedUpdate(form, current.value))
       toast.success(t('platform.providers.toast.saved'))
       emit('saved', item)
       if (created.value) {
@@ -166,7 +239,10 @@ async function submit(): Promise<void> {
   } catch (err) {
     const field = ((err as ApiError).data as { field?: string } | undefined)?.field ?? ''
     if (errorKey(err) === 'GATEX_PROVIDER_INVALID' && SHOWN.includes(field)) errors.value = { [field]: 'server' }
-    else toast.error(errorMessage(err))
+    else {
+      toast.error(errorMessage(err))
+      if (errorKey(err) === 'GATEX_PROVIDER_CHANGED' && current.value) await reload(current.value.id)
+    }
   } finally {
     submitting.value = false
   }

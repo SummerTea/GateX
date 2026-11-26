@@ -1,13 +1,16 @@
 /**
  * Mock of 模型供应商 onboarding (`/gatex/admin/providers*`, backend/internal/gatex/httpapi/handlers_providers.go and
  * gatex/providers): the accounts live in the accounts mock (accountsData.ts), the GateX record of each managed
- * account (kind, vendor, model metadata, metrics address) lives here, as gatex_providers does.
+ * account (kind, vendor, model metadata, metrics address, version) lives here, as gatex_providers does.
  *
  * Faithful on what the page relies on: validation and its field names, a new account joins no group, one
- * model_mapping entry per model, edits that replace only the managed mapping keys, external accounts that take
- * scheduling edits only, claim, recovery, and 同时生成目录草稿 through the catalog mock's own create.
+ * model_mapping entry per model, edits that replace only the managed mapping keys, the version a full edit must
+ * carry (409 GATEX_PROVIDER_CHANGED), codes published from the account that an edit cannot drop or remap (409
+ * GATEX_PROVIDER_CODE_PUBLISHED), external accounts that take scheduling edits only, claim, recovery, the OpenAI
+ * protocol and proxy, and 同时生成目录草稿 through the catalog mock's own create. Also upstream's GET
+ * /admin/proxies/all, the proxy picker's list.
  */
-import { CODE_RE, MODEL_TYPES, PROVIDER_KINDS, PROVIDER_LIMITS, SELF_HOSTED_PLATFORMS, type ProviderKind } from '../providers'
+import { CODE_RE, MODEL_TYPES, OPENAI_PROTOCOLS, PROVIDER_KINDS, PROVIDER_LIMITS, SELF_HOSTED_PLATFORMS, VENDOR_PLATFORMS, type ProviderKind } from '../providers'
 import { mockAccountStore, type MockStoredAccount } from './accountsData'
 
 interface Req {
@@ -37,23 +40,47 @@ interface Row {
   vendor_name: string
   models: Meta[]
   metrics_url: string
+  /** gatex_providers.updated_at: a full edit must carry it. */
+  version: string
+  /** Code → upstream model of the catalog models published from this account (the catalog's say, kept here). */
+  published: Record<string, string>
 }
 
 const CN = ['kimi', 'zhipu', 'deepseek', 'minimax']
-const VENDOR_PLATFORMS = [...SELF_HOSTED_PLATFORMS, ...CN]
 const VENDOR_RE = /^[a-z0-9-]{1,32}$/
-const SCHEDULE = ['priority', 'concurrency', 'load_factor']
+const SCHEDULE = ['priority', 'concurrency', 'load_factor', 'proxy_id']
+
+/** Upstream's proxies (GET /admin/proxies/all). */
+const PROXIES = [
+  { id: 1, name: '香港出口', protocol: 'http', host: '10.0.8.1', port: 3128, status: 'active' },
+  { id: 2, name: '新加坡出口', protocol: 'socks5', host: '10.0.9.1', port: 1080, status: 'active' }
+]
 
 let rows: Map<number, Row> | null = null
+let seq = 0
+/** A new updated_at, distinct from every earlier one. */
+const stamp = (): string => new Date(Date.UTC(2026, 10, 1, 8) + ++seq * 1000).toISOString()
 
 /**
  * The seed, made on first use (the account store is reset on its own): the official OpenAI account (id 1) is a
- * vendor, and one private deployment is added.
+ * vendor whose gpt-5 is published in the catalog, and one private deployment is added.
  */
 function store(): Map<number, Row> {
   if (rows) return rows
   rows = new Map()
-  rows.set(1, { kind: 'vendor', vendor: 'openai', vendor_name: 'OpenAI', metrics_url: '', models: [{ code: 'gpt-5', model_type: 'chat', context_window: 400000 }, { code: 'gpt-4o', model_type: 'chat', context_window: 128000 }] })
+  seq = 0
+  rows.set(1, {
+    kind: 'vendor',
+    vendor: 'openai',
+    vendor_name: 'OpenAI',
+    metrics_url: '',
+    version: stamp(),
+    published: { 'gpt-5': 'gpt-5' },
+    models: [
+      { code: 'gpt-5', model_type: 'chat', context_window: 400000 },
+      { code: 'gpt-4o', model_type: 'chat', context_window: 128000 }
+    ]
+  })
   const a = mockAccountStore.create({
     name: 'Qwen3-32B 内部',
     platform: 'openai',
@@ -63,7 +90,7 @@ function store(): Map<number, Row> {
     priority: 1,
     load_factor: null
   })
-  rows.set(a.id, { kind: 'self_hosted', vendor: '', vendor_name: '', metrics_url: 'http://10.20.0.8:8000/metrics', models: [{ code: 'qwen3-32b', model_type: 'chat', context_window: 32768 }] })
+  rows.set(a.id, { kind: 'self_hosted', vendor: '', vendor_name: '', metrics_url: 'http://10.20.0.8:8000/metrics', version: stamp(), published: {}, models: [{ code: 'qwen3-32b', model_type: 'chat', context_window: 32768 }] })
   return rows
 }
 
@@ -77,6 +104,18 @@ export const mockProviderRow = (id: number): Row | undefined => {
   return r ? JSON.parse(JSON.stringify(r)) : undefined
 }
 
+/** Test hook: another administrator saved the account (a full edit with the old version is refused). */
+export function bumpMockProvider(id: number): void {
+  const r = store().get(id)
+  if (r) r.version = stamp()
+}
+
+/** Test hook: the codes the catalog publishes from an account (code → upstream model). */
+export function setMockPublishedCodes(id: number, codes: Record<string, string>): void {
+  const r = store().get(id)
+  if (r) r.published = { ...codes }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const idOf = (c: Req): number => Number(/\/admin\/providers\/(\d+)/.exec(String(c.url))?.[1])
@@ -88,18 +127,34 @@ const official = (base: string): boolean => {
     return false
   }
 }
+const future = (v: string | null | undefined): boolean => !!v && Date.parse(v) > Date.now()
+/** Upstream's status of a switched-off account is `inactive`. */
+const disabled = (a: MockStoredAccount): boolean => (a.status as string) === 'inactive' || (a.status as string) === 'disabled'
 
-/** providers.openAIExtra: the official API gets the Responses WebSocket switch, anything else Chat Completions only. */
-function openAIExtra(extra: Record<string, unknown>, base: string): Record<string, unknown> {
+/** The protocol an openai account is on: Chat Completions when forced so, else Responses. */
+const protocolOf = (a: MockStoredAccount): string => (a.platform !== 'openai' ? '' : a.extra.openai_responses_mode === 'force_chat_completions' ? 'chat_completions' : 'responses')
+
+/** providers.openAIExtra: Chat Completions is forced; Responses on the official API gets the WebSocket switch. */
+function openAIExtra(extra: Record<string, unknown>, base: string, protocol: string): Record<string, unknown> {
   const out = { ...extra }
-  if (official(base)) {
+  if (protocol === 'chat_completions') {
+    out.openai_responses_mode = 'force_chat_completions'
+    delete out.openai_apikey_responses_websockets_v2_enabled
+  } else if (official(base)) {
     delete out.openai_responses_mode
     out.openai_apikey_responses_websockets_v2_enabled = true
   } else {
-    out.openai_responses_mode = 'force_chat_completions'
+    out.openai_responses_mode = 'force_responses'
     delete out.openai_apikey_responses_websockets_v2_enabled
   }
   return out
+}
+
+/** needs_recovery: in error or in a running temporary state, and not switched off. */
+function needsRecovery(a: MockStoredAccount): boolean {
+  if (disabled(a)) return false
+  const limits = isObject(a.extra.model_rate_limits) ? Object.values(a.extra.model_rate_limits) : []
+  return a.status === 'error' || future(a.rate_limit_reset_at) || future(a.overload_until) || future(a.temp_unschedulable_until) || limits.some((v) => isObject(v) && future(str(v.rate_limit_reset_at)))
 }
 
 function modelsOf(a: MockStoredAccount, row: Row | undefined) {
@@ -121,7 +176,10 @@ function item(a: MockStoredAccount) {
       vendor_name: row?.vendor_name ?? '',
       metrics_url: row?.metrics_url ?? '',
       models: modelsOf(a, row),
-      needs_recovery: a.status === 'error' || !a.schedulable
+      needs_recovery: needsRecovery(a),
+      version: row?.version ?? '',
+      openai_protocol: protocolOf(a),
+      published_codes: { ...(row?.published ?? {}) }
     }
   }
 }
@@ -151,16 +209,24 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
     return ok ? s : invalid(field, 'an http(s) URL')
   }
 
-  const schedule = (b: Record<string, unknown>): { priority?: number; concurrency?: number; load_factor?: number } => {
+  const schedule = (b: Record<string, unknown>): { priority?: number; concurrency?: number; load_factor?: number; proxy_id?: number } => {
     const out: Record<string, number> = {}
-    const lim: Record<string, [number, number]> = { priority: [0, PROVIDER_LIMITS.priority], concurrency: [1, PROVIDER_LIMITS.concurrency], load_factor: [0, PROVIDER_LIMITS.loadFactor] }
+    const lim: Record<string, [number, number]> = { priority: [0, PROVIDER_LIMITS.priority], concurrency: [1, PROVIDER_LIMITS.concurrency], load_factor: [0, PROVIDER_LIMITS.loadFactor], proxy_id: [0, Number.MAX_SAFE_INTEGER] }
     for (const k of SCHEDULE) {
       if (b[k] === undefined || b[k] === null) continue
       const v = b[k]
       if (typeof v !== 'number' || !Number.isInteger(v) || v < lim[k][0] || v > lim[k][1]) invalid(k, 'out of range')
+      if (k === 'proxy_id' && v !== 0 && !PROXIES.some((p) => p.id === v)) invalid('proxy_id', 'unknown proxy')
       out[k] = v as number
     }
     return out
+  }
+
+  const applySchedule = (a: MockStoredAccount, s: ReturnType<typeof schedule>): void => {
+    if (s.priority !== undefined) a.priority = s.priority
+    if (s.concurrency !== undefined) a.concurrency = s.concurrency
+    if (s.load_factor !== undefined) a.load_factor = s.load_factor > 0 ? s.load_factor : null
+    if (s.proxy_id !== undefined) a.proxy_id = s.proxy_id > 0 ? s.proxy_id : null
   }
 
   /** providers.CreateInput.normalize: the same order of checks, the same field names. */
@@ -188,6 +254,8 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       if (mode !== 'payg' && mode !== 'coding') invalid('account_mode', 'payg or coding')
       if (mode === 'coding' && platform === 'deepseek') invalid('account_mode', 'deepseek has pay-as-you-go only')
     }
+    const protocol = str(b.openai_protocol)
+    if (protocol && (platform !== 'openai' || !(OPENAI_PROTOCOLS as readonly string[]).includes(protocol))) invalid('openai_protocol', 'chat_completions or responses, openai only')
     const sched = schedule(b)
     const raw = Array.isArray(b.models) ? b.models : []
     if (raw.length === 0) invalid('models', 'at least one model')
@@ -209,10 +277,15 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       seen.add(code)
       return { code, upstream, model_type: type, context_window: cw as number }
     })
-    return { name, vendor, vendorName, baseUrl, apiKey, metricsUrl, mode, sched, models }
+    return { name, vendor, vendorName, baseUrl, apiKey, metricsUrl, mode, protocol, sched, models }
   }
 
   return {
+    'GET /admin/proxies/all': (c) => {
+      admin(c)
+      return PROXIES.map((p) => ({ ...p }))
+    },
+
     'GET /gatex/admin/providers': (c) => {
       admin(c)
       const p = (c.params ?? {}) as Record<string, string | undefined>
@@ -257,16 +330,26 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       const n = normalize(b, kind, platform, true)
       const credentials: Record<string, unknown> = { base_url: n.baseUrl, api_key: n.apiKey, model_mapping: Object.fromEntries(n.models.map((m) => [m.code, m.upstream])) }
       if (n.mode) credentials.account_mode = n.mode
+      const protocol = n.protocol || (official(n.baseUrl) ? 'responses' : 'chat_completions')
       const a = mockAccountStore.create({
         name: n.name,
         platform,
         credentials,
-        extra: platform === 'openai' ? openAIExtra({}, n.baseUrl) : {},
+        extra: platform === 'openai' ? openAIExtra({}, n.baseUrl, protocol) : {},
         concurrency: n.sched.concurrency ?? 3,
         priority: n.sched.priority ?? 1,
         load_factor: n.sched.load_factor ? n.sched.load_factor : null
       })
-      store().set(a.id, { kind: kind as Row['kind'], vendor: n.vendor, vendor_name: n.vendorName, metrics_url: n.metricsUrl, models: n.models.map(({ code, model_type, context_window }) => ({ code, model_type, context_window })) })
+      a.proxy_id = n.sched.proxy_id ? n.sched.proxy_id : null
+      store().set(a.id, {
+        kind: kind as Row['kind'],
+        vendor: n.vendor,
+        vendor_name: n.vendorName,
+        metrics_url: n.metricsUrl,
+        version: stamp(),
+        published: {},
+        models: n.models.map(({ code, model_type, context_window }) => ({ code, model_type, context_window }))
+      })
       const out: Record<string, unknown> = item(a)
       if (b.create_drafts === true) {
         out.drafts = n.models.map((m) => {
@@ -291,29 +374,38 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       const full = Object.keys(b).some((k) => !SCHEDULE.includes(k))
       const row = store().get(a.id)
       if (!full) {
-        const s = schedule(b)
-        if (s.priority !== undefined) a.priority = s.priority
-        if (s.concurrency !== undefined) a.concurrency = s.concurrency
-        if (s.load_factor !== undefined) a.load_factor = s.load_factor > 0 ? s.load_factor : null
+        applySchedule(a, schedule(b))
+        // The scheduling fields live on the upstream account: the GateX record (and its version) is untouched.
         a.updated_at = new Date().toISOString()
         return item(a)
       }
       if (!row) return ctx.fail(409, 'GATEX_PROVIDER_EXTERNAL_READONLY', 'the credentials of an external account are read-only')
-      const n = normalize(b, row.kind, a.platform, false)
+      const version = str(b.version)
+      if (!version) invalid('version', 'required')
+      if (version !== row.version) ctx.fail(409, 'GATEX_PROVIDER_CHANGED', 'the provider was changed since it was loaded')
+      // account_mode absent or '' keeps the stored one.
+      const n = normalize({ ...b, account_mode: str(b.account_mode) || a.credentials.account_mode }, row.kind, a.platform, false)
+      const sent = new Map(n.models.map((x) => [x.code, x.upstream]))
+      const lost = Object.entries(row.published)
+        .filter(([code, up]) => sent.get(code) !== up)
+        .map(([code]) => code)
+        .sort()
+      if (lost.length) ctx.fail(409, 'GATEX_PROVIDER_CODE_PUBLISHED', 'a code published from this account cannot be removed or remapped', { codes: lost })
       const m: Record<string, unknown> = { ...mapping(a) }
       for (const x of row.models) delete m[x.code]
       for (const x of n.models) m[x.code] = x.upstream
       const credentials: Record<string, unknown> = { ...a.credentials, model_mapping: m, base_url: n.baseUrl }
       if (n.apiKey) credentials.api_key = n.apiKey
       if (n.mode) credentials.account_mode = n.mode
-      if (a.platform === 'openai' && official(str(a.credentials.base_url)) !== official(n.baseUrl)) a.extra = openAIExtra(a.extra, n.baseUrl)
+      if (a.platform === 'openai') {
+        const protocol = n.protocol || protocolOf(a)
+        if (protocol !== protocolOf(a) || official(str(a.credentials.base_url)) !== official(n.baseUrl)) a.extra = openAIExtra(a.extra, n.baseUrl, protocol)
+      }
       a.credentials = credentials
       a.name = n.name
-      if (n.sched.priority !== undefined) a.priority = n.sched.priority
-      if (n.sched.concurrency !== undefined) a.concurrency = n.sched.concurrency
-      if (n.sched.load_factor !== undefined) a.load_factor = n.sched.load_factor > 0 ? n.sched.load_factor : null
+      applySchedule(a, n.sched)
       a.updated_at = new Date().toISOString()
-      store().set(a.id, { ...row, vendor: n.vendor, vendor_name: n.vendorName, metrics_url: n.metricsUrl, models: n.models.map(({ code, model_type, context_window }) => ({ code, model_type, context_window })) })
+      store().set(a.id, { ...row, vendor: n.vendor, vendor_name: n.vendorName, metrics_url: n.metricsUrl, version: stamp(), models: n.models.map(({ code, model_type, context_window }) => ({ code, model_type, context_window })) })
       return item(a)
     },
 
@@ -322,19 +414,24 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       const b = isObject(raw) ? raw : {}
       if (store().has(a.id)) ctx.fail(409, 'GATEX_PROVIDER_ALREADY_MANAGED', 'the account is already managed')
       if (a.type !== 'apikey') ctx.fail(400, 'GATEX_PROVIDER_NOT_CLAIMABLE', 'only API key accounts can be claimed')
+      if (!(VENDOR_PLATFORMS as readonly string[]).includes(a.platform)) ctx.fail(400, 'GATEX_PROVIDER_PLATFORM_UNSUPPORTED', 'the platform cannot be claimed')
       const vendor = str(b.vendor)
       if (!VENDOR_RE.test(vendor)) invalid('vendor', 'required: lower-case letters, digits and - only')
       const metas = Object.keys(mapping(a))
         .filter((k) => CODE_RE.test(k) && !(a.platform === 'gemini' && k.includes('/')))
         .sort()
         .map((code) => ({ code, model_type: 'chat', context_window: 0 }))
-      store().set(a.id, { kind: 'vendor', vendor, vendor_name: str(b.vendor_name), metrics_url: '', models: metas })
+      store().set(a.id, { kind: 'vendor', vendor, vendor_name: str(b.vendor_name), metrics_url: '', version: stamp(), published: {}, models: metas })
       return item(a)
     },
 
     'POST /gatex/admin/providers/:id/recover': (c) => {
       const a = find(c)
-      Object.assign(a, { status: 'active', error_message: '', rate_limit_reset_at: null, overload_until: null, temp_unschedulable_until: null, temp_unschedulable_reason: '', schedulable: true })
+      if (disabled(a)) ctx.fail(409, 'GATEX_PROVIDER_DISABLED', 'the account is disabled')
+      // Scheduling comes back only for an account the error took out; a pause by hand stays.
+      const wasError = a.status === 'error'
+      Object.assign(a, { status: 'active', error_message: '', rate_limit_reset_at: null, overload_until: null, temp_unschedulable_until: null, temp_unschedulable_reason: '' })
+      if (wasError) a.schedulable = true
       delete a.extra.model_rate_limits
       return item(a)
     }

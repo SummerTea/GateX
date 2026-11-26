@@ -126,7 +126,7 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ACCOUNT_SORTS, deleteAccount, setAccountSchedulable, type AccountGroup, type ProviderAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
-import { listProviders, PROVIDER_KINDS, recoverProvider, type ProviderItem, type ProviderKind, type ProviderModel } from '@/api/providers'
+import { listProviders, PROVIDER_KINDS, recoverProvider, VENDOR_PLATFORMS, type ProviderItem, type ProviderKind, type ProviderModel } from '@/api/providers'
 import { listAllGroups } from '@/api/team'
 import { GxButton, GxDataTable, GxDropdown, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, GxToggle, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
@@ -138,7 +138,7 @@ import ClaimDialog from './providers/ClaimDialog.vue'
 import ExternalDrawer from './providers/ExternalDrawer.vue'
 import { ACCOUNT_TYPES, PLATFORMS, platformName, STATUS_FILTERS, typeName } from './providers/labels'
 import ProviderTestDialog from './providers/ProviderTestDialog.vue'
-import { badgeOf, hasClearable, modelLimits, runtimeOf } from './providers/providerStatus'
+import { badgeOf, isDisabled, modelLimits, needsRecovery, runtimeOf } from './providers/providerStatus'
 import SelfHostedDrawer from './providers/SelfHostedDrawer.vue'
 import VendorDrawer from './providers/VendorDrawer.vue'
 
@@ -212,7 +212,7 @@ function patchRow(a: ProviderAccount | ProviderItem): void {
   const i = list.items.value.findIndex((x) => x.id === a.id)
   if (i === -1) return
   const old = list.items.value[i]
-  const provider = 'provider' in a ? a.provider : { ...old.provider, needs_recovery: a.status === 'error' || !a.schedulable }
+  const provider = 'provider' in a ? a.provider : { ...old.provider, needs_recovery: needsRecovery(a) }
   list.items.value[i] = { ...old, ...a, provider }
 }
 
@@ -231,13 +231,14 @@ async function toggleSchedulable(row: ProviderItem, on: boolean): Promise<void> 
 }
 
 function menuItems(row: ProviderItem): RowMenuItem[] {
-  const recoverable = row.provider.needs_recovery || hasClearable(row)
+  const disabled = isDisabled(row)
+  const recoverable = row.provider.needs_recovery && !disabled
   const n = row.groups?.length ?? 0
   const items: RowMenuItem[] = [
     { key: 'test', label: t('platform.providers.test.action'), confirm: false },
-    { key: 'recover', label: t('platform.providers.recover'), confirm: false, disabled: !recoverable, title: recoverable ? undefined : t('platform.providers.nothingToClear') }
+    { key: 'recover', label: t('platform.providers.recover'), confirm: false, disabled: !recoverable, title: recoverable ? undefined : t(disabled ? 'platform.providers.recoverDisabled' : 'platform.providers.nothingToClear') }
   ]
-  if (row.provider.kind === 'external' && row.type === 'apikey') items.push({ key: 'claim', label: t('platform.providers.claim.action'), confirm: false })
+  if (row.provider.kind === 'external' && row.type === 'apikey' && (VENDOR_PLATFORMS as readonly string[]).includes(row.platform)) items.push({ key: 'claim', label: t('platform.providers.claim.action'), confirm: false })
   items.push(
     { key: 'sep', label: '', divider: true },
     {
@@ -270,8 +271,12 @@ function closeDrawer(): void {
   drawer.value = null
 }
 
-/** A drawer saved (it may stay open, to test what was saved): the list shows what is true now. */
-async function onSaved(): Promise<void> {
+/**
+ * A drawer saved (it may stay open, to test what was saved): the list shows what is true now. The row takes the
+ * answer at once, so an edit opened again before the reload carries the new version.
+ */
+async function onSaved(item: ProviderItem): Promise<void> {
+  patchRow(item)
   await list.reload()
 }
 

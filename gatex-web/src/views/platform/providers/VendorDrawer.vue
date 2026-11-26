@@ -42,6 +42,11 @@
               maxlength="2000"
               data-test="vd-api-key"
             />
+            <div v-if="form.preset && platform === 'openai'">
+              <label for="vd-protocol" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.protocol') }}</label>
+              <GxSelect id="vd-protocol" v-model="form.openai_protocol" :options="protocolOptions" :searchable="false" data-test="vd-protocol" />
+            </div>
+            <ProxySelect id="vd-proxy" v-model="form.proxy_id" />
           </div>
         </section>
 
@@ -60,15 +65,15 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-border">
-                <tr v-for="(m, i) in form.models" :key="i" :data-row="i" :class="!m.on && 'opacity-60'">
+                <tr v-for="(m, i) in form.models" :key="i" :data-row="i" :data-locked="m.locked || undefined" :class="!m.on && 'opacity-60'">
                   <td class="px-2 py-1.5 align-top">
-                    <input v-if="!m.manual" v-model="m.on" type="checkbox" class="mt-2 h-4 w-4 accent-brand-600" :aria-label="t('platform.providers.onboard.pickOf', { name: m.upstream })" data-test="vd-pick" />
+                    <input v-if="!m.manual" v-model="m.on" type="checkbox" class="mt-2 h-4 w-4 accent-brand-600" :disabled="m.locked" :aria-label="t('platform.providers.onboard.pickOf', { name: m.upstream })" data-test="vd-pick" />
                   </td>
                   <td class="px-2 py-1.5 align-top">
-                    <GxInput :model-value="m.upstream" :aria-label="t('platform.providers.onboard.upstream')" :error="msg(`models.${i}.upstream`)" :disabled="!m.on" maxlength="200" data-test="vd-upstream" @update:model-value="(v) => onUpstream(m, v)" />
+                    <GxInput :model-value="m.upstream" :aria-label="t('platform.providers.onboard.upstream')" :error="msg(`models.${i}.upstream`)" :disabled="!m.on || m.locked" maxlength="200" data-test="vd-upstream" @update:model-value="(v) => onUpstream(m, v)" />
                   </td>
                   <td class="px-2 py-1.5 align-top">
-                    <GxInput :model-value="m.code" :aria-label="t('platform.providers.onboard.code')" :error="msg(`models.${i}.code`)" :disabled="!m.on" maxlength="128" data-test="vd-code" @update:model-value="(v) => onCode(m, v)" />
+                    <GxInput :model-value="m.code" :aria-label="t('platform.providers.onboard.code')" :error="msg(`models.${i}.code`)" :disabled="!m.on || m.locked" maxlength="128" data-test="vd-code" @update:model-value="(v) => onCode(m, v)" />
                   </td>
                   <td class="px-2 py-1.5 align-top">
                     <GxSelect v-model="m.model_type" :options="typeOptions" :searchable="false" :disabled="!m.on" :aria-label="t('catalogAdmin.form.modelType')" />
@@ -77,7 +82,8 @@
                     <GxInput v-model="m.context_window" :aria-label="t('catalogAdmin.form.contextWindow')" :error="msg(`models.${i}.context_window`)" :disabled="!m.on" inputmode="numeric" data-test="vd-context" />
                   </td>
                   <td class="px-2 py-1.5 align-top">
-                    <button v-if="m.manual" type="button" class="mt-1.5 px-1 text-fg-muted hover:text-fg" :aria-label="t('platform.providers.form.remove', { name: m.upstream || m.code })" data-test="vd-remove" @click="form.models.splice(i, 1)">×</button>
+                    <span v-if="m.locked" class="mt-2 inline-flex px-1 text-fg-muted" role="img" :title="t('platform.providers.onboard.locked')" :aria-label="t('platform.providers.onboard.locked')" data-test="vd-locked"><GxIcon name="lock" size="14px" /></span>
+                    <button v-else-if="m.manual" type="button" class="mt-1.5 px-1 text-fg-muted hover:text-fg" :aria-label="t('platform.providers.form.remove', { name: m.upstream || m.code })" data-test="vd-remove" @click="form.models.splice(i, 1)">×</button>
                   </td>
                 </tr>
                 <tr v-if="form.models.length === 0">
@@ -129,24 +135,53 @@
     @confirm="discard"
     @cancel="confirmDiscard = false"
   />
+  <GxConfirmDialog
+    :show="confirmLive"
+    :title="t('platform.providers.onboard.liveTitle')"
+    :message="current ? t('platform.providers.onboard.liveMessage', { n: groupCount(current) }) : ''"
+    :confirm-text="t('common.save')"
+    :cancel-text="t('house.form.keepEditing')"
+    @confirm="onConfirmLive"
+    @cancel="confirmLive = false"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
-import { createProvider, MODEL_TYPES, updateProvider, type ProviderDraft, type ProviderItem } from '@/api/providers'
+import { createProvider, getProvider, MODEL_TYPES, OPENAI_PROTOCOLS, updateProvider, type ProviderDraft, type ProviderItem } from '@/api/providers'
 import type { ApiError } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxToggle, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
-import { applyPreset, blankModel, blankVendor, stepOf, validateVendor, validateVendorStep, vendorCreate, vendorField, vendorFrom, vendorTarget, vendorUpdate, type FormErrors, type ModelRow, type VendorForm } from './onboardForm'
+import {
+  applyPreset,
+  blankModel,
+  blankVendor,
+  changesCredentials,
+  groupCount,
+  stepOf,
+  switchPreset,
+  validateVendor,
+  validateVendorStep,
+  vendorCreate,
+  vendorField,
+  vendorFrom,
+  vendorTarget,
+  vendorUpdate,
+  type FormErrors,
+  type ModelRow,
+  type VendorForm
+} from './onboardForm'
 import { codeOf, presetOf, VENDOR_PRESETS } from './presets'
+import ProxySelect from './ProxySelect.vue'
 
 /**
  * 接供应商: one vendor credential serving many models (one model_mapping entry each). A create walks three steps
  * (where to connect, which models, scheduling) and may make one catalog draft per model; an edit shows all three
- * at once. The platform of a saved account cannot change: an edit offers the presets of that platform only.
+ * at once. The platform of a saved account cannot change: an edit offers the presets of that platform only. A model
+ * published from the account is locked: its code and upstream model stay, and it cannot be removed.
  */
 const props = defineProps<{ show: boolean; editing: ProviderItem | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', item: ProviderItem): void }>()
@@ -165,6 +200,7 @@ const drafts = ref<ProviderDraft[]>([])
 const errors = ref<FormErrors>({})
 const submitting = ref(false)
 const confirmDiscard = ref(false)
+const confirmLive = ref(false)
 let nameTouched = false
 
 const title = computed(() => (current.value ? t('platform.providers.form.editTitle', { name: current.value.name }) : t('platform.providers.onboard.vendorTitle')))
@@ -176,6 +212,10 @@ const presetOptions = computed(() => {
   return opts
 })
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
+const protocolOptions = computed(() => OPENAI_PROTOCOLS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`) })))
+
+/** Server fields with no place on the form: their refusal is a toast. */
+const NOT_SHOWN = ['kind', 'platform', 'vendor_name', 'account_mode', 'openai_protocol', 'proxy_id', 'version']
 
 const snapshot = (): string => JSON.stringify(form)
 
@@ -211,11 +251,8 @@ watch(
 
 function onPreset(id: string): void {
   if (!id || id === form.preset) return
-  if (current.value) {
-    form.preset = id
-    return
-  }
-  applyPreset(form, id, nameTouched)
+  if (current.value) switchPreset(form, id)
+  else applyPreset(form, id, nameTouched)
 }
 
 function onName(v: string): void {
@@ -261,7 +298,30 @@ async function next(): Promise<void> {
     if (!current.value) step.value = stepOf(Object.keys(e)[0])
     return
   }
+  // An account in groups serves traffic now: a new key, address or protocol is used as soon as it is saved.
+  if (current.value && groupCount(current.value) > 0 && changesCredentials(form, current.value)) {
+    confirmLive.value = true
+    return
+  }
   await save()
+}
+
+async function onConfirmLive(): Promise<void> {
+  confirmLive.value = false
+  await save()
+}
+
+/** Someone saved the account since it was loaded: the drawer shows what is stored now. */
+async function reload(id: number): Promise<void> {
+  try {
+    const item = await getProvider(id)
+    current.value = item
+    nameTouched = true
+    reset(vendorFrom(item))
+    emit('saved', item)
+  } catch {
+    /* the toast already says what happened */
+  }
 }
 
 async function save(): Promise<void> {
@@ -289,12 +349,15 @@ async function save(): Promise<void> {
     }
   } catch (err) {
     const raw = ((err as ApiError).data as { field?: string } | undefined)?.field ?? ''
-    if (errorKey(err) === 'GATEX_PROVIDER_INVALID' && raw && raw !== 'kind' && raw !== 'platform' && raw !== 'vendor_name' && raw !== 'account_mode') {
+    if (errorKey(err) === 'GATEX_PROVIDER_INVALID' && raw && !NOT_SHOWN.includes(raw)) {
       const field = vendorField(form, raw)
       errors.value = { [field]: 'server' }
       if (!current.value) step.value = stepOf(field === 'vendor' ? 'preset' : field)
       if (field === 'vendor') errors.value = { preset: 'server' }
-    } else toast.error(errorMessage(err))
+    } else {
+      toast.error(errorMessage(err))
+      if (errorKey(err) === 'GATEX_PROVIDER_CHANGED' && current.value) await reload(current.value.id)
+    }
   } finally {
     submitting.value = false
   }

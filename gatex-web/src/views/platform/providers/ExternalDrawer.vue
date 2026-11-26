@@ -18,6 +18,7 @@
           <GxInput id="ext-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="ext-priority" />
           <GxInput id="ext-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="ext-concurrency" />
           <GxInput id="ext-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" inputmode="numeric" data-test="ext-load-factor" />
+          <ProxySelect id="ext-proxy" v-model="form.proxy_id" />
         </div>
       </section>
     </form>
@@ -50,14 +51,15 @@ import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxTag, useToast } from '@
 import { KeyValue } from '@/components/house'
 import { platformName, typeName } from './labels'
 import { scheduleFrom, scheduleUpdate, validateSchedule, type FormErrors, type ScheduleForm } from './onboardForm'
+import ProxySelect from './ProxySelect.vue'
 
-/** An external account (added outside GateX): its credentials and models are shown, only scheduling is edited. */
+/** An external account (added outside GateX): its credentials and models are shown, only scheduling (proxy included) is edited. */
 const props = defineProps<{ show: boolean; editing: ProviderItem | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', item: ProviderItem): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
-const form = reactive<ScheduleForm>({ priority: '', concurrency: '', load_factor: '' })
+const form = reactive<ScheduleForm>({ priority: '', concurrency: '', load_factor: '', proxy_id: 0 })
 let initial = ''
 const errors = ref<FormErrors>({})
 const submitting = ref(false)

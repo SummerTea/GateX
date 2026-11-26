@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { applyPreset, blankModel, blankVendor, sentIndexToRow, validateSelfHosted, blankSelfHosted, validateVendorStep, vendorCreate, vendorField } from '../providers/onboardForm'
-import { codeOf, VENDOR_PRESETS } from '../providers/presets'
+import type { ProviderItem } from '@/api/providers'
+import {
+  applyPreset,
+  blankModel,
+  blankSelfHosted,
+  blankVendor,
+  changesCredentials,
+  groupCount,
+  selfHostedFrom,
+  selfHostedUpdate,
+  sentIndexToRow,
+  switchPreset,
+  validateSelfHosted,
+  validateVendorStep,
+  vendorCreate,
+  vendorField,
+  vendorFrom,
+  vendorUpdate
+} from '../providers/onboardForm'
+import { codeOf, guessPreset, presetOf, VENDOR_PRESETS } from '../providers/presets'
 
 describe('presets', () => {
   it('ids are valid vendor ids, unique; the CN vendors use upstream native platforms', () => {
@@ -66,7 +84,102 @@ describe('vendor form', () => {
   })
 })
 
+describe('presets of an existing account', () => {
+  it('Kimi Coding Plan is a coding preset on the kimi platform', () => {
+    expect(presetOf('kimi-coding-plan')).toMatchObject({ platform: 'kimi', base_url: 'https://api.kimi.com/coding/v1', account_mode: 'coding', models: [{ upstream: 'kimi-for-coding', context_window: 262144 }] })
+  })
+
+  it('guessPreset: the Base URL first (host case, trailing slash aside), then the account mode, then the first of the platform', () => {
+    expect(guessPreset('kimi', 'https://API.KIMI.com/coding/v1/', 'payg')!.id).toBe('kimi-coding-plan')
+    expect(guessPreset('kimi', 'https://proxy.example/v1', 'coding')!.id).toBe('kimi-coding-plan')
+    expect(guessPreset('kimi', '', '')!.id).toBe('moonshot')
+    expect(guessPreset('zhipu', 'https://x', 'coding')!.id).toBe('zhipu-coding-plan')
+    expect(guessPreset('openai', 'https://api.siliconflow.cn/v1', '')!.id).toBe('siliconflow')
+    expect(guessPreset('grok', '', '')).toBeUndefined()
+  })
+
+  it('the OpenAI protocol a preset starts with', () => {
+    const f = blankVendor()
+    applyPreset(f, 'openai', false)
+    expect(f.openai_protocol).toBe('responses')
+    applyPreset(f, 'qwen', false)
+    expect(f.openai_protocol).toBe('chat_completions')
+    applyPreset(f, 'deepseek', false)
+    expect(f.openai_protocol).toBe('')
+  })
+})
+
+/** A stored vendor account as the list returns it. */
+const stored = (over: Partial<ProviderItem> = {}, provider: Partial<ProviderItem['provider']> = {}): ProviderItem =>
+  ({
+    id: 4,
+    name: 'kimi-coding',
+    platform: 'kimi',
+    type: 'apikey',
+    credentials: { base_url: 'https://api.kimi.com/coding', account_mode: 'coding' },
+    priority: 1,
+    concurrency: 10,
+    load_factor: null,
+    proxy_id: null,
+    group_ids: [],
+    ...over,
+    provider: { kind: 'vendor', vendor: 'moonshot', vendor_name: 'Moonshot Kimi', metrics_url: '', models: [{ code: 'kimi-for-coding', upstream: 'kimi-for-coding', model_type: 'chat', context_window: 0 }], needs_recovery: false, version: 'v1', openai_protocol: '', published_codes: {}, ...provider }
+  }) as unknown as ProviderItem
+
+describe('vendor edit', () => {
+  it('an untouched preset keeps the stored account mode and vendor name; the version and proxy go with it', () => {
+    const p = stored({ proxy_id: 2 })
+    const f = vendorFrom(p)
+    expect(f.proxy_id).toBe(2)
+    expect(vendorUpdate(f, p)).toMatchObject({ version: 'v1', vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'coding', proxy_id: 2 })
+    expect(vendorUpdate(f, p)).not.toHaveProperty('openai_protocol')
+    // No stored mode: none is sent (the server keeps what it has).
+    expect(vendorUpdate(f, stored({ credentials: { base_url: 'https://api.moonshot.cn/v1' } }))).not.toHaveProperty('account_mode')
+  })
+
+  it('another preset brings its address and mode', () => {
+    const p = stored()
+    const f = vendorFrom(p)
+    switchPreset(f, 'kimi-coding-plan')
+    expect(f.base_url).toBe('https://api.kimi.com/coding/v1')
+    expect(vendorUpdate(f, p)).toMatchObject({ vendor: 'kimi-coding-plan', vendor_name: 'Kimi Coding Plan（套餐）', account_mode: 'coding', base_url: 'https://api.kimi.com/coding/v1' })
+    switchPreset(f, 'moonshot')
+    expect(vendorUpdate(f, p)).toMatchObject({ account_mode: 'coding' })
+  })
+
+  it('published codes lock their rows; a create never sends proxy 0, an edit always sends it', () => {
+    const p = stored({ platform: 'openai', credentials: { base_url: 'https://api.openai.com/v1' } }, { vendor: 'openai', openai_protocol: 'responses', published_codes: { 'kimi-for-coding': 'kimi-for-coding' } })
+    const f = vendorFrom(p)
+    expect(f.models[0].locked).toBe(true)
+    expect(f.openai_protocol).toBe('responses')
+    expect(vendorUpdate(f, p)).toMatchObject({ openai_protocol: 'responses', proxy_id: 0 })
+    const c = blankVendor()
+    applyPreset(c, 'openai', false)
+    expect(vendorCreate(c)).not.toHaveProperty('proxy_id')
+    c.proxy_id = 1
+    expect(vendorCreate(c)).toMatchObject({ proxy_id: 1, openai_protocol: 'responses' })
+  })
+
+  it('what counts as a credentials change: a new key, another address, another OpenAI protocol', () => {
+    const p = stored({ platform: 'openai', credentials: { base_url: 'https://api.openai.com/v1' }, group_ids: [2] }, { openai_protocol: 'responses' })
+    const f = vendorFrom(p)
+    expect(groupCount(p)).toBe(1)
+    expect(changesCredentials(f, p)).toBe(false)
+    expect(changesCredentials({ ...f, api_key: 'k' }, p)).toBe(true)
+    expect(changesCredentials({ ...f, base_url: 'https://api.openai.com/v2' }, p)).toBe(true)
+    expect(changesCredentials({ ...f, openai_protocol: 'chat_completions' }, p)).toBe(true)
+  })
+})
+
 describe('self-hosted form', () => {
+  it('starts on OpenAI Chat Completions; an edit sends the version and the protocol of an openai account only', () => {
+    expect(blankSelfHosted()).toMatchObject({ platform: 'openai', openai_protocol: 'chat_completions', proxy_id: 0 })
+    const p = stored({ platform: 'anthropic', credentials: { base_url: 'http://h' } }, { kind: 'self_hosted', vendor: '', vendor_name: '' })
+    const body = selfHostedUpdate(selfHostedFrom(p), p)
+    expect(body).toMatchObject({ version: 'v1', proxy_id: 0 })
+    expect(body).not.toHaveProperty('openai_protocol')
+  })
+
   it('needs a key on create only; the metrics address is optional but must be a URL', () => {
     const f = { ...blankSelfHosted(), name: 'x', base_url: 'http://h:8000/v1', model: { ...blankModel(false), upstream: 'm', code: 'm' } }
     expect(validateSelfHosted(f, false)).toEqual({ api_key: 'apiKeyRequired' })

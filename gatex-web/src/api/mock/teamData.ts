@@ -1071,7 +1071,8 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     'GET /gatex/team/members/:id/limits': (c) => {
       const { m } = scopedMember(c, idOf(c, 'members'))
       if (m.status === 'removed' || m.purged) fail(404, 'GATEX_NOT_FOUND', 'not found')
-      return limitsView(m)
+      const rate = mockRatePolicyOf(m.id)
+      return rate ? { ...limitsView(m), rate_policy: rate } : limitsView(m)
     },
     'PATCH /gatex/team/members/:id/limits': (c, raw) => {
       const { m } = target(c, idOf(c, 'members'))

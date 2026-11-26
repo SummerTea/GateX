@@ -24,11 +24,14 @@
         <GxButton size="sm" data-test="limits-reload" @click="takeCurrent">{{ t('limits.reload') }}</GxButton>
       </section>
 
-      <!-- Read only: the policy is bound on 限流策略 (platform administrator). Shown only when the read carries it: absent is not 不限. -->
-      <p v-if="base.rate_policy" class="flex flex-wrap items-center gap-2 text-body" data-test="limits-rate-policy">
+      <!-- Read only: the policy is bound on 限流策略 (platform administrator). -->
+      <p class="flex flex-wrap items-center gap-2 text-body" data-test="limits-rate-policy">
         <span class="text-fg-muted">{{ t('limits.ratePolicy') }}</span>
-        <span class="font-medium text-fg">{{ base.rate_policy.name }}</span>
-        <GxTag v-if="base.rate_policy.source === 'default'" tone="neutral">{{ t('rate.defaultTag') }}</GxTag>
+        <template v-if="base.rate_policy">
+          <span class="font-medium text-fg">{{ base.rate_policy.name }}</span>
+          <GxTag v-if="base.rate_policy.source === 'default'" tone="neutral">{{ t('rate.defaultTag') }}</GxTag>
+        </template>
+        <span v-else class="text-fg-muted">{{ t('limits.unlimited') }}</span>
       </p>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

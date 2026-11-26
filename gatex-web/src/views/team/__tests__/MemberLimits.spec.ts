@@ -94,11 +94,17 @@ describe('成员 → 限额: the row action', () => {
     expect(await state('frank@gatex.dev')).toMatchObject({ disabled: true })
   })
 
-  it('the single-member read does not carry the rate policy (only the list did): the dialog says nothing about it rather than 不限', async () => {
+  it('the dialog names the policy the member is under (read only): the binding by name, the default marked', async () => {
     await mount()
     await editBob()
-    expect($('[data-test=limits-rate-policy]')).toBeNull()
-    expect(dialogEl().textContent).not.toContain('限流策略')
+    const line = () => $('[data-test=limits-rate-policy]')!.textContent!.replace(/\s+/g, '')
+    expect(line()).toBe('限流策略高频')
+    expect($('[data-test=limits-rate-policy]')!.querySelector('input')).toBeNull()
+    click(btn('取消', dialogEl()))
+    await waitFor(() => !input('limits-concurrency'))
+    click(await limitsItem('newbie@gatex.dev'))
+    await waitFor(() => !!input('limits-concurrency'))
+    expect(line()).toBe('限流策略标准默认')
   })
 
   it('the old limits page is gone: no request for a team\'s limits list is made', async () => {

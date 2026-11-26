@@ -256,7 +256,7 @@ func (a *API) patchMemberLimits(c *gin.Context) {
 	response.Success(c, toMemberLimits(*l))
 }
 
-// memberLimits: GET /team/members/:id/limits, one item of the limits list.
+// memberLimits: GET /team/members/:id/limits, one item of the limits list (rate_policy included).
 func (a *API) memberLimits(c *gin.Context) {
 	id, ok := pathID(c, "id")
 	if !ok {
@@ -267,5 +267,5 @@ func (a *API) memberLimits(c *gin.Context) {
 		fail(c, err, nil)
 		return
 	}
-	response.Success(c, toMemberLimits(*l))
+	response.Success(c, a.memberLimitsRow(*l))
 }

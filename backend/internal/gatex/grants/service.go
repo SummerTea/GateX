@@ -79,15 +79,23 @@ type Service struct {
 	seenVersion string
 	seenPrint   string
 
+	// dirty: a change was committed while a reload was running (that reload
+	// may not have seen it); wake tells the loop to reload again at once.
+	dirty atomic.Bool
+	wake  chan struct{}
+
 	cancel context.CancelFunc
 	done   chan struct{}
 }
+
+// reloadTimeout bounds one reload or change check of the loop.
+const reloadTimeout = 20 * time.Second
 
 // New builds the service with no snapshot: until Start loads one, requests on
 // the public group are refused.
 func New(db *sql.DB, rdb *redis.Client, opt Options) *Service {
 	opt.defaults()
-	return &Service{db: db, rdb: rdb, opt: opt, log: opt.Logger}
+	return &Service{db: db, rdb: rdb, opt: opt, log: opt.Logger, wake: make(chan struct{}, 1)}
 }
 
 // PublicGroup implements middleware.GatexModelGrantSource.
@@ -143,18 +151,24 @@ func (s *Service) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-poll.C:
+		case <-s.wake:
 		}
-		due := s.opt.Now().Sub(last) >= s.opt.RefreshInterval || !s.Ready()
+		tick, cancel := context.WithTimeout(ctx, reloadTimeout)
+		due := s.dirty.Swap(false) || s.opt.Now().Sub(last) >= s.opt.RefreshInterval || !s.Ready()
 		if !due {
-			due = s.changedElsewhere(ctx)
+			due = s.changedElsewhere(tick)
 		}
 		if !due {
+			cancel()
 			continue
 		}
-		if err := s.Reload(ctx); err != nil {
+		err := s.Reload(tick)
+		cancel()
+		if err != nil {
 			if ctx.Err() == nil {
 				s.log.Warn("gatex: model grants reload failed; keeping the previous snapshot", "error", err)
 			}
+			s.dirty.Store(true)
 			continue
 		}
 		last = s.opt.Now()
@@ -183,6 +197,10 @@ func (s *Service) changedElsewhere(ctx context.Context) bool {
 func (s *Service) Reload(ctx context.Context) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
+	return s.reloadLocked(ctx)
+}
+
+func (s *Service) reloadLocked(ctx context.Context) error {
 	// Read the change markers first: a change committed after these reads
 	// moves them again, so the next poll reloads once more.
 	v := s.seenVersion
@@ -210,8 +228,11 @@ func (s *Service) Reload(ctx context.Context) error {
 	return nil
 }
 
-// Changed publishes a committed change: reload here, tell the others. The
-// write is committed, so a cancelled request must not stop it.
+// Changed publishes a committed change: tell the others, reload here. The
+// write is committed, so a cancelled request must not stop it. The reload
+// never queues behind another one on the request path: when a reload is
+// already running (it may have read before this commit) the loop is woken to
+// run another as soon as that one ends.
 func (s *Service) Changed(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeTimeout)
 	defer cancel()
@@ -220,7 +241,22 @@ func (s *Service) Changed(ctx context.Context) {
 			s.log.Warn("gatex: model grants change counter not bumped; other instances reload within the refresh interval", "error", err)
 		}
 	}
-	if err := s.Reload(ctx); err != nil {
+	if !s.reloadMu.TryLock() {
+		s.markDirty()
+		return
+	}
+	err := s.reloadLocked(ctx)
+	s.reloadMu.Unlock()
+	if err != nil {
 		s.log.Error("gatex: model grants reload after a change failed", "error", err)
+		s.markDirty()
+	}
+}
+
+func (s *Service) markDirty() {
+	s.dirty.Store(true)
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }

@@ -60,12 +60,27 @@ func loadGatexModelGrantSource() GatexModelGrantSource {
 	return nil
 }
 
-// gatexIsPublicGroup reports whether g is the public group. While the id is
-// unknown, a group under the public name counts as public (fail closed).
+// GatexPublicGroupName is the name the public group is created under
+// (catalog.PublicGroupName; a test keeps the two equal). The name is a second
+// way to recognise the group, next to its id: a stale or unreadable id must
+// never turn the public group into an unprojected one.
+const GatexPublicGroupName = "gatex-public"
+
+// gatexIsPublicGroup reports whether g is the public group: its id, or its
+// name (fail closed while the id is unknown or out of date). src may be nil.
 func gatexIsPublicGroup(src GatexModelGrantSource, g *service.Group) bool {
+	if g == nil {
+		return false
+	}
+	if g.Name == GatexPublicGroupName {
+		return true
+	}
+	if src == nil {
+		return false
+	}
 	id, name, known := src.PublicGroup()
-	if known {
-		return id > 0 && g.ID == id
+	if known && id > 0 && g.ID == id {
+		return true
 	}
 	return name != "" && g.Name == name
 }
@@ -88,8 +103,15 @@ func GatexModelGrants(inner gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		src := loadGatexModelGrantSource()
 		apiKey, ok := GetAPIKeyFromContext(c)
-		if src == nil || !ok || apiKey == nil || apiKey.Group == nil || !gatexIsPublicGroup(src, apiKey.Group) {
+		if !ok || apiKey == nil || apiKey.Group == nil || !gatexIsPublicGroup(src, apiKey.Group) {
 			inner(c)
+			return
+		}
+		// The public group without a source (or with its id not read yet) is
+		// refused, never passed through.
+		if src == nil {
+			groupModelAllowlistErrorWriter(c)(c, http.StatusServiceUnavailable, "model access is not loaded yet, retry shortly")
+			c.Abort()
 			return
 		}
 		if _, _, known := src.PublicGroup(); !known {
@@ -116,8 +138,13 @@ func GatexModelGrants(inner gin.HandlerFunc) gin.HandlerFunc {
 // are; while the snapshot is not ready the allowlist is empty.
 func GatexProjectGroup(g *service.Group, userID int64) *service.Group {
 	src := loadGatexModelGrantSource()
-	if src == nil || g == nil || !gatexIsPublicGroup(src, g) {
+	if g == nil || !gatexIsPublicGroup(src, g) {
 		return g
+	}
+	if src == nil {
+		cp := *g
+		cp.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{}}
+		return &cp
 	}
 	if _, _, known := src.PublicGroup(); !known {
 		cp := *g

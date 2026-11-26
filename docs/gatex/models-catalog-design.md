@@ -23,7 +23,7 @@ A′ 做法：
 - `routes/gateway.go:61` 改为 `middleware.GatexModelGrants(middleware.GroupModelAllowlist())`，在 `apiKeyAuth` 之后运行。
 - Key 的分组是公共分组时：把 context 里的 `APIKey`、`Group` 换成浅拷贝，`ModelAllowlist = {Enabled: true, Models: 本团队已授权且已发布的编码}`。准入、WS 逐帧、模型列表都随之按团队生效。
 - 非公共分组原样放行，存量 Key 不受影响。
-- 快照 `map[native_user_id] → 白名单`，`atomic.Value` 持有；变更经 Redis 广播重载，30 秒兜底；未就绪时拒绝。
+- 快照 `map[native_user_id] → 白名单`，`atomic.Value` 持有；变更经「Redis 计数 + 2 秒轮询（计数和变更日志指纹）」重载，30 秒无条件兜底（不是 pub/sub）；未就绪时拒绝。
 - 未授权报错沿用上游 404 `Model "x" is not available for this group`。
 - 待 S0 验证：`setGroupContext` 在分组 ID 相同时跳过（`api_key_auth.go:395`）；所有读取点是否拿到拷贝；WS 会话撤销后何时生效。
 - 授权粒度：团队级（成员行一人一团队一个上游用户，`gatex/store/members.go:254`）。

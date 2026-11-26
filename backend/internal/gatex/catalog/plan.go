@@ -56,20 +56,25 @@ type TargetSource struct {
 }
 
 // Target is the whole desired state: every model that is (or is about to be)
-// served upstream, sorted by code, whatever its access. Who may call a model
-// for granted members is decided per request by the member grants hook
+// served upstream, sorted by code, whatever its access (routes, prices and the
+// account binding exist for granted models too). Who may call a granted model
+// is decided per request by the member grants hook
 // (server/middleware/gatex_model_grants.go), which replaces the group
-// allowlist with the caller's own; the group allowlist is the backstop.
+// allowlist with the caller's own.
 type Target struct {
 	Models []TargetModel
 }
 
-// Allowlist is the group allowlist of the target: every served code (the
-// per-member projection narrows it). Empty -> the sentinel.
+// Allowlist is the group allowlist of the target: the codes open to everybody
+// only. It is the fail-closed backstop: where the hook is absent or bypassed
+// (an upstream listing that reads the group directly), a granted code is not
+// on it. Empty -> the sentinel.
 func (t Target) Allowlist() []string {
 	var out []string
 	for _, m := range t.Models {
-		out = append(out, m.Code)
+		if m.Access == AccessAll {
+			out = append(out, m.Code)
+		}
 	}
 	if len(out) == 0 {
 		return []string{NoModelsSentinel}
@@ -251,7 +256,7 @@ func PublicMessage(err error) string {
 
 // publicErrors are the catalog's own reconciliation errors; their text is
 // safe to show.
-var publicErrors = []error{ErrNotInProviderMapping, ErrAccountNotProvider, ErrForeignPublicObject, context.DeadlineExceeded}
+var publicErrors = []error{ErrNotInProviderMapping, ErrAccountNotProvider, ErrForeignPublicObject, ErrAccessConflict, context.DeadlineExceeded}
 
 // Drift is one difference between the applied summary and upstream.
 type Drift struct {

@@ -194,7 +194,16 @@ ORDER BY m.updated_at DESC, m.id DESC LIMIT $4 OFFSET $5`, f.Platform, f.Status,
 	if err := s.decorate(ctx, versions); err != nil {
 		return nil, 0, err
 	}
+	mids := make([]int64, 0, len(items))
 	for i := range items {
+		mids = append(mids, items[i].ID)
+	}
+	counts, err := s.grantCounts(ctx, mids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range items {
+		items[i].GrantCount = counts[items[i].ID]
 		if v := shownVersion(&items[i].Model); v != nil {
 			items[i].Version = versions[*v]
 		}
@@ -232,7 +241,34 @@ func (s *Service) Get(ctx context.Context, id int64) (*Detail, error) {
 	if d.PublishedVersionID != nil {
 		d.Published = versions[*d.PublishedVersionID]
 	}
+	counts, err := s.grantCounts(ctx, []int64{id})
+	if err != nil {
+		return nil, err
+	}
+	d.GrantCount = counts[id]
 	return &d, nil
+}
+
+// grantCounts reads how many member grants each model holds.
+func (s *Service) grantCounts(ctx context.Context, ids []int64) (map[int64]int, error) {
+	out := map[int64]int{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT model_id, COUNT(*) FROM gatex_model_grants WHERE model_id = ANY($1) GROUP BY model_id`, pq.Array(ids))
+	if err != nil {
+		return nil, fmt.Errorf("gatex catalog: grant counts: %w", err)
+	}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, firstErr(rows.Err(), rows.Close())
 }
 
 type querier interface {
@@ -543,7 +579,8 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 	}
 	err := s.write(ctx, id, in.RowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		codeChanged := in.Code != m.Code || in.Platform != m.Platform
-		if m.PublishedVersionID != nil && codeChanged {
+		// A publication in flight has passed the variant check for this code.
+		if (m.PublishedVersionID != nil || m.PendingAction == PendingPublish) && codeChanged {
 			return false, ErrCodeLocked
 		}
 		cur, err := currentDraft(ctx, tx, m)
@@ -611,16 +648,10 @@ func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion i
 		return nil, err
 	}
 	served, changed := false, false
-	defer func() {
-		if changed {
-			s.notifyChange(ctx)
-		}
-	}()
 	err := s.write(ctx, id, rowVersion, actorMemberID, func(tx *sql.Tx, m *Model) (bool, error) {
 		if m.Access == access {
 			return false, nil
 		}
-		changed = true
 		served = m.Status == StatusPublished || m.PendingAction == PendingPublish
 		if served {
 			if err := accessConflict(ctx, tx, m.ID, m.Code, access); err != nil {
@@ -630,6 +661,7 @@ func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion i
 		if _, err := tx.ExecContext(ctx, `UPDATE gatex_models SET access = $2 WHERE id = $1`, m.ID, access); err != nil {
 			return false, mapPG(err)
 		}
+		changed = true
 		if served {
 			return true, bumpDesired(ctx, tx)
 		}
@@ -637,6 +669,13 @@ func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion i
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Who may call the model changes with the commit: the member grants
+	// snapshot follows at once, before the (slower, fallible) reconciliation
+	// that brings the group's fallback allowlist along. A reconciliation
+	// failure is returned with the model, whose access is already in force.
+	if changed {
+		s.notifyChange(ctx)
 	}
 	if served && s.up != nil {
 		return s.afterIntent(ctx, id)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -215,7 +216,6 @@ var errTable = []errEntry{
 	// --- member model grants
 	{err: grants.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_GRANT_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: grants.ErrNotGrantable, status: http.StatusConflict, reason: "GATEX_GRANT_MODEL_OPEN", msg: "the model is open to every member; set its access to granted first"},
-	{err: grants.ErrNotHeld, status: http.StatusForbidden, reason: "GATEX_GRANT_NOT_HELD", msg: "you can only pass on models granted to you"},
 	{err: grants.ErrMemberNotFound, status: http.StatusNotFound, reason: "GATEX_GRANT_MEMBER_NOT_FOUND", msg: "member not found"},
 	{err: grants.ErrInvalidInput, status: http.StatusBadRequest, reason: ReasonInvalidRequest, msg: "invalid grant request"},
 	{err: ratelimit.ErrInvalidPolicy, status: http.StatusBadRequest, reason: "GATEX_RATE_INVALID_POLICY", msg: "invalid rate-limit policy"},
@@ -298,6 +298,11 @@ func fail(c *gin.Context, err error, data any) {
 		body.Data = data
 	case kindRetryable:
 		c.Header("Retry-After", "1")
+	}
+	var memberErr *grants.MemberError
+	if errors.As(err, &memberErr) {
+		// A grant request stopped at this member (the dialog marks it).
+		body.Metadata = map[string]string{"member_id": strconv.FormatInt(memberErr.MemberID, 10)}
 	}
 	if errors.Is(err, authsvc.ErrTooManyAttempts) {
 		// The throttle reports when the window allows another attempt.

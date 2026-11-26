@@ -294,6 +294,11 @@ func (s *Service) publishable(ctx context.Context, m *Model, v *Version) error {
 // prefix; service.GroupModelAllowlist.Allows), so a granted code could be
 // reached through a public one, or the reverse.
 func accessConflict(ctx context.Context, q querier, modelID int64, code, access string) error {
+	// Serialise with every other check-then-write of the same kind (a write
+	// skew would let two models each pass against the other's old access).
+	if _, err := q.ExecContext(ctx, `SELECT 1 FROM gatex_public_gateway WHERE id = 1 FOR UPDATE`); err != nil {
+		return fmt.Errorf("gatex catalog: access conflicts: %w", err)
+	}
 	rows, err := q.QueryContext(ctx, `SELECT code FROM gatex_models
 WHERE id <> $1 AND access <> $2 AND (status = 'published' OR pending_action = 'publish') ORDER BY code`, modelID, access)
 	if err != nil {
@@ -310,6 +315,42 @@ WHERE id <> $1 AND access <> $2 AND (status = 'published' OR pending_action = 'p
 		}
 	}
 	return rows.Err()
+}
+
+// dropConflicts is the last line against a variant collision (the checks at
+// publish and access time can be raced, or a code can be renamed under a
+// pending publication): every granted model of the target that is a candidate
+// form of an open one (or the reverse) is taken out of the target and comes
+// back as failed with an AccessConflictError, so the group serves neither it
+// nor its route. The granted side is dropped: failing closed.
+func dropConflicts(t Target) (Target, map[int64]error) {
+	var open, granted []TargetModel
+	for _, m := range t.Models {
+		if m.Access == AccessAll {
+			open = append(open, m)
+		} else {
+			granted = append(granted, m)
+		}
+	}
+	bad := map[int64]error{}
+	for _, g := range granted {
+		for _, o := range open {
+			if candidateForms(g.Code, o.Code) {
+				bad[g.ModelID] = &AccessConflictError{Code: g.Code, Other: o.Code}
+				break
+			}
+		}
+	}
+	if len(bad) == 0 {
+		return t, nil
+	}
+	var out Target
+	for _, m := range t.Models {
+		if _, drop := bad[m.ModelID]; !drop {
+			out.Models = append(out.Models, m)
+		}
+	}
+	return out, bad
 }
 
 // candidateForms reports whether either code passes an allowlist that lists
@@ -491,8 +532,13 @@ func (s *Service) Reconcile(ctx context.Context) (*ReconcileResult, error) {
 	if err != nil {
 		return res, s.recordFailure(ctx, conn, nil, nil, nil, stepErr("read catalog", err))
 	}
+	target, conflicts := dropConflicts(target)
+	failed := map[int64]error{}
+	for id, e := range conflicts {
+		failed[id] = e
+	}
 	r := &reconciler{s: s, conn: conn, st: st, target: target, codes: codes, res: res,
-		accts: map[int64]*acctState{}, srcFail: map[srcKey]error{}, failed: map[int64]error{},
+		accts: map[int64]*acctState{}, srcFail: map[srcKey]error{}, failed: failed,
 		next: Summary{Routes: map[string]string{}, Pricing: map[string]PricingSummary{}, Accounts: map[string]AccountSummary{}}}
 	if rerr := r.run(ctx); rerr != nil {
 		r.report()

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -12,19 +13,31 @@ import (
 )
 
 var (
-	// ErrModelNotFound: no such model (or a team admin may not see it).
+	// ErrModelNotFound: no such model, or a team admin does not hold it. A
+	// team admin may grant or revoke only models they hold a grant for
+	// themselves (转授); the two cases are not told apart, so the answer does
+	// not reveal which models exist.
 	ErrModelNotFound = errors.New("gatex grants: model not found")
 	// ErrNotGrantable: the model's access is 'all'; grants mean nothing on it.
 	ErrNotGrantable = errors.New("gatex grants: the model is open to every member; set its access to granted first")
-	// ErrNotHeld: a team admin may grant or revoke only models they hold a
-	// grant for themselves (转授).
-	ErrNotHeld = errors.New("gatex grants: you can only pass on models granted to you")
 	// ErrMemberNotFound: no such member in the actor's scope (removed members
 	// included).
 	ErrMemberNotFound = errors.New("gatex grants: member not found")
 	// ErrInvalidInput: malformed member ids.
 	ErrInvalidInput = errors.New("gatex grants: invalid input")
 )
+
+// MemberError names the member a grant or revoke stopped at.
+type MemberError struct {
+	MemberID int64
+	Err      error
+}
+
+func (e *MemberError) Error() string { return fmt.Sprintf("member %d: %v", e.MemberID, e.Err) }
+func (e *MemberError) Unwrap() error { return e.Err }
+
+// UpperAdmin is shown for a granter outside the viewer's scope.
+const UpperAdmin = "上级管理员"
 
 // MaxMembersPerGrant bounds one grant request.
 const MaxMembersPerGrant = 100
@@ -90,15 +103,16 @@ func (s *Service) Holders(ctx context.Context, a teamsvc.Actor, modelID int64) (
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT g.member_id, u.email, u.display_name, t.id, t.name, m.status, `+store.EffectiveMemberCond+`,
-  COALESCE(NULLIF(bu.display_name, ''), bu.email, ''), g.created_at
+  CASE WHEN bm.id IS NULL THEN '' WHEN bt.path LIKE $2 THEN COALESCE(NULLIF(bu.display_name, ''), bu.email, '') ELSE $3::text END, g.created_at
 FROM gatex_model_grants g
 JOIN gatex_members m ON m.id = g.member_id
 JOIN gatex_teams t ON t.id = m.team_id
 JOIN gatex_users u ON u.id = m.gatex_user_id
 LEFT JOIN gatex_members bm ON bm.id = g.granted_by_member_id
+LEFT JOIN gatex_teams bt ON bt.id = bm.team_id
 LEFT JOIN gatex_users bu ON bu.id = bm.gatex_user_id
 WHERE g.model_id = $1 AND t.path LIKE $2
-ORDER BY t.path, u.email`, modelID, scopeLike(a))
+ORDER BY t.path, u.email`, modelID, scopeLike(a), UpperAdmin)
 	if err != nil {
 		return nil, fmt.Errorf("gatex grants: list holders: %w", err)
 	}
@@ -128,14 +142,18 @@ func (s *Service) Grant(ctx context.Context, a teamsvc.Actor, actorMemberID, mod
 		}
 		seen[id] = true
 	}
+	// Ascending order: two requests granting overlapping members lock them in
+	// the same order and cannot deadlock.
+	ordered := slices.Clone(memberIDs)
+	slices.Sort(ordered)
 	added := 0
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := s.checkModel(ctx, tx, a, modelID, true); err != nil {
 			return err
 		}
-		for _, id := range memberIDs {
+		for _, id := range ordered {
 			if err := lockTarget(ctx, tx, a, id); err != nil {
-				return err
+				return &MemberError{MemberID: id, Err: err}
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO gatex_model_grants (model_id, member_id, granted_by_member_id)
 VALUES ($1, $2, $3) ON CONFLICT (model_id, member_id) DO NOTHING`, modelID, id, nullable(actorMemberID))
@@ -168,7 +186,7 @@ func (s *Service) Revoke(ctx context.Context, a teamsvc.Actor, modelID, memberID
 			return err
 		}
 		if err := lockTarget(ctx, tx, a, memberID); err != nil && !errors.Is(err, errRemovedTarget) {
-			return err
+			return &MemberError{MemberID: memberID, Err: err}
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM gatex_model_grants WHERE model_id = $1 AND member_id = $2`, modelID, memberID)
 		if err != nil {
@@ -194,20 +212,26 @@ func (s *Service) checkModel(ctx context.Context, q queryRower, a teamsvc.Actor,
 		return err
 	}
 	var access string
-	var held bool
-	err := q.QueryRowContext(ctx, `SELECT access, EXISTS (SELECT 1 FROM gatex_model_grants WHERE model_id = $1 AND member_id = $2)
-FROM gatex_models WHERE id = $1`, modelID, a.MemberID()).Scan(&access, &held)
+	err := q.QueryRowContext(ctx, `SELECT access FROM gatex_models WHERE id = $1`, modelID).Scan(&access)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrModelNotFound
 	case err != nil:
 		return fmt.Errorf("gatex grants: read model: %w", err)
 	}
-	if !a.IsPlatform() && !held {
-		if access != "granted" {
+	if !a.IsPlatform() {
+		// The actor's own grant is locked FOR SHARE until commit: revoking it
+		// meanwhile waits for this transaction, or has already happened and
+		// the model is not held.
+		var one int
+		err := q.QueryRowContext(ctx, `SELECT 1 FROM gatex_model_grants WHERE model_id = $1 AND member_id = $2 FOR SHARE`,
+			modelID, a.MemberID()).Scan(&one)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
 			return ErrModelNotFound
+		case err != nil:
+			return fmt.Errorf("gatex grants: read own grant: %w", err)
 		}
-		return ErrNotHeld
 	}
 	if granting && access != "granted" {
 		return ErrNotGrantable
@@ -221,10 +245,27 @@ var errRemovedTarget = errors.New("gatex grants: removed member")
 // its trigger then deletes what this transaction granted) and checks it is in
 // the actor's scope, not removed, and not the team admin themselves.
 func lockTarget(ctx context.Context, tx *sql.Tx, a teamsvc.Actor, memberID int64) error {
+	// Same chain as the team service's member writers: the person's GateX user
+	// row FOR UPDATE, then the member's team row FOR NO KEY UPDATE (a
+	// concurrent MoveTeam or removal waits, so the path checked below is the
+	// one that holds at commit), and the member row FOR SHARE.
+	var userID int64
+	err := tx.QueryRowContext(ctx, `SELECT gatex_user_id FROM gatex_members WHERE id = $1`, memberID).Scan(&userID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrMemberNotFound
+	case err != nil:
+		return fmt.Errorf("gatex grants: read member: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM gatex_users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("gatex grants: lock user: %w", err)
+	}
 	var status, path string
-	var deleted bool
-	err := tx.QueryRowContext(ctx, `SELECT m.status, m.deleted_at IS NOT NULL, t.path FROM gatex_members m
-JOIN gatex_teams t ON t.id = m.team_id WHERE m.id = $1 FOR SHARE OF m`, memberID).Scan(&status, &deleted, &path)
+	var deleted, upstreamAdmin bool
+	err = tx.QueryRowContext(ctx, `SELECT m.status, m.deleted_at IS NOT NULL, t.path,
+  EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin')
+FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
+WHERE m.id = $1 FOR NO KEY UPDATE OF t FOR SHARE OF m`, memberID).Scan(&status, &deleted, &path, &upstreamAdmin)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrMemberNotFound
@@ -233,6 +274,9 @@ JOIN gatex_teams t ON t.id = m.team_id WHERE m.id = $1 FOR SHARE OF m`, memberID
 	}
 	if len(path) < len(a.Scope()) || path[:len(a.Scope())] != a.Scope() {
 		return ErrMemberNotFound
+	}
+	if !a.IsPlatform() && upstreamAdmin {
+		return teamsvc.ErrRootReserved
 	}
 	if !a.IsPlatform() && memberID == a.MemberID() {
 		return teamsvc.ErrSelfTarget

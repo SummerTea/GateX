@@ -82,6 +82,9 @@ type catalogModelDTO struct {
 	// CodeLocked: the model was published once; code and platform are fixed.
 	CodeLocked   bool `json:"code_locked"`
 	PendingDraft bool `json:"pending_draft"`
+	// GrantCount: member grants kept for the model (they apply again whenever
+	// its access is granted).
+	GrantCount int `json:"grant_count"`
 	// PendingAction: a publication not yet applied upstream ("" none, publish,
 	// delist); last_publish_error says why when a reconciliation failed.
 	PendingAction string     `json:"pending_action"`
@@ -146,6 +149,7 @@ func toCatalogModel(m *catalog.Model) catalogModelDTO {
 		LastPublishError: m.LastPublishError,
 		CodeLocked:       m.PublishedVersionID != nil,
 		PendingDraft:     catalog.PendingDraft(m),
+		GrantCount:       m.GrantCount,
 		PendingAction:    m.PendingAction,
 		PublishedAt:      m.PublishedAt,
 		CreatedAt:        m.CreatedAt,

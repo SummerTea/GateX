@@ -183,6 +183,11 @@ func (o *Options) defaults() {
 // guard is missing: routes must never be served without it.
 var ErrGuardNotInstalled = errors.New("gatex: the token-issue guard is not installed")
 
+// ErrGrantSourceNotInstalled is returned by RegisterRoutes when the member
+// model grant source is missing: the public group's per-member allowlist would
+// fall back to the group's own, so the process must not come up.
+var ErrGrantSourceNotInstalled = errors.New("gatex: the member model grant source is not installed")
+
 // Module is the constructed team system.
 type Module struct {
 	cfg  *config.Config
@@ -552,6 +557,9 @@ func (m *Module) drainOnce(ctx context.Context) {
 func (m *Module) RegisterRoutes(r gin.IRouter) error {
 	if !service.GatexTokenGuardInstalled() {
 		return ErrGuardNotInstalled
+	}
+	if !servermiddleware.GatexModelGrantSourceInstalled() {
+		return ErrGrantSourceNotInstalled
 	}
 	if !m.registered.CompareAndSwap(false, true) {
 		return errors.New("gatex: routes are already registered")

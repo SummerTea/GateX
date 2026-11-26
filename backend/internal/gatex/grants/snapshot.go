@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
@@ -103,6 +104,11 @@ ORDER BY m.native_user_id, gm.code`)
 	if err := closeRows(rows); err != nil {
 		return nil, err
 	}
+	// The slices are handed out shared: clipped, an append by a reader copies.
+	snap.public = slices.Clip(snap.public)
+	for id, codes := range snap.own {
+		snap.own[id] = slices.Clip(codes)
+	}
 	return snap, tx.Commit()
 }
 
@@ -119,21 +125,19 @@ func loadPublicGroup(ctx context.Context, db *sql.DB) (int64, error) {
 	return id.Int64, nil
 }
 
-// fingerprint summarises the tables the snapshot is built from. Another
-// instance's team writes (members added or removed, team status) change it,
-// so every instance notices them on its next poll without a broadcast. The
-// upstream users table is included: a team status change reaches the native
-// users' status through the projector after the team row has committed. A
-// write that moves no updated_at is left to the unconditional refresh.
+// fingerprint summarises what the snapshot is built from: the number and the
+// highest id of the rows of gatex_grant_changes, an append-only log that
+// statement triggers (migration gatex_0013) write whenever a column the
+// snapshot reads changes (grants, members, teams, GateX and upstream users'
+// status, models' access/status/code, the public group id). It reads no hot
+// column (balances, login times), and a deletion or a transaction that began
+// before an already visible change still moves it: the count grows when the
+// transaction commits, whatever its ids. Another instance's writes change it,
+// so every instance notices them on its next poll without a broadcast.
 func fingerprint(ctx context.Context, db *sql.DB) (string, error) {
 	var fp string
 	err := db.QueryRowContext(ctx, `SELECT concat_ws('|',
-  (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM gatex_members),
-  (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM gatex_teams),
-  (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM gatex_users),
-  (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM users),
-  (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM gatex_models),
-  (SELECT count(*) || ':' || COALESCE(max(created_at)::text, '') FROM gatex_model_grants),
+  (SELECT count(*) || ':' || COALESCE(max(id), 0) FROM gatex_grant_changes),
   (SELECT COALESCE(group_id::text, '') FROM gatex_public_gateway WHERE id = 1))`).Scan(&fp)
 	if err != nil {
 		return "", fmt.Errorf("gatex grants: fingerprint: %w", err)

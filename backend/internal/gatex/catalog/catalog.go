@@ -241,6 +241,10 @@ type Model struct {
 	PendingAction    string
 	PendingVersionID *int64
 	PublishedAt      *time.Time
+	// GrantCount is the number of member grants kept for the model, whatever
+	// its access now: they come back into force when its access is 'granted'.
+	// Filled by Get and List only.
+	GrantCount int
 }
 
 // Version is one snapshot of a model's content.

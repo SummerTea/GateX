@@ -5,6 +5,7 @@
     :loading="loading"
     row-key="id"
     server-side-sort
+    dense
     default-sort-key="time"
     :default-sort-order="order"
     data-test="platform-records"
@@ -54,7 +55,18 @@
           <span v-else class="text-fg-muted">-</span>
         </template>
 
-        <span v-else-if="c.key === 'model'" class="font-medium text-fg" :title="row.model">{{ row.model }}</span>
+        <!-- With 上游模型 hidden, the model cell carries the mismatch marker (the stored flag, as the filter reads it). -->
+        <span v-else-if="c.key === 'model'" class="flex min-w-0 items-center gap-1">
+          <span class="truncate font-medium text-fg" :title="row.model">{{ row.model }}</span>
+          <span
+            v-if="!upstreamShown && row.upstream_model_mismatch === true"
+            class="inline-flex shrink-0 text-warning-700"
+            role="img"
+            :aria-label="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })"
+            :title="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })"
+            data-test="model-mismatch"
+          ><GxIcon name="exclamationTriangle" size="14px" /></span>
+        </span>
 
         <template v-else-if="c.key === 'upstream'">
           <span v-if="!row.upstream_model" class="text-fg-muted">-</span>
@@ -131,6 +143,8 @@ const columns = computed<Array<Column & { key: PlatformColumnKey }>>(() =>
     .filter((k) => !props.api.state.hidden.includes(k))
     .map((k) => ({ key: k, label: t(`usageAll.col.${k}`), sortable: k === 'time', class: alignOf(k) === 'right' ? 'text-right' : undefined }))
 )
+
+const upstreamShown = computed(() => !props.api.state.hidden.includes('upstream'))
 
 /** The call time to the second, local (the filter works to the second too). */
 const toSecond = (iso: string): string => {

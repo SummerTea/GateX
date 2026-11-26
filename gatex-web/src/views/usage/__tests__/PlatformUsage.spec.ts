@@ -5,7 +5,7 @@ import { setMockFault } from '@/api/mock'
 import { listPlatformUsageRecords } from '@/api/usageRecords'
 import { collectUsageRows } from '../usageExport'
 import { countVisible } from '../fitFilter'
-import { defaultSettings, moved, sanitise } from '../platformColumns'
+import { defaultSettings, defaultWidth, moved, sanitise } from '../platformColumns'
 import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
 import { platformUsageSource } from '../usageSource'
 import { $, $$, click, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -37,6 +37,11 @@ const search = async () => {
   click($('[data-test=qf-search]'))
   await flushPromises()
 }
+const COLUMNS_KEY = 'gatex.usage.platform.columns.v2'
+const DEFAULT_HEADERS = ['时间', '用户', '团队', '模型', '密钥', 'Token', '费用', '耗时', '操作']
+const ALL_HEADERS = ['时间', '用户', '团队', '模型', '上游模型', '密钥', '上游账号', '分组', '类型', '计费', 'Token', '费用', '首字', '耗时', '来源 IP', '操作']
+/** Setup of `open`: every column shown (the login of the test helper starts from an empty storage). */
+const showAllColumns = () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify({ hidden: [] }))
 const defaults = (): PlatformUsageFilterValues =>
   Object.fromEntries(Object.entries(platformUsageFields).map(([k, c]) => [k, JSON.parse(JSON.stringify(c.default))])) as PlatformUsageFilterValues
 
@@ -68,15 +73,20 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(page.get(/native-users\/resolve/)).toHaveLength(0) // the server names member and team
   })
 
-  it('the table: AIStack columns, one Token cell, the person and team by name', async () => {
+  it('the table: the default columns fit the window, one Token cell, the person and team by name', async () => {
     await open()
-    expect(headers()).toEqual(['时间', '用户', '团队', '模型', '上游模型', '密钥', '上游账号', '分组', '类型', 'Token', '费用', '首字', '耗时', '操作'])
+    expect(headers()).toEqual(DEFAULT_HEADERS)
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.every((c) => !/^(rd|platform|mkt|root)-/.test(c[col('用户')]))).toBe(true)
     expect(rows.some((c) => c[col('团队')] === '平台组')).toBe(true)
     expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+$/.test(c[col('Token')]))).toBe(true)
-    expect(rows.every((c) => /^(Claude 标准|OpenAI 标准|Gemini 实验)$/.test(c[col('分组')]))).toBe(true)
+    cleanup()
+    page.cap.stop()
+    // the upstream side is one click away in 列设置
+    await open('/usage/all', showAllColumns)
+    expect(headers()).toEqual(ALL_HEADERS)
+    expect(tableRows().map(cellsOf).every((c) => /^(Claude 标准|OpenAI 标准|Gemini 实验)$/.test(c[col('分组')]))).toBe(true)
   })
 
   it('the mismatch marker is the stored flag the filter reads, not a comparison of names', async () => {
@@ -84,18 +94,26 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(last()).toMatchObject({ upstream_model_mismatch: 'true' })
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
-    // every row the filter finds is marked, with the model the upstream answered with
-    expect($$('[data-test=upstream-mismatch]')).toHaveLength(rows.length)
-    expect($$('[data-test=upstream-mismatch]').every((e) => /^上游返回的模型是 \S+-fallback，与发送的不一致$/.test(e.getAttribute('title')!))).toBe(true)
+    const title = /^上游返回的模型是 \S+-fallback，与发送的不一致$/
+    // 上游模型 is hidden by default: the model cell carries the marker, with the model the upstream answered with
+    expect($$('[data-test=model-mismatch]')).toHaveLength(rows.length)
+    expect($$('[data-test=model-mismatch]').every((e) => title.test(e.getAttribute('title')!))).toBe(true)
+    cleanup()
+    page.cap.stop()
+    // with 上游模型 shown, that column carries it instead
+    await open('/usage/all?mismatch=1', showAllColumns)
+    expect($$('[data-test=upstream-mismatch]')).toHaveLength(tableRows().length)
+    expect($$('[data-test=upstream-mismatch]').every((e) => title.test(e.getAttribute('title')!))).toBe(true)
+    expect($$('[data-test=model-mismatch]')).toHaveLength(0)
     cleanup()
     page.cap.stop()
     // a mapped (dated) upstream model whose answer matched is not a mismatch, so it is not marked
-    await open('/usage/all?mismatch=0')
+    await open('/usage/all?mismatch=0', showAllColumns)
     const mapped = tableRows()
       .map(cellsOf)
       .filter((c) => c[col('上游模型')] !== '-' && c[col('上游模型')] !== c[col('模型')])
     expect(mapped.length).toBeGreaterThan(0)
-    expect($$('[data-test=upstream-mismatch]')).toHaveLength(0)
+    expect($$('[data-test=upstream-mismatch], [data-test=model-mismatch]')).toHaveLength(0)
   })
 
   it('Token and cost split on hover', async () => {
@@ -107,7 +125,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
   })
 
   it('a filter edits the draft only: 搜索 applies it, and 更多筛选 counts the applied filters it hides', async () => {
-    await open()
+    await open('/usage/all', showAllColumns)
     await pick('account-filter', 'anthropic-pool')
     await pick('mode-filter', '按 Token')
     expect(calls()).toHaveLength(1)
@@ -317,77 +335,87 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(last()).toMatchObject({ sort_order: 'desc' })
   })
 
-  it('column settings: hide, reorder by keyboard, reset; kept in this browser', async () => {
+  it('column settings: show, hide, reorder by keyboard, reset; kept in this browser', async () => {
     await open()
     click($('[data-test=column-settings]'))
     await waitFor(() => !!$('[data-test=column-panel]'))
+    // the upstream side and 首字 are off by default, one click away
+    for (const k of ['upstream', 'account', 'group', 'kind', 'ttft', 'billing', 'ip']) expect($<HTMLInputElement>(`[data-test=column-toggle-${k}]`)!.checked).toBe(false)
     click($('[data-test=column-toggle-upstream]'))
     await flushPromises()
-    expect(headers()).not.toContain('上游模型')
-    // 来源 IP is off by default
-    click($('[data-test=column-toggle-ip]'))
+    expect(headers()).toContain('上游模型')
+    click($('[data-test=column-toggle-cost]'))
     await flushPromises()
-    expect(headers()).toContain('来源 IP')
+    expect(headers()).not.toContain('费用')
     $('[data-test=column-move-team]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
     await flushPromises()
     expect(headers().slice(0, 3)).toEqual(['时间', '团队', '用户'])
     expect($<HTMLInputElement>('[data-test=column-toggle-time]')!.disabled).toBe(true)
-    const stored = JSON.parse(window.localStorage.getItem('gatex.usage.platform.columns.v1')!)
-    expect(stored.hidden).toContain('upstream')
+    const stored = JSON.parse(window.localStorage.getItem(COLUMNS_KEY)!)
+    expect(stored.hidden).toContain('cost')
+    expect(stored.hidden).not.toContain('upstream')
     expect(stored.order.slice(0, 3)).toEqual(['time', 'team', 'user'])
 
     // A new visit reads them back (the login of the test helper starts from an empty storage: put them back first).
     cleanup()
     page.cap.stop()
-    await open('/usage/all', () => window.localStorage.setItem('gatex.usage.platform.columns.v1', JSON.stringify(stored)))
+    await open('/usage/all', () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify(stored)))
     expect(headers().slice(0, 3)).toEqual(['时间', '团队', '用户'])
-    expect(headers()).not.toContain('上游模型')
+    expect(headers()).toContain('上游模型')
+    expect(headers()).not.toContain('费用')
     click($('[data-test=column-settings]'))
     await waitFor(() => !!$('[data-test=column-reset]'))
     click($('[data-test=column-reset]'))
     await flushPromises()
-    expect(headers()).toEqual(['时间', '用户', '团队', '模型', '上游模型', '密钥', '上游账号', '分组', '类型', 'Token', '费用', '首字', '耗时', '操作'])
+    expect(headers()).toEqual(DEFAULT_HEADERS)
+  })
+
+  it('settings stored under the old wide default set are not read back', async () => {
+    const v1 = { order: ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions'], hidden: ['billing', 'ip'], widths: { model: 300 } }
+    await open('/usage/all', () => window.localStorage.setItem('gatex.usage.platform.columns.v1', JSON.stringify(v1)))
+    expect(headers()).toEqual(DEFAULT_HEADERS)
+    expect(($('[data-test=resize-model]')!.parentElement as HTMLElement).style.width).toBe('132px')
   })
 
   it('a column edge is dragged (or moved with ←/→) to a new width, which is kept', async () => {
     await open()
     const handle = $('[data-test=resize-model]')!
     const width = () => (handle.parentElement as HTMLElement).style.width
-    expect(width()).toBe('168px')
+    expect(width()).toBe('132px')
     handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await flushPromises()
-    expect(width()).toBe('184px')
-    expect(handle.getAttribute('aria-valuenow')).toBe('184')
+    expect(width()).toBe('148px')
+    expect(handle.getAttribute('aria-valuenow')).toBe('148')
     expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['56', '640'])
-    const stored = () => JSON.parse(window.localStorage.getItem('gatex.usage.platform.columns.v1') ?? '{"widths":{}}').widths
-    expect(stored()).toEqual({ model: 184 })
+    const stored = () => JSON.parse(window.localStorage.getItem(COLUMNS_KEY) ?? '{"widths":{}}').widths
+    expect(stored()).toEqual({ model: 148 })
     // jsdom has no PointerEvent; the handlers read only clientX
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 160 }))
     await flushPromises()
-    expect(width()).toBe('244px')
-    expect(stored()).toEqual({ model: 184 }) // nothing is written while dragging
+    expect(width()).toBe('208px')
+    expect(stored()).toEqual({ model: 148 }) // nothing is written while dragging
     window.dispatchEvent(new MouseEvent('pointerup', { clientX: 160 }))
     await flushPromises()
-    expect(tableRows()[0].querySelector<HTMLElement>('[data-col=model]')!.style.width).toBe('244px')
-    expect(stored()).toEqual({ model: 244 })
+    expect(tableRows()[0].querySelector<HTMLElement>('[data-col=model]')!.style.width).toBe('208px')
+    expect(stored()).toEqual({ model: 208 })
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 400 }))
     await flushPromises()
-    expect(width()).toBe('244px') // the drag has ended
+    expect(width()).toBe('208px') // the drag has ended
 
     // A cancelled pointer ends the drag where it was; a second drag ends the first one.
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 90 }))
     window.dispatchEvent(new MouseEvent('pointercancel'))
     await flushPromises()
-    expect(stored()).toEqual({ model: 234 })
+    expect(stored()).toEqual({ model: 198 })
     const other = $('[data-test=resize-team]')!
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     other.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 120 }))
     window.dispatchEvent(new MouseEvent('pointerup', { clientX: 120 }))
     await flushPromises()
-    expect(stored()).toEqual({ model: 234, team: 140 })
+    expect(stored()).toEqual({ model: 198, team: 116 })
   })
 
   it('the detail drawer shows the upstream side (account, upstream model and endpoint) without a request', async () => {
@@ -556,6 +584,15 @@ describe('pure helpers', () => {
     expect(countVisible(fs, 1200, 170)).toBe(3)
     expect(countVisible(fs, 300, 150)).toBe(1)
     expect(countVisible([], 300, 150)).toBe(0)
+  })
+
+  it('the default columns fit the 1158px box of a 1440-wide window', () => {
+    // measured in Chrome: the table box is 1158px at 1440 (1482px at 1764); each cell adds 24px of padding (dense)
+    // and the time header its sort arrow (~20px)
+    const shown = defaultSettings().order.filter((k) => !defaultSettings().hidden.includes(k))
+    expect(shown).toEqual(['time', 'user', 'team', 'model', 'key', 'tokens', 'cost', 'duration', 'actions'])
+    const natural = shown.reduce((s, k) => s + defaultWidth(k) + 24, 20)
+    expect(natural).toBeLessThanOrEqual(1158)
   })
 
   it('stored column settings are made whole', () => {

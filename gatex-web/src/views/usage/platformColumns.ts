@@ -1,24 +1,34 @@
 import { reactive } from 'vue'
 
-/** The columns of the platform call list, in their default order. `time` and `actions` are always shown. */
+/**
+ * The columns of the platform call list, in their default order. `time` and `actions` are always shown. The default
+ * set (time, user, team, model, key, Token, cost, duration) fits a 1440-wide window without scrolling sideways; the
+ * upstream side and the rest are one click away in 列设置.
+ */
 export const PLATFORM_COLUMNS = [
-  { key: 'time', width: 168, fixed: true },
-  { key: 'user', width: 176 },
-  { key: 'team', width: 120 },
-  { key: 'model', width: 168 },
-  { key: 'upstream', width: 196 },
-  { key: 'key', width: 128 },
-  { key: 'account', width: 136 },
-  { key: 'group', width: 112 },
-  { key: 'kind', width: 84 },
+  { key: 'time', width: 148, fixed: true },
+  { key: 'user', width: 152 },
+  { key: 'team', width: 96 },
+  { key: 'model', width: 132 },
+  { key: 'upstream', width: 196, hidden: true },
+  { key: 'key', width: 80 },
+  { key: 'account', width: 136, hidden: true },
+  { key: 'group', width: 112, hidden: true },
+  { key: 'kind', width: 84, hidden: true },
   { key: 'billing', width: 112, hidden: true },
-  { key: 'tokens', width: 156, align: 'right' },
-  { key: 'cost', width: 112, align: 'right' },
-  { key: 'ttft', width: 88, align: 'right' },
-  { key: 'duration', width: 88, align: 'right' },
+  { key: 'tokens', width: 124, align: 'right' },
+  { key: 'cost', width: 80, align: 'right' },
+  { key: 'ttft', width: 64, hidden: true, align: 'right' },
+  { key: 'duration', width: 60, align: 'right' },
   { key: 'ip', width: 136, hidden: true },
-  { key: 'actions', width: 64, fixed: true, align: 'right' }
+  { key: 'actions', width: 32, fixed: true, align: 'right' }
 ] as const satisfies ReadonlyArray<{ key: string; width: number; fixed?: boolean; hidden?: boolean; align?: 'right' }>
+
+/**
+ * Where a list keeps its column settings. The version is part of the key: settings stored under an earlier default
+ * set (v1 showed the upstream side and was wider than the window) are not read back.
+ */
+export const PLATFORM_COLUMNS_STORAGE_KEY = 'gatex.usage.platform.columns.v2'
 
 export type PlatformColumnKey = (typeof PLATFORM_COLUMNS)[number]['key']
 export const COLUMN_MIN_WIDTH = 56

@@ -476,6 +476,8 @@ interface Props {
   selectedKeys?: Array<string | number>
   /** Accessible label for a row selection checkbox. */
   selectionLabel?: string | ((row: any) => string)
+  /** The tighter cell padding (12px) whatever the column count, for a wide table that must fit its box. */
+  dense?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -894,7 +896,7 @@ const getAdaptivePaddingClass = () => {
 
   // 列数越多，内边距越小
   // 单元格内边距默认 16px，仅在列数很多时收紧
-  return columnCount >= 10 ? 'px-3' : 'px-4'
+  return props.dense || columnCount >= 10 ? 'px-3' : 'px-4'
 }
 
 // Init + keep persisted sort state consistent with current columns

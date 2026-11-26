@@ -26,11 +26,11 @@ import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import PlatformRecordsTable from './PlatformRecordsTable.vue'
 import PlatformUsageFilterBar from './PlatformUsageFilterBar.vue'
 import UsageRecordsPanel from './UsageRecordsPanel.vue'
-import { useColumnSettings } from './platformColumns'
+import { PLATFORM_COLUMNS_STORAGE_KEY, useColumnSettings } from './platformColumns'
 import { platformUsageFields } from './usageFilters'
 import { platformUsageSource } from './usageSource'
 
 /** 调用明细 of the whole platform (platform administrator): GateX's platform records, AIStack's layout. */
 const source = platformUsageSource()
-const columns = useColumnSettings('gatex.usage.platform.columns.v1')
+const columns = useColumnSettings(PLATFORM_COLUMNS_STORAGE_KEY)
 </script>

@@ -271,16 +271,16 @@ func TestDelistRemovesFromAllowlistAndRoutes(t *testing.T) {
 	require.Equal(t, []string{"gpt-fast"}, e.up.group(gid).ModelAllowlist.Models)
 	require.Contains(t, e.up.account(1).GroupIDs, gid)
 
-	// A model for granted members only is not served upstream at all until the
-	// member-grant hook (slice S3): no allowlist entry, route, price or binding.
+	// A model for granted members only stays served upstream (slice S3): the
+	// member grant hook narrows the group allowlist per member.
 	fd := e.get(fast.ID)
 	fd, err = e.svc.SetAccess(e.ctx, 8, fd.ID, fd.RowVersion, catalog.AccessGranted)
 	require.NoError(t, err)
 	require.Equal(t, catalog.StatusPublished, fd.Status)
-	require.Equal(t, []string{catalog.NoModelsSentinel}, e.up.group(gid).ModelAllowlist.Models)
-	require.Empty(t, e.up.routeMap(gid))
-	require.Empty(t, e.up.channel(cid).ModelPricing)
-	require.NotContains(t, e.up.account(1).GroupIDs, gid)
+	require.Equal(t, []string{"gpt-fast"}, e.up.group(gid).ModelAllowlist.Models)
+	require.Equal(t, map[string]string{"gpt-fast": "openai"}, e.up.routeMap(gid))
+	require.NotEmpty(t, e.up.channel(cid).ModelPricing)
+	require.Contains(t, e.up.account(1).GroupIDs, gid)
 	e.noDrift()
 	_, err = e.svc.SetAccess(e.ctx, 8, fd.ID, fd.RowVersion, catalog.AccessAll)
 	require.NoError(t, err)

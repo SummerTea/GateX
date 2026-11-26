@@ -86,7 +86,7 @@ func TestDeletedGroupAndChannelAreReplaced(t *testing.T) {
 	e.noDrift()
 }
 
-func TestGrantedCodesWriteNothingAndVariantsAreRefused(t *testing.T) {
+func TestGrantedCodesAreServedAndVariantsAreRefused(t *testing.T) {
 	e := newEnv(t)
 	pub := e.createOn("qwen3", "openai", catalog.AccessAll, src(1, "gpt-5"))
 	e.publishOK(pub.ID)
@@ -120,13 +120,15 @@ func TestGrantedCodesWriteNothingAndVariantsAreRefused(t *testing.T) {
 	require.ErrorIs(t, err, catalog.ErrAccessConflict)
 	require.Equal(t, catalog.AccessAll, e.get(pub.ID).Access)
 
-	// The granted code is published but nothing of it is upstream.
+	// A granted code is served like a public one (slice S3): its route, price,
+	// binding and group allowlist entry are written; the member grant hook
+	// narrows the allowlist per member.
 	g2 := e.createOn("private-model", "openai", catalog.AccessGranted, src(1, "gpt-5"))
 	e.publishOK(g2.ID)
-	require.NotContains(t, e.up.routeMap(gid), "private-model")
-	require.NotContains(t, e.up.pricedCodes(cid), "openai/private-model")
-	require.NotContains(t, e.up.group(gid).ModelAllowlist.Models, "private-model")
-	require.NotContains(t, e.summary().Accounts["1"].Uses, "private-model")
+	require.Contains(t, e.up.routeMap(gid), "private-model")
+	require.Contains(t, e.up.pricedCodes(cid), "openai/private-model")
+	require.Contains(t, e.up.group(gid).ModelAllowlist.Models, "private-model")
+	require.Contains(t, e.summary().Accounts["1"].Uses, "private-model")
 	e.noDrift()
 }
 

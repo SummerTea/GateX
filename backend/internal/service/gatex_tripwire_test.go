@@ -451,8 +451,10 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/billing_cache_service.go":  1,
 		"internal/service/gateway_usage_billing.go":  2,
 		"internal/handler/gateway_handler.go":        1,
-		"internal/handler/openai_gateway_handler.go": 2,
+		"internal/handler/openai_gateway_handler.go": 3, // + the member model grants on a WebSocket session's later turns
 		"internal/handler/ops_error_logger.go":       1,
+		// Gateway chains: the request-log tap and the member model grants around the group allowlist.
+		"internal/server/routes/gateway.go": 2,
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {
@@ -473,6 +475,22 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 			t.Errorf("%s carries an unexpected GATEX-HOOK marker; add it to the table deliberately", file)
 		}
 	}
+}
+
+// TestGatexTripwire_ModelGrantHooks: the member model grants wrap the one
+// group allowlist every gateway chain shares, and the WebSocket session's
+// later turns re-project it. An upstream merge that renames either line must
+// fail here, not silently open granted models to every member.
+func TestGatexTripwire_ModelGrantHooks(t *testing.T) {
+	routes, err := os.ReadFile("../server/routes/gateway.go")
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(routes), "groupModelAllowlist := middleware.GatexModelGrants(middleware.GroupModelAllowlist()) // GATEX-HOOK"))
+	require.Equal(t, 1, strings.Count(string(routes), "middleware.GroupModelAllowlist()"), "the allowlist is built once, wrapped")
+	ws, err := os.ReadFile("../handler/openai_gateway_handler.go")
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(ws), "blockedModelAllowlistCandidate(middleware2.GatexProjectGroup(apiKey.Group, apiKey.UserID), candidates)"))
+	require.Equal(t, 3, strings.Count(string(ws), "blockedModelAllowlistCandidate("),
+		"the definition, the first frame (gin-key copy) and later turns (re-projected)")
 }
 
 // TestGatexTripwire_GuardPlacement checks, per upstream function, that the guard

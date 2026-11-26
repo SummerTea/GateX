@@ -391,7 +391,9 @@ func TestNoOpSaveWritesNothing(t *testing.T) {
 
 func TestAccessIsTheModelsAndImmediate(t *testing.T) {
 	e := newEnv(t)
-	d := e.create("gpt-4o", src(1, "gpt-4o"))
+	// A granted model is served like any other now, so its source must be what
+	// the provider account's mapping sends the code to.
+	d := e.create("gpt-4o", src(1, "gpt-4o-2024-08-06"))
 	e.publish(d.ID)
 	d = e.get(d.ID)
 

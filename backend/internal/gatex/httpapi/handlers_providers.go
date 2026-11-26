@@ -35,6 +35,9 @@ func (a *API) registerProviders(ad gin.IRouter) {
 	// account without a provider row is no provider: not listed, 404 by id.
 	g.GET("", a.d.Heavy, a.listProviders)
 	g.POST("", a.createProvider)
+	// Reads the models an upstream offers (a connection not saved yet, or a
+	// saved provider); nothing is stored.
+	g.POST("/discover-models", a.d.Heavy, a.discoverProviderModels)
 	g.GET("/:id", a.getProvider)
 	g.PUT("/:id", a.updateProvider)
 	g.POST("/:id/recover", a.recoverProvider)
@@ -301,6 +304,30 @@ func (a *API) createProvider(c *gin.Context) {
 		out.Drafts = append(out.Drafts, r)
 	}
 	response.Created(c, out)
+}
+
+// providerDiscoverReq: account_id alone (a saved provider) or platform,
+// base_url and api_key (+ openai_protocol) of a connection not saved yet.
+type providerDiscoverReq struct {
+	AccountID      int64  `json:"account_id"`
+	Platform       string `json:"platform"`
+	BaseURL        string `json:"base_url"`
+	APIKey         string `json:"api_key"`
+	OpenAIProtocol string `json:"openai_protocol"`
+}
+
+func (a *API) discoverProviderModels(c *gin.Context) {
+	var req providerDiscoverReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	ids, err := a.d.Providers.DiscoverModels(c.Request.Context(), providers.DiscoverInput{AccountID: req.AccountID, Platform: req.Platform,
+		BaseURL: req.BaseURL, APIKey: req.APIKey, OpenAIProtocol: req.OpenAIProtocol})
+	if err != nil {
+		providerFail(c, err)
+		return
+	}
+	response.Success(c, gin.H{"models": ids})
 }
 
 func (a *API) updateProvider(c *gin.Context) {

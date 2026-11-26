@@ -55,6 +55,7 @@ type Service struct {
 	accounts Accounts
 	drafts   Drafts
 	catalog  Catalog
+	fetcher  ModelFetcher
 	log      *slog.Logger
 }
 

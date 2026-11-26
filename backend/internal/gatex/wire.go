@@ -67,6 +67,7 @@ func ProvideModule(
 	adminAuth servermiddleware.AdminAuthMiddleware,
 	auditLog servermiddleware.AuditLogMiddleware,
 	channels *service.ChannelService,
+	accountTest *service.AccountTestService,
 ) (*Module, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleStartTimeout)
 	defer cancel()
@@ -93,6 +94,7 @@ func ProvideModule(
 		Accounts:        admin,
 		CatalogUpstream: catalogUp,
 		Providers:       admin,
+		ModelFetcher:    accountTest,
 		// The provider list shows each account's in-flight requests, read from
 		// the same Redis slots the gateway's concurrency limiter keeps.
 		AccountLoad:    service.NewConcurrencyService(repository.ProvideConcurrencyCache(rdb, cfg)),

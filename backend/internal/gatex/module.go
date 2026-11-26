@@ -81,6 +81,9 @@ type ModuleDeps struct {
 	// (service.AdminService). Optional: without it the provider routes are not
 	// mounted.
 	Providers providers.Accounts
+	// ModelFetcher reads the models an upstream offers for the provider form
+	// (service.AccountTestService). Optional: without it that route answers 503.
+	ModelFetcher providers.ModelFetcher
 	// AccountLoad reads the accounts' current concurrency for the provider list
 	// (service.ConcurrencyService). Optional.
 	AccountLoad httpapi.AccountLoad
@@ -343,6 +346,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		}
 		if m.Providers, err = providers.New(d.DB, d.Providers, drafts, cat, o.Logger); err != nil {
 			return nil, fmt.Errorf("gatex: providers: %w", err)
+		}
+		if d.ModelFetcher != nil {
+			m.Providers.SetModelFetcher(d.ModelFetcher)
 		}
 	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,

@@ -152,10 +152,6 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	jwtAuthMiddleware := middleware.NewJWTAuthMiddleware(authService, userService, settingService, auditLogService)
 	adminAuthMiddleware := middleware.NewAdminAuthMiddleware(authService, userService, settingService, auditLogService)
 	auditLogMiddleware := middleware.NewAuditLogMiddleware(auditLogService)
-	module, err := gatex.ProvideModule(configConfig, db, redisClient, userRepository, adminService, authService, settingService, apiKeyRepository, apiKeyAuthCacheInvalidator, billingCacheService, totpService, refreshTokenCache, dashboardService, redeemCodeRepository, serviceUserPlatformQuotaRepository, billingCache, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware, channelService)
-	if err != nil {
-		return nil, err
-	}
 	redeemCache := repository.NewRedeemCache(redisClient)
 	redeemService := service.NewRedeemService(redeemCodeRepository, userRepository, subscriptionService, redeemCache, billingCacheService, client, apiKeyAuthCacheInvalidator, affiliateService)
 	userAttributeDefinitionRepository := repository.NewUserAttributeDefinitionRepository(client)
@@ -224,6 +220,10 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	pluginKVStore := repository.NewPluginKVStore(redisClient)
 	pluginManager := service.ProvidePluginManager(pluginRepository, secretEncryptor, configConfig, pluginHostInfo, pluginKVStore, openAIGatewayService)
 	accountTestService := service.ProvideAccountTestService(accountRepository, geminiTokenProvider, claudeTokenProvider, grokTokenProvider, antigravityGatewayService, httpUpstream, configConfig, tlsFingerprintProfileService, openAIGatewayService, settingService, pluginManager)
+	module, err := gatex.ProvideModule(configConfig, db, redisClient, userRepository, adminService, authService, settingService, apiKeyRepository, apiKeyAuthCacheInvalidator, billingCacheService, totpService, refreshTokenCache, dashboardService, redeemCodeRepository, serviceUserPlatformQuotaRepository, billingCache, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware, channelService, accountTestService)
+	if err != nil {
+		return nil, err
+	}
 	crsSyncService := service.NewCRSSyncService(accountRepository, proxyRepository, oAuthService, openAIOAuthService, geminiOAuthService, configConfig)
 	accountHandler := admin.ProvideAccountHandler(configConfig, adminService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, rateLimitService, accountUsageService, accountTestService, concurrencyService, crsSyncService, sessionLimitCache, rpmCache, compositeTokenCacheInvalidator, grokQuotaService)
 	adminAnnouncementHandler := admin.NewAnnouncementHandler(announcementService)

@@ -9,6 +9,8 @@
  *    both with a `failed[]` report.
  */
 import { GROUPS, keysOf, lockedKeys } from './userData'
+// Circular with rateData.ts (which reads members from here); both only call each other inside route handlers.
+import { mockRatePolicyOf } from './rateData'
 import { people, teams as seedTeams } from './seed'
 import { QUOTA_PLATFORMS, type MemberLimits, type PlatformQuota } from '../limits'
 import type { TeamKey } from '../teamKeys'
@@ -1054,7 +1056,14 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
           return !!mt && (sub ? mt.path.startsWith(t.path) : mt.id === t.id) && !m.purged && m.status !== 'removed' && (a.platform || !isUpstreamAdmin(m))
         })
         .sort((x, y) => x.id - y.id)
-      return paginate(rows.map(limitsView), q(c))
+      // List rows also name the rate-limit policy that applies (handlers_keys.go memberLimitsRow); omitted when none.
+      return paginate(
+        rows.map((m) => {
+          const rate = mockRatePolicyOf(m.id)
+          return rate ? { ...limitsView(m), rate_policy: rate } : limitsView(m)
+        }),
+        q(c)
+      )
     },
     // One member's limits as they are now: what the edit dialog starts from.
     // Same scope as the list and, like the list, not for removed members (404). A team administrator may read
@@ -1244,6 +1253,16 @@ export const mockAllUsageMembers = (): MockUsageMember[] => members.filter((m) =
 export const mockUsageMember = (memberId: number): MockUsageMember | null => {
   const m = memberById(memberId)
   return m ? usageMember(m) : null
+}
+
+/** 限流策略 bindings (rateData.ts): the key and the member row that owns it (null: no such key). */
+export function mockKeyOwner(keyId: number): { key: { id: number; name: string }; member: MockUsageMember } | null {
+  for (const m of members) {
+    if (m.purged) continue
+    const k = keysOf(m.id).find((x) => x.id === keyId)
+    if (k) return { key: { id: k.id, name: k.name }, member: usageMember(m) }
+  }
+  return null
 }
 
 /** The actor's own balance (upstream /auth/me `balance`). */

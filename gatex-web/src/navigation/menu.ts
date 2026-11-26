@@ -62,8 +62,8 @@ export const menu: MenuItem[] = [
       // 模型目录 management (drafts, prices, sources), placed as in AIStack: after 模型供应商, before 路由策略.
       { key: 'p-models', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/platform/models', roles: PLATFORM },
       { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', to: '/platform/routing', roles: PLATFORM },
-      // 成员限额 (team administrators in their scope).
-      { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', roles: TEAM_ROLES }
+      // 成员限额 (team administrators in their scope); the policies tab is the platform administrator's.
+      { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', activeFor: ['/team/limits'], roles: TEAM_ROLES }
     ]
   },
   {

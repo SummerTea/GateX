@@ -1,10 +1,7 @@
 <template>
   <Page>
     <!-- 成员限额 is this page. Key quotas are shown with the team's keys. -->
-    <nav class="flex flex-wrap gap-1 border-b border-border" :aria-label="t('nav.limits')" data-test="limits-tabs">
-      <span class="-mb-px border-b-2 border-brand-500 px-3 py-2 text-body text-brand-600" aria-current="page">{{ t('limits.tab.members') }}</span>
-      <RouterLink to="/keys/team" class="-mb-px border-b-2 border-transparent px-3 py-2 text-body text-fg-muted transition-colors hover:text-fg" data-test="limits-tab-keys">{{ t('limits.tab.keys') }}</RouterLink>
-    </nav>
+    <LimitsTabs current="members" />
 
     <PageHeader>
       <template #scope>
@@ -40,6 +37,13 @@
           <span v-if="row.rpm_limit > 0" class="tabular-nums" data-test="limit-rpm">{{ formatNumber(row.rpm_limit) }}</span>
           <span v-else class="text-fg-muted" data-test="limit-rpm">{{ t('limits.unlimited') }}</span>
         </template>
+        <template #cell-rate="{ row }">
+          <span v-if="(row as MemberLimits).rate_policy" class="inline-flex items-center gap-1.5 whitespace-nowrap" data-test="limit-rate-policy">
+            {{ (row as MemberLimits).rate_policy!.name }}
+            <GxTag v-if="(row as MemberLimits).rate_policy!.source === 'default'" tone="neutral">{{ t('rate.defaultTag') }}</GxTag>
+          </span>
+          <span v-else class="text-fg-muted" data-test="limit-rate-policy">{{ t('limits.unlimited') }}</span>
+        </template>
         <template #cell-quotas="{ row }">
           <ul v-if="(row as MemberLimits).platform_quotas.length" class="space-y-1" data-test="limit-quotas">
             <li v-for="q in (row as MemberLimits).platform_quotas" :key="q.platform" class="flex flex-wrap gap-x-3">
@@ -69,7 +73,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
 import { listTeamLimits, platformLabel, QUOTA_WINDOWS, type MemberLimits, type PlatformQuota } from '@/api/limits'
 import { GxButton, GxDataTable, GxPagination, GxTag, type Column } from '@/components/base'
 import { displayStatus, formatMoney, formatNumber, Page, PageHeader, TableEmpty, TeamPicker } from '@/components/house'
@@ -78,6 +81,7 @@ import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
 import LimitsDialog from './LimitsDialog.vue'
+import LimitsTabs from './LimitsTabs.vue'
 
 /**
  * 限流策略 · 成员限额 (team administrators in their scope; the platform administrator at any team): how many
@@ -108,6 +112,7 @@ const columns = computed<Column[]>(() => [
   ...(list.applied.value.subtree ? [{ key: 'team', label: t('team.members.team') }] : []),
   { key: 'concurrency', label: t('limits.concurrency'), class: 'text-right' },
   { key: 'rpm', label: t('limits.rpm'), class: 'text-right' },
+  { key: 'rate', label: t('limits.tab.policies') },
   { key: 'quotas', label: t('limits.quotas') },
   { key: 'actions', label: t('team.col.actions'), class: 'min-w-[96px] text-right' }
 ])

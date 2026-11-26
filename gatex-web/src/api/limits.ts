@@ -65,6 +65,11 @@ export interface MemberLimits extends MemberView {
    * current item as `data` and saves nothing.
    */
   limits_version: string
+  /**
+   * List rows only: the rate-limit policy that applies to the member's row (its binding, or the default), set by
+   * the platform administrator on 限流策略. Absent when none applies.
+   */
+  rate_policy?: { id: number; name: string; source: 'binding' | 'default' }
 }
 
 export interface PlatformQuotaInput {

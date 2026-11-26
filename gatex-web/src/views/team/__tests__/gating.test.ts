@@ -44,7 +44,7 @@ describe('team page role gating', () => {
     expect(resolveAccess(meta('billing-all'), '/x', state('platform_admin', 'team_admin'))).toBe(true)
   })
 
-  it.each(['platform-dashboard', 'platform-ops', 'platform-announcements', 'platform-audit', 'platform-providers'])('%s: the platform administrator only (a typed address is refused too)', (name) => {
+  it.each(['platform-dashboard', 'platform-ops', 'platform-announcements', 'platform-audit', 'platform-providers', 'team-limits-policies'])('%s: the platform administrator only (a typed address is refused too)', (name) => {
     expect(resolveAccess(meta(name), '/x', state('team_member'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('team_admin'))).toEqual({ name: 'forbidden' })
     expect(resolveAccess(meta(name), '/x', state('platform_admin', 'team_admin'))).toBe(true)
@@ -87,6 +87,7 @@ describe('team page role gating', () => {
       ['model-catalog', 'ModelCatalogView'],
       ['keys-team', 'TeamKeysView'],
       ['team-limits', 'LimitsView'],
+      ['team-limits-policies', 'RatePoliciesView'],
       ['platform-dashboard', 'PlatformDashboardView'],
       ['platform-ops', 'OpsView'],
       ['platform-announcements', 'AnnouncementsView'],

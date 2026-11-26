@@ -49,6 +49,11 @@ const ACTIONS: Record<string, string> = {
   'gatex.admin.members.contain.create': '隔离成员',
   'gatex.admin.reconcile.create': '执行对账',
   'gatex.admin.pending.drain.create': '重试待同步变更',
+  'gatex.admin.rate_policies.create': '新建限流策略',
+  'gatex.admin.rate_policies.update': '修改限流策略',
+  'gatex.admin.rate_policies.delete': '删除限流策略',
+  'gatex.admin.rate_bindings.update': '绑定限流策略',
+  'gatex.admin.rate_bindings.delete': '解绑限流策略',
 
   // upstream administration the GateX pages and the console use most
   'admin.announcements.create': '新建公告',

@@ -38,9 +38,9 @@
           <Segmented v-model="form.billing_mode" :label="t('catalogAdmin.form.billing')" :options="billingOptions" />
         </div>
         <div v-if="form.billing_mode === 'token'" class="grid grid-cols-2 gap-3">
-          <GxInput v-for="k in TOKEN_PRICE_KEYS" :id="`cf-${k}`" :key="k" v-model="form.token[k]" :label="t(`catalogAdmin.form.${k}`)" :error="msg(k)" inputmode="decimal" placeholder="0" autocomplete="off" :data-test="`cf-${k}`" />
+          <GxInput v-for="k in TOKEN_PRICE_KEYS" :id="`cf-${k}`" :key="k" v-model="form.token[k]" :label="t(`catalogAdmin.form.${k}`)" :error="msg(k)" required inputmode="decimal" placeholder="0" autocomplete="off" :data-test="`cf-${k}`" />
         </div>
-        <GxInput v-else id="cf-per-request" v-model="form.per_request" :label="t('catalogAdmin.form.per_request_price')" :error="msg('per_request_price')" inputmode="decimal" placeholder="0" autocomplete="off" data-test="cf-per-request" />
+        <GxInput v-else id="cf-per-request" v-model="form.per_request" :label="t('catalogAdmin.form.per_request_price')" :error="msg('per_request_price')" required inputmode="decimal" placeholder="0" autocomplete="off" data-test="cf-per-request" />
       </section>
 
       <section class="space-y-3 border-t border-border pt-4" data-test="cf-sources">

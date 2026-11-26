@@ -9,7 +9,12 @@
       </template>
     </PageHeader>
 
-    <div v-if="gatewayIssue" class="mb-4 flex items-start justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-drift">
+    <div v-if="gatewayError" class="mb-4 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-gateway-error">
+      <p class="min-w-0 font-medium">{{ t('catalogAdmin.gateway.loadFailed') }}</p>
+      <GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton>
+    </div>
+
+    <div v-else-if="gatewayIssue" class="mb-4 flex items-start justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-drift">
       <div class="min-w-0">
         <p class="font-medium" data-test="drift-title">{{ gatewayIssue }}</p>
         <ul v-if="gateway?.drift.length" class="mt-1 space-y-0.5 text-caption">
@@ -65,10 +70,11 @@
             <div class="flex items-center gap-1.5" data-test="row-status">
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
               <GxTag v-if="row.pending_action && row.last_publish_error" tone="danger" data-test="row-failed">{{ t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed') }}</GxTag>
+              <GxTag v-else-if="row.pending_action" tone="warning" data-test="row-unreconciled">{{ t('catalogAdmin.unreconciled') }}</GxTag>
               <GxTag v-else-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
               <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>
-            <span v-if="row.pending_action && row.last_publish_error" class="mt-0.5 block max-w-[280px] truncate text-caption text-danger-700" :title="row.last_publish_error" data-test="row-error">{{ row.last_publish_error }}</span>
+            <span v-if="row.last_publish_error" class="mt-0.5 block max-w-[280px] truncate text-caption text-danger-700" :title="row.last_publish_error" data-test="row-error">{{ row.last_publish_error }}</span>
           </template>
           <template #cell-updated="{ row }">
             <span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span>
@@ -192,7 +198,7 @@ function menuItems(row: CatalogListItem): RowMenuItem[] {
   if (gateway.value?.available && row.status === 'published') {
     items.push({ key: 'delist', label: t('catalogAdmin.delist'), danger: true, confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
   }
-  if (gateway.value?.available && row.status === 'draft' && row.pending_action === 'publish') {
+  if (gateway.value?.available && (row.status === 'draft' || row.status === 'delisted') && row.pending_action === 'publish') {
     items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
   }
   if (row.status === 'draft' && !row.code_locked && !row.pending_action) {
@@ -214,12 +220,15 @@ const gatewayIssue = computed(() => {
   return ''
 })
 
-/** The banner is advisory: a failed read leaves the page as it is. */
+/** Publication actions depend on the gateway: a failed read says so (with a retry) instead of hiding them silently. */
+const gatewayError = ref(false)
+
 async function loadGateway(): Promise<void> {
   try {
     gateway.value = await getCatalogGateway()
+    gatewayError.value = false
   } catch {
-    /* keep the last state */
+    gatewayError.value = true
   }
 }
 

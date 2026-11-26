@@ -174,6 +174,12 @@ export function mockCatalogModel(id: number): StoredModel | undefined {
   return m ? (JSON.parse(JSON.stringify(m)) as StoredModel) : undefined
 }
 
+/** Test hook: put a model into a state the flows reach only in rare cases (a queued intent, a failed republish). */
+export function patchMockCatalogModel(id: number, patch: Partial<Pick<StoredModel, 'status' | 'pending_action' | 'last_publish_error'>>): void {
+  const m = models.find((x) => x.id === id)
+  if (m) Object.assign(m, patch)
+}
+
 /** Test hook: let another writer change a model in between (the next write with the old row_version is stale). */
 export function bumpMockCatalogModel(id: number): void {
   const m = models.find((x) => x.id === id)

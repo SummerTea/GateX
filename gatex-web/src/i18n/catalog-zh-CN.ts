@@ -17,7 +17,10 @@ export const catalogApiErrors = {
   GATEX_MODEL_PUBLISH_FAILED: '网关更新失败，改动已保留，重新对账即可完成',
   GATEX_MODEL_PUBLISH_UNAVAILABLE: '当前服务器不支持发布模型',
   GATEX_MODEL_NOT_PUBLISHABLE: '模型还不能发布：需要启用的来源和完整的价格',
-  GATEX_MODEL_SOURCE_NEEDS_MAPPING: '来源账号没有模型映射，别名无法生效：请用上游模型名作为编码，或先给账号配置映射'
+  GATEX_MODEL_ACCOUNT_NOT_PROVIDER: '只有模型供应商的账号可以作为来源',
+  GATEX_MODEL_SOURCE_NOT_IN_PROVIDER: '模型供应商的映射里没有这个编码：请先在模型供应商里添加该模型',
+  GATEX_MODEL_ACCESS_CONFLICT: '这个编码与一个已发布、可见范围不同的编码互为变体，白名单无法区分',
+  GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 GateX 创建的，请先改名'
 }
 
 /** Messages of the 模型目录 management page (platform administrator): merged into the catalogue as `catalogAdmin` by ./index.ts. */
@@ -38,10 +41,12 @@ export default {
   cancelPublishMessage: '「{code}」的发布将被取消，已写入网关的部分会被移除。确定继续吗？',
   publishFailed: '发布失败',
   delistFailed: '下架失败',
+  unreconciled: '待对账',
   gateway: {
     drift: '公共网关与目录不一致（{n} 处）',
     lastError: '上次对账失败：{error}',
     reconcile: '重新对账',
+    loadFailed: '读取公共网关状态失败，发布相关操作暂不可用',
     kind: { group: '分组', channel: '渠道', route: '路由', pricing: '定价', account: '账号' }
   },
   empty: '目录里还没有模型',

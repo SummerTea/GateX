@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
-import { bumpMockCatalogModel, failNextMockPublish, mockCatalogModel, setMockCatalogDrift } from '@/api/mock/catalogData'
+import { bumpMockCatalogModel, failNextMockPublish, mockCatalogModel, patchMockCatalogModel, setMockCatalogDrift } from '@/api/mock/catalogData'
 import CatalogAdminView from '../CatalogAdminView.vue'
 import { $, $$, answered, btn, captureRequests, click, menuItem, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -205,6 +205,43 @@ describe('row actions', () => {
     expect(toasts()).toContain('已取消发布')
   })
 
+  it('a delisted model whose republish is queued offers 取消发布 and is tagged 待对账; a failed one keeps the failure tag', async () => {
+    await mount('/platform/models', async () => {
+      patchMockCatalogModel(4, { pending_action: 'publish', last_publish_error: '' })
+    })
+    expect(cell('claude-opus-5-5', 'row-status')).toBe('已下架待对账仅授权成员')
+    expect(rowOf('claude-opus-5-5').querySelector('[data-test=row-unreconciled]')).not.toBeNull()
+    expect(rowOf('claude-opus-5-5').querySelector('[data-test=row-failed]')).toBeNull()
+    expect(await menuLabels('claude-opus-5-5')).toEqual(['重试发布', '设为所有人可用', '取消发布'])
+    // A published model has nothing to cancel, and a plain delisted one neither.
+    expect(await menuLabels('gpt-5')).not.toContain('取消发布')
+    await confirmed('claude-opus-5-5', '取消发布')
+    await waitFor(() => cap.where('POST', '/catalog/models/4/delist').length === 1)
+    await answered()
+  })
+
+  it('a published model whose source failed shows the error without a failure tag (nothing is queued)', async () => {
+    await mount('/platform/models', async () => {
+      patchMockCatalogModel(1, { last_publish_error: 'account 6: the account\'s model mapping holds another value for this code' })
+    })
+    expect(cell('gpt-5', 'row-status')).toBe('已发布')
+    expect(cell('gpt-5', 'row-error')).toContain('account 6')
+  })
+
+  it('a failed gateway read says so and offers a retry; the publication actions return with it', async () => {
+    await mount('/platform/models', async () => {
+      setMockFault({ method: 'GET', path: '/gatex/admin/catalog/gateway', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    })
+    expect($('[data-test=catalog-gateway-error]')).not.toBeNull()
+    expect($('[data-test=catalog-drift]')).toBeNull()
+    expect(await menuLabels('gemini-2.5-pro')).toEqual(['设为仅授权成员', '删除'])
+    const before = gatewayReads().length
+    click($('[data-test=catalog-gateway-retry]'))
+    await waitFor(() => !$('[data-test=catalog-gateway-error]'))
+    expect(gatewayReads().length).toBe(before + 1)
+    expect(await menuLabels('gemini-2.5-pro')).toEqual(['发布', '设为仅授权成员', '删除'])
+  })
+
   it('no publication on a server without it: the actions are not offered', async () => {
     await mount('/platform/models', async () => {
       setMockFault({ method: 'GET', path: '/gatex/admin/catalog/gateway', status: 200, body: { code: 0, message: 'success', data: { available: false, group_id: null, channel_id: null, desired_rev: 0, applied_rev: 0, pending_models: 0, last_error: '', last_reconciled_at: null, drift: [] } }, times: 1 })
@@ -377,6 +414,23 @@ describe('the drawer: edit the draft', () => {
     expect(prices().split('请输入 0 到 1000 之间的数')).toHaveLength(2)
     expect($('#cf-output_price')!.getAttribute('aria-invalid')).toBe('true')
     expect(toasts()).toEqual([])
+  })
+
+  it('every token price, cache prices included, is marked required (a token-billed model cannot publish without them)', async () => {
+    await mount()
+    await openEdit('gemini-2.5-pro')
+    const star = (id: string) => !!document.querySelector(`label[for=${id}] .text-danger-500`)
+    for (const k of ['input_price', 'output_price', 'cache_read_price', 'cache_write_price']) expect(star(`cf-${k}`), k).toBe(true)
+  })
+
+  it('a missing cache price the server refuses lands on its field', async () => {
+    await mount()
+    await openEdit('gemini-2.5-pro')
+    setMockFault({ method: 'PUT', path: '/gatex/admin/catalog/models/:id', status: 400, body: { code: 400, message: 'invalid', reason: 'GATEX_MODEL_INVALID', data: { field: 'prices.cache_read_price', reason: 'required' } }, times: 1 })
+    setInput($('#cf-name') as HTMLInputElement, 'Gemini 2.5 Pro (preview)')
+    save()
+    await waitFor(() => $('#cf-cache_read_price')!.getAttribute('aria-invalid') === 'true')
+    expect($('#cf-cache_write_price')!.getAttribute('aria-invalid')).not.toBe('true')
   })
 
   it('a source the server refuses is marked on its row', async () => {

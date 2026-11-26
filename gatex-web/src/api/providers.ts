@@ -176,17 +176,3 @@ export async function updateProvider(id: number, body: UpdateProviderBody): Prom
 export async function recoverProvider(id: number): Promise<ProviderItem> {
   return (await http.post<ProviderItem>(`/gatex/admin/providers/${id}/recover`)).data
 }
-
-/** Upstream's proxy (GET /admin/proxies/all), the fields the picker shows. */
-export interface UpstreamProxy {
-  id: number
-  name: string
-  protocol: string
-  host: string
-  port: number
-  status: string
-}
-
-export async function listAllProxies(signal?: AbortSignal): Promise<UpstreamProxy[]> {
-  return (await http.get<UpstreamProxy[]>('/admin/proxies/all', { signal })).data
-}

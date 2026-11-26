@@ -452,27 +452,41 @@ describe('私有化部署', () => {
     expect($('[data-test=ct-recovery]')).toBeNull()
   })
 
-  it('the protocol select has the two OpenAI protocols, Anthropic and Gemini; the proxy is sent when one is picked', async () => {
+  it('the protocol select has the two OpenAI protocols, Anthropic and Gemini; there is no proxy', async () => {
     await mount()
     await fill()
+    expect($('#sh-proxy')).toBeNull()
     click($('#sh-platform'))
     await waitFor(() => $$('[role=option]').length > 0)
     expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['OpenAI Chat Completions', 'OpenAI Responses', 'Anthropic', 'Gemini'])
     click($$('[role=option]').find((o) => o.textContent!.trim() === 'OpenAI Responses'))
     await flushPromises()
-    await waitFor(() => !!$('#sh-proxy'))
-    await pickOption('sh-proxy', '新加坡出口')
-    await flushPromises()
     click($('[data-test=sh-save]'))
     await waitFor(() => !!$('[data-test=connection-test]'))
-    expect(cap.where('GET', '/admin/proxies/all')).toHaveLength(1)
-    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', openai_protocol: 'responses', proxy_id: 2 })
+    expect(cap.where('GET', '/admin/proxies/all')).toHaveLength(0)
+    const body = cap.where('POST', '/gatex/admin/providers')[0].body!
+    expect(body).toMatchObject({ platform: 'openai', openai_protocol: 'responses' })
+    expect(body).not.toHaveProperty('proxy_id')
     const a = accountNamed('Qwen3 内部')
-    expect(a.proxy_id).toBe(2)
+    expect(a.proxy_id).toBeNull()
     expect(a.extra).toMatchObject({ openai_responses_mode: 'force_responses' })
   })
 
-  it('Anthropic sends no OpenAI protocol; no proxy picked sends none', async () => {
+  it('priority and weight sit next to the concurrency; what is typed is sent', async () => {
+    await mount()
+    await fill()
+    expect(val('sh-priority')).toBe('1')
+    expect(val('sh-load-factor')).toBe('')
+    setInput(input('#sh-priority'), '2')
+    setInput(input('#sh-load-factor'), '5')
+    await flushPromises()
+    click($('[data-test=sh-save]'))
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ priority: 2, load_factor: 5, concurrency: 8 })
+    expect(accountNamed('Qwen3 内部')).toMatchObject({ priority: 2, load_factor: 5 })
+  })
+
+  it('Anthropic sends no OpenAI protocol and no proxy', async () => {
     await mount()
     await fill()
     await pickOption('sh-platform', 'Anthropic')
@@ -485,28 +499,21 @@ describe('私有化部署', () => {
     expect(body).not.toHaveProperty('proxy_id')
   })
 
-  it('a failed proxy list leaves only 不使用代理', async () => {
-    await mount()
-    setMockFault({ method: 'GET', path: '/admin/proxies/all', status: 500, body: { code: 500, message: 'boom', reason: 'INTERNAL_ERROR' }, times: 1 })
-    click(await createMenu('私有化部署'))
-    await waitFor(() => !!$('#sh-proxy'))
-    await flushPromises()
-    click($('#sh-proxy'))
-    await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['不使用代理'])
-    expect(toasts().some((x) => x.type === 'error')).toBe(false)
-  })
-
   it('checks what it shows and sends nothing while it is wrong', async () => {
     await mount()
     click(await createMenu('私有化部署'))
     await waitFor(() => !!$('#sh-name'))
     setInput(input('#sh-base-url'), 'ftp://x')
     setInput(input('#sh-concurrency'), '0')
+    setInput(input('#sh-priority'), '0')
+    setInput(input('#sh-load-factor'), '10001')
     click($('[data-test=sh-save]'))
     await waitFor(() => $$('.text-danger-500').length > 0)
     const text = $('#self-hosted-form')!.textContent!
-    for (const m of ['请输入名称', '请输入上游模型 ID', '请输入对外编码', '地址需以 http:// 或 https:// 开头', '请输入 API Key', '并发需为 1 到 10000 的整数']) expect(text).toContain(m)
+    for (const m of ['请输入名称', '请输入上游模型 ID', '请输入对外编码', '地址需以 http:// 或 https:// 开头', '请输入 API Key', '并发需为 1 到 10000 的整数', '优先级需为 1 到 10000 的整数', '权重需为 1 到 10000 的整数，或留空']) expect(text).toContain(m)
+    setInput(input('#sh-priority'), '1')
+    setInput(input('#sh-load-factor'), '')
+    setInput(input('#sh-concurrency'), '3')
     setInput(input('#sh-name'), 'x')
     setInput(input('#sh-upstream'), 'a b')
     setInput(input('#sh-code'), 'A:B')
@@ -558,10 +565,11 @@ describe('私有化部署', () => {
     expect(body).toMatchObject({
       version: loaded,
       concurrency: 20,
-      proxy_id: 0,
       openai_protocol: 'chat_completions',
       models: [{ code: 'qwen3-32b', upstream: 'Qwen/Qwen3-32B', model_type: 'chat', context_window: 32768 }]
     })
+    // The account keeps the proxy it has: none is sent.
+    expect(body).not.toHaveProperty('proxy_id')
     expect(loaded).not.toBe('')
     expect(mockProviderRow(id)!.version).not.toBe(loaded)
     expect(mockAccountRecord(id)!.credentials.api_key).toBe('sk-mock-vllm-secret-0000')
@@ -614,12 +622,19 @@ describe('接供应商', () => {
     await flushPromises()
   }
 
-  it('three steps: the preset fills the address and the models; one account, one entry per picked model, no group', async () => {
+  it('two steps: connection and scheduling, then models; one account, one entry per picked model, no group, tested at once', async () => {
     await mount()
     await start('DeepSeek')
-    expect($('[data-test=vd-steps]')!.textContent).toContain('连接')
+    expect($('[data-test=vd-steps]')!.textContent).toContain('连接与调度')
+    expect($$('[data-test=vd-steps] li')).toHaveLength(2)
+    expect($('#vd-proxy')).toBeNull()
     expect(val('vd-name')).toBe('DeepSeek')
     expect(val('vd-base-url')).toBe('https://api.deepseek.com')
+    // Priority, weight and concurrency are on the first screen, with their defaults.
+    expect(shown('[data-test=vd-step-1]')).toBe(true)
+    expect(val('vd-priority')).toBe('1')
+    expect(val('vd-load-factor')).toBe('')
+    expect(val('vd-concurrency')).toBe('10')
     next()
     await waitFor(() => $('#vendor-form')!.textContent!.includes('请输入 API Key'))
     expect(shown('[data-test=vd-step-2]')).toBe(false)
@@ -636,9 +651,7 @@ describe('接供应商', () => {
     setInput(inputs('[data-test=vd-upstream]')[2], 'deepseek-v3.2-exp')
     await flushPromises()
     expect(inputs('[data-test=vd-code]')[2].value).toBe('deepseek-v3.2-exp')
-    next()
-    await waitFor(() => shown('[data-test=vd-step-3]'))
-    expect($('[data-test=vd-next]')!.textContent!.trim()).toBe('保存')
+    expect($('[data-test=vd-next]')!.textContent!.trim()).toBe('保存并测试')
     next()
     await waitFor(() => !!$('[data-test=connection-test]'))
     expect(cap.where('POST', '/gatex/admin/providers')[0].body).toEqual({
@@ -663,10 +676,43 @@ describe('接供应商', () => {
     expect(a.group_ids).toEqual([])
     expect(a.credentials).toMatchObject({ account_mode: 'payg', model_mapping: { 'deepseek-chat': 'deepseek-chat', 'deepseek-v3.2-exp': 'deepseek-v3.2-exp' } })
     expect(mockProviderRow(a.id)).toMatchObject({ kind: 'vendor', vendor: 'deepseek' })
-    // Saved: the drawer now edits it, all three parts at once, and can test it.
+    // Saved: the drawer now edits it, both parts at once, and has tested it already (the first model).
     expect($('[data-test=vd-steps]')).toBeNull()
-    expect(shown('[data-test=vd-step-1]') && shown('[data-test=vd-step-2]') && shown('[data-test=vd-step-3]')).toBe(true)
+    expect(shown('[data-test=vd-step-1]') && shown('[data-test=vd-step-2]')).toBe(true)
     expect($('[data-test=vd-drafts]')).toBeNull()
+    await waitFor(() => $('[data-test=ct-result]')?.getAttribute('data-state') === 'success')
+    expect(mockAccountTestCalls()).toHaveLength(1)
+    expect(mockAccountTestCalls()[0]).toMatchObject({ id: a.id, body: { model_id: 'deepseek-chat' } })
+  })
+
+  it('priority and weight typed on the first step are sent', async () => {
+    await mount()
+    await start('DeepSeek')
+    setInput(input('#vd-api-key'), 'sk-created-key-005')
+    setInput(input('#vd-priority'), '2')
+    setInput(input('#vd-load-factor'), '7')
+    setInput(input('#vd-concurrency'), '4')
+    await flushPromises()
+    next()
+    await waitFor(() => shown('[data-test=vd-step-2]'))
+    next()
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    const body = cap.where('POST', '/gatex/admin/providers')[0].body!
+    expect(body).toMatchObject({ priority: 2, load_factor: 7, concurrency: 4 })
+    expect(body).not.toHaveProperty('proxy_id')
+  })
+
+  it('a wrong priority or weight keeps the first step open', async () => {
+    await mount()
+    await start('DeepSeek')
+    setInput(input('#vd-api-key'), 'sk-open-form')
+    setInput(input('#vd-priority'), '0')
+    setInput(input('#vd-load-factor'), '10001')
+    await flushPromises()
+    next()
+    await waitFor(() => $('#vendor-form')!.textContent!.includes('优先级需为 1 到 10000 的整数'))
+    expect($('#vendor-form')!.textContent).toContain('权重需为 1 到 10000 的整数，或留空')
+    expect(shown('[data-test=vd-step-2]')).toBe(false)
   })
 
   it('a step with an error does not move on; going back keeps what was typed', async () => {
@@ -694,8 +740,6 @@ describe('接供应商', () => {
     await flushPromises()
     next()
     await waitFor(() => shown('[data-test=vd-step-2]'))
-    next()
-    await waitFor(() => shown('[data-test=vd-step-3]'))
     click($('[data-test=vd-drafts-toggle]'))
     await flushPromises()
     next()
@@ -738,15 +782,19 @@ describe('接供应商', () => {
     expect(inputs('[data-test=vd-code]')[1].disabled).toBe(false)
     expect($$('[data-test=vd-remove]')).toHaveLength(1)
     expect($('#vd-protocol')!.textContent).toContain('OpenAI Responses')
-    expect($('#vd-proxy')!.textContent).toContain('不使用代理')
+    expect($('#vd-proxy')).toBeNull()
+    // Scheduling is part of the connection section.
+    expect(val('vd-priority')).toBe('1')
+    expect($('[data-test=vd-step-1]')!.contains($('#vd-concurrency'))).toBe(true)
     click($$('[data-test=vd-remove]')[0])
     await flushPromises()
     click($('[data-test=vd-next]'))
     await waitFor(() => !$('#vd-name'))
     const body = cap.where('PUT', '/gatex/admin/providers/1')[0].body!
     expect(body).not.toHaveProperty('api_key')
-    // Untouched preset: the stored vendor and no account mode (openai has none); the loaded version; the proxy as is.
-    expect(body).toMatchObject({ vendor: 'openai', vendor_name: 'OpenAI', openai_protocol: 'responses', proxy_id: 0 })
+    // Untouched preset: the stored vendor and no account mode (openai has none); the loaded version; no proxy.
+    expect(body).toMatchObject({ vendor: 'openai', vendor_name: 'OpenAI', openai_protocol: 'responses' })
+    expect(body).not.toHaveProperty('proxy_id')
     expect(body).not.toHaveProperty('account_mode')
     expect(typeof body.version === 'string' && body.version !== '').toBe(true)
     expect(body.models).toEqual([{ code: 'gpt-5', upstream: 'gpt-5', model_type: 'chat', context_window: 400000 }])
@@ -839,21 +887,17 @@ describe('接供应商', () => {
     expect(mockAccountRecord(1)!.extra).toMatchObject({ openai_responses_mode: 'force_chat_completions' })
   })
 
-  it('an OpenAI-platform preset other than OpenAI starts on Chat Completions; a proxy is sent from step 1', async () => {
+  it('an OpenAI-platform preset other than OpenAI starts on Chat Completions', async () => {
     await mount()
     await start('阿里云百炼（通义千问）')
     expect($('#vd-protocol')!.textContent).toContain('OpenAI Chat Completions')
     setInput(input('#vd-api-key'), 'sk-created-key-004')
-    await waitFor(() => !!$('#vd-proxy'))
-    await pickOption('vd-proxy', '香港出口')
     await flushPromises()
     next()
     await waitFor(() => shown('[data-test=vd-step-2]'))
     next()
-    await waitFor(() => shown('[data-test=vd-step-3]'))
-    next()
     await waitFor(() => !!$('[data-test=connection-test]'))
-    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', vendor: 'qwen', openai_protocol: 'chat_completions', proxy_id: 1 })
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', vendor: 'qwen', openai_protocol: 'chat_completions' })
   })
 
   it('a non-OpenAI preset shows no protocol and sends none', async () => {
@@ -863,7 +907,7 @@ describe('接供应商', () => {
   })
 })
 
-describe('供应商: account mode, preset and proxy on an edit', () => {
+describe('供应商: account mode, preset and proxy-free scheduling on an edit', () => {
   const openEdit = async (name: string) => {
     click(rowOf(name).querySelector('[data-test=row-inline]'))
     await waitFor(() => !!$('#vd-name') && val('vd-name') === name)
@@ -907,23 +951,20 @@ describe('供应商: account mode, preset and proxy on an edit', () => {
     expect(mockAccountRecord(id)!.credentials).toMatchObject({ account_mode: 'payg', base_url: 'https://api.moonshot.cn/v1' })
   })
 
-  it('the proxy can be changed and cleared; a proxy change asks nothing even in groups', async () => {
+  it('an edit shows no proxy and sends none: the account keeps the one it has', async () => {
     await mount()
+    const before = mockAccountRecord(2)!.proxy_id
+    expect(before).toBeTruthy()
     await openEdit('anthropic-pool')
-    await waitFor(() => $('#vd-proxy')!.textContent!.includes('香港出口'))
-    await pickOption('vd-proxy', '新加坡出口')
+    expect($('#vd-proxy')).toBeNull()
+    setInput(input('#vd-priority'), '4')
+    setInput(input('#vd-load-factor'), '6')
     await flushPromises()
     click($('[data-test=vd-next]'))
     await waitFor(() => !$('#vd-name'))
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[0].body).toMatchObject({ proxy_id: 2 })
-    expect(mockAccountRecord(2)!.proxy_id).toBe(2)
-    await openEdit('anthropic-pool')
-    await waitFor(() => $('#vd-proxy')!.textContent!.includes('新加坡出口'))
-    await pickOption('vd-proxy', '不使用代理')
-    await flushPromises()
-    click($('[data-test=vd-next]'))
-    await waitFor(() => !$('#vd-name'))
-    expect(cap.where('PUT', '/gatex/admin/providers/2')[1].body).toMatchObject({ proxy_id: 0 })
-    expect(mockAccountRecord(2)!.proxy_id).toBeNull()
+    const body = cap.where('PUT', '/gatex/admin/providers/2')[0].body!
+    expect(body).toMatchObject({ priority: 4, load_factor: 6 })
+    expect(body).not.toHaveProperty('proxy_id')
+    expect(mockAccountRecord(2)).toMatchObject({ proxy_id: before, priority: 4, load_factor: 6 })
   })
 })

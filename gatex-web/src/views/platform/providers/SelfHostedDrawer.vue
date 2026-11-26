@@ -43,8 +43,11 @@
           <GxSelect id="sh-type" v-model="form.model.model_type" :options="typeOptions" :searchable="false" />
         </div>
         <GxInput id="sh-context" v-model="form.model.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('models.0.context_window')" inputmode="numeric" placeholder="32768" data-test="sh-context" />
-        <GxInput id="sh-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="sh-concurrency" />
-        <ProxySelect id="sh-proxy" v-model="form.proxy_id" />
+        <div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+          <GxInput id="sh-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="sh-priority" />
+          <GxInput id="sh-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" :placeholder="t('platform.providers.onboard.weightDefault')" inputmode="numeric" data-test="sh-load-factor" />
+          <GxInput id="sh-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="sh-concurrency" />
+        </div>
         <GxInput id="sh-metrics" v-model="form.metrics_url" class="sm:col-span-2" :label="t('platform.providers.onboard.metricsUrl')" :error="msg('metrics_url')" placeholder="http://10.0.0.5:8000/metrics" maxlength="500" data-test="sh-metrics" />
       </div>
 
@@ -89,7 +92,6 @@ import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
 import { blankSelfHosted, changesCredentials, groupCount, selfHostedCreate, selfHostedFrom, selfHostedUpdate, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
 import { codeOf } from './presets'
-import ProxySelect from './ProxySelect.vue'
 
 /**
  * 私有化部署: one model served by one OpenAI- (Chat Completions or Responses), Anthropic- or Gemini-compatible
@@ -122,7 +124,7 @@ const protocolOptions = computed(() =>
 const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(`catalogAdmin.modelType.${m}`) })))
 
 /** Fields a server refusal can be shown on; any other refusal is a toast. */
-const SHOWN = ['name', 'models.0.upstream', 'models.0.code', 'base_url', 'api_key', 'models.0.context_window', 'concurrency', 'metrics_url']
+const SHOWN = ['name', 'models.0.upstream', 'models.0.code', 'base_url', 'api_key', 'models.0.context_window', 'priority', 'load_factor', 'concurrency', 'metrics_url']
 
 const snapshot = (): string => JSON.stringify(form)
 

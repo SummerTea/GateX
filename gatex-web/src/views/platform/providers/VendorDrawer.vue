@@ -5,7 +5,7 @@
         <li v-for="s in STEPS" :key="s" class="flex items-center gap-2" :aria-current="s === step ? 'step' : undefined">
           <span :class="['flex h-6 w-6 items-center justify-center rounded-full text-caption tabular-nums', s === step ? 'bg-brand-600 text-white' : s < step ? 'bg-brand-50 text-brand-600' : 'bg-surface-2 text-fg-muted']">{{ s }}</span>
           <span :class="s === step ? 'font-medium text-fg' : 'text-fg-muted'">{{ t(`platform.providers.onboard.step.${s}`) }}</span>
-          <span v-if="s < 3" class="mx-1 h-px w-8 bg-border" aria-hidden="true"></span>
+          <span v-if="s < STEPS.length" class="mx-1 h-px w-8 bg-border" aria-hidden="true"></span>
         </li>
       </ol>
 
@@ -46,12 +46,16 @@
               <label for="vd-protocol" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.protocol') }}</label>
               <GxSelect id="vd-protocol" v-model="form.openai_protocol" :options="protocolOptions" :searchable="false" data-test="vd-protocol" />
             </div>
-            <ProxySelect id="vd-proxy" v-model="form.proxy_id" />
+            <div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+              <GxInput id="vd-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="vd-priority" />
+              <GxInput id="vd-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" :placeholder="t('platform.providers.onboard.weightDefault')" inputmode="numeric" data-test="vd-load-factor" />
+              <GxInput id="vd-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="vd-concurrency" />
+            </div>
           </div>
         </section>
 
         <section v-show="current || step === 2" :class="['space-y-3', current && 'border-t border-border pt-4']" data-test="vd-step-2">
-          <span v-if="current" class="block text-body font-medium text-fg">{{ t('platform.providers.onboard.step.2') }}</span>
+          <span v-if="current" class="block text-body font-medium text-fg">{{ t('platform.providers.onboard.models') }}</span>
           <div class="overflow-x-auto rounded border border-border">
             <table class="w-full text-body">
               <thead class="bg-surface-2 text-left text-fg-muted">
@@ -97,30 +101,21 @@
             <template #icon><GxIcon name="plus" /></template>
             {{ t('platform.providers.onboard.addModel') }}
           </GxButton>
-        </section>
-
-        <section v-show="current || step === 3" :class="['space-y-4', current && 'border-t border-border pt-4']" data-test="vd-step-3">
-          <span v-if="current" class="block text-body font-medium text-fg">{{ t('platform.providers.onboard.step.3') }}</span>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <GxInput id="vd-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="vd-priority" />
-            <GxInput id="vd-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="vd-concurrency" />
-            <GxInput id="vd-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" inputmode="numeric" data-test="vd-load-factor" />
-          </div>
-          <label v-if="!current" class="inline-flex items-center gap-2 text-body text-fg">
+          <label v-if="!current" class="flex items-center gap-2 text-body text-fg">
             <GxToggle v-model="form.create_drafts" data-test="vd-drafts-toggle" />
             {{ t('platform.providers.onboard.createDrafts') }}
           </label>
         </section>
       </form>
 
-      <ConnectionTest v-if="current" :key="current.id" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
+      <ConnectionTest v-if="current" :key="current.id" :autorun="created" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
     </div>
 
     <template #footer>
       <GxButton :disabled="submitting" data-test="vd-cancel" @click="requestClose">{{ created ? t('common.close') : t('common.cancel') }}</GxButton>
-      <GxButton v-if="!current && step > 1" :disabled="submitting" data-test="vd-back" @click="step = (step - 1) as Step">{{ t('platform.providers.onboard.back') }}</GxButton>
+      <GxButton v-if="!current && step > 1" :disabled="submitting" data-test="vd-back" @click="step = 1">{{ t('platform.providers.onboard.back') }}</GxButton>
       <GxButton type="submit" form="vendor-form" variant="primary" :loading="submitting" :disabled="submitting" data-test="vd-next">
-        {{ !current && step < 3 ? t('platform.providers.onboard.next') : t('common.save') }}
+        {{ current ? t('common.save') : step < 2 ? t('platform.providers.onboard.next') : t('platform.providers.onboard.saveAndTest') }}
       </GxButton>
     </template>
   </GxDrawer>
@@ -175,12 +170,12 @@ import {
   type VendorForm
 } from './onboardForm'
 import { codeOf, presetOf, VENDOR_PRESETS } from './presets'
-import ProxySelect from './ProxySelect.vue'
 
 /**
- * 接供应商: one vendor credential serving many models (one model_mapping entry each). A create walks three steps
- * (where to connect, which models, scheduling) and may make one catalog draft per model; an edit shows all three
- * at once. The platform of a saved account cannot change: an edit offers the presets of that platform only. A model
+ * 接供应商: one vendor credential serving many models (one model_mapping entry each). A create walks two steps
+ * (where to connect and how to schedule; which models, then save and test) and may make one catalog draft per
+ * model; an edit shows everything at once. Upstream tests a stored account only, so the second step saves first
+ * and the test of the new account starts at once. The platform of a saved account cannot change: an edit offers the presets of that platform only. A model
  * published from the account is locked: its code and upstream model stay, and it cannot be removed.
  */
 const props = defineProps<{ show: boolean; editing: ProviderItem | null }>()
@@ -188,8 +183,8 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', item: ProviderItem):
 const { t } = useI18n()
 const toast = useToast()
 
-type Step = 1 | 2 | 3
-const STEPS: Step[] = [1, 2, 3]
+type Step = 1 | 2
+const STEPS: Step[] = [1, 2]
 
 const form = reactive<VendorForm>(blankVendor())
 let initial = ''
@@ -215,7 +210,7 @@ const typeOptions = computed(() => MODEL_TYPES.map((m) => ({ value: m, label: t(
 const protocolOptions = computed(() => OPENAI_PROTOCOLS.map((p) => ({ value: p, label: t(`platform.providers.onboard.protocolName.${p}`) })))
 
 /** Server fields with no place on the form: their refusal is a toast. */
-const NOT_SHOWN = ['kind', 'platform', 'vendor_name', 'account_mode', 'openai_protocol', 'proxy_id', 'version']
+const NOT_SHOWN = ['kind', 'platform', 'vendor_name', 'account_mode', 'openai_protocol', 'version']
 
 const snapshot = (): string => JSON.stringify(form)
 
@@ -280,16 +275,16 @@ function onChanged(item: ProviderItem): void {
   emit('saved', item)
 }
 
-/** Enter or 下一步: the step is checked, then the next one opens; the last one saves. */
+/** Enter or 下一步: step 1 is checked, then step 2 opens; step 2 saves (and tests). */
 async function next(): Promise<void> {
   if (submitting.value) return
-  if (!current.value && step.value < 3) {
-    const e = validateVendorStep(form, step.value, false, platform.value)
+  if (!current.value && step.value === 1) {
+    const e = validateVendorStep(form, 1, false, platform.value)
     if (Object.keys(e).length) {
       errors.value = e
       return
     }
-    step.value = (step.value + 1) as Step
+    step.value = 2
     return
   }
   const e = validateVendor(form, !!current.value, platform.value)

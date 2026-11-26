@@ -1,5 +1,5 @@
 <template>
-  <section class="space-y-3 border-t border-border pt-4" data-test="connection-test">
+  <section ref="root" class="space-y-3 border-t border-border pt-4" data-test="connection-test">
     <div class="flex flex-wrap items-end gap-3">
       <div v-if="models.length > 1" class="min-w-[200px] flex-1">
         <label :for="`ct-model-${accountId}`" class="mb-1 block text-body text-fg">{{ t('platform.providers.test.model') }}</label>
@@ -26,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { streamAccountTest, type AccountTestEvent } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
@@ -34,16 +34,18 @@ import { getProvider, recoverProvider, type ProviderItem } from '@/api/providers
 import { GxButton, GxSelect, useToast } from '@/components/base'
 
 /**
- * 测试连接 of a saved account (upstream's test reads the stored account, so it runs after the save). A failed
+ * 测试连接 of a saved account (upstream's test reads the stored account, so it runs after the save; `autorun`
+ * starts it when this mounts, right after a vendor create). A failed
  * test can leave the account in error for good; the account is read again after every test and 恢复调度 is
  * offered while it needs recovery.
  */
-const props = defineProps<{ accountId: number; models: string[]; needsRecovery?: boolean }>()
+const props = defineProps<{ accountId: number; models: string[]; needsRecovery?: boolean; autorun?: boolean }>()
 const emit = defineEmits<{ (e: 'changed', item: ProviderItem): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
 type Phase = 'idle' | 'running' | 'success' | 'failed'
+const root = ref<HTMLElement | null>(null)
 const phase = ref<Phase>('idle')
 const lines = ref<string[]>([])
 const content = ref('')
@@ -133,5 +135,10 @@ async function recover(): Promise<void> {
   }
 }
 
+onMounted(() => {
+  if (!props.autorun) return
+  root.value?.scrollIntoView?.({ block: 'nearest' })
+  void run()
+})
 onBeforeUnmount(() => controller?.abort())
 </script>

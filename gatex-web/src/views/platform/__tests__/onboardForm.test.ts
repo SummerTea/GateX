@@ -10,6 +10,7 @@ import {
   selfHostedFrom,
   selfHostedUpdate,
   sentIndexToRow,
+  stepOf,
   switchPreset,
   validateSelfHosted,
   validateVendorStep,
@@ -78,9 +79,17 @@ describe('vendor form', () => {
     expect(validateVendorStep(f, 2, false, 'openai')).toEqual({ 'models.1.code': 'codeTwice' })
     f.models = [{ ...blankModel(), upstream: 'g', code: 'google/g' }]
     expect(validateVendorStep(f, 2, false, 'gemini')).toEqual({ 'models.0.code': 'codeInvalid' })
-    f.priority = '-1'
-    f.load_factor = '10001'
-    expect(validateVendorStep(f, 3, false, 'openai')).toEqual({ priority: 'priorityInvalid', load_factor: 'loadFactorInvalid' })
+  })
+
+  it('step 1 holds the scheduling: priority and weight run from 1, the weight may be blank', () => {
+    const f = { ...blankVendor(), preset: 'openai', name: 'x', base_url: 'https://h/v1', api_key: 'k' }
+    expect(validateVendorStep(f, 1, false, 'openai')).toEqual({})
+    expect(validateVendorStep({ ...f, priority: '0' }, 1, false, 'openai')).toEqual({ priority: 'priorityInvalid' })
+    expect(validateVendorStep({ ...f, priority: '10001', load_factor: '0' }, 1, false, 'openai')).toEqual({ priority: 'priorityInvalid', load_factor: 'loadFactorInvalid' })
+    expect(validateVendorStep({ ...f, load_factor: '10001' }, 1, false, 'openai')).toEqual({ load_factor: 'loadFactorInvalid' })
+    expect(validateVendorStep({ ...f, load_factor: '10000' }, 1, false, 'openai')).toEqual({})
+    expect(stepOf('priority')).toBe(1)
+    expect(stepOf('models.0.code')).toBe(2)
   })
 })
 
@@ -118,11 +127,11 @@ const stored = (over: Partial<ProviderItem> = {}, provider: Partial<ProviderItem
   }) as unknown as ProviderItem
 
 describe('vendor edit', () => {
-  it('an untouched preset keeps the stored account mode and vendor name; the version and proxy go with it', () => {
+  it('an untouched preset keeps the stored account mode and vendor name; the version goes with it and no proxy is sent', () => {
     const p = stored({ proxy_id: 2 })
     const f = vendorFrom(p)
-    expect(f.proxy_id).toBe(2)
-    expect(vendorUpdate(f, p)).toMatchObject({ version: 'v1', vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'coding', proxy_id: 2 })
+    expect(vendorUpdate(f, p)).toMatchObject({ version: 'v1', vendor: 'moonshot', vendor_name: 'Moonshot Kimi', account_mode: 'coding' })
+    expect(vendorUpdate(f, p)).not.toHaveProperty('proxy_id')
     expect(vendorUpdate(f, p)).not.toHaveProperty('openai_protocol')
     // No stored mode: none is sent (the server keeps what it has).
     expect(vendorUpdate(f, stored({ credentials: { base_url: 'https://api.moonshot.cn/v1' } }))).not.toHaveProperty('account_mode')
@@ -138,17 +147,17 @@ describe('vendor edit', () => {
     expect(vendorUpdate(f, p)).toMatchObject({ account_mode: 'coding' })
   })
 
-  it('published codes lock their rows; a create never sends proxy 0, an edit always sends it', () => {
+  it('published codes lock their rows; neither a create nor an edit sends a proxy', () => {
     const p = stored({ platform: 'openai', credentials: { base_url: 'https://api.openai.com/v1' } }, { vendor: 'openai', openai_protocol: 'responses', published_codes: { 'kimi-for-coding': 'kimi-for-coding' } })
     const f = vendorFrom(p)
     expect(f.models[0].locked).toBe(true)
     expect(f.openai_protocol).toBe('responses')
-    expect(vendorUpdate(f, p)).toMatchObject({ openai_protocol: 'responses', proxy_id: 0 })
+    expect(vendorUpdate(f, p)).toMatchObject({ openai_protocol: 'responses' })
+    expect(vendorUpdate(f, p)).not.toHaveProperty('proxy_id')
     const c = blankVendor()
     applyPreset(c, 'openai', false)
     expect(vendorCreate(c)).not.toHaveProperty('proxy_id')
-    c.proxy_id = 1
-    expect(vendorCreate(c)).toMatchObject({ proxy_id: 1, openai_protocol: 'responses' })
+    expect(vendorCreate(c)).toMatchObject({ openai_protocol: 'responses', priority: 1, concurrency: 10, load_factor: 0 })
   })
 
   it('what counts as a credentials change: a new key, another address, another OpenAI protocol', () => {
@@ -164,10 +173,11 @@ describe('vendor edit', () => {
 
 describe('self-hosted form', () => {
   it('starts on OpenAI Chat Completions; an edit sends the version and the protocol of an openai account only', () => {
-    expect(blankSelfHosted()).toMatchObject({ platform: 'openai', openai_protocol: 'chat_completions', proxy_id: 0 })
+    expect(blankSelfHosted()).toMatchObject({ platform: 'openai', openai_protocol: 'chat_completions', priority: '1', concurrency: '8', load_factor: '' })
     const p = stored({ platform: 'anthropic', credentials: { base_url: 'http://h' } }, { kind: 'self_hosted', vendor: '', vendor_name: '' })
     const body = selfHostedUpdate(selfHostedFrom(p), p)
-    expect(body).toMatchObject({ version: 'v1', proxy_id: 0 })
+    expect(body).toMatchObject({ version: 'v1', priority: 1, load_factor: 0 })
+    expect(body).not.toHaveProperty('proxy_id')
     expect(body).not.toHaveProperty('openai_protocol')
   })
 

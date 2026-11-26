@@ -23,9 +23,8 @@ export interface ModelRow {
 export interface ScheduleForm {
   priority: string
   concurrency: string
+  /** 权重; blank: the upstream falls back to the concurrency. */
   load_factor: string
-  /** Upstream proxy id, 0 for none. */
-  proxy_id: number
 }
 
 export interface SelfHostedForm extends ScheduleForm {
@@ -53,7 +52,7 @@ export interface VendorForm extends ScheduleForm {
 /** Field → message key under platform.providers.onboard.error. */
 export type FormErrors = Record<string, string>
 
-const schedule = (): ScheduleForm => ({ priority: '1', concurrency: '3', load_factor: '', proxy_id: 0 })
+const schedule = (): ScheduleForm => ({ priority: '1', concurrency: '3', load_factor: '' })
 
 export const blankModel = (manual = true): ModelRow => ({ on: true, upstream: '', code: '', codeTouched: false, model_type: 'chat', context_window: '', manual, locked: false })
 
@@ -85,7 +84,7 @@ export function switchPreset(f: VendorForm, id: string): void {
   if (p.platform === 'openai') f.openai_protocol = presetProtocol(id)
 }
 
-const scheduleOf = (p: ProviderItem): ScheduleForm => ({ priority: String(p.priority), concurrency: String(p.concurrency), load_factor: p.load_factor ? String(p.load_factor) : '', proxy_id: p.proxy_id ?? 0 })
+const scheduleOf = (p: ProviderItem): ScheduleForm => ({ priority: String(p.priority), concurrency: String(p.concurrency), load_factor: p.load_factor ? String(p.load_factor) : '' })
 
 const rowOf = (m: ProviderItem['provider']['models'][number], published: Record<string, string>): ModelRow => ({
   on: true,
@@ -174,9 +173,9 @@ function checkUrl(e: FormErrors, field: string, v: string, required: boolean): v
 }
 
 function checkSchedule(e: FormErrors, f: ScheduleForm): void {
-  if (!isInt(f.priority, 0, PROVIDER_LIMITS.priority)) e.priority = 'priorityInvalid'
+  if (!isInt(f.priority, 1, PROVIDER_LIMITS.priority)) e.priority = 'priorityInvalid'
   if (!isInt(f.concurrency, 1, PROVIDER_LIMITS.concurrency)) e.concurrency = 'concurrencyInvalid'
-  if (f.load_factor.trim() && !isInt(f.load_factor, 0, PROVIDER_LIMITS.loadFactor)) e.load_factor = 'loadFactorInvalid'
+  if (f.load_factor.trim() && !isInt(f.load_factor, 1, PROVIDER_LIMITS.loadFactor)) e.load_factor = 'loadFactorInvalid'
 }
 
 function checkModel(e: FormErrors, prefix: string, m: ModelRow, platform: string, seen: Set<string>): void {
@@ -213,15 +212,16 @@ export function validateSelfHosted(f: SelfHostedForm, editing: boolean): FormErr
   return e
 }
 
-/** Step 1 (where to connect), step 2 (models), step 3 (scheduling): the errors of one step. */
-export function validateVendorStep(f: VendorForm, step: 1 | 2 | 3, editing: boolean, platform: string): FormErrors {
+/** Step 1 (where to connect and how to schedule), step 2 (models): the errors of one step. */
+export function validateVendorStep(f: VendorForm, step: 1 | 2, editing: boolean, platform: string): FormErrors {
   const e: FormErrors = {}
   if (step === 1) {
     if (!f.preset) e.preset = 'presetRequired'
     checkName(e, f.name)
     checkUrl(e, 'base_url', f.base_url, true)
     checkKey(e, f.api_key, !editing)
-  } else if (step === 2) {
+    checkSchedule(e, f)
+  } else {
     const picked = f.models.filter((m) => m.on)
     if (picked.length === 0) e.models = 'modelsRequired'
     else if (picked.length > PROVIDER_LIMITS.models) e.models = 'modelsTooMany'
@@ -229,25 +229,24 @@ export function validateVendorStep(f: VendorForm, step: 1 | 2 | 3, editing: bool
     f.models.forEach((m, i) => {
       if (m.on) checkModel(e, `models.${i}`, m, platform, seen)
     })
-  } else checkSchedule(e, f)
+  }
   return e
 }
 
 export function validateVendor(f: VendorForm, editing: boolean, platform: string): FormErrors {
-  return { ...validateVendorStep(f, 1, editing, platform), ...validateVendorStep(f, 2, editing, platform), ...validateVendorStep(f, 3, editing, platform) }
+  return { ...validateVendorStep(f, 1, editing, platform), ...validateVendorStep(f, 2, editing, platform) }
 }
 
 /** Which step a field belongs to (a server refusal opens that step). */
-export const stepOf = (field: string): 1 | 2 | 3 => (field.startsWith('models') ? 2 : ['priority', 'concurrency', 'load_factor', 'proxy_id'].includes(field) ? 3 : 1)
+export const stepOf = (field: string): 1 | 2 => (field.startsWith('models') ? 2 : 1)
 
 const modelBody = (m: ModelRow) => ({ code: m.code.trim().toLowerCase(), upstream: m.upstream.trim(), model_type: m.model_type, context_window: m.context_window.trim() ? Number(m.context_window) : 0 })
 
-/** A create sends a proxy only when one is picked; an edit always sends it (0 clears it). */
-const scheduleBody = (f: ScheduleForm, create: boolean) => ({
+/** No proxy is sent: a new account has none and an edited one keeps its own. */
+const scheduleBody = (f: ScheduleForm) => ({
   priority: Number(f.priority),
   concurrency: Number(f.concurrency),
-  load_factor: f.load_factor.trim() ? Number(f.load_factor) : 0,
-  ...(create && !f.proxy_id ? {} : { proxy_id: f.proxy_id })
+  load_factor: f.load_factor.trim() ? Number(f.load_factor) : 0
 })
 
 const protocolBody = (platform: string, protocol: OpenAIProtocol | ''): { openai_protocol?: OpenAIProtocol } => (platform === 'openai' && protocol ? { openai_protocol: protocol } : {})
@@ -262,7 +261,7 @@ export function selfHostedCreate(f: SelfHostedForm): CreateProviderBody {
     api_key: f.api_key.trim(),
     metrics_url: f.metrics_url.trim(),
     models: [modelBody(f.model)],
-    ...scheduleBody(f, true)
+    ...scheduleBody(f)
   }
 }
 
@@ -276,7 +275,7 @@ export function selfHostedUpdate(f: SelfHostedForm, stored: ProviderItem): Updat
     ...(key ? { api_key: key } : {}),
     metrics_url: f.metrics_url.trim(),
     models: [modelBody(f.model)],
-    ...scheduleBody(f, false)
+    ...scheduleBody(f)
   }
 }
 
@@ -303,7 +302,7 @@ export function vendorCreate(f: VendorForm): CreateProviderBody {
     base_url: f.base_url.trim(),
     api_key: f.api_key.trim(),
     models: picked(f).map(modelBody),
-    ...scheduleBody(f, true),
+    ...scheduleBody(f),
     ...(f.create_drafts ? { create_drafts: true } : {})
   }
 }
@@ -319,7 +318,7 @@ export function vendorUpdate(f: VendorForm, stored: ProviderItem): UpdateProvide
     base_url: f.base_url.trim(),
     ...(key ? { api_key: key } : {}),
     models: picked(f).map(modelBody),
-    ...scheduleBody(f, false)
+    ...scheduleBody(f)
   }
 }
 

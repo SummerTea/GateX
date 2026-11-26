@@ -94,7 +94,7 @@ func newEnv(t *testing.T) *env {
 	acc.put(service.Account{ID: 12, Name: "openai-outside", Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
 		Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5": "gpt-5"}}})
 	for id := int64(1); id <= 6; id++ {
-		_, err := db.DB.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES ($1, 'vendor', 'test')`, id)
+		_, err := db.DB.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, vendor_name) VALUES ($1, 'vendor', 'test', 'test')`, id)
 		require.NoError(t, err)
 	}
 	up := newFakeUpstream(acc)

@@ -40,7 +40,7 @@ func TestCatalogPublishOverHTTP(t *testing.T) {
 	var acct, outside int64
 	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
 VALUES ('pub-openai','openai','apikey',$1,'active',true) RETURNING id`, credsJSON).Scan(&acct))
-	_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES ($1, 'vendor', 'test')`, acct)
+	_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, vendor_name) VALUES ($1, 'vendor', 'test', 'test')`, acct)
 	require.NoError(t, err)
 	require.NoError(t, k.db.QueryRow(`INSERT INTO accounts (name, platform, type, credentials, status, schedulable)
 VALUES ('outside-openai','openai','apikey',$1,'active',true) RETURNING id`, credsJSON).Scan(&outside))

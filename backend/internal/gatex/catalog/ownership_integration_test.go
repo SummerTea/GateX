@@ -134,7 +134,7 @@ func TestOneBadSourceDoesNotBlockTheRest(t *testing.T) {
 	e := newEnv(t)
 	e.acc.put(service.Account{ID: 10, Name: "openai-flaky", Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
 		Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5": "gpt-5"}}})
-	_, err := e.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES (10, 'vendor', 'test')`)
+	_, err := e.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, vendor_name) VALUES (10, 'vendor', 'test', 'test')`)
 	require.NoError(t, err)
 	good := e.create("gpt-fast", src(1, "gpt-5"))
 	both := e.create("gpt-both", src(1, "gpt-5"), src(10, "gpt-5"))

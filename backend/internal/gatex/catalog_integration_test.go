@@ -41,7 +41,7 @@ VALUES ('cat-anthropic','anthropic','apikey','{}','error',true) RETURNING id`).S
 VALUES ('cat-oauth','anthropic','oauth','{}','active',true) RETURNING id`).Scan(&oauth))
 	// They came in through 模型供应商.
 	for _, id := range []int64{main, other, oauth} {
-		_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor_name) VALUES ($1, 'vendor', 'test')`, id)
+		_, err := k.db.Exec(`INSERT INTO gatex_providers (account_id, kind, vendor, vendor_name) VALUES ($1, 'vendor', 'test', 'test')`, id)
 		require.NoError(t, err)
 	}
 	var before string

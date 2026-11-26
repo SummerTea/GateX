@@ -347,7 +347,7 @@ func TestProvidersPublishedCodes(t *testing.T) {
 		"name": "OpenAI 主账号", "vendor": "openai", "vendor_name": "OpenAI", "base_url": "https://gateway.example.com/v1",
 		"models": []map[string]any{{"code": "gpt-a", "upstream": "gpt-a-up"}, {"code": "gpt-c", "upstream": "gpt-c-up"}}})
 	require.Equal(t, 200, r.Status, r.raw)
-	r.into(t, &p)
+	p = k.provider(id) // a fresh read: decoding into p would merge into its old Extra map
 	require.Equal(t, "responses", p.Provider.OpenAIProtocol, "the protocol stays")
 	require.Equal(t, true, p.Extra["openai_ws_force_http"])
 	require.Equal(t, "off", p.Extra["openai_apikey_responses_websockets_v2_mode"])

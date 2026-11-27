@@ -13,18 +13,18 @@
           <span class="font-medium tabular-nums text-fg">{{ memberBalance == null ? '-' : formatMoney(memberBalance, 2) }}</span>
         </div>
       </div>
-      <p v-if="unknown" class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-caption text-fg" data-test="balance-unknown">{{ t('team.balance.unknown') }}</p>
+      <p v-if="unknown" class="gx-alert gx-alert-warning" data-test="balance-unknown">{{ t('team.balance.unknown') }}</p>
       <fieldset v-if="mode === 'transfer'" class="flex gap-4" data-test="direction">
-        <label class="flex items-center gap-1.5 text-body text-fg">
-          <input v-model="direction" type="radio" value="grant" class="accent-brand-500" />{{ t('team.balance.grant') }}
+        <label class="gx-check-label">
+          <input v-model="direction" type="radio" value="grant" class="gx-radio" />{{ t('team.balance.grant') }}
         </label>
-        <label class="flex items-center gap-1.5 text-body text-fg">
-          <input v-model="direction" type="radio" value="reclaim" class="accent-brand-500" />{{ t('team.balance.reclaim') }}
+        <label class="gx-check-label">
+          <input v-model="direction" type="radio" value="reclaim" class="gx-radio" />{{ t('team.balance.reclaim') }}
         </label>
       </fieldset>
       <GxInput id="balance-amount" v-model="amount" type="text" inputmode="decimal" :label="t('team.balance.amount')" :hint="t('team.balance.amountHint')" :error="errors.amount" required autocomplete="off" />
       <GxInput id="balance-notes" v-model="notes" :label="t('team.balance.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="balance-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="balance-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>

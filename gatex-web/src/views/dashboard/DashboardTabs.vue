@@ -1,27 +1,14 @@
 
 <template>
-  <!-- AIStack DashboardViewTabs: antd Segmented, each option an icon and a name, at least 120px -->
-  <nav v-if="tabs.length > 1" class="gx-segmented self-start" :aria-label="t('nav.dashboard')" data-test="dashboard-tabs">
-    <RouterLink
-      v-for="tab in tabs"
-      :key="tab.to"
-      :to="tab.to"
-      :aria-current="route.path === tab.to ? 'page' : undefined"
-      :class="['gx-segmented-item', route.path === tab.to && 'is-selected']"
-    >
-      <span class="inline-flex min-w-[120px] items-center justify-center gap-2 px-3">
-        <GxIcon :name="tab.icon" />
-        <span>{{ tab.label }}</span>
-      </span>
-    </RouterLink>
-  </nav>
+  <ScopeTabs v-if="tabs.length > 1" :scopes="tabs" :current="current" :label="t('nav.dashboard')" data-test="dashboard-tabs" />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
-import { GxIcon, type GxIconName } from '@/components/icons'
+import { useRoute } from 'vue-router'
+import { ScopeTabs } from '@/components/house'
+import type { ScopeKey } from '@/components/house/ScopeTabs.vue'
 import { MY_DASHBOARD } from '@/navigation/home'
 import { useSessionStore } from '@/stores/session'
 
@@ -33,9 +20,10 @@ import { useSessionStore } from '@/stores/session'
 const { t } = useI18n()
 const route = useRoute()
 const session = useSessionStore()
-const tabs = computed<Array<{ to: string; label: string; icon: GxIconName }>>(() => [
-  ...(session.isPlatformAdmin ? [{ to: '/platform/dashboard', label: t('usage.scope.all'), icon: 'earth' as const }] : []),
-  ...(session.isPlatformAdmin || session.roles.includes('team_admin') ? [{ to: '/team/dashboard', label: t('usage.scope.team'), icon: 'group' as const }] : []),
-  { to: MY_DASHBOARD, label: t('usage.scope.mine'), icon: 'human' }
+const tabs = computed<Array<{ key: ScopeKey; to: string; label: string }>>(() => [
+  ...(session.isPlatformAdmin ? [{ key: 'all' as const, to: '/platform/dashboard', label: t('usage.scope.all') }] : []),
+  ...(session.isPlatformAdmin || session.roles.includes('team_admin') ? [{ key: 'team' as const, to: '/team/dashboard', label: t('usage.scope.team') }] : []),
+  { key: 'mine', to: MY_DASHBOARD, label: t('usage.scope.mine') }
 ])
+const current = computed(() => tabs.value.find((x) => x.to === route.path)?.key ?? '')
 </script>

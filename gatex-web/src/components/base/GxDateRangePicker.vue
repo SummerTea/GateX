@@ -44,7 +44,7 @@
               type="date"
               v-model="localStartDate"
               :max="localEndDate || tomorrow()"
-              class="date-picker-input"
+              class="date-picker-input gx-input"
               @change="onDateChange"
             />
           </div>
@@ -58,7 +58,7 @@
               v-model="localEndDate"
               :min="localStartDate"
               :max="tomorrow()"
-              class="date-picker-input"
+              class="date-picker-input gx-input"
               @change="onDateChange"
             />
           </div>
@@ -66,7 +66,7 @@
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button type="button" @click="apply" class="date-picker-apply">
+          <button type="button" @click="apply" class="gx-btn gx-btn-sm gx-btn-primary">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -297,105 +297,103 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* antd RangePicker（AIStack tokens：30px、--border-primary、hover 加深、展开边框变蓝无阴影；日历标记在右） */
+/* antd RangePicker + antdComponentTokens.DatePicker (the calendar mark at the right) */
 .date-picker-trigger {
-  @apply flex h-ctl w-full cursor-pointer items-center gap-2 rounded bg-white px-[11px] text-body text-fg;
-  border: 1px solid var(--border-primary);
+  @apply flex w-full cursor-pointer items-center gap-2 px-[11px];
+  height: var(--picker-height);
+  border: 1px solid var(--picker-border);
+  border-radius: var(--picker-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: 20px;
   outline: none;
 }
 .date-picker-trigger:hover {
-  border-color: rgba(17, 20, 24, 0.3);
+  border-color: var(--picker-hover-border);
 }
 .date-picker-trigger:focus-visible,
 .date-picker-trigger-open,
 .date-picker-trigger-open:hover {
-  border-color: #1b52ab;
+  border-color: var(--picker-active-border);
 }
-
 .date-picker-value {
   @apply min-w-0 flex-1 truncate text-left;
 }
-
 .date-picker-icon {
-  @apply flex shrink-0 items-center text-ink-300;
+  @apply flex shrink-0 items-center;
+  color: var(--color-text-quaternary);
 }
-
 .date-picker-dropdown {
-  @apply min-w-[320px] overflow-hidden rounded bg-white text-fg;
-  box-shadow:
-    0 6px 16px 0 rgba(0, 0, 0, 0.08),
-    0 3px 6px -4px rgba(0, 0, 0, 0.12),
-    0 9px 28px 8px rgba(0, 0, 0, 0.05);
+  @apply min-w-[320px] overflow-hidden;
+  border-radius: var(--dropdown-radius);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--box-shadow-secondary);
 }
-
 .date-picker-presets {
   @apply grid grid-cols-2 gap-1 p-2;
 }
-
-/* antd 预设：链接色文字，选中淡蓝底 */
+/* antd presets: link-coloured, the chosen one on the selected-item fill */
 .date-picker-preset {
-  @apply h-ctl-sm rounded px-3 text-left text-body text-brand-600 transition-colors duration-150;
+  @apply px-3 text-left transition-colors duration-150;
+  height: var(--control-height-sm);
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size);
+  color: var(--color-link);
 }
 .date-picker-preset:hover {
-  @apply bg-ink-100;
+  background: var(--control-item-bg-hover);
 }
-
 .date-picker-preset-active {
-  @apply bg-brand-50 font-semibold text-brand-600;
+  background: var(--control-item-bg-active);
+  font-weight: var(--font-weight-strong);
 }
-
 .date-picker-divider {
-  @apply border-t border-border;
+  border-top: 1px solid var(--border);
 }
-
 .date-picker-custom {
   @apply flex items-end gap-2 p-3;
 }
-
 .date-picker-field {
   @apply flex-1;
 }
-
 .date-picker-label {
-  @apply mb-1 block text-body text-fg;
+  @apply mb-1 block;
+  font-size: var(--font-size);
+  color: var(--color-text);
 }
-
 .date-picker-input {
-  @apply h-ctl w-full rounded bg-white px-[11px] text-body text-fg focus:outline-none;
-  border: 1px solid var(--border-primary);
+  @apply w-full px-[11px] focus:outline-none;
+  height: var(--input-height);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
 }
 .date-picker-input:hover {
-  border-color: rgba(17, 20, 24, 0.3);
+  border-color: var(--input-hover-border);
 }
 .date-picker-input:focus {
-  border-color: #1b52ab;
+  border-color: var(--input-active-border);
 }
-
 .date-picker-input::-webkit-calendar-picker-indicator {
   @apply cursor-pointer opacity-60 hover:opacity-100;
 }
-
 .date-picker-separator {
-  @apply flex h-ctl items-center justify-center text-ink-300;
+  @apply flex items-center justify-center;
+  height: var(--input-height);
+  color: var(--color-text-quaternary);
 }
-
 .date-picker-actions {
-  @apply flex justify-end border-t border-border px-3 py-2;
+  @apply flex justify-end px-3 py-2;
+  border-top: 1px solid var(--border);
 }
-
-.date-picker-apply {
-  @apply h-ctl-sm rounded bg-brand-500 px-2 text-body text-white transition-colors duration-150;
-  box-shadow: 0 1px 2px rgba(17, 20, 24, 0.1);
-}
-.date-picker-apply:hover {
-  @apply bg-brand-600;
-}
-
 .date-picker-dropdown-enter-active,
 .date-picker-dropdown-leave-active {
   transition: opacity 0.15s ease;
 }
-
 .date-picker-dropdown-enter-from,
 .date-picker-dropdown-leave-to {
   opacity: 0;

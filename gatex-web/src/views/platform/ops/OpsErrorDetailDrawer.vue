@@ -19,13 +19,13 @@
 
         <p v-if="people.failed.value && kind === 'request'" class="text-caption text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
 
-        <section v-if="cause" class="rounded border border-warning-500 bg-warning-50 p-3" data-test="ops-detail-cause">
+        <section v-if="cause" class="gx-alert gx-alert-warning" data-test="ops-detail-cause">
           <h4 class="mb-1 text-caption font-medium text-warning-700">{{ t('ops.detail.rootCause') }}</h4>
           <p class="break-words text-body text-fg">{{ cause }}</p>
         </section>
 
         <section data-test="ops-detail-payloads">
-          <h4 class="mb-2 text-body font-medium text-fg">{{ t('ops.detail.payloads') }}</h4>
+          <h4 class="gx-card-title mb-2">{{ t('ops.detail.payloads') }}</h4>
           <p v-if="sections.length === 0" class="text-body text-fg-muted">{{ t('chart.noData') }}</p>
           <div v-for="s in sections" :key="s.key" class="mb-3">
             <p class="mb-1 text-caption text-fg-muted">{{ t(`ops.detail.payload.${s.key}`) }}</p>
@@ -35,9 +35,9 @@
 
         <!-- The upstream calls behind a failed request (a request error only) -->
         <section v-if="kind === 'request'" data-test="ops-detail-related">
-          <h4 class="mb-2 text-body font-medium text-fg">{{ t('ops.errors.upstream') }}</h4>
+          <h4 class="gx-card-title mb-2">{{ t('ops.errors.upstream') }}</h4>
           <GxSkeleton v-if="relatedLoading" height="48px" />
-          <p v-else-if="relatedError" class="text-body text-danger-500" data-test="ops-related-error">{{ relatedError }}</p>
+          <p v-else-if="relatedError" class="gx-form-error" data-test="ops-related-error">{{ relatedError }}</p>
           <p v-else-if="related.length === 0" class="text-body text-fg-muted" data-test="ops-related-empty">{{ t('chart.noData') }}</p>
           <ul v-else class="space-y-2">
             <li v-for="(ev, i) in related" :key="ev.id" class="rounded border border-border p-3" data-test="ops-related">

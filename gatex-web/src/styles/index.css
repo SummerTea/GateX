@@ -20,7 +20,7 @@
     /* AIStack：内容区白底，侧栏 --bg 灰底 */
     background: var(--surface);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--font-size);
     line-height: 20px;
     font-family: theme('fontFamily.sans');
     -webkit-font-smoothing: antialiased;
@@ -77,9 +77,9 @@ textarea {
   transition-timing-function: ease;
 }
 
-/* 焦点环（Blueprint focus-outline：2px solid rgba(blue2, 0.752)） */
+/* 焦点环（Blueprint focus-outline，令牌 --focus-outline） */
 :focus-visible {
-  outline: 2px solid rgba(33, 93, 176, 0.752);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 /* 输入类控件由外框自身表达焦点（边框变蓝），不再叠加焦点环 */

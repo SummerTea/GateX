@@ -1,5 +1,5 @@
 <template>
-  <p v-if="empty" class="flex items-center justify-center text-body text-ink-400" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <GxEmpty v-if="empty" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
 
   <!-- Several series (recharts look of AIStack's dashboard): a centred dot legend, value ticks on both sides, dashed
        grid, smooth lines, a tooltip card at the pointer. -->
@@ -129,6 +129,7 @@
 </template>
 
 <script setup lang="ts">
+import GxEmpty from '../base/GxEmpty.vue'
 import { computed, ref } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'

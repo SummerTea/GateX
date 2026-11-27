@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body">
+  <div class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3">
     <span class="text-fg">{{ message }}</span>
     <GxButton size="sm" @click="emit('retry')">{{ t('house.list.retry') }}</GxButton>
   </div>

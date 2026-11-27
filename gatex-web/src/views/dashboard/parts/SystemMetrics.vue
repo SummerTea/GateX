@@ -20,7 +20,7 @@
             <template v-if="c.key === 'activeUsers' && active && (active.data || active.error)" #hint>
               <div>{{ c.hint }}</div>
               <div v-if="active.data" class="tabular-nums" data-test="dash-active-extra">{{ t('dash.system.activeExtra', { yesterday: formatNumber(active.data.yesterday_active), month: formatNumber(active.data.month_active) }) }}</div>
-              <button v-else type="button" class="text-brand-600 hover:underline" data-test="dash-active-retry" :title="active.error" @click="emit('retry-active')">{{ t('dash.system.activeExtra', { yesterday: '—', month: '—' }) }} · {{ t('house.list.retry') }}</button>
+              <button v-else type="button" class="gx-link" data-test="dash-active-retry" :title="active.error" @click="emit('retry-active')">{{ t('dash.system.activeExtra', { yesterday: '—', month: '—' }) }} · {{ t('house.list.retry') }}</button>
             </template>
           </GxStatCard>
         </template>

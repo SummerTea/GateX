@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
 const emails = () => rows().map((r) => r.querySelector('td')!.textContent)
 const users = () => cap.where('GET', '/gatex/admin/users')
@@ -195,7 +195,7 @@ describe('person memberships drawer', () => {
   it('loads the person\'s memberships from the per-person endpoint (no team-list search, no paging)', async () => {
     await mount()
     click(rowOf('alice@gatex.dev').querySelector('[data-test=row-inline]'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     expect(cap.where('GET', '/gatex/admin/users/').filter((r) => r.url.endsWith('/memberships'))).toHaveLength(1)
     expect(cap.where('GET', '/gatex/team/teams/1/members')).toHaveLength(0)
     const teams = $$('.drawer-panel tbody tr').filter((r) => r.querySelector('td')).map((r) => r.querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim())

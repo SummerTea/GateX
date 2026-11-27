@@ -1,7 +1,7 @@
 <template>
   <div
-    class="fit-control flex h-ctl w-full min-w-0 items-center rounded border bg-surface text-body transition-colors focus-within:border-brand-500"
-    :class="invalid ? 'border-danger-500' : 'border-border-strong'"
+    class="fit-control gx-field h-ctl min-w-0"
+    :class="invalid && 'is-invalid'"
     :title="problem ?? undefined"
     :data-test="dataTest"
   >
@@ -12,7 +12,7 @@
       inputmode="numeric"
       min="0"
       step="1"
-      class="h-full w-0 min-w-0 flex-1 bg-transparent px-2.5 text-fg outline-none placeholder:text-fg-muted"
+      class="gx-field-input h-full w-0 flex-1 px-[11px]"
       :placeholder="name"
       :aria-label="t('usageAll.filter.rangeMin', { name })"
       :aria-invalid="invalid || undefined"
@@ -25,7 +25,7 @@
       inputmode="numeric"
       min="0"
       step="1"
-      class="h-full w-0 min-w-0 flex-1 bg-transparent px-2.5 text-fg outline-none placeholder:text-fg-muted"
+      class="gx-field-input h-full w-0 flex-1 px-[11px]"
       :placeholder="t('usageAll.filter.max')"
       :aria-label="t('usageAll.filter.rangeMax', { name })"
       :aria-invalid="invalid || undefined"

@@ -1,15 +1,15 @@
 <template>
   <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="flags-card">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.flags.title') }}</h2>
+      <h2 class="gx-card-title">{{ t('platform.system.flags.title') }}</h2>
       <div class="flex items-center gap-2">
         <GxButton :loading="flags.loading.value" data-test="flags-refresh" @click="flags.reload">{{ t('platform.system.refresh') }}</GxButton>
-        <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="flags-settings-link">
+        <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body gx-link" data-test="flags-settings-link">
           {{ t('platform.system.flags.openSettings') }}
         </RouterLink>
       </div>
     </div>
-    <div v-if="flags.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="flags-error">
+    <div v-if="flags.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="flags-error">
       <span>{{ flags.error.value }}</span>
       <GxButton size="sm" @click="flags.reload">{{ t('house.list.retry') }}</GxButton>
     </div>

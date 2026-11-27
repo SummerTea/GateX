@@ -2,13 +2,13 @@
   <Page>
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="pending-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.pending') }}</h2>
+        <h2 class="gx-card-title">{{ t('platform.system.pending') }}</h2>
         <div class="flex items-center gap-2">
           <GxButton :loading="pending.loading.value" data-test="pending-refresh" @click="pending.reload">{{ t('platform.system.refresh') }}</GxButton>
           <GxButton variant="primary" :loading="draining" :disabled="!canDrain" :title="canDrain ? undefined : drainReason" data-test="drain" @click="drain">{{ t('platform.system.drain') }}</GxButton>
         </div>
       </div>
-      <div v-if="pending.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="pending-error">
+      <div v-if="pending.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="pending-error">
         <span>{{ pending.error.value }}</span>
         <GxButton size="sm" @click="pending.reload">{{ t('house.list.retry') }}</GxButton>
       </div>
@@ -25,10 +25,10 @@
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="preflight-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.preflight') }}</h2>
+        <h2 class="gx-card-title">{{ t('platform.system.preflight') }}</h2>
         <GxButton :loading="preflight.loading.value" data-test="preflight-refresh" @click="preflight.reload">{{ t('platform.system.refresh') }}</GxButton>
       </div>
-      <div v-if="preflight.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="preflight-error">
+      <div v-if="preflight.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="preflight-error">
         <span>{{ preflight.error.value }}</span>
         <GxButton size="sm" @click="preflight.reload">{{ t('house.list.retry') }}</GxButton>
       </div>
@@ -47,15 +47,15 @@
     <FeatureFlagsCard />
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="reconcile-card">
-      <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.reconcile') }}</h2>
-      <label class="flex items-start gap-2 text-body text-fg">
+      <h2 class="gx-card-title">{{ t('platform.system.reconcile') }}</h2>
+      <label class="gx-check-label items-start">
         <input v-model="containTampered" type="checkbox" class="gx-checkbox mt-0.5" data-test="contain-tampered" />
         <span>{{ t('platform.system.containTampered') }}</span>
       </label>
       <div>
         <GxButton variant="primary" :loading="reconciling" data-test="reconcile-run" @click="askReconcile = true">{{ t('platform.system.runReconcile') }}</GxButton>
       </div>
-      <p v-if="reconcileError" class="text-caption text-danger-500" data-test="reconcile-error">{{ reconcileError }}</p>
+      <p v-if="reconcileError" class="gx-form-error" data-test="reconcile-error">{{ reconcileError }}</p>
       <ReconcileResult v-if="report" :report="report" :busy="busy" @contain="askContain = $event" />
     </section>
 

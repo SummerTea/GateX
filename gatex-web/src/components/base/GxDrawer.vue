@@ -3,7 +3,7 @@
     <Transition name="drawer">
       <div
         v-if="show"
-        class="fixed inset-0 flex justify-end bg-[rgba(0,0,0,0.45)]"
+        class="drawer-mask fixed inset-0 flex justify-end"
         :style="{ zIndex }"
         @mousedown="onOverlayDown"
         @mouseup="onOverlayUp"
@@ -14,12 +14,12 @@
           aria-modal="true"
           :aria-labelledby="titleId"
           tabindex="-1"
-          class="drawer-panel flex h-full flex-col bg-surface text-fg shadow-[-6px_0_16px_0_rgba(0,0,0,0.08),-3px_0_6px_-4px_rgba(0,0,0,0.12),-9px_0_28px_8px_rgba(0,0,0,0.05)] outline-none"
+          class="drawer-panel flex h-full flex-col text-fg outline-none"
           :style="{ width: `min(${widthPx}, 92vw)` }"
           @keydown="(e) => trapTab(e, panelRef)"
         >
           <!-- AIStack .app-drawer: 48px header, the close mark before the title (antd), 24px gutters -->
-          <div class="flex min-h-[48px] shrink-0 items-center gap-3 border-b border-border px-6 py-[13px]">
+          <div class="drawer-header flex shrink-0 items-center gap-3">
             <button
               v-if="showCloseButton"
               type="button"
@@ -29,14 +29,14 @@
             >
               <GxIcon name="close" size="16px" />
             </button>
-            <h3 :id="titleId" class="min-w-0 flex-1 truncate text-emphasis font-semibold leading-[22px] text-fg">{{ title }}</h3>
+            <h3 :id="titleId" class="drawer-title min-w-0 flex-1 truncate">{{ title }}</h3>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-5">
+          <div class="drawer-body min-h-0 flex-1 overflow-y-auto">
             <slot></slot>
           </div>
 
-          <div v-if="$slots.footer" class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-6 py-[9px]">
+          <div v-if="$slots.footer" class="drawer-footer flex shrink-0 items-center justify-end gap-2">
             <slot name="footer"></slot>
           </div>
         </div>

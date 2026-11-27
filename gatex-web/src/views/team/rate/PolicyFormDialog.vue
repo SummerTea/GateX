@@ -20,7 +20,7 @@
         <GxToggle v-model="form.is_default" aria-labelledby="rate-default-label" aria-describedby="rate-default-desc" data-test="rate-default" />
       </div>
       <RuleEditor v-for="kind in KINDS" :key="kind" :kind="kind" :rules="form[kind]" :errors="tried ? errorsOf[kind] : []" @add="form[kind].push(emptyRule())" @remove="(i) => form[kind].splice(i, 1)" @patch="(i, p) => Object.assign(form[kind][i], p)" />
-      <p v-if="formError" class="text-caption text-danger-500" data-test="rate-form-error">{{ formError }}</p>
+      <p v-if="formError" class="gx-form-error" data-test="rate-form-error">{{ formError }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="emit('close')">{{ t('common.cancel') }}</GxButton>

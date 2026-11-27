@@ -23,9 +23,9 @@
         <section v-show="current || step === 1" class="space-y-4" data-test="vd-step-1">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label for="vd-preset" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.preset') }} <span class="text-danger-500">*</span></label>
+              <label for="vd-preset" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('platform.providers.onboard.preset') }}</label>
               <GxSelect id="vd-preset" :model-value="form.preset || null" :options="presetOptions" :error="!!msg('preset')" searchable data-test="vd-preset" @update:model-value="(v) => onPreset(String(v ?? ''))" />
-              <p v-if="msg('preset')" class="mt-1 text-caption text-danger-500">{{ msg('preset') }}</p>
+              <p v-if="msg('preset')" class="gx-form-error">{{ msg('preset') }}</p>
             </div>
             <GxInput id="vd-name" :model-value="form.name" :label="t('platform.providers.form.name')" :error="msg('name')" required maxlength="100" data-test="vd-name" @update:model-value="onName" />
             <GxInput id="vd-base-url" v-model="form.base_url" class="sm:col-span-2" :label="t('platform.providers.onboard.baseUrl')" :error="msg('base_url')" required maxlength="500" data-test="vd-base-url" />
@@ -43,7 +43,7 @@
               data-test="vd-api-key"
             />
             <div v-if="form.preset && platform === 'openai'">
-              <label for="vd-protocol" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.protocol') }}</label>
+              <label for="vd-protocol" class="gx-form-label">{{ t('platform.providers.onboard.protocol') }}</label>
               <GxSelect id="vd-protocol" v-model="form.openai_protocol" :options="protocolOptions" :searchable="false" data-test="vd-protocol" />
             </div>
             <div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
@@ -56,47 +56,47 @@
 
         <section v-show="current || step === 2" :class="['space-y-3', current && 'border-t border-border pt-4']" data-test="vd-step-2">
           <span v-if="current" class="block text-body font-medium text-fg">{{ t('platform.providers.onboard.models') }}</span>
-          <div class="overflow-x-auto rounded border border-border">
-            <table class="w-full text-body">
-              <thead class="bg-surface-2 text-left text-fg-muted">
+          <div class="gx-table-frame overflow-x-auto">
+            <table class="gx-table">
+              <thead class="text-left">
                 <tr>
-                  <th class="w-10 px-2 py-1.5"><span class="sr-only">{{ t('platform.providers.onboard.pick') }}</span></th>
-                  <th class="px-2 py-1.5 font-normal">{{ t('platform.providers.onboard.upstream') }}</th>
-                  <th class="px-2 py-1.5 font-normal">{{ t('platform.providers.onboard.code') }}</th>
-                  <th class="w-[130px] px-2 py-1.5 font-normal">{{ t('catalogAdmin.form.modelType') }}</th>
-                  <th class="w-[130px] px-2 py-1.5 font-normal">{{ t('catalogAdmin.form.contextWindow') }}</th>
-                  <th class="w-10 px-2 py-1.5"><span class="sr-only">{{ t('team.col.actions') }}</span></th>
+                  <th class="w-10"><span class="sr-only">{{ t('platform.providers.onboard.pick') }}</span></th>
+                  <th>{{ t('platform.providers.onboard.upstream') }}</th>
+                  <th>{{ t('platform.providers.onboard.code') }}</th>
+                  <th class="w-[130px]">{{ t('catalogAdmin.form.modelType') }}</th>
+                  <th class="w-[130px]">{{ t('catalogAdmin.form.contextWindow') }}</th>
+                  <th class="w-10"><span class="sr-only">{{ t('team.col.actions') }}</span></th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-border">
+              <tbody>
                 <tr v-for="(m, i) in form.models" :key="i" :data-row="i" :data-locked="m.locked || undefined" :class="!m.on && 'opacity-60'">
-                  <td class="px-2 py-1.5 align-top">
-                    <input v-if="!m.manual" v-model="m.on" type="checkbox" class="mt-2 h-4 w-4 accent-brand-600" :disabled="m.locked" :aria-label="t('platform.providers.onboard.pickOf', { name: m.upstream })" data-test="vd-pick" />
+                  <td class="align-top">
+                    <input v-if="!m.manual" v-model="m.on" type="checkbox" class="gx-checkbox mt-2 accent-brand-600" :disabled="m.locked" :aria-label="t('platform.providers.onboard.pickOf', { name: m.upstream })" data-test="vd-pick" />
                   </td>
-                  <td class="px-2 py-1.5 align-top">
+                  <td class="align-top">
                     <GxInput :model-value="m.upstream" :aria-label="t('platform.providers.onboard.upstream')" :error="msg(`models.${i}.upstream`)" :disabled="!m.on || m.locked" maxlength="200" data-test="vd-upstream" @update:model-value="(v) => onUpstream(m, v)" />
                   </td>
-                  <td class="px-2 py-1.5 align-top">
+                  <td class="align-top">
                     <GxInput :model-value="m.code" :aria-label="t('platform.providers.onboard.code')" :error="msg(`models.${i}.code`)" :disabled="!m.on || m.locked" maxlength="128" data-test="vd-code" @update:model-value="(v) => onCode(m, v)" />
                   </td>
-                  <td class="px-2 py-1.5 align-top">
+                  <td class="align-top">
                     <GxSelect v-model="m.model_type" :options="typeOptions" :searchable="false" :disabled="!m.on" :aria-label="t('catalogAdmin.form.modelType')" />
                   </td>
-                  <td class="px-2 py-1.5 align-top">
+                  <td class="align-top">
                     <GxInput v-model="m.context_window" :aria-label="t('catalogAdmin.form.contextWindow')" :error="msg(`models.${i}.context_window`)" :disabled="!m.on" inputmode="numeric" data-test="vd-context" />
                   </td>
-                  <td class="px-2 py-1.5 align-top">
+                  <td class="align-top">
                     <span v-if="m.locked" class="mt-2 inline-flex px-1 text-fg-muted" role="img" :title="t('platform.providers.onboard.locked')" :aria-label="t('platform.providers.onboard.locked')" data-test="vd-locked"><GxIcon name="lock" size="14px" /></span>
-                    <button v-else-if="m.manual" type="button" class="mt-1.5 px-1 text-fg-muted hover:text-fg" :aria-label="t('platform.providers.form.remove', { name: m.upstream || m.code })" data-test="vd-remove" @click="form.models.splice(i, 1)">×</button>
+                    <button v-else-if="m.manual" type="button" class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only mt-1 text-tertiary hover:text-fg" :aria-label="t('platform.providers.form.remove', { name: m.upstream || m.code })" data-test="vd-remove" @click="form.models.splice(i, 1)">×</button>
                   </td>
                 </tr>
                 <tr v-if="form.models.length === 0">
-                  <td colspan="6" class="px-3 py-3 text-fg-muted" data-test="vd-no-models">{{ t('platform.providers.onboard.noModels') }}</td>
+                  <td colspan="6" class="py-3" data-test="vd-no-models">{{ t('platform.providers.onboard.noModels') }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p v-if="msg('models')" class="text-caption text-danger-500" data-test="vd-models-error">{{ msg('models') }}</p>
+          <p v-if="msg('models')" class="gx-form-error" data-test="vd-models-error">{{ msg('models') }}</p>
           <div class="flex flex-wrap gap-2">
             <GxButton size="sm" data-test="vd-add-model" @click="form.models.push(blankModel())">
               <template #icon><GxIcon name="plus" /></template>
@@ -104,7 +104,7 @@
             </GxButton>
             <DiscoverModels size="sm" :body="discoverBody" :existing="pickedUpstreams" @pick="onDiscovered" />
           </div>
-          <label v-if="!current" class="flex items-center gap-2 text-body text-fg">
+          <label v-if="!current" class="gx-check-label">
             <GxToggle v-model="form.create_drafts" data-test="vd-drafts-toggle" />
             {{ t('platform.providers.onboard.createDrafts') }}
           </label>

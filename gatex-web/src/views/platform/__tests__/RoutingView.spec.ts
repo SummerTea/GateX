@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=groups-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('[data-test=groups-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (name: string) => rows().find((r) => r.querySelector('td')!.textContent!.trim().startsWith(name))!
 const names = () => rows().map((r) => r.querySelector('td')!.textContent!.trim())
 const cells = (r: Element) => [...r.querySelectorAll('td')].map((td) => td.textContent!.replace(/\s+/g, ' ').trim())
@@ -476,7 +476,7 @@ describe('RoutingView: account scheduling', () => {
     click(rowOf(name).querySelector('[data-test=edit-accounts]'))
     await waitFor(() => !!$('[data-test=accounts-table] [data-test=priority]') || !!$('[data-test=accounts-empty]'))
   }
-  const accountRows = () => $$('[data-test=accounts-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse'))
+  const accountRows = () => $$('[data-test=accounts-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton'))
   const accountRow = (name: string) => accountRows().find((r) => r.querySelector('td')!.textContent!.includes(name))!
   const cellOf = (name: string, field: string) => accountRow(name).querySelector<HTMLElement>(`[data-test=${field}]`)!
   const shown = (name: string, field: string) => cellOf(name, field).querySelector('[data-test=cell-edit]')!.textContent!.trim()

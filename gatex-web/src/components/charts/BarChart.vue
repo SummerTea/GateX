@@ -1,5 +1,5 @@
 <template>
-  <p v-if="items.length === 0" class="flex items-center justify-center text-body text-ink-400" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <GxEmpty v-if="items.length === 0" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
   <div v-else ref="root" class="flex flex-col" :style="{ height: `${height}px` }" role="img" :aria-label="ariaLabel || t('chart.bar')" data-test="chart-bar">
     <!-- The bars have the track to themselves: 100% of it is the largest value, whatever the labels below need. -->
     <div class="flex min-h-0 flex-1" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-track">
@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+import GxEmpty from '../base/GxEmpty.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { axisMax, type ChartPoint } from './scale'

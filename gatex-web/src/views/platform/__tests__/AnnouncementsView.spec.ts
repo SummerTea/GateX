@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=ann-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('[data-test=ann-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const cells = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
 const rowOf = (title: string) => rows().find((r) => cells(r)[0] === title)!
 const lists = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/admin/announcements')
@@ -226,7 +226,7 @@ describe('AnnouncementsView: delete and read status', () => {
   it('已读情况 lists the upstream users with when each read it', async () => {
     await mount()
     click(await menuItem(rowOf('新模型上线').querySelector('[data-test=row-more]')!, '已读情况'))
-    await waitFor(() => $$('[data-test=ann-reads] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse')).length > 0)
+    await waitFor(() => $$('[data-test=ann-reads] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton')).length > 0)
     const call = cap.where('GET', '/admin/announcements/2/read-status')
     expect(call).toHaveLength(1)
     expect(call[0].params).toMatchObject({ page: 1, page_size: 20 })

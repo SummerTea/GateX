@@ -553,119 +553,125 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* antd Select（AIStack tokens：30px、4px 圆角、--border-primary 描边、hover 加深、展开/聚焦边框变蓝无阴影） */
+/* antd Select + antdComponentTokens.Select (styles read the design tokens only) */
 .select-trigger {
-  @apply flex h-ctl w-full cursor-pointer items-center justify-between gap-1 rounded bg-white px-[11px] text-body text-fg;
-  border: 1px solid var(--border-primary);
+  @apply flex w-full cursor-pointer items-center justify-between gap-1 px-[11px];
+  height: var(--select-height);
+  border: 1px solid var(--select-border);
+  border-radius: var(--select-radius);
+  background: var(--select-selector-bg);
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: 20px;
   outline: none;
 }
 .select-trigger:hover {
-  border-color: rgba(17, 20, 24, 0.3);
+  border-color: var(--select-hover-border);
 }
 .select-trigger:focus-visible,
 .select-trigger-open,
 .select-trigger-open:hover {
-  border-color: #1b52ab;
-  outline: none;
+  border-color: var(--select-active-border);
 }
-
 .select-trigger-error,
 .select-trigger-error:hover {
-  border-color: #cd4246;
+  border-color: var(--color-error);
 }
-
 .select-trigger-disabled,
 .select-trigger-disabled:hover {
   @apply cursor-not-allowed;
-  color: rgba(0, 0, 0, 0.25);
-  background: rgba(0, 0, 0, 0.04);
-  border-color: var(--border-primary);
+  color: var(--color-text-disabled);
+  background: var(--color-bg-container-disabled);
+  border-color: var(--select-border);
 }
-
 .select-value {
   @apply flex-1 truncate text-left;
 }
 .select-value-placeholder {
-  color: #6e7780;
+  color: var(--select-placeholder);
 }
-
 .select-icon {
-  @apply flex flex-shrink-0 items-center text-ink-300;
+  @apply flex flex-shrink-0 items-center;
+  color: var(--color-text-quaternary);
 }
-
 .select-clear {
-  @apply flex flex-shrink-0 cursor-pointer items-center justify-center rounded text-ink-400 transition-colors;
+  @apply flex flex-shrink-0 cursor-pointer items-center justify-center rounded transition-colors;
+  color: var(--color-icon);
 }
 .select-clear:hover {
-  @apply text-ink-500;
+  color: var(--color-icon-hover);
 }
 </style>
 
 <style>
-/* antd Select 下拉面板：4px 内边距、4px 圆角、二级投影；选中淡蓝底 + brand-600 + 600 字重，悬停 ink-100 */
+/* antd Select dropdown: the popover surface, 4px padding, options with the item tokens */
 .select-dropdown-portal {
-  @apply w-max min-w-[120px] overflow-hidden rounded bg-white text-fg;
-  box-shadow:
-    0 6px 16px 0 rgba(0, 0, 0, 0.08),
-    0 3px 6px -4px rgba(0, 0, 0, 0.12),
-    0 9px 28px 8px rgba(0, 0, 0, 0.05);
+  @apply w-max min-w-[120px] overflow-hidden;
+  border-radius: var(--dropdown-radius);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--box-shadow-secondary);
   pointer-events: auto !important;
 }
-
 .select-dropdown-portal .select-search {
-  @apply flex items-center gap-2 border-b border-border px-3 py-1.5 text-ink-400;
+  @apply flex items-center gap-2 px-3 py-1.5;
+  border-bottom: 1px solid var(--border);
+  color: var(--color-text-tertiary);
 }
-
 .select-dropdown-portal .select-search-input {
-  @apply flex-1 bg-transparent text-body text-fg focus:outline-none;
+  @apply flex-1 bg-transparent focus:outline-none;
+  color: var(--color-text);
+  font-size: var(--font-size);
 }
 .select-dropdown-portal .select-search-input::placeholder {
-  color: #6e7780;
+  color: var(--color-text-placeholder);
 }
-
 .select-dropdown-portal .select-options {
   @apply max-h-80 overflow-y-auto p-1 outline-none;
 }
-
 .select-dropdown-portal .select-option {
-  @apply flex min-h-ctl cursor-pointer items-center justify-between gap-2 rounded px-3 py-[5px] text-body text-fg;
+  @apply flex cursor-pointer items-center justify-between gap-2 px-3 py-[5px];
+  min-height: var(--control-height);
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
   pointer-events: auto !important;
 }
 .select-dropdown-portal .select-option:hover,
 .select-dropdown-portal .select-option-focused {
-  @apply bg-ink-100;
+  background: var(--select-option-active-bg);
 }
-
 .select-dropdown-portal .select-option-selected,
 .select-dropdown-portal .select-option-selected:hover,
 .select-dropdown-portal .select-option-selected.select-option-focused {
-  @apply bg-brand-50 font-semibold text-brand-600;
+  background: var(--select-option-selected-bg);
+  color: var(--select-option-selected-color);
+  font-weight: var(--font-weight-strong);
 }
-
 .select-dropdown-portal .select-option-disabled,
 .select-dropdown-portal .select-option-disabled:hover {
   @apply cursor-not-allowed bg-transparent;
-  color: rgba(0, 0, 0, 0.25);
+  color: var(--color-text-disabled);
 }
-
 .select-dropdown-portal .select-option-group,
 .select-dropdown-portal .select-option-group:hover {
-  @apply min-h-0 cursor-default select-none bg-transparent pt-2 text-caption text-ink-400;
+  @apply min-h-0 cursor-default select-none bg-transparent pt-2;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
 }
-
 .select-dropdown-portal .select-option-label {
   @apply min-w-0 flex-1 truncate text-left;
 }
-
 .select-dropdown-portal .select-empty {
-  @apply px-4 py-6 text-center text-body text-ink-400;
+  @apply px-4 py-6 text-center;
+  font-size: var(--font-size);
+  color: var(--color-text-tertiary);
 }
-
 .select-dropdown-enter-active,
 .select-dropdown-leave-active {
   transition: opacity 0.15s ease;
 }
-
 .select-dropdown-enter-from,
 .select-dropdown-leave-to {
   opacity: 0;

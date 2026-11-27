@@ -4,9 +4,9 @@
       <p class="text-body text-fg" data-test="test-warning">{{ t('platform.providers.test.warning') }}</p>
 
       <div>
-        <label for="pt-model" class="mb-1 block text-body text-fg">{{ t('platform.providers.test.model') }}</label>
+        <label for="pt-model" class="gx-form-label">{{ t('platform.providers.test.model') }}</label>
         <GxSkeleton v-if="modelsLoading" height="32px" />
-        <div v-else-if="modelsError" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="models-error">
+        <div v-else-if="modelsError" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="models-error">
           <span>{{ modelsError }}</span>
           <GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton>
         </div>

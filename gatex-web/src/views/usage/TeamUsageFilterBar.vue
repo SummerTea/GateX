@@ -8,7 +8,7 @@
     <QueryField :label="t('usage.filter.range')">
       <template #default>
         <GxDateRangePicker :start-date="range.from" :end-date="range.to" @change="onRange" />
-        <p v-if="rangeError" class="text-caption text-danger-500" data-test="range-error">{{ rangeError }}</p>
+        <p v-if="rangeError" class="gx-form-error" data-test="range-error">{{ rangeError }}</p>
       </template>
     </QueryField>
     <QueryField :label="t('usage.filter.member')">
@@ -30,7 +30,7 @@
     </QueryField>
     <QueryField label-hidden>
       <template #default="{ id }">
-        <label class="flex h-ctl items-center gap-2 text-body text-fg">
+        <label class="gx-check-label h-ctl">
           <input :id="id" type="checkbox" :checked="filters.subtree" class="gx-checkbox" data-test="subtree" @change="emit('apply', { subtree: ($event.target as HTMLInputElement).checked, member: null })" />
           {{ t('team.members.subtreeHint') }}
         </label>

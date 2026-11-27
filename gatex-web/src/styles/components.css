@@ -1,4 +1,9 @@
-/* 模态框 / 抽屉：GxModal、GxDrawer 依赖的全局规则 */
+/*
+ * Shared component styles with AIStack's look (antd 5 + AIStack tokens, globals.css). Every value is a design token:
+ * read it with var(--…) (src/theme/cssVariables.ts); no colour, size or shadow is written here.
+ */
+
+/* ===== 弹窗（AIStack .app-dialog + antdComponentTokens.Modal） ===== */
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -7,18 +12,13 @@
   align-items: center;
   justify-content: center;
   padding: 12px;
-  /* antd colorBgMask */
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--color-bg-mask);
 }
-
 @media (min-width: 640px) {
   .modal-overlay {
     padding: 24px;
   }
 }
-
-/* AIStack .app-dialog：8px 圆角、--border-primary 外框 + 发丝外环 + 大投影；
-   头部 22/24 留白 + 分隔线，主体滚动，底部 --surface-2 操作区 */
 .modal-content {
   position: relative;
   display: flex;
@@ -29,48 +29,41 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 24px 64px rgba(15, 23, 42, 0.2);
+  border-radius: var(--modal-radius);
+  box-shadow: var(--modal-shadow);
 }
-
 .modal-header {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 22px 20px 18px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  padding: var(--modal-header-padding);
+  border-bottom: var(--modal-header-border);
+  background: var(--modal-header-bg);
 }
-
 .modal-title {
-  font-size: 15px;
+  font-size: var(--font-size-lg);
   line-height: 24px;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
 }
-
 .modal-body {
   flex: 1 1 auto;
   max-height: min(68vh, 720px);
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: var(--modal-body-padding);
 }
-
 .modal-footer {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 16px 24px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-2);
+  padding: var(--modal-footer-padding);
+  border-top: var(--modal-footer-border);
+  background: var(--modal-footer-bg);
 }
-
 @media (max-width: 640px) {
   .modal-header,
   .modal-body,
@@ -79,7 +72,7 @@
   }
 }
 
-/* antd 弹层关闭按钮：22px、--icon 色、hover 浅灰底 */
+/* 弹层关闭按钮（antd：--color-icon，hover --color-icon-hover + --color-bg-text-hover） */
 .overlay-close {
   display: flex;
   flex-shrink: 0;
@@ -87,12 +80,39 @@
   height: 22px;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  color: rgba(0, 0, 0, 0.45);
+  border-radius: var(--border-radius-sm);
+  color: var(--color-icon);
 }
 .overlay-close:hover {
-  color: rgba(0, 0, 0, 0.88);
-  background: rgba(0, 0, 0, 0.06);
+  color: var(--color-icon-hover);
+  background: var(--color-bg-text-hover);
+}
+
+/* ===== 抽屉（AIStack .app-drawer） ===== */
+.drawer-mask {
+  background: var(--color-bg-mask);
+}
+.drawer-panel {
+  background: var(--surface);
+  box-shadow: var(--box-shadow-drawer);
+}
+.drawer-header {
+  min-height: 48px;
+  padding: 13px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-title {
+  font-size: var(--font-size-heading-5);
+  line-height: 22px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+}
+.drawer-body {
+  padding: 20px 24px 28px;
+}
+.drawer-footer {
+  padding: var(--drawer-footer-padding);
+  border-top: 1px solid var(--border);
 }
 
 body.overlay-open {
@@ -111,14 +131,15 @@ body.overlay-open {
 }
 .modal-enter-active .modal-content,
 .modal-leave-active .modal-content {
-  transition: transform 200ms ease-out, opacity 200ms ease-out;
+  transition:
+    transform 200ms ease-out,
+    opacity 200ms ease-out;
 }
 .modal-enter-from .modal-content,
 .modal-leave-to .modal-content {
   transform: translateY(-8px);
   opacity: 0;
 }
-
 .drawer-enter-active,
 .drawer-leave-active {
   transition: opacity 200ms ease;
@@ -135,7 +156,6 @@ body.overlay-open {
 .drawer-leave-to .drawer-panel {
   transform: translateX(100%);
 }
-
 @media (prefers-reduced-motion: reduce) {
   .modal-enter-active,
   .modal-leave-active,
@@ -156,8 +176,8 @@ body.overlay-open {
   gap: 12px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 4px;
-  font-size: 13px;
+  border-radius: var(--border-radius);
+  font-size: var(--font-size);
   line-height: 20px;
   font-weight: 400;
   color: var(--text);
@@ -179,8 +199,6 @@ body.overlay-open {
   background: var(--bg-hover);
   color: var(--text);
 }
-
-/* 分组标题：整行可点，hover 不上底色，只把颜色从 --text-muted 提到 --text */
 .sidebar-section-toggle {
   color: var(--text-muted);
 }
@@ -194,8 +212,6 @@ body.overlay-open {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-
-/* 高度动画：grid-template-rows 1fr <-> 0fr，内容自适应，无需测量 */
 .sidebar-section-body {
   display: grid;
   grid-template-rows: 1fr;
@@ -227,13 +243,6 @@ body.overlay-open {
 .sidebar-section-body[data-state='closed'] .sidebar-section-inner {
   opacity: 0;
 }
-
-/* 顶栏毛玻璃（AIStack .glass） */
-.glass {
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: saturate(160%) blur(8px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sidebar-section-body,
   .sidebar-section-body .sidebar-section-inner {
@@ -241,7 +250,13 @@ body.overlay-open {
   }
 }
 
-/* ===== 按钮（antd Button + AIStack tokens.ts antdComponentTokens.Button） ===== */
+/* 顶栏毛玻璃（AIStack .glass） */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: saturate(160%) blur(8px);
+}
+
+/* ===== 按钮（antd Button + antdComponentTokens.Button） ===== */
 .gx-btn {
   position: relative;
   display: inline-flex;
@@ -251,8 +266,8 @@ body.overlay-open {
   gap: 8px;
   white-space: nowrap;
   border: 1px solid transparent;
-  border-radius: 4px;
-  font-size: 13px;
+  border-radius: var(--btn-radius);
+  font-size: var(--font-size);
   line-height: 20px;
   font-weight: 400;
   cursor: pointer;
@@ -260,108 +275,121 @@ body.overlay-open {
   touch-action: manipulation;
 }
 .gx-btn-sm {
-  height: 24px;
-  padding: 0 7px;
+  height: var(--btn-height-sm);
+  padding: 0 calc(var(--btn-padding-inline-sm) - 1px);
 }
 .gx-btn-md {
-  height: 30px;
-  padding: 0 11px;
+  height: var(--btn-height);
+  padding: 0 calc(var(--btn-padding-inline) - 1px);
 }
 .gx-btn-lg {
-  height: 40px;
-  padding: 0 15px;
+  height: var(--btn-height-lg);
+  padding: 0 calc(var(--btn-padding-inline-lg) - 1px);
 }
 .gx-btn-icon-only.gx-btn-sm {
-  width: 24px;
+  width: var(--btn-height-sm);
   padding: 0;
 }
 .gx-btn-icon-only.gx-btn-md {
-  width: 30px;
+  width: var(--btn-height);
   padding: 0;
 }
 .gx-btn-icon-only.gx-btn-lg {
-  width: 40px;
+  width: var(--btn-height-lg);
   padding: 0;
 }
-/* 默认按钮：白底 + --border-primary 描边 + 极淡投影；hover 掺灰、active 更深，边框不变 */
 .gx-btn-default {
-  background: #ffffff;
-  color: var(--text);
-  border-color: var(--border-primary);
-  box-shadow: 0 1px 2px rgba(17, 20, 24, 0.1);
+  background: var(--btn-default-bg);
+  color: var(--btn-default-color);
+  border-color: var(--btn-default-border);
+  box-shadow: var(--btn-default-shadow);
 }
 .gx-btn-default:not(:disabled):hover {
-  background: #f5f6f7;
+  background: var(--btn-default-hover-bg);
+  color: var(--btn-default-hover-color);
+  border-color: var(--btn-default-hover-border);
 }
 .gx-btn-default:not(:disabled):active {
-  background: #edeff2;
+  background: var(--btn-default-active-bg);
+  color: var(--btn-default-active-color);
+  border-color: var(--btn-default-active-border);
 }
 .gx-btn-default .gx-btn-icon {
   color: var(--icon);
 }
 .gx-btn-primary {
-  background: #2d72d2;
-  border-color: #2d72d2;
-  color: #ffffff;
-  box-shadow: 0 1px 2px rgba(17, 20, 24, 0.1);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--btn-primary-color);
+  box-shadow: var(--btn-primary-shadow);
 }
 .gx-btn-primary:not(:disabled):hover {
-  background: #1b52ab;
-  border-color: #1b52ab;
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 .gx-btn-primary:not(:disabled):active {
-  background: #0f3885;
-  border-color: #0f3885;
+  background: var(--color-primary-active);
+  border-color: var(--color-primary-active);
 }
 .gx-btn-danger {
-  background: #cd4246;
-  border-color: #cd4246;
-  color: #ffffff;
-  box-shadow: 0 1px 2px rgba(17, 20, 24, 0.1);
+  background: var(--color-error);
+  border-color: var(--color-error);
+  color: var(--color-text-light-solid);
+  box-shadow: var(--btn-danger-shadow);
 }
 .gx-btn-danger:not(:disabled):hover {
-  background: #e1696e;
-  border-color: #e1696e;
+  background: var(--color-error-hover);
+  border-color: var(--color-error-hover);
 }
 .gx-btn-danger:not(:disabled):active {
-  background: #bb3c40;
-  border-color: #bb3c40;
+  background: var(--color-error-active);
+  border-color: var(--color-error-active);
 }
-/* Minimal（文字）按钮：hover rgba(gray3,0.15)、active rgba(gray3,0.3) */
 .gx-btn-text {
   background: transparent;
-  color: var(--text);
+  color: var(--color-text);
 }
 .gx-btn-text:not(:disabled):hover {
-  background: rgba(143, 153, 168, 0.15);
+  background: var(--btn-text-hover-bg);
 }
 .gx-btn-text:not(:disabled):active {
-  background: rgba(143, 153, 168, 0.3);
+  background: var(--btn-text-active-bg);
+}
+/* antd filled 默认按钮（color="default" variant="filled"）：QueryFilter 的重置 / 折叠钮 */
+.gx-btn-filled {
+  background: var(--color-fill-tertiary);
+  color: var(--color-text);
+}
+.gx-btn-filled:not(:disabled):hover {
+  background: var(--color-fill-secondary);
+}
+.gx-btn-filled:not(:disabled):active {
+  background: var(--color-fill);
 }
 .gx-btn-link {
   height: auto;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #1b52ab;
+  color: var(--color-link);
 }
 .gx-btn-link:not(:disabled):hover {
-  color: #5291de;
+  color: var(--color-link-hover);
 }
 .gx-btn-link:not(:disabled):active {
-  color: #0f3885;
+  color: var(--color-link-active);
 }
-/* 禁用（官方）：文字 rgba(gray1,0.6)、底 rgba(light_gray1,0.5)、无边框无投影 */
 .gx-btn:disabled {
   cursor: not-allowed;
-  color: rgba(95, 107, 124, 0.6);
+  color: var(--btn-disabled-color);
   box-shadow: none;
 }
 .gx-btn-default:disabled,
 .gx-btn-primary:disabled,
-.gx-btn-danger:disabled {
-  background: rgba(211, 216, 222, 0.5);
-  border-color: transparent;
+.gx-btn-danger:disabled,
+.gx-btn-filled:disabled {
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
 }
 .gx-btn-default:disabled .gx-btn-icon {
   color: inherit;
@@ -371,68 +399,104 @@ body.overlay-open {
   opacity: 0.65;
 }
 
-/* ===== 文本输入（antd Input：--border-primary 描边、hover 加深、聚焦边框变蓝无阴影） ===== */
+/* ===== 文本输入（antdComponentTokens.Input：--input-border、hover 加深、聚焦边框变蓝无阴影） ===== */
 .gx-input {
   width: 100%;
-  border: 1px solid var(--border-primary);
-  border-radius: 4px;
-  background: #ffffff;
-  color: var(--text);
-  font-size: 13px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
   line-height: 20px;
   outline: none;
 }
 .gx-input::placeholder {
-  color: #6e7780;
+  color: var(--color-text-placeholder);
 }
 .gx-input:hover:not(:disabled):not(:focus) {
-  border-color: rgba(17, 20, 24, 0.3);
+  border-color: var(--input-hover-border);
 }
 .gx-input:focus {
-  border-color: #1b52ab;
+  border-color: var(--input-active-border);
 }
 .gx-input[aria-invalid='true'] {
-  border-color: #cd4246;
+  border-color: var(--color-error);
 }
 .gx-input[aria-invalid='true']:hover:not(:disabled) {
-  border-color: #e1696e;
+  border-color: var(--color-error-hover);
 }
 .gx-input:disabled {
   cursor: not-allowed;
-  color: rgba(0, 0, 0, 0.25);
-  background: rgba(0, 0, 0, 0.04);
-  border-color: var(--border-primary);
+  color: var(--color-text-disabled);
+  background: var(--color-bg-container-disabled);
+  border-color: var(--input-border);
 }
 /* 外框类控件（选择器、日期区间、带前后缀的输入）：外框承担描边，内部 input 透明无边 */
 .gx-field {
   display: flex;
   align-items: center;
   width: 100%;
-  border: 1px solid var(--border-primary);
-  border-radius: 4px;
-  background: #ffffff;
-  color: var(--text);
-  font-size: 13px;
+  border: 1px solid var(--picker-border);
+  border-radius: var(--picker-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
   line-height: 20px;
 }
 .gx-field:hover {
-  border-color: rgba(17, 20, 24, 0.3);
+  border-color: var(--picker-hover-border);
 }
 .gx-field:focus-within,
 .gx-field.is-open {
-  border-color: #1b52ab;
+  border-color: var(--picker-active-border);
 }
 .gx-field.is-disabled {
   cursor: not-allowed;
-  color: rgba(0, 0, 0, 0.25);
-  background: rgba(0, 0, 0, 0.04);
-  border-color: var(--border-primary);
+  color: var(--color-text-disabled);
+  background: var(--color-bg-container-disabled);
+  border-color: var(--picker-border);
 }
 .gx-field.is-invalid {
-  border-color: #cd4246;
+  border-color: var(--color-error);
+}
+.gx-field-input {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: 20px;
+  outline: none;
+}
+.gx-field-input::placeholder {
+  color: var(--color-text-placeholder);
 }
 
-/* ===== 标签（antd Tag：22px 高、12px 字、1px 描边、4px 圆角） ===== */
+/* ===== 复选框 / 单选（antdComponentTokens.Checkbox / Radio：16px、选中主色） ===== */
+input[type='checkbox'].gx-checkbox,
+input[type='radio'].gx-radio {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--checkbox-color);
+  cursor: pointer;
+}
+input[type='checkbox'].gx-checkbox:disabled,
+input[type='radio'].gx-radio:disabled {
+  cursor: not-allowed;
+}
+.gx-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+/* ===== 标签（antd Tag：22px、12px 字、1px 描边、--tag-radius） ===== */
 .gx-tag {
   display: inline-flex;
   height: 22px;
@@ -440,99 +504,412 @@ body.overlay-open {
   gap: 4px;
   white-space: nowrap;
   padding: 0 7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--tag-radius);
+  font-size: var(--font-size-sm);
   line-height: 20px;
 }
+.gx-tag-neutral {
+  background: var(--tag-default-bg);
+  color: var(--tag-default-color);
+  border-color: var(--color-border);
+}
+.gx-tag-brand {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  border-color: var(--color-info-border);
+}
+.gx-tag-success {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
+}
+.gx-tag-warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border-color: var(--color-warning-border);
+}
+.gx-tag-danger {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  border-color: var(--color-error-border);
+}
 
-/* ===== 分段控制器（antd Segmented：#f5f5f5 轨道、2px 内边距、选中白底） ===== */
+/* ===== 分段控制器（antd Segmented：--segmented-track-bg 轨道、选中白底 + 三级投影） ===== */
 .gx-segmented {
   display: inline-flex;
   align-items: stretch;
   padding: 2px;
-  border-radius: 4px;
-  background: #f5f5f5;
-  color: #6e7780;
+  border-radius: var(--border-radius);
+  background: var(--segmented-track-bg);
+  color: var(--segmented-item-color);
 }
 .gx-segmented-item {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 26px;
+  min-height: calc(var(--control-height) - 4px);
   padding: 0 11px;
-  border-radius: 2px;
-  font-size: 13px;
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size);
   line-height: 20px;
-  color: #6e7780;
+  color: var(--segmented-item-color);
   cursor: pointer;
   white-space: nowrap;
 }
 .gx-segmented-sm .gx-segmented-item {
-  min-height: 20px;
+  min-height: calc(var(--control-height-sm) - 4px);
   padding: 0 7px;
 }
 .gx-segmented-item:hover:not(.is-selected):not(:disabled):not([aria-disabled='true']) {
-  color: var(--text);
-  background: #f6f7f9;
+  color: var(--color-text);
+  background: var(--segmented-item-hover-bg);
 }
 .gx-segmented-item.is-selected {
-  color: var(--text);
-  background: #ffffff;
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.03),
-    0 1px 6px -1px rgba(0, 0, 0, 0.02),
-    0 2px 4px 0 rgba(0, 0, 0, 0.02);
+  color: var(--color-text);
+  background: var(--segmented-item-selected-bg);
+  box-shadow: var(--box-shadow-tertiary);
 }
 .gx-segmented-item:disabled,
 .gx-segmented-item[aria-disabled='true'] {
   cursor: not-allowed;
-  color: rgba(0, 0, 0, 0.25);
+  color: var(--color-text-disabled);
 }
 
-/* ===== 卡片（AIStack .card：6px 圆角、发丝边框、白底） ===== */
+/* ===== 页签（antdComponentTokens.Tabs） ===== */
+.gx-tabs {
+  display: flex;
+  gap: 32px;
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+.gx-tab {
+  margin-bottom: -1px;
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-tab:hover {
+  color: var(--tabs-item-hover);
+}
+.gx-tab.is-selected {
+  color: var(--tabs-item-selected);
+  border-bottom-color: var(--tabs-ink-bar);
+  text-shadow: 0 0 0.25px currentcolor;
+}
+
+/* ===== 卡片（AIStack .card + CardHeader） ===== */
 .gx-card {
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--surface);
+}
+.gx-card-title {
+  font-size: var(--font-size);
+  line-height: 20px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+}
+.gx-card-subtitle {
+  margin-top: 2px;
+  font-size: var(--font-size-sm);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+/* 表单 / 抽屉内分区标题（AIStack .form-section-title：14px 半粗） */
+.gx-section-title {
+  font-size: var(--font-size-heading-5);
+  line-height: 22px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
 }
 
-/* ===== 提示气泡（antd Tooltip 投影） ===== */
-.gx-tooltip {
-  box-shadow:
-    0 6px 16px 0 rgba(0, 0, 0, 0.08),
-    0 3px 6px -4px rgba(0, 0, 0, 0.12),
-    0 9px 28px 8px rgba(0, 0, 0, 0.05);
+/* ===== 表单（antd 垂直表单：标签 8px 下距、必填 * 在前、帮助与错误 13px） ===== */
+.gx-form-label {
+  display: block;
+  padding-bottom: 8px;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-form-label-required::before {
+  content: '*';
+  display: inline-block;
+  margin-inline-end: 4px;
+  color: var(--color-error);
+  font-family: SimSun, sans-serif;
+  line-height: 1;
+}
+.gx-form-help {
+  margin-top: 4px;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text-description);
+}
+.gx-form-error {
+  margin-top: 4px;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-error);
 }
 
-/* ===== 复选框（antd Checkbox：16px、4px 圆角、未选边框 #738091） ===== */
-input[type='checkbox'].gx-checkbox {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  accent-color: #2d72d2;
+/* ===== 提示框（antd Alert：8px 12px、--border-radius-lg、语义色底与描边、正文色 13px；布局由页面决定） ===== */
+.gx-alert {
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: var(--border-radius-lg);
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+/* antd Alert banner：贴边横幅，无圆角、只留下边线 */
+.gx-alert-banner {
+  padding-block: 8px;
+  border-bottom: 1px solid;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-alert-info {
+  background: var(--color-info-bg);
+  border-color: var(--color-info-border);
+}
+.gx-alert-success {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+}
+.gx-alert-warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+.gx-alert-error {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-border);
+}
+
+/* ===== 链接（antd Typography.Link / link 按钮：无下划线，hover 变浅） ===== */
+.gx-link {
+  color: var(--color-link);
   cursor: pointer;
 }
-
-/* antd filled 默认按钮（color="default" variant="filled"）：灰底无描边，QueryFilter 的重置 / 折叠钮 */
-.gx-btn-filled {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--text);
+.gx-link:hover {
+  color: var(--color-link-hover);
 }
-.gx-btn-filled:not(:disabled):hover {
-  background: rgba(0, 0, 0, 0.06);
-}
-.gx-btn-filled:not(:disabled):active {
-  background: rgba(0, 0, 0, 0.1);
+.gx-link:active {
+  color: var(--color-link-active);
 }
 
-/* 浮层面板（antd 弹出层：无描边、4px 圆角、二级投影） */
+/* ===== 表格（antd Table + antdComponentTokens.Table，GxDataTable 之外的小表也用它） ===== */
+.gx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-table > thead > tr > th {
+  position: relative;
+  height: 36px;
+  padding: 0 var(--table-cell-padding-inline);
+  background: var(--table-header-bg);
+  color: var(--table-header-color);
+  font-weight: var(--table-header-weight);
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--table-border);
+}
+.gx-table > thead > tr > th:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 1.6em;
+  transform: translateY(-50%);
+  background: var(--table-header-split);
+}
+.gx-table > tbody > tr > td {
+  padding: var(--table-cell-padding-block) var(--table-cell-padding-inline);
+  border-bottom: 1px solid var(--table-border);
+}
+.gx-table > tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+.gx-table > tbody > tr:hover > td {
+  background: var(--table-row-hover-bg);
+}
+/* 当前列（如选中的分位）：选中项底色 */
+.gx-table > thead > tr > th.is-current,
+.gx-table > tbody > tr > td.is-current {
+  background: var(--control-item-bg-active);
+}
+.gx-table-frame {
+  overflow: hidden;
+  border: 1px solid var(--table-border);
+  border-radius: var(--border-radius-lg);
+}
+
+/* ===== 描述列表（AIStack 详情页：标签次要色、值主色） ===== */
+.gx-desc-label {
+  color: var(--color-text-secondary);
+}
+.gx-desc-value {
+  color: var(--color-text);
+}
+
+/* ===== 浮层面板（antd 弹出层：无描边、--dropdown-radius、二级投影） ===== */
 .gx-popover {
-  border-radius: 4px;
-  background: #ffffff;
-  box-shadow:
-    0 6px 16px 0 rgba(0, 0, 0, 0.08),
-    0 3px 6px -4px rgba(0, 0, 0, 0.12),
-    0 9px 28px 8px rgba(0, 0, 0, 0.05);
+  border-radius: var(--dropdown-radius);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--box-shadow-secondary);
+}
+.gx-dropdown-menu {
+  padding: 4px;
+  background: var(--color-bg-elevated);
+  border-radius: var(--dropdown-radius);
+  box-shadow: var(--box-shadow-secondary);
+  outline: none;
+}
+.gx-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: var(--control-height);
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  padding: 5px 12px;
+  border-radius: var(--menu-item-radius);
+  font-size: var(--font-size);
+  line-height: 20px;
+  text-align: start;
+  color: var(--menu-item-color);
+  outline: none;
+}
+.gx-menu-item:not(:disabled):hover,
+.gx-menu-item:focus {
+  background: var(--control-item-bg-hover);
+}
+.gx-menu-item:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+}
+.gx-menu-item-danger {
+  color: var(--color-error);
+}
+.gx-menu-item-danger:not(:disabled):hover,
+.gx-menu-item-danger:focus {
+  color: var(--color-text-light-solid);
+  background: var(--color-error);
+}
+
+/* ===== 提示气泡（antd Tooltip：--color-bg-spotlight、二级投影） ===== */
+.gx-tooltip {
+  background: var(--color-bg-spotlight);
+  color: var(--color-text-light-solid);
+  box-shadow: var(--box-shadow-secondary);
+}
+.gx-tooltip-arrow {
+  background: var(--color-bg-spotlight);
+}
+
+/* ===== 开关（antdComponentTokens.Switch：44 x 22、18px 滑块） ===== */
+.gx-switch {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  min-width: 44px;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 100px;
+  background: var(--switch-off-bg);
+  cursor: pointer;
+}
+.gx-switch:not(:disabled):hover {
+  background: var(--switch-off-hover-bg);
+}
+.gx-switch[aria-checked='true'] {
+  background: var(--switch-on-bg);
+}
+.gx-switch[aria-checked='true']:not(:disabled):hover {
+  background: var(--switch-on-hover-bg);
+}
+.gx-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.gx-switch-handle {
+  pointer-events: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-bg-container);
+  box-shadow: var(--switch-handle-shadow);
+  transform: translateX(2px);
+  transition: transform 0.2s ease-in-out;
+}
+.gx-switch[aria-checked='true'] .gx-switch-handle {
+  transform: translateX(24px);
+}
+
+/* ===== 分页（antdComponentTokens.Pagination） ===== */
+.gx-page-item {
+  display: inline-flex;
+  min-width: var(--pagination-item-size);
+  height: var(--pagination-item-size);
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--pagination-radius);
+  background: var(--pagination-item-bg);
+  font-size: var(--pagination-font-size);
+  color: var(--pagination-item-color);
+}
+.gx-page-item:not(:disabled):hover {
+  background: var(--pagination-item-hover-bg);
+  color: var(--pagination-item-hover-color);
+}
+.gx-page-item.is-active,
+.gx-page-item.is-active:hover {
+  border-color: var(--color-primary);
+  background: var(--pagination-item-active-bg);
+  color: var(--pagination-item-active-color);
+  font-weight: var(--font-weight-strong);
+}
+.gx-page-item:disabled {
+  cursor: not-allowed;
+  color: var(--pagination-item-color-disabled);
+}
+.gx-page-item.is-ellipsis,
+.gx-page-item.is-ellipsis:hover {
+  cursor: default;
+  background: transparent;
+  color: var(--pagination-item-color-disabled);
+}
+
+/* ===== 骨架屏（AIStack globals.css .skeleton） ===== */
+.gx-skeleton {
+  background: linear-gradient(90deg, var(--skeleton-from) 25%, var(--skeleton-to) 50%, var(--skeleton-from) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: var(--border-radius);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gx-skeleton {
+    animation: none;
+  }
+}
+
+/* ===== 空态插图（antd Empty.PRESENTED_IMAGE_SIMPLE，AIStack 用 ink 色阶着色） ===== */
+.gx-empty-image ellipse {
+  fill: var(--skeleton-to);
+}
+.gx-empty-image g[stroke] {
+  stroke: var(--color-text-quaternary);
+}
+.gx-empty-image path[fill] {
+  fill: var(--surface-2);
 }

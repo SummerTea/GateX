@@ -4,7 +4,7 @@
       <template #help>
         <GxTooltip trigger="click" :content="t('dash.trend.ttftHelp')">
           <template #trigger>
-            <button type="button" :title="t('dash.trend.ttftHelp')" :aria-label="t('dash.trend.ttft')" class="inline-flex h-5 w-5 items-center justify-center rounded text-caption font-normal text-ink-400 hover:text-brand-500" data-test="ttft-help-trigger"><GxIcon name="info" /></button>
+            <button type="button" :title="t('dash.trend.ttftHelp')" :aria-label="t('dash.trend.ttft')" class="gx-btn gx-btn-text h-5 w-5 min-w-0 p-0 text-caption font-normal text-tertiary hover:text-brand-500" data-test="ttft-help-trigger"><GxIcon name="info" /></button>
           </template>
         </GxTooltip>
       </template>

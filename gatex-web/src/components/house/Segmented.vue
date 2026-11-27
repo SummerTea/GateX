@@ -12,7 +12,7 @@
         :data-value="o.value"
         @click="emit('update:modelValue', o.value)"
       >
-        {{ o.label }}<span v-if="o.count" class="tabular-nums text-ink-400" data-test="segmented-count">{{ o.count }}</span>
+        {{ o.label }}<span v-if="o.count" class="tabular-nums text-tertiary" data-test="segmented-count">{{ o.count }}</span>
       </button>
     </span>
     <!-- Why an option cannot be picked is said next to the switch, not in a tooltip. -->

@@ -154,8 +154,8 @@ describe('ProfileView: password', () => {
   it('a wrong current password is rejected with the translated reason and the old one keeps working', async () => {
     const { session } = await open()
     await submitPassword('not-my-password', 'brand-new-pw-1')
-    await waitFor(() => !!$('[data-test=profile-password] p.text-danger-500'))
-    expect($('[data-test=profile-password] p.text-danger-500')!.textContent).toBe('当前密码错误')
+    await waitFor(() => !!$('[data-test=profile-password] p.gx-form-error'))
+    expect($('[data-test=profile-password] p.gx-form-error')!.textContent).toBe('当前密码错误')
     expect(cap.where('POST', '/gatex/auth/change-password')).toHaveLength(1)
     expect(cap.where('POST', '/gatex/auth/change-password')[0].body).toEqual({ old: 'not-my-password', new: 'brand-new-pw-1' })
     expect(session.mustChangePassword).toBe(false)
@@ -168,7 +168,7 @@ describe('ProfileView: password', () => {
   ])('policy: %s is refused before any request', async (_n, next, again, message) => {
     await open()
     await submitPassword('gatex123', next, again)
-    expect($('[data-test=profile-password] p.text-danger-500')!.textContent).toBe(message)
+    expect($('[data-test=profile-password] p.gx-form-error')!.textContent).toBe(message)
     expect(cap.where('POST', '/gatex/auth/change-password')).toHaveLength(0)
   })
 
@@ -176,8 +176,8 @@ describe('ProfileView: password', () => {
     await open()
     setMockFault({ method: 'POST', path: '/gatex/auth/change-password', status: 400, body: { code: 400, message: 'password must be 8 to 72 bytes', reason: 'INVALID_PASSWORD' }, times: 1 })
     await submitPassword('gatex123', 'brand-new-pw-1')
-    await waitFor(() => !!$('[data-test=profile-password] p.text-danger-500'))
-    expect($('[data-test=profile-password] p.text-danger-500')!.textContent).toBe('新密码长度需为 8 至 72 字节')
+    await waitFor(() => !!$('[data-test=profile-password] p.gx-form-error'))
+    expect($('[data-test=profile-password] p.gx-form-error')!.textContent).toBe('新密码长度需为 8 至 72 字节')
   })
 
   it('a correct change succeeds, and only the new password signs in afterwards', async () => {
@@ -189,7 +189,7 @@ describe('ProfileView: password', () => {
     await flushPromises()
     const f = passwordInputs()
     expect([f.old!.value, f.next!.value, f.again!.value]).toEqual(['', '', ''])
-    expect($('[data-test=profile-password] p.text-danger-500')).toBeNull()
+    expect($('[data-test=profile-password] p.gx-form-error')).toBeNull()
     const { login } = await import('@/api/gatexAuth')
     await expect(login('alice@gatex.dev', 'gatex123')).rejects.toMatchObject({ reason: 'INVALID_CREDENTIALS' })
     await expect(login('alice@gatex.dev', 'brand-new-pw-1')).resolves.toBeTruthy()

@@ -17,7 +17,7 @@ const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
 /** The requests to exactly this path (`ops('request-errors/60')` would also match `.../60/upstream-errors`). */
 const exact = (name: string) => cap.calls.filter((c) => c.method === 'GET' && c.url.endsWith(`/admin/ops/${name}`))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
-const rowsOf = (root: string) => $$(`${root} tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rowsOf = (root: string) => $$(`${root} tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const errorRows = () => rowsOf('[data-test=ops-errors-drawer]')
 const requestRows = () => rowsOf('[data-test=ops-requests-drawer]')
 
@@ -92,7 +92,7 @@ describe('运维监控: 并发 / 排队', () => {
     setMockFault({ method: 'GET', path: '/admin/ops/user-concurrency', delayMs: 400, times: 1 })
     click($('[data-test=ops-conc-view] [data-value="user"]'))
     await waitFor(() => !$('[data-test=ops-conc-rows]'))
-    expect($('[data-test=ops-concurrency] .animate-pulse')).not.toBeNull()
+    expect($('[data-test=ops-concurrency] .gx-skeleton')).not.toBeNull()
     await waitFor(() => rows().length === 3)
     click($('[data-test=ops-conc-view] [data-value="resource"]'))
     await waitFor(() => rows().length === 2)
@@ -630,7 +630,7 @@ describe('运维监控: 告警事件', () => {
     expect(detail).toContain('7.5 / 5')
     // the real events have no `dimensions`: there is no "范围" line, and it is no longer asked
     expect($$('[data-test=ops-alert-detail] dt').map((d) => d.textContent)).not.toContain('范围')
-    await waitFor(() => !$('[data-test=ops-alert-history] .animate-pulse'))
+    await waitFor(() => !$('[data-test=ops-alert-history] .gx-skeleton'))
     // the history asks for the window only (no platform, no group: the list reads none) and keeps the rows of the same rule
     const history = ops('alert-events').at(-1)!.params
     expect(history).toMatchObject({ limit: 20, time_range: '7d' })

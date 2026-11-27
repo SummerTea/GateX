@@ -1,6 +1,6 @@
 <template>
   <div
-    :class="['animate-pulse bg-surface-2', variant === 'circle' ? 'rounded-full' : 'rounded', customClass]"
+    :class="['gx-skeleton', variant === 'circle' && 'rounded-full', customClass]"
     :style="style"
   ></div>
 </template>

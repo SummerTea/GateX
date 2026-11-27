@@ -1,7 +1,7 @@
 <template>
   <section class="grid grid-cols-1 gap-4 xl:grid-cols-3" data-test="drill-trends">
     <div v-for="c in cards" :key="c.key" class="min-w-0 rounded-lg border border-border bg-surface p-4" :data-test="`drill-trend-${c.key}`">
-      <h3 class="mb-3 text-body font-semibold text-ink-900">{{ c.title }}</h3>
+      <h3 class="gx-card-title mb-4">{{ c.title }}</h3>
       <GxSkeleton v-if="c.source.loading && !c.source.data" height="200px" />
       <PanelError v-else-if="c.source.error" :message="c.source.error" :data-test="`drill-trend-${c.key}-error`" @retry="c.key === 'latency' ? emit('retry-latency') : emit('retry')" />
       <LineChart v-else :series="c.series" :height="180" :aria-label="c.title" :format-value="c.format" />

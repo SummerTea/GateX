@@ -4,7 +4,7 @@
       <GxInput id="user-create-email" v-model="form.email" type="email" :label="t('team.members.email')" :error="errors.email" required maxlength="254" autocomplete="off" />
       <GxInput id="user-create-name" v-model="form.name" :label="t('team.members.name')" maxlength="100" autocomplete="off" />
       <p class="text-body text-fg-muted" data-test="user-create-note">{{ t('platform.users.createNote') }}</p>
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="user-create-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="user-create-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="emit('close')">{{ t('common.cancel') }}</GxButton>

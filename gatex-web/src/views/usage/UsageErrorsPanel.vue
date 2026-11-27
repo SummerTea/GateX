@@ -22,11 +22,11 @@
     <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="md" @close="drawer.open = false">
       <div class="space-y-4 p-4" data-test="error-detail-body">
         <GxSkeleton v-if="drawer.loading" height="160px" />
-        <p v-else-if="drawer.error" class="text-body text-danger-500" data-test="error-detail-failed">{{ drawer.error }}</p>
+        <p v-else-if="drawer.error" class="gx-form-error" data-test="error-detail-failed">{{ drawer.error }}</p>
         <template v-else-if="drawer.data">
           <KeyValue label-width="112px" :items="detailItems" />
           <section v-if="drawer.data.error_body" class="space-y-1">
-            <h4 class="text-body font-medium text-fg">{{ t('usage.field.errorBody') }}</h4>
+            <h4 class="gx-card-title">{{ t('usage.field.errorBody') }}</h4>
             <pre class="max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="error-body">{{ drawer.data.error_body }}</pre>
           </section>
         </template>

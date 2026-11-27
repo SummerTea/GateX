@@ -11,7 +11,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const bodyRows = (sel: string) => $$(`${sel} tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const bodyRows = (sel: string) => $$(`${sel} tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const cells = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
 const policyRows = () => bodyRows('[data-test=rate-policies]')
 const bindingRows = () => bodyRows('[data-test=rate-bindings]')

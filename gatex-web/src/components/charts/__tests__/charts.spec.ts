@@ -51,7 +51,8 @@ describe('LineChart', () => {
   it('empty data renders the empty text, no svg', () => {
     mountReal(LineChart, { props: { points: [] } })
     expect(html().querySelector('[data-test=chart-empty]')!.textContent).toBe('暂无数据')
-    expect(html().querySelector('svg')).toBeNull()
+    // the antd empty picture only, no chart
+    expect(html().querySelector('svg[role=img]')).toBeNull()
   })
 
   it('one point: a dot, no line path, the label once', () => {

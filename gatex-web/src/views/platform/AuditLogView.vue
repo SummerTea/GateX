@@ -65,19 +65,19 @@
     <GxDrawer :show="drawer.open" :title="t('audit.detailTitle')" size="lg" @close="drawer.open = false">
       <div class="space-y-4" data-test="audit-detail-body">
         <GxSkeleton v-if="drawer.loading" height="200px" />
-        <p v-else-if="drawer.error" class="text-body text-danger-500" data-test="audit-detail-error">{{ drawer.error }}</p>
+        <p v-else-if="drawer.error" class="gx-form-error" data-test="audit-detail-error">{{ drawer.error }}</p>
         <template v-else-if="drawer.data">
           <KeyValue label-width="112px" :items="detailItems" />
           <section v-if="drawer.data.extraText" class="space-y-1">
             <div class="flex items-center justify-between gap-2">
-              <h4 class="text-body font-medium text-fg">{{ t('audit.extra') }}</h4>
+              <h4 class="gx-card-title">{{ t('audit.extra') }}</h4>
               <!-- The copy is what the server sent, not the indented view. -->
               <CopyButton :value="drawer.data.extraText" />
             </div>
             <pre class="max-h-[360px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="audit-extra">{{ formatJson(drawer.data.extraText) ?? drawer.data.extraText }}</pre>
           </section>
           <section v-if="drawer.data.request_body" class="space-y-1">
-            <h4 class="text-body font-medium text-fg">{{ t('audit.requestBody') }}</h4>
+            <h4 class="gx-card-title">{{ t('audit.requestBody') }}</h4>
             <pre class="max-h-[360px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="audit-request-body">{{ formatJson(drawer.data.request_body) ?? drawer.data.request_body }}</pre>
           </section>
         </template>

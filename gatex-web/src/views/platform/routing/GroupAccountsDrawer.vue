@@ -63,7 +63,7 @@
             />
           </template>
           <template #cell-actions="{ row }">
-            <RouterLink :to="{ path: '/platform/providers', query: { search: row.name } }" class="text-body text-brand-500 hover:text-brand-600" data-test="provider-link">
+            <RouterLink :to="{ path: '/platform/providers', query: { search: row.name } }" class="text-body gx-link" data-test="provider-link">
               {{ t('routing.accountsDrawer.providers') }}
             </RouterLink>
           </template>

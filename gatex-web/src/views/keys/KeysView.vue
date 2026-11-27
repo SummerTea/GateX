@@ -12,7 +12,7 @@
 
     <div
       v-if="groups.error.value"
-      class="flex items-center justify-between gap-3 rounded-lg border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg"
+      class="gx-alert gx-alert-warning flex items-center justify-between gap-3"
       data-test="groups-error"
     >
       <span>{{ t('keys.groupsFailed', { message: groups.error.value }) }}</span>
@@ -114,7 +114,7 @@
 
     <GxModal :show="!!created" :title="t('keys.created.title')" size="md" :close-on-escape="false" :show-close-button="false" @close="closeCreated">
       <div v-if="created" class="space-y-3">
-        <p class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="store-now">{{ t('keys.created.warning') }}</p>
+        <p class="gx-alert gx-alert-warning" data-test="store-now">{{ t('keys.created.warning') }}</p>
         <KeyValue :items="createdItems">
           <template #value-key>
             <code class="block break-all rounded bg-canvas px-2 py-1.5 font-mono text-body text-fg" data-test="created-key">{{ created.key }}</code>

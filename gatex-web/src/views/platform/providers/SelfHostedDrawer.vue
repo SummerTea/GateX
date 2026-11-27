@@ -21,7 +21,7 @@
         </GxInput>
         <GxInput id="sh-code" :model-value="form.model.code" :label="t('platform.providers.onboard.code')" :error="msg('models.0.code')" :disabled="form.model.locked" required maxlength="128" data-test="sh-code" @update:model-value="onCode" />
         <div>
-          <label for="sh-platform" class="mb-1 block text-body text-fg">{{ t('platform.providers.onboard.protocol') }} <span class="text-danger-500">*</span></label>
+          <label for="sh-platform" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('platform.providers.onboard.protocol') }}</label>
           <GxSelect id="sh-platform" :model-value="protocol" :options="protocolOptions" :searchable="false" :disabled="!!current && current.platform !== 'openai'" data-test="sh-platform" @update:model-value="onProtocol" />
         </div>
         <GxInput id="sh-base-url" v-model="form.base_url" class="sm:col-span-2" :label="t('platform.providers.onboard.baseUrl')" :error="msg('base_url')" placeholder="http://10.0.0.5:8000/v1" required maxlength="500" data-test="sh-base-url" />
@@ -39,7 +39,7 @@
           data-test="sh-api-key"
         />
         <div>
-          <label for="sh-type" class="mb-1 block text-body text-fg">{{ t('catalogAdmin.form.modelType') }}</label>
+          <label for="sh-type" class="gx-form-label">{{ t('catalogAdmin.form.modelType') }}</label>
           <GxSelect id="sh-type" v-model="form.model.model_type" :options="typeOptions" :searchable="false" />
         </div>
         <GxInput id="sh-context" v-model="form.model.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('models.0.context_window')" inputmode="numeric" placeholder="32768" data-test="sh-context" />

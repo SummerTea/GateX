@@ -3,7 +3,7 @@
     <div v-if="shown" class="space-y-4" data-test="usage-detail-body">
       <PageHeader v-if="bodyTabs" :tabs="tabs" :active-tab="tab" @update:active-tab="onTab" />
       <template v-if="tab === 'overview'">
-        <p v-if="failed" class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</p>
+        <p v-if="failed" class="gx-alert gx-alert-warning" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</p>
         <KeyValue label-width="112px" :items="overview" />
         <KeyValue label-width="112px" :items="tokens" />
         <KeyValue label-width="112px" :items="costs" />

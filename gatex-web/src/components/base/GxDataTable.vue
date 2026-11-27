@@ -4,11 +4,11 @@
       <div v-for="i in 5" :key="i" class="rounded-lg border border-border bg-surface p-4">
         <div class="space-y-3">
           <div v-for="column in dataColumns" :key="column.key" class="flex justify-between">
-            <div class="h-4 w-20 animate-pulse rounded bg-surface-2"></div>
-            <div class="h-4 w-32 animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton h-4 w-20"></div>
+            <div class="gx-skeleton h-4 w-32"></div>
           </div>
           <div v-if="hasActionsColumn" class="border-t border-border pt-3">
-            <div class="h-8 w-full animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton h-8 w-full"></div>
           </div>
         </div>
       </div>
@@ -17,7 +17,7 @@
     <template v-else-if="!data || data.length === 0">
       <div class="rounded-lg border border-border bg-surface p-12 text-center">
         <slot name="empty">
-          <div class="flex flex-col items-center gap-2 text-body text-ink-500">
+          <div class="flex flex-col items-center gap-2 text-body text-description">
             <GxEmptyImage />
             <p>{{ t('empty.noData') }}</p>
           </div>
@@ -45,7 +45,7 @@
         class="rounded-lg border border-border bg-surface p-4"
         :class="{
           'cursor-pointer': clickableRows,
-          'border-brand-300 bg-brand-50': selectable && isRowSelected(row, index)
+          'border-brand-300 bg-[var(--table-row-selected-bg)]': selectable && isRowSelected(row, index)
         }"
         @click="clickableRows && emit('rowClick', row)"
       >
@@ -87,7 +87,7 @@
   <div
     v-else
     ref="tableWrapperRef"
-    class="table-wrapper"
+    class="table-wrapper gx-table-root"
     :style="{ '--select-col-width': `${SELECT_COL_WIDTH}px` }"
     :class="{
       'actions-expanded': actionsExpanded,
@@ -95,12 +95,12 @@
     }"
   >
     <table class="w-full min-w-max divide-y divide-border">
-      <thead class="table-header bg-canvas">
+      <thead class="table-header">
         <tr>
           <th
             v-if="selectable"
             scope="col"
-            :class="['sticky-header-cell h-th px-4 text-center', selectStickyClass]"
+            :class="['sticky-header-cell gx-th px-4 text-center', selectStickyClass]"
             :style="selectColStyle"
           >
             <input
@@ -120,9 +120,9 @@
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
               // antd Table header (AIStack: 36px, ink-50 fill, 13px semibold ink-500, a short divider between cells)
-              'sticky-header-cell gx-th h-th text-left text-body font-semibold text-ink-500',
+              'sticky-header-cell gx-th text-left',
               getAdaptivePaddingClass(),
-              { 'cursor-pointer hover:bg-ink-100': column.sortable },
+              { 'gx-th-sortable cursor-pointer': column.sortable },
               getStickyColumnClass(column, index),
               column.class
             ]"
@@ -163,17 +163,15 @@
           </th>
         </tr>
       </thead>
-      <tbody class="table-body divide-y divide-border bg-surface">
+      <tbody class="table-body divide-y divide-border">
         <!-- Loading skeleton -->
         <tr v-if="loading" v-for="i in 5" :key="i">
           <td v-if="selectable" :class="['h-tr px-3', selectStickyClass]"
             :style="selectColStyle">
-            <div class="mx-auto h-4 w-4 animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton mx-auto h-4 w-4"></div>
           </td>
           <td v-for="column in columns" :key="column.key" :class="['h-tr whitespace-nowrap', getAdaptivePaddingClass()]">
-            <div class="animate-pulse">
-              <div class="h-4 w-3/4 rounded bg-surface-2"></div>
-            </div>
+            <div class="gx-skeleton h-4 w-3/4"></div>
           </td>
         </tr>
 
@@ -181,10 +179,10 @@
         <tr v-else-if="!data || data.length === 0">
           <td
             :colspan="tableColumnCount"
-            :class="['h-[180px] text-center align-middle text-ink-500', getAdaptivePaddingClass()]"
+            :class="['h-[180px] text-center align-middle text-description', getAdaptivePaddingClass()]"
           >
             <slot name="empty">
-              <div class="flex flex-col items-center gap-3 text-body text-ink-500">
+              <div class="flex flex-col items-center gap-3 text-body text-description">
                 <GxEmptyImage />
                 <p>{{ t('empty.noData') }}</p>
               </div>
@@ -205,10 +203,10 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-ink-100"
+            class="gx-tr"
             :class="{
               'cursor-pointer': clickableRows,
-              'bg-brand-50': selectable && isRowSelected(item.row, item.index)
+              'is-selected': selectable && isRowSelected(item.row, item.index)
             }"
             @click="clickableRows && emit('rowClick', item.row)"
           >
@@ -228,7 +226,7 @@
               v-for="(column, colIndex) in columns"
               :key="column.key"
               :class="[
-                'h-tr whitespace-nowrap py-[14px] text-body text-fg',
+                'gx-td whitespace-nowrap',
                 getAdaptivePaddingClass(),
                 getStickyColumnClass(column, colIndex),
                 column.class
@@ -966,7 +964,7 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 200;
-  background-color: var(--bg);
+  background-color: var(--table-header-bg);
 }
 
 /* 表体保持在表头下方 */
@@ -980,7 +978,7 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 210; /* 必须高于所有表体内容 */
-  background-color: var(--bg);
+  background-color: var(--table-header-bg);
 }
 
 /* Sticky 列基础样式 */
@@ -1019,9 +1017,35 @@ tbody .sticky-col {
   background-color: var(--surface);
 }
 
-/* hover 状态保持（antd rowHoverBg = ink-100） */
-tbody tr:hover .sticky-col {
-  background-color: #f1f2f4;
+/* antd Table 单元格（antdComponentTokens.Table）：表头 36px、--table-header-* 色与字重；单元格 --table-cell-padding-block */
+.gx-th {
+  height: 36px;
+  font-size: var(--font-size);
+  font-weight: var(--table-header-weight);
+  color: var(--table-header-color);
+  background-color: var(--table-header-bg);
+}
+.gx-th-sortable:hover {
+  background-color: var(--table-row-hover-bg);
+}
+.gx-td {
+  height: 48px;
+  padding-top: var(--table-cell-padding-block);
+  padding-bottom: var(--table-cell-padding-block);
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-tr {
+  background-color: var(--surface);
+}
+.gx-tr:hover,
+.gx-tr:hover .sticky-col {
+  background-color: var(--table-row-hover-bg);
+}
+.gx-tr.is-selected,
+.gx-tr.is-selected .sticky-col {
+  background-color: var(--table-row-selected-bg);
 }
 
 /* antd 表头单元格分隔线：1.6em 高的竖线，末列与勾选列除外 */
@@ -1036,7 +1060,7 @@ tbody tr:hover .sticky-col {
   width: 1px;
   height: 1.6em;
   transform: translateY(-50%);
-  background-color: rgba(197, 203, 211, 0.5);
+  background-color: var(--table-header-split);
 }
 
 /* 阴影只在可滚动时显示 */
@@ -1049,7 +1073,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(100%);
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to right, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1062,7 +1086,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(100%);
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to right, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1075,7 +1099,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(-100%);
-  background: linear-gradient(to left, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to left, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1084,7 +1108,7 @@ tbody tr:hover .sticky-col {
 <style>
 .table-wrapper {
   scrollbar-width: thin;
-  scrollbar-color: rgba(17, 20, 24, 0.25) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .table-wrapper::-webkit-scrollbar {
@@ -1093,13 +1117,13 @@ tbody tr:hover .sticky-col {
 }
 
 .table-wrapper::-webkit-scrollbar-thumb {
-  background-color: rgba(17, 20, 24, 0.25);
+  background-color: var(--scrollbar-thumb);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 .table-wrapper::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(17, 20, 24, 0.4);
+  background-color: var(--scrollbar-thumb-hover);
 }
 </style>

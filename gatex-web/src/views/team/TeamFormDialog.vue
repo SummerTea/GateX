@@ -2,9 +2,9 @@
   <GxModal :show="show" :title="mode === 'create' ? t('team.form.createTitle') : t('team.form.renameTitle')" size="md" @close="emit('close')">
     <form id="team-form" class="space-y-4" novalidate @submit.prevent="submit">
       <div v-if="mode === 'create'">
-        <label for="team-parent" class="mb-1 block text-body text-fg">{{ t('team.form.parent') }} <span class="text-danger-500">*</span></label>
+        <label for="team-parent" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('team.form.parent') }}</label>
         <TeamPicker id="team-parent" v-model="parentId" :teams="teams" :disabled-ids="disabledIds" :aria-label="t('team.form.parent')" :error="!!errors.parent" />
-        <p v-if="errors.parent" class="mt-1 text-caption text-danger-500">{{ errors.parent }}</p>
+        <p v-if="errors.parent" class="gx-form-error">{{ errors.parent }}</p>
       </div>
       <GxInput id="team-name" v-model="name" :label="t('team.form.name')" :error="errors.name" required maxlength="100" autocomplete="off" />
       <GxInput
@@ -18,7 +18,7 @@
         maxlength="64"
         autocomplete="off"
       />
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="team-form-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="team-form-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="emit('close')">{{ t('common.cancel') }}</GxButton>

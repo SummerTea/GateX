@@ -6,14 +6,14 @@
         <RouterLink
           v-if="backTo"
           :to="backTo"
-          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900"
+          class="gx-btn gx-btn-text h-8 w-8 min-w-0 p-0 text-secondary hover:text-heading"
           :aria-label="backLabel ?? t('house.page.back')"
           :title="backLabel ?? t('house.page.back')"
           data-test="page-back"
         >
           <GxIcon name="goBack" size="16px" />
         </RouterLink>
-        <span v-if="scope" class="truncate text-caption text-ink-500" data-test="page-scope">{{ scope }}</span>
+        <span v-if="scope" class="truncate text-caption text-secondary" data-test="page-scope">{{ scope }}</span>
         <slot name="scope" />
       </div>
       <div v-if="$slots.actions" class="flex shrink-0 items-center gap-2" data-test="page-actions">
@@ -21,7 +21,7 @@
       </div>
     </div>
     <!-- antd Tabs (AIStack: the selected tab and its ink bar in brand-600) -->
-    <div v-if="tabs && tabs.length" role="tablist" class="flex gap-8 border-b border-border" data-test="page-tabs" @keydown="onKeydown">
+    <div v-if="tabs && tabs.length" role="tablist" class="gx-tabs" data-test="page-tabs" @keydown="onKeydown">
       <button
         v-for="tab in tabs"
         :key="tab.key"
@@ -31,10 +31,7 @@
         :aria-selected="tab.key === current"
         :aria-controls="`tabpanel-${tab.key}`"
         :tabindex="tab.key === current ? 0 : -1"
-        :class="[
-          '-mb-px border-b-2 py-3 text-body transition-colors',
-          tab.key === current ? 'border-brand-600 text-brand-600 [text-shadow:0_0_0.25px_currentcolor]' : 'border-transparent text-fg hover:text-brand-600'
-        ]"
+        :class="['gx-tab transition-colors', tab.key === current && 'is-selected']"
         @click="select(tab.key)"
       >
         {{ tab.label }}

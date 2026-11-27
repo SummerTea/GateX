@@ -74,7 +74,8 @@ describe('UserMenu: the one menu at the top right', () => {
     const order = [...menu.querySelectorAll('[data-test=team-row], [role=separator], [data-test=menu-profile], [data-test=menu-logout]')].map((e) => (e.getAttribute('role') === 'separator' ? 'line' : e.getAttribute('data-test')))
     expect(order).toEqual(['team-row', 'team-row', 'team-row', 'line', 'menu-profile', 'menu-logout'])
     // 退出登录 is red
-    expect(document.querySelector('[data-test=menu-logout]')!.className).toContain('text-danger-500')
+    // antd Dropdown danger item
+    expect(document.querySelector('[data-test=menu-logout]')!.className).toContain('gx-menu-item-danger')
     // no heading over the team list; the group is named for assistive technology
     expect(menu.querySelector('[role=group]')!.getAttribute('aria-label')).toBe('切换团队')
     expect(menu.querySelectorAll('h1, h2, h3, h4, h5').length).toBe(0)

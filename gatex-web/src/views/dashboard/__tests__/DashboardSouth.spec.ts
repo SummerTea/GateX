@@ -29,7 +29,7 @@ const toNumber = (s: string): number => (s.endsWith('ms') ? Number(s.slice(0, -2
 
 /** The dashboard has answered: nothing is reading, and the south-bound block shows its table (or its empty box). */
 const ready = async () => {
-  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-south]') && !$('[data-test=dash-south] .animate-pulse'))
+  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-south]') && !$('[data-test=dash-south] .gx-skeleton'))
   await flushPromises()
 }
 
@@ -640,7 +640,7 @@ describe('南向 Provider 分布: each block on its own', () => {
     expect($('[data-test=dash-south-empty]')).toBeNull()
     expect($('[data-test=dash-south-error]')).toBeNull()
     expect($('[data-test=dash-south-table]')).toBeNull()
-    expect($('[data-test=dash-south] .animate-pulse')).toBeNull()
+    expect($('[data-test=dash-south] .gx-skeleton')).toBeNull()
     expect(providers()).toHaveLength(0)
     // the retry of the split brings the block
     click($('[data-test=dash-models-error] button'))
@@ -679,7 +679,7 @@ describe('南向 Provider 分布: the model page', () => {
   async function mountModel(url = `/platform/dashboard/models?model=gpt-5&${WINDOW}`) {
     cap = captureRequests()
     const r = await mountView(DashboardModelView, '/platform/dashboard/models', 'admin@gatex.dev', 0, url)
-    await waitFor(() => !!$('[data-test=dash-south]') && !$('[data-test=dash-south] .animate-pulse') && $$('[data-test=south-row]').length > 0)
+    await waitFor(() => !!$('[data-test=dash-south]') && !$('[data-test=dash-south] .gx-skeleton') && $$('[data-test=south-row]').length > 0)
     await flushPromises()
     return r
   }

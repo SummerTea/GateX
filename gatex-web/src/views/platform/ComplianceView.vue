@@ -17,7 +17,7 @@
         <GxButton variant="primary" data-test="compliance-continue" @click="goBack">{{ t('compliance.continue') }}</GxButton>
       </section>
       <template v-else>
-        <p class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="compliance-notice">{{ t('compliance.notice') }}</p>
+        <p class="gx-alert gx-alert-warning" data-test="compliance-notice">{{ t('compliance.notice') }}</p>
         <section
           v-if="versionMismatch"
           class="space-y-2 rounded-lg border border-danger-500 bg-surface p-4 text-body"
@@ -40,11 +40,11 @@
           </section>
         <form class="space-y-3" novalidate @submit.prevent="submit">
           <div>
-            <label for="compliance-phrase" class="mb-1 block text-body font-medium text-fg">{{ t('compliance.phraseLabel') }}</label>
+            <label for="compliance-phrase" class="gx-form-label">{{ t('compliance.phraseLabel') }}</label>
             <p class="mb-2 rounded bg-canvas px-3 py-2 font-mono text-body text-fg" data-test="compliance-phrase">{{ expected }}</p>
             <GxInput id="compliance-phrase" v-model="typed" autocomplete="off" :disabled="submitting" :error="mismatch" />
           </div>
-          <p v-if="error" class="text-caption text-danger-500" data-test="compliance-submit-error">{{ error }}</p>
+          <p v-if="error" class="gx-form-error" data-test="compliance-submit-error">{{ error }}</p>
           <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <GxButton :disabled="submitting" data-test="compliance-logout" @click="logout">{{ t('auth.logout') }}</GxButton>
             <GxButton type="submit" variant="primary" :loading="submitting" :disabled="!matches" data-test="compliance-accept">{{ t('compliance.accept') }}</GxButton>

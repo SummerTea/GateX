@@ -1,6 +1,6 @@
 <template>
   <section class="rounded-lg border border-border bg-surface p-4" data-test="drill-stats">
-    <h3 class="mb-3 text-body font-semibold text-ink-900">{{ t('dash.drill.stats') }}</h3>
+    <h3 class="gx-card-title mb-4">{{ t('dash.drill.stats') }}</h3>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <template v-for="c in cards" :key="c.key">
         <!-- A source that failed says so once, in the place of its first card. -->

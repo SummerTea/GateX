@@ -2,17 +2,17 @@
   <GxModal :show="show" :title="t('billing.subs.extendTitle', { name })" size="sm" @close="requestClose">
     <form id="sub-extend-form" class="space-y-4" novalidate @submit.prevent="submit">
       <fieldset class="flex gap-4" data-test="extend-direction">
-        <label class="flex items-center gap-1.5 text-body text-fg">
-          <input v-model="direction" type="radio" value="extend" class="accent-brand-500" />{{ t('billing.subs.extendDirection.extend') }}
+        <label class="gx-check-label">
+          <input v-model="direction" type="radio" value="extend" class="gx-radio" />{{ t('billing.subs.extendDirection.extend') }}
         </label>
         <label :class="['flex items-center gap-1.5 text-body', lapsed ? 'text-fg-muted' : 'text-fg']" :title="lapsed ? t('billing.subs.shortenExpired') : undefined">
-          <input v-model="direction" type="radio" value="shorten" class="accent-brand-500" :disabled="lapsed" data-test="extend-shorten" />{{ t('billing.subs.extendDirection.shorten') }}
+          <input v-model="direction" type="radio" value="shorten" class="gx-radio" :disabled="lapsed" data-test="extend-shorten" />{{ t('billing.subs.extendDirection.shorten') }}
         </label>
       </fieldset>
       <p v-if="lapsed" class="text-caption text-fg-muted" data-test="extend-lapsed">{{ t('billing.subs.shortenExpired') }}</p>
       <GxInput id="sub-extend-days" v-model="days" type="text" inputmode="numeric" :label="t('billing.subs.days')" :error="errors.days" required autocomplete="off" />
       <p v-if="preview" class="text-caption tabular-nums text-fg-muted" data-test="extend-preview">{{ t('billing.subs.newExpiry', { date: preview }) }}</p>
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="extend-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="extend-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>

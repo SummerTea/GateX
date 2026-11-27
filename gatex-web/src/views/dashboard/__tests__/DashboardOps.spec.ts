@@ -33,7 +33,7 @@ const ERROR_DAYS = '/gatex/admin/dashboard/error-days'
 
 /** The dashboard has answered: its own blocks and the ops panels are no longer reading. */
 const ready = async () => {
-  await waitFor(() => !!$('[data-test=dash-users-table], [data-test=dash-users-empty], [data-test=dash-users-error]') && !$('[data-test=dash-ops] .animate-pulse') && !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy'))
+  await waitFor(() => !!$('[data-test=dash-users-table], [data-test=dash-users-empty], [data-test=dash-users-error]') && !$('[data-test=dash-ops] .gx-skeleton') && !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy'))
   await flushPromises()
 }
 

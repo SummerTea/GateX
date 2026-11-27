@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=members-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('[data-test=members-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
 const more = (email: string) => rowOf(email).querySelector('[data-test=row-more]')!
 const limitsItem = async (email: string) => menuItem(more(email), '限额')

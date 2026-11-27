@@ -1,12 +1,12 @@
 <template>
   <div class="w-full" :class="$attrs.class" :style="($attrs.style as StyleValue)">
-    <label v-if="label" :for="inputId" class="mb-2 block text-body text-fg">
+    <label v-if="label" :for="inputId" class="gx-form-label">
       <span v-if="required" class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ label }}
     </label>
     <div class="relative">
       <div
         v-if="$slots.prefix"
-        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-ink-400"
+        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-tertiary"
       >
         <slot name="prefix"></slot>
       </div>
@@ -39,12 +39,12 @@
         @keyup.enter="$emit('enter', $event)"
       />
 
-      <div v-if="$slots.suffix" class="absolute inset-y-0 right-0 flex items-center pr-[11px] text-ink-400">
+      <div v-if="$slots.suffix" class="absolute inset-y-0 right-0 flex items-center pr-[11px] text-tertiary">
         <slot name="suffix"></slot>
       </div>
     </div>
-    <p v-if="error" :id="`${inputId}-desc`" class="mt-1 text-body text-danger-500">{{ error }}</p>
-    <p v-else-if="hint" :id="`${inputId}-desc`" class="mt-1 text-caption text-fg-muted">{{ hint }}</p>
+    <p v-if="error" :id="`${inputId}-desc`" class="gx-form-error">{{ error }}</p>
+    <p v-else-if="hint" :id="`${inputId}-desc`" class="gx-form-help">{{ hint }}</p>
   </div>
 </template>
 

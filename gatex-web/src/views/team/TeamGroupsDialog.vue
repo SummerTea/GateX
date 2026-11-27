@@ -6,7 +6,7 @@
       <div v-if="loading" class="space-y-2" data-test="groups-loading">
         <GxSkeleton v-for="i in 3" :key="i" height="28px" />
       </div>
-      <div v-else-if="loadError" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="groups-load-error">
+      <div v-else-if="loadError" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="groups-load-error">
         <span>{{ loadError }}</span>
         <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
       </div>
@@ -20,7 +20,7 @@
           </label>
         </li>
       </ul>
-      <p v-if="error" class="text-caption text-danger-500" data-test="groups-error">{{ error }}</p>
+      <p v-if="error" class="gx-form-error" data-test="groups-error">{{ error }}</p>
     </div>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ readonly ? t('team.groups.close') : t('common.cancel') }}</GxButton>

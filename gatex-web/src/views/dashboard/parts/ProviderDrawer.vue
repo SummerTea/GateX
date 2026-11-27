@@ -15,21 +15,21 @@
       </div>
 
       <section>
-        <h4 class="mb-2 text-body font-medium text-fg">{{ t('dash.south.distribution') }}</h4>
-        <div class="overflow-x-auto rounded border border-border">
-          <table class="w-full min-w-[480px] text-caption" data-test="provider-percentiles">
-            <thead class="bg-surface-2 text-fg-muted">
+        <h4 class="gx-card-title mb-2">{{ t('dash.south.distribution') }}</h4>
+        <div class="gx-table-frame overflow-x-auto">
+          <table class="gx-table min-w-[480px]" data-test="provider-percentiles">
+            <thead>
               <tr>
-                <th class="px-3 py-2 text-left font-medium" />
-                <th v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right font-medium" :class="c.key === percentile ? 'bg-brand-50 text-brand-600' : ''" :data-selected="c.key === percentile ? 'true' : undefined">{{ c.label }}</th>
-                <th class="px-3 py-2 text-right font-medium">{{ t('dash.south.samples') }}</th>
+                <th class="text-left" />
+                <th v-for="c in COLUMNS" :key="c.key" class="text-right" :class="c.key === percentile ? 'is-current text-brand-600' : ''" :data-selected="c.key === percentile ? 'true' : undefined">{{ c.label }}</th>
+                <th class="text-right">{{ t('dash.south.samples') }}</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-border">
+            <tbody>
               <tr v-for="r in distRows" :key="r.key" :data-test="`provider-dist-${r.key}`">
-                <td class="px-3 py-2 text-fg">{{ r.label }}</td>
-                <td v-for="c in COLUMNS" :key="c.key" class="px-3 py-2 text-right tabular-nums text-fg" :class="c.key === percentile ? 'bg-brand-50 font-medium' : ''">{{ r.show(r.dist[c.key]) }}</td>
-                <td class="px-3 py-2 text-right tabular-nums text-fg-muted">{{ formatNumber(r.dist.samples) }}</td>
+                <td class="text-fg">{{ r.label }}</td>
+                <td v-for="c in COLUMNS" :key="c.key" class="text-right tabular-nums text-fg" :class="c.key === percentile ? 'is-current font-medium' : ''">{{ r.show(r.dist[c.key]) }}</td>
+                <td class="text-right tabular-nums">{{ formatNumber(r.dist.samples) }}</td>
               </tr>
             </tbody>
           </table>
@@ -37,7 +37,7 @@
       </section>
 
       <section data-test="provider-bar">
-        <h4 class="mb-2 text-body font-medium text-fg">{{ t('dash.south.ttftBar') }}</h4>
+        <h4 class="gx-card-title mb-2">{{ t('dash.south.ttftBar') }}</h4>
         <TimeBar :buckets="provider.bar" tall />
         <div class="mt-1 flex items-center justify-between gap-3 text-caption text-fg-muted">
           <span class="tabular-nums">{{ provider.bar[0]?.start ?? '' }}</span>
@@ -55,12 +55,12 @@
         <template v-else-if="detail.data">
           <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div v-for="c in charts" :key="c.key" class="min-w-0 rounded-lg border border-border p-3" :data-test="`provider-chart-${c.key}`">
-              <h4 class="mb-2 text-body font-medium text-fg">{{ c.title }}</h4>
+              <h4 class="gx-card-title mb-2">{{ c.title }}</h4>
               <LineChart :series="c.series" :height="140" :aria-label="c.title" :format-value="c.format" />
             </div>
           </div>
           <section v-if="detail.data.mapping_chains.length" class="mt-4" data-test="provider-chains">
-            <h4 class="mb-2 text-body font-medium text-fg">{{ t('dash.south.chains') }}</h4>
+            <h4 class="gx-card-title mb-2">{{ t('dash.south.chains') }}</h4>
             <ul class="divide-y divide-border rounded border border-border text-caption">
               <li v-for="m in detail.data.mapping_chains" :key="m.chain" class="flex items-center justify-between gap-3 px-3 py-2" data-test="provider-chain">
                 <span class="min-w-0 truncate text-fg" :title="m.chain">{{ m.chain }}</span>

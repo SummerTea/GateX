@@ -37,7 +37,7 @@
 
       <section v-for="g in shown" :key="g.id" class="overflow-hidden rounded-lg border border-border bg-surface" :data-test="`catalog-group-${g.id}`">
         <header class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-3">
-          <h2 class="text-emphasis font-semibold text-ink-900">{{ g.name }}</h2>
+          <h2 class="gx-card-title">{{ g.name }}</h2>
           <GxTag tone="neutral">{{ g.platform }}</GxTag>
           <GxTag v-if="g.subscription_type === 'subscription'" tone="brand">{{ t('usage.billing.subscription') }}</GxTag>
           <span class="text-body text-fg-muted tabular-nums" data-test="group-rate">{{ t('models.rate', { rate: rateOf(g) }) }}</span>

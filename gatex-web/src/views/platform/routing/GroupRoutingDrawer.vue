@@ -8,16 +8,16 @@
 
     <form v-else-if="group" id="routing-form" class="space-y-6" novalidate @submit.prevent="submit">
       <section class="space-y-3" data-test="routing-section">
-        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.modelRouting') }}</h4>
+        <h4 class="gx-card-title">{{ t('routing.drawer.modelRouting') }}</h4>
         <p v-if="!supportsRouting(group.platform)" class="text-body text-fg-muted" data-test="routing-unsupported">
           {{ group.platform === COMPOSITE_PLATFORM ? t('routing.drawer.compositeNote') : t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
         </p>
         <template v-else>
-          <div v-if="conflict" class="flex flex-wrap items-center justify-between gap-2 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="routing-conflict">
+          <div v-if="conflict" class="gx-alert gx-alert-warning flex flex-wrap items-center justify-between gap-2" data-test="routing-conflict">
             <span>{{ t('routing.drawer.conflict') }}</span>
             <GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton>
           </div>
-          <label class="flex items-center gap-2 text-body text-fg">
+          <label class="gx-check-label">
             <GxToggle v-model="enabled" :aria-label="t('routing.drawer.routingEnabled')" data-test="routing-enabled" />
             {{ t('routing.drawer.routingEnabled') }}
           </label>
@@ -44,7 +44,7 @@
               </div>
             </fieldset>
             <p v-if="allStale(rule)" class="text-caption text-warning-700" data-test="rule-stale">{{ t('routing.drawer.staleRule') }}</p>
-            <p v-if="problems.get(rule.key)" class="text-caption text-danger-500" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
+            <p v-if="problems.get(rule.key)" class="gx-form-error" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
           </div>
           <GxButton size="sm" data-test="rule-add" @click="rules.push(newRule())">
             <template #icon><GxIcon name="plus" /></template>
@@ -54,10 +54,10 @@
       </section>
 
       <section class="space-y-3" data-test="fallback-section">
-        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.fallbackSection') }}</h4>
+        <h4 class="gx-card-title">{{ t('routing.drawer.fallbackSection') }}</h4>
 
         <div class="space-y-1">
-          <label for="fallback-group" class="block text-body text-fg">{{ t('routing.drawer.fallbackLabel') }}</label>
+          <label for="fallback-group" class="gx-form-label">{{ t('routing.drawer.fallbackLabel') }}</label>
           <GxSelect id="fallback-group" v-model="fallback" :options="fallbackOptions" :disabled="!fallbackEditable" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.fallbackLabel')" />
           <p v-if="!supportsFallback(group.platform)" class="text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
           <p v-else-if="!fallbackEditable" class="text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
@@ -65,7 +65,7 @@
         </div>
 
         <div class="space-y-1">
-          <label for="invalid-fallback-group" class="block text-body text-fg">{{ t('routing.drawer.invalidLabel') }}</label>
+          <label for="invalid-fallback-group" class="gx-form-label">{{ t('routing.drawer.invalidLabel') }}</label>
           <GxSelect id="invalid-fallback-group" v-model="invalidFallback" :options="invalidOptions" :disabled="!invalidSupported" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.invalidLabel')" />
           <p v-if="!invalidSupported" class="text-caption text-fg-muted" data-test="invalid-unsupported">
             {{ group.subscription_type === 'subscription' && supportsInvalidPlatform ? t('routing.drawer.invalidUnsupportedSubscription') : t('routing.drawer.invalidUnsupportedPlatform') }}
@@ -74,7 +74,7 @@
         </div>
       </section>
 
-      <p v-if="formError" class="text-caption text-danger-500" role="alert" data-test="routing-form-error">{{ formError }}</p>
+      <p v-if="formError" class="gx-form-error" role="alert" data-test="routing-form-error">{{ formError }}</p>
     </form>
 
     <template #footer>

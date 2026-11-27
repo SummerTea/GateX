@@ -1,7 +1,7 @@
 <template>
   <Page>
     <section class="space-y-4 rounded-lg border border-border bg-surface p-4" data-test="profile-account">
-      <h2 class="text-emphasis font-semibold text-ink-900">{{ t('profile.account') }}</h2>
+      <h2 class="gx-card-title">{{ t('profile.account') }}</h2>
       <KeyValue
         :items="[
           { key: 'email', label: t('auth.email'), value: session.gatex?.user.email },
@@ -15,13 +15,13 @@
     </section>
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="profile-password">
-      <h2 class="text-emphasis font-semibold text-ink-900">{{ t('auth.changePassword') }}</h2>
+      <h2 class="gx-card-title">{{ t('auth.changePassword') }}</h2>
       <!-- Remounted after a change: neither password stays in the page. -->
       <div class="max-w-sm"><ChangePasswordForm :key="passwordForm" @done="passwordForm++" /></div>
     </section>
 
     <section class="overflow-hidden rounded-lg border border-border bg-surface" data-test="profile-memberships">
-      <h2 class="border-b border-border px-4 py-3 text-emphasis font-semibold text-ink-900">{{ t('profile.memberships') }}</h2>
+      <h2 class="gx-card-title border-b border-border px-4 py-3">{{ t('profile.memberships') }}</h2>
       <GxDataTable :columns="columns" :data="rows" row-key="member_id">
         <template #cell-team="{ row }">
           <span class="font-medium text-fg">{{ row.team.name }}</span>

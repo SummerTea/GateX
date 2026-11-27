@@ -7,7 +7,7 @@
   <GxModal :show="show" :title="t('platform.providers.discover.title')" size="md" @close="close">
     <div class="space-y-3">
       <GxSkeleton v-if="loading" height="120px" />
-      <div v-else-if="failure" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="dm-error">
+      <div v-else-if="failure" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" role="alert" data-test="dm-error">
         <span>{{ failure }}</span>
         <GxButton size="sm" data-test="dm-retry" @click="load">{{ t('house.list.retry') }}</GxButton>
       </div>
@@ -20,7 +20,7 @@
               <input
                 type="checkbox"
                 name="dm-pick"
-                class="h-4 w-4 accent-brand-600"
+                class="gx-checkbox"
                 :checked="added.has(m) || picked.has(m)"
                 :disabled="added.has(m)"
                 :aria-label="m"

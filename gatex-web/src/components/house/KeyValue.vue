@@ -5,8 +5,8 @@
     data-test="key-value"
   >
     <template v-for="item in items" :key="item.key">
-      <dt class="text-fg-muted">{{ item.label }}</dt>
-      <dd class="min-w-0 break-words text-fg">
+      <dt class="gx-desc-label">{{ item.label }}</dt>
+      <dd class="gx-desc-value min-w-0 break-words">
         <slot :name="`value-${item.key}`" :item="item">{{ item.value ?? '-' }}</slot>
       </dd>
     </template>

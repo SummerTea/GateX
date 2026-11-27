@@ -1,6 +1,6 @@
 <template>
   <div class="relative w-full">
-    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-ink-400">
+    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-tertiary">
       <GxIcon name="magnifier" />
     </div>
     <input

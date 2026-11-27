@@ -3,7 +3,7 @@
   <header class="glass sticky top-0 z-10 flex h-topbar shrink-0 items-center gap-3 border-b border-border px-5 md:gap-4">
     <button
       type="button"
-      class="flex h-ctl w-ctl shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-[rgba(143,153,168,0.15)] md:hidden"
+      class="gx-btn gx-btn-text gx-btn-md gx-btn-icon-only text-icon md:hidden"
       :aria-label="t('shell.openMenu')"
       @click="emit('toggle-menu')"
     >
@@ -13,7 +13,7 @@
       <h1 class="truncate text-emphasis font-medium text-ink-900">{{ title }}</h1>
       <GxTooltip v-if="description" width-class="max-w-[280px] w-max" data-test="topbar-desc">
         <template #trigger>
-          <GxIcon name="information" size="15px" class="shrink-0 cursor-help text-ink-400 hover:text-brand-500" :aria-label="description" />
+          <GxIcon name="information" size="15px" class="shrink-0 cursor-help text-tertiary hover:text-brand-500" :aria-label="description" />
         </template>
         {{ description }}
       </GxTooltip>

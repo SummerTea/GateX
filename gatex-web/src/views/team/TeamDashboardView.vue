@@ -11,12 +11,12 @@
       <QueryField :label="t('team.usage.range')">
         <template #default>
           <GxDateRangePicker :start-date="range.from" :end-date="range.to" @change="onRange" />
-          <p v-if="rangeError" class="text-caption text-danger-500" data-test="range-error">{{ rangeError }}</p>
+          <p v-if="rangeError" class="gx-form-error" data-test="range-error">{{ rangeError }}</p>
         </template>
       </QueryField>
       <QueryField label-hidden>
         <template #default="{ id }">
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
+          <label class="gx-check-label h-ctl">
             <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
@@ -45,14 +45,14 @@
       <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="trend-panel">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-body font-semibold text-ink-900">{{ t('team.dashboard.trend') }}</h3>
+            <h3 class="gx-card-title">{{ t('team.dashboard.trend') }}</h3>
             <div class="flex flex-wrap items-center gap-2">
               <Segmented v-model="metric" :options="metricOptions" :label="t('team.dashboard.metric')" data-test="trend-metric" />
               <Segmented v-model="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="trend-granularity" />
             </div>
           </div>
           <GxSkeleton v-if="trend.loading" height="180px" />
-          <div v-else-if="trend.error" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="trend-error">
+          <div v-else-if="trend.error" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="trend-error">
             <span class="text-fg">{{ trend.error }}</span>
             <GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton>
           </div>
@@ -60,9 +60,9 @@
         </section>
 
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="models-panel">
-          <h3 class="mb-3 text-body font-semibold text-ink-900">{{ t('team.dashboard.models') }}</h3>
+          <h3 class="gx-card-title mb-4">{{ t('team.dashboard.models') }}</h3>
           <GxSkeleton v-if="models.loading" height="180px" />
-          <div v-else-if="models.error" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="models-error">
+          <div v-else-if="models.error" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="models-error">
             <span class="text-fg">{{ models.error }}</span>
             <GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton>
           </div>
@@ -80,7 +80,7 @@
       </section>
 
       <section v-if="topMembers.length > 1" class="rounded-lg border border-border bg-surface p-4" data-test="top-members">
-        <h3 class="mb-3 text-body font-semibold text-ink-900">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
+        <h3 class="gx-card-title mb-4">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
         <BarChart :items="topMembers" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" />
       </section>
 

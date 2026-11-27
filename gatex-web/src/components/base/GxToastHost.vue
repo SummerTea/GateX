@@ -16,7 +16,7 @@
           :role="toast.type === 'error' ? 'alert' : 'status'"
           :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
           aria-atomic="true"
-          class="gx-toast-message pointer-events-auto inline-flex max-w-[min(560px,92vw)] items-start gap-2 rounded bg-surface px-3 py-[9px]"
+          class="gx-toast-message gx-popover pointer-events-auto inline-flex max-w-[min(560px,92vw)] items-start gap-2 rounded bg-surface px-3 py-[9px]"
           @mouseenter="pause(toast.id)"
           @mouseleave="resume(toast.id)"
         >
@@ -43,13 +43,13 @@
           :role="toast.type === 'error' ? 'alert' : 'status'"
           :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
           aria-atomic="true"
-          class="gx-toast-notice pointer-events-auto relative flex w-[min(384px,92vw)] items-start gap-3 rounded bg-surface px-6 py-5"
+          class="gx-toast-notice gx-popover pointer-events-auto relative flex w-[min(384px,92vw)] items-start gap-3 rounded bg-surface px-6 py-5"
           @mouseenter="pause(toast.id)"
           @mouseleave="resume(toast.id)"
         >
           <span :class="['flex shrink-0', accentText[toast.type]]"><GxIcon :name="iconName[toast.type]" size="24px" /></span>
           <div class="min-w-0 flex-1 pr-4">
-            <p class="text-[15px] font-medium leading-6 text-fg">{{ toast.title }}</p>
+            <p class="text-emphasis font-medium leading-6 text-heading">{{ toast.title }}</p>
             <p class="mt-2 text-body text-fg">{{ toast.message }}</p>
           </div>
           <button type="button" class="overlay-close absolute right-5 top-5" :aria-label="t('common.closeNotification')" @click="remove(toast.id)">
@@ -90,12 +90,3 @@ const accentText: Record<ToastType, string> = {
 }
 </script>
 
-<style>
-.gx-toast-message,
-.gx-toast-notice {
-  box-shadow:
-    0 6px 16px 0 rgba(0, 0, 0, 0.08),
-    0 3px 6px -4px rgba(0, 0, 0, 0.12),
-    0 9px 28px 8px rgba(0, 0, 0, 0.05);
-}
-</style>

@@ -16,7 +16,7 @@ const dayStr = (offset: number) => {
   const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset)
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
 }
-const memberRows = () => $$('[data-test=usage-members] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const memberRows = () => $$('[data-test=usage-members] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const cells = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
 /** GET /teams/:id/usage (the totals); the trend and the model split are their own requests. */
 const calls = () => cap.calls.filter((c) => c.method === 'GET' && /\/teams\/\d+\/usage$/.test(c.url))
@@ -26,7 +26,7 @@ const modelCalls = () => cap.calls.filter((c) => c.method === 'GET' && /\/teams\
 async function mount(email: string, index = 0, url = '/team/dashboard', setup?: () => Promise<void>) {
   cap = captureRequests()
   const r = await mountView(TeamDashboardView, '/team/dashboard', email, index, url, setup)
-  await waitFor(() => !!$('[data-test=usage-stats]') && !$('[data-test=usage-stats] .animate-pulse') && memberRows().length > 0 || !!$('[data-test=usage-error]') || !!$('[data-test=usage-members] [data-test=list-empty]'))
+  await waitFor(() => !!$('[data-test=usage-stats]') && !$('[data-test=usage-stats] .gx-skeleton') && memberRows().length > 0 || !!$('[data-test=usage-error]') || !!$('[data-test=usage-members] [data-test=list-empty]'))
   await flushPromises()
   return r
 }

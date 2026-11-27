@@ -3,14 +3,14 @@
   <div class="flex flex-col items-center justify-center px-4 py-8 text-center">
     <div class="mb-2 flex h-10 items-center justify-center">
       <slot name="icon">
-        <component :is="icon" v-if="icon" class="h-8 w-8 text-ink-300" aria-hidden="true" />
+        <component :is="icon" v-if="icon" class="h-8 w-8 text-quaternary" aria-hidden="true" />
         <GxEmptyImage v-else />
       </slot>
     </div>
 
-    <h3 class="text-body text-ink-500">{{ displayTitle }}</h3>
+    <h3 class="text-body text-description">{{ displayTitle }}</h3>
 
-    <p v-if="description" class="mt-1 text-body text-ink-400">{{ description }}</p>
+    <p v-if="description" class="mt-1 text-body text-tertiary">{{ description }}</p>
 
     <div v-if="actionText || $slots.action" class="mt-4">
       <slot name="action">

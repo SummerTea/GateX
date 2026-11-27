@@ -3,7 +3,7 @@
     <CardHeader :title="title" />
     <GxSkeleton v-if="state.loading && !state.data" height="180px" />
     <PanelError v-else-if="state.error" :message="state.error" :data-test="`${testId}-error`" @retry="emit('retry')" />
-    <div v-else-if="rows.length === 0" class="flex h-[180px] flex-col items-center justify-center gap-2 text-body text-ink-500" :data-test="`${testId}-empty`"><GxEmptyImage />{{ t('chart.noData') }}</div>
+    <GxEmpty v-else-if="rows.length === 0" class="h-[180px]" :data-test="`${testId}-empty`">{{ t('chart.noData') }}</GxEmpty>
     <div v-else class="flex flex-wrap items-center gap-4">
       <DonutChart :slices="slices" :size="170" :legend="false" :aria-label="title" class="shrink-0" />
       <table class="min-w-0 flex-1 text-xs" :data-test="`${testId}-table`">
@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxEmptyImage, GxSkeleton } from '@/components/base'
+import { GxEmpty, GxSkeleton } from '@/components/base'
 import { DonutChart } from '@/components/charts'
 import { SERIES_CLASSES } from '@/components/charts/scale'
 import { CardHeader, formatCompact, formatNumber } from '@/components/house'

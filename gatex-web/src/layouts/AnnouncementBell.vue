@@ -1,7 +1,7 @@
 <template>
   <button
     type="button"
-    class="relative flex h-ctl w-ctl shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-[rgba(143,153,168,0.15)] active:bg-[rgba(143,153,168,0.3)]"
+    class="gx-btn gx-btn-text gx-btn-md gx-btn-icon-only text-icon"
     :aria-label="unread > 0 ? t('announce.bellUnread', { n: unread }) : t('announce.bell')"
     data-test="bell"
     @click="open"
@@ -13,12 +13,12 @@
   <GxDrawer :show="shown" :title="t('announce.title')" size="md" @close="shown = false">
     <div data-test="bell-drawer">
       <!-- Only when there is nothing to show: a refresh that fails keeps the list (and an open announcement) on screen. -->
-      <p v-if="error && items.length === 0" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="bell-error">
+      <p v-if="error && items.length === 0" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="bell-error">
         <span>{{ error }}</span>
         <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
       </p>
       <GxSkeleton v-else-if="loading && items.length === 0" height="120px" />
-      <p v-else-if="items.length === 0" class="py-10 text-center text-body text-fg-muted" data-test="bell-empty">{{ t('announce.empty') }}</p>
+      <GxEmpty v-else-if="items.length === 0" class="py-10" data-test="bell-empty">{{ t('announce.empty') }}</GxEmpty>
       <ul v-else class="divide-y divide-border">
         <li v-for="a in items" :key="a.id" data-test="bell-item">
           <button type="button" class="flex w-full items-start gap-2 py-3 text-left" :aria-expanded="expanded === a.id" data-test="bell-item-toggle" @click="toggle(a)">
@@ -42,7 +42,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listAnnouncements, markAnnouncementRead, type UserAnnouncement } from '@/api/announcements'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxDrawer, GxSkeleton } from '@/components/base'
+import { GxButton, GxDrawer, GxSkeleton, GxEmpty } from '@/components/base'
 import { formatDateTime, MarkdownLite } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'

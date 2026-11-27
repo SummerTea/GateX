@@ -16,7 +16,7 @@
       </RouterLink>
       <button
         type="button"
-        :class="['flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-400 hover:bg-canvas-hover hover:text-fg max-md:hidden', collapsed && 'md:h-5']"
+        :class="['gx-btn gx-btn-text h-6 w-6 min-w-0 p-0 text-tertiary hover:text-fg max-md:hidden', collapsed && 'md:h-5']"
         :aria-label="collapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')"
         :aria-expanded="!collapsed"
         data-test="sidebar-toggle"

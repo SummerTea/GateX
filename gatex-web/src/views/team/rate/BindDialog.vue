@@ -5,15 +5,15 @@
       <div>
         <MemberSelect v-if="type === 'member'" id="rate-bind-member" v-model="memberNative" :root-id="rootId" :placeholder="t('rate.pickMember')" :aria-label="t('rate.target.member')" :error="tried && !targetId" @select="(m) => (memberId = m?.id ?? null)" />
         <KeySelect v-else id="rate-bind-key" v-model="keyId" :root-id="rootId" :placeholder="t('rate.pickKey')" :aria-label="t('rate.target.api_key')" :error="tried && !targetId" />
-        <p v-if="tried && !targetId" class="mt-1 text-caption text-danger-500">{{ t('rate.targetRequired') }}</p>
+        <p v-if="tried && !targetId" class="gx-form-error">{{ t('rate.targetRequired') }}</p>
       </div>
       <div>
-        <label for="rate-bind-policy" class="mb-1 block text-body text-fg">{{ t('rate.col.policyName') }}</label>
+        <label for="rate-bind-policy" class="gx-form-label">{{ t('rate.col.policyName') }}</label>
         <GxSelect id="rate-bind-policy" v-model="chosenPolicy" :options="policyOptions" :placeholder="t('rate.pickPolicy')" :aria-label="t('rate.col.policyName')" :error="tried && !chosenPolicy" />
-        <p v-if="tried && !chosenPolicy" class="mt-1 text-caption text-danger-500">{{ t('rate.policyRequired') }}</p>
+        <p v-if="tried && !chosenPolicy" class="gx-form-error">{{ t('rate.policyRequired') }}</p>
       </div>
       <p v-if="current" class="text-caption text-fg-muted" data-test="rate-bind-current">{{ current }}</p>
-      <p v-if="formError" class="text-caption text-danger-500" data-test="rate-bind-error">{{ formError }}</p>
+      <p v-if="formError" class="gx-form-error" data-test="rate-bind-error">{{ formError }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="emit('close')">{{ t('common.cancel') }}</GxButton>

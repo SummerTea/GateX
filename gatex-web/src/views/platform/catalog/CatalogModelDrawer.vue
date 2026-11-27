@@ -3,13 +3,13 @@
     <div v-if="loading" class="space-y-3 p-4" data-test="catalog-form-loading">
       <GxSkeleton v-for="i in 6" :key="i" height="32px" />
     </div>
-    <div v-else-if="loadError" class="m-4 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="catalog-form-load-error">
+    <div v-else-if="loadError" class="gx-alert gx-alert-warning m-4 flex items-center justify-between gap-3" data-test="catalog-form-load-error">
       <span>{{ loadError }}</span>
       <GxButton size="sm" @click="loadDetail">{{ t('house.list.retry') }}</GxButton>
     </div>
 
     <form v-else id="catalog-form" class="space-y-5 p-4" novalidate autocomplete="off" @submit.prevent="submit">
-      <div v-if="conflict" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="cf-conflict">
+      <div v-if="conflict" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" role="alert" data-test="cf-conflict">
         <span>{{ t('catalogAdmin.conflict.message') }}</span>
         <GxButton size="sm" data-test="cf-use-latest" @click="useLatest">{{ t('catalogAdmin.conflict.useLatest') }}</GxButton>
       </div>
@@ -18,13 +18,13 @@
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <GxInput id="cf-code" v-model="form.code" :label="t('catalogAdmin.form.code')" :placeholder="t('catalogAdmin.form.codePlaceholder')" :error="msg('code')" :disabled="locked" required maxlength="128" autocomplete="off" data-test="cf-code" />
           <div>
-            <label for="cf-platform" class="mb-1 block text-body text-fg">{{ t('catalogAdmin.form.platform') }} <span class="text-danger-500">*</span></label>
+            <label for="cf-platform" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('catalogAdmin.form.platform') }}</label>
             <GxSelect id="cf-platform" :model-value="form.platform" :options="platformOptions" :disabled="locked" searchable @update:model-value="(v) => onPlatform(String(v))" />
           </div>
           <GxInput id="cf-name" v-model="form.display_name" :label="t('catalogAdmin.form.displayName')" :error="msg('display_name')" maxlength="100" autocomplete="off" />
           <GxInput id="cf-vendor" v-model="form.vendor" :label="t('catalogAdmin.form.vendor')" :error="msg('vendor')" maxlength="64" autocomplete="off" />
           <div>
-            <label for="cf-type" class="mb-1 block text-body text-fg">{{ t('catalogAdmin.form.modelType') }}</label>
+            <label for="cf-type" class="gx-form-label">{{ t('catalogAdmin.form.modelType') }}</label>
             <GxSelect id="cf-type" :model-value="form.model_type" :options="typeOptions" :searchable="false" @update:model-value="(v) => (form.model_type = v as ModelType)" />
           </div>
           <GxInput id="cf-context" v-model="form.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('context_window')" inputmode="numeric" placeholder="128000" autocomplete="off" />
@@ -45,7 +45,7 @@
 
       <section class="space-y-3 border-t border-border pt-4" data-test="cf-sources">
         <span class="block text-body font-medium text-fg">{{ t('catalogAdmin.form.sources') }}</span>
-        <div v-if="candidates.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="cf-candidates-error">
+        <div v-if="candidates.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="cf-candidates-error">
           <span>{{ t('catalogAdmin.form.candidatesFailed') }}</span>
           <GxButton size="sm" @click="candidates.reload">{{ t('house.list.retry') }}</GxButton>
         </div>
@@ -65,10 +65,10 @@
                 creatable
                 @update:model-value="(v) => (s.upstream_model = String(v ?? ''))"
               />
-              <p v-if="msg(`source.${i}`)" class="text-caption text-danger-500" data-test="cf-source-error">{{ msg(`source.${i}`) }}</p>
+              <p v-if="msg(`source.${i}`)" class="gx-form-error" data-test="cf-source-error">{{ msg(`source.${i}`) }}</p>
             </div>
             <GxToggle v-model="s.enabled" class="mt-0.5" :aria-label="t('catalogAdmin.form.enabled')" />
-            <button type="button" class="px-1 text-fg-muted hover:text-fg" :aria-label="t('catalogAdmin.form.removeSource', { name: accountLabel(s.account_id) })" data-test="cf-source-remove" @click="form.sources.splice(i, 1)">×</button>
+            <button type="button" class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only text-tertiary hover:text-fg" :aria-label="t('catalogAdmin.form.removeSource', { name: accountLabel(s.account_id) })" data-test="cf-source-remove" @click="form.sources.splice(i, 1)">×</button>
           </li>
         </ul>
         <p v-else class="text-body text-fg-muted" data-test="cf-no-sources">{{ t('catalogAdmin.form.noSources') }}</p>

@@ -326,7 +326,7 @@ describe('工作台: the API key distribution', () => {
     await pickOption('my-group', 'Claude 标准')
     await waitFor(() => get('/keys').length === 2)
     expect($('[data-test=my-keys-table]')).toBeNull()
-    expect($('[data-test=my-keys] .animate-pulse')).not.toBeNull()
+    expect($('[data-test=my-keys] .gx-skeleton')).not.toBeNull()
     await ready()
   })
 })

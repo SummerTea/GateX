@@ -1,6 +1,6 @@
 <template>
   <div class="w-full">
-    <label v-if="label" :for="id" class="mb-2 block text-body text-fg">
+    <label v-if="label" :for="id" class="gx-form-label">
       <span v-if="required" class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ label }}
     </label>
     <textarea
@@ -21,8 +21,8 @@
       @blur="$emit('blur', $event)"
       @focus="$emit('focus', $event)"
     ></textarea>
-    <p v-if="error" class="mt-1 text-body text-danger-500">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1 text-caption text-fg-muted">{{ hint }}</p>
+    <p v-if="error" class="gx-form-error">{{ error }}</p>
+    <p v-else-if="hint" class="gx-form-help">{{ hint }}</p>
   </div>
 </template>
 

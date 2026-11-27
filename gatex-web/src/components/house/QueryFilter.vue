@@ -19,7 +19,7 @@
             data-test="qf-more"
             @click="expanded = !expanded"
           >
-            <GxIcon name="filter" :class="expanded ? 'text-brand-500' : 'text-ink-400'" />
+            <GxIcon name="filter" :class="expanded ? 'text-brand-500' : 'text-tertiary'" />
           </button>
           <span
             v-if="!expanded && activeCount > 0"
@@ -36,7 +36,7 @@
     <div
       v-if="hasMore"
       v-show="expanded"
-      class="absolute inset-x-0 top-full z-30 mt-2 flex flex-wrap items-start gap-2 rounded bg-surface p-3 shadow-lg"
+      class="gx-popover absolute inset-x-0 top-full z-30 mt-2 flex flex-wrap items-start gap-2 p-3"
       data-test="query-filter-more"
     >
       <QueryFilterMore><slot name="more" /></QueryFilterMore>

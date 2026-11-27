@@ -86,7 +86,7 @@ describe('TreeTable', () => {
     expect($$('.c').map((e) => e.textContent)).toContain('rd!')
     cleanup()
     mountReal(TreeTable, { props: { rows: [], columns, loading: true } })
-    expect($$('.animate-pulse').length).toBeGreaterThan(0)
+    expect($$('.gx-skeleton').length).toBeGreaterThan(0)
     cleanup()
     mountReal(TreeTable, { props: { rows: [], columns }, slots: { empty: '暂无团队' } })
     expect($('tbody')!.textContent).toContain('暂无团队')

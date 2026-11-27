@@ -10,7 +10,7 @@
           <!-- How the figure is defined: a button, so it opens by click, touch or Enter (and shows as a title on hover). -->
           <GxTooltip v-if="help" trigger="click" :content="help" data-test="stat-help">
             <template #trigger>
-              <button type="button" :title="help" :aria-label="title" class="inline-flex h-5 w-5 items-center justify-center rounded text-caption text-ink-400 hover:bg-[rgba(143,153,168,0.15)] hover:text-brand-500" data-test="stat-help-trigger">
+              <button type="button" :title="help" :aria-label="title" class="gx-btn gx-btn-text h-5 w-5 min-w-0 p-0 text-caption text-tertiary hover:text-brand-500" data-test="stat-help-trigger">
                 <GxIcon name="info" />
               </button>
             </template>

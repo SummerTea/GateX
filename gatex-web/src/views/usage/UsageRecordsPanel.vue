@@ -37,7 +37,7 @@
         </GxButton>
       </div>
       <p v-if="exportNote" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="export-note">{{ exportNote }}</p>
-      <div v-if="partial" class="flex flex-wrap items-center justify-between gap-3 border-b border-warning-500 bg-warning-50 px-4 py-2 text-body" data-test="export-partial">
+      <div v-if="partial" class="gx-alert-banner gx-alert-warning flex flex-wrap items-center justify-between gap-3 px-4" data-test="export-partial">
         <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
         <GxButton size="sm" data-test="export-partial-download" @click="downloadPartial">{{ t('usage.export.partialDownload') }}</GxButton>
       </div>

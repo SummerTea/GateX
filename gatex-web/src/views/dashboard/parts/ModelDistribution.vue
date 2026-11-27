@@ -9,7 +9,7 @@
     </CardHeader>
     <GxSkeleton v-if="state.loading && !state.data" height="260px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-models-error" @retry="emit('retry')" />
-    <div v-else-if="rows.length === 0" class="flex min-h-[260px] flex-col items-center justify-center gap-2 text-body text-ink-500" data-test="dash-models-empty"><GxEmptyImage />{{ t('chart.noData') }}</div>
+    <GxEmpty v-else-if="rows.length === 0" class="min-h-[260px]" data-test="dash-models-empty">{{ t('chart.noData') }}</GxEmpty>
     <!-- AIStack: a 220px ring and the table beside it -->
     <!-- side by side when the card is wide (one column, or the widest screens); stacked in a narrow third -->
     <div v-else class="grid min-h-[260px] items-center gap-4 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-1 2xl:grid-cols-[220px_minmax(0,1fr)]">
@@ -30,7 +30,7 @@
             <td class="py-2">
               <span class="flex min-w-0 items-center gap-2">
                 <span :class="['h-2.5 w-2.5 shrink-0 rounded-full', SERIES_CLASSES[i % SERIES_CLASSES.length].bg]" aria-hidden="true"></span>
-                <button type="button" class="min-w-0 truncate text-left font-medium text-brand-600 hover:text-brand-700" :title="r.model" data-test="dash-model-link" @click="emit('open', r.model)">{{ r.model }}</button>
+                <button type="button" class="min-w-0 truncate text-left font-medium gx-link" :title="r.model" data-test="dash-model-link" @click="emit('open', r.model)">{{ r.model }}</button>
               </span>
             </td>
             <td class="py-2 text-right tabular-nums text-ink-500">{{ formatNumber(r.requests) }}</td>
@@ -47,7 +47,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PlatformModelStat } from '@/api/adminDashboard'
-import { GxEmptyImage, GxSelect, GxSkeleton } from '@/components/base'
+import { GxEmpty, GxSelect, GxSkeleton } from '@/components/base'
 import { DonutChart } from '@/components/charts'
 import { SERIES_CLASSES } from '@/components/charts/scale'
 import { CardHeader, formatCompact, formatNumber } from '@/components/house'

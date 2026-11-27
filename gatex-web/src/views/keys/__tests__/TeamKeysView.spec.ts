@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=team-keys-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('[data-test=team-keys-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const lists = () => cap.calls.filter((c) => c.method === 'GET' && /^\/gatex\/team\/teams\/\d+\/keys$/.test(c.url))
 const patches = () => cap.calls.filter((c) => c.method === 'PATCH' && /^\/gatex\/team\/keys\/\d+$/.test(c.url))
 const toasts = () => useToast().toasts.value.map((x) => x.message)

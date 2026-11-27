@@ -1,5 +1,5 @@
 <template>
-  <p v-if="!hasData" class="flex items-center justify-center text-body text-ink-400" :style="{ height: `${size}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <GxEmpty v-if="!hasData" :style="{ height: `${size}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
   <div v-else class="flex flex-wrap items-center gap-4" data-test="chart-donut">
     <svg :width="size" :height="size" viewBox="0 0 100 100" class="shrink-0 -rotate-90" role="img" :aria-label="ariaLabel || t('chart.donut')">
       <circle
@@ -30,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import GxEmpty from '../base/GxEmpty.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SERIES_CLASSES, shares, type Slice } from './scale'

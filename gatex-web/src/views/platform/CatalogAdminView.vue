@@ -9,12 +9,12 @@
       </template>
     </PageHeader>
 
-    <div v-if="gatewayError" class="mb-4 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-gateway-error">
+    <div v-if="gatewayError" class="gx-alert gx-alert-warning mb-4 flex items-center justify-between gap-3" role="alert" data-test="catalog-gateway-error">
       <p class="min-w-0 font-medium">{{ t('catalogAdmin.gateway.loadFailed') }}</p>
       <GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton>
     </div>
 
-    <div v-else-if="gatewayIssue" class="mb-4 flex items-start justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-drift">
+    <div v-else-if="gatewayIssue" class="gx-alert gx-alert-warning mb-4 flex items-start justify-between gap-3" role="alert" data-test="catalog-drift">
       <div class="min-w-0">
         <p class="font-medium" data-test="drift-title">{{ gatewayIssue }}</p>
         <ul v-if="gateway?.drift.length" class="mt-1 space-y-0.5 text-caption">

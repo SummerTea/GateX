@@ -2,17 +2,17 @@
   <GxDrawer :show="show" :title="t('team.members.addTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
     <form id="member-add-form" class="space-y-4 p-4" novalidate @submit.prevent="submit">
       <div>
-        <label for="member-team" class="mb-1 block text-body text-fg">{{ t('team.members.team') }} <span class="text-danger-500">*</span></label>
+        <label for="member-team" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('team.members.team') }}</label>
         <TeamPicker id="member-team" v-model="teamId" :teams="teams" :disabled-ids="disabledIds" :aria-label="t('team.members.team')" :error="!!errors.team" />
-        <p v-if="errors.team" class="mt-1 text-caption text-danger-500">{{ errors.team }}</p>
+        <p v-if="errors.team" class="gx-form-error">{{ errors.team }}</p>
       </div>
       <GxInput id="member-email" v-model="email" type="email" :label="t('team.members.email')" :error="errors.email" required maxlength="254" autocomplete="off" />
       <GxInput id="member-name" v-model="displayName" :label="t('team.members.name')" :error="errors.name" maxlength="100" autocomplete="off" />
       <div>
-        <label for="member-role" class="mb-1 block text-body text-fg">{{ t('team.members.role') }}</label>
+        <label for="member-role" class="gx-form-label">{{ t('team.members.role') }}</label>
         <GxSelect id="member-role" :aria-label="t('team.members.role')" :model-value="role" :options="roleOptions" :searchable="false" @update:model-value="(v) => (role = v as MemberRole)" />
       </div>
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="member-add-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="member-add-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>

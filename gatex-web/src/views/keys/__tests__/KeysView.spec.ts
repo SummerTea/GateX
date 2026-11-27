@@ -7,7 +7,7 @@ import { setMockFault, setMockLatency } from '@/api/mock'
 import KeysView from '../KeysView.vue'
 import { captureRequests, loginAs, makeRouter, spyConsole, waitFor } from './helpers'
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const click = (el: Element | null | undefined) => (el as HTMLElement).click()
 const btn = (text: string, root: ParentNode = document) => [...root.querySelectorAll('button')].find((b) => b.textContent!.trim() === text)
 const setInput = (el: HTMLInputElement | HTMLTextAreaElement, v: string) => {

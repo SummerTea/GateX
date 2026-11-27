@@ -13,10 +13,7 @@
       />
 
       <div>
-        <label for="key-group" class="mb-1 block text-body text-fg">
-          {{ t('keys.form.group') }}
-          <span class="text-danger-500">*</span>
-        </label>
+        <label for="key-group" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('keys.form.group') }}</label>
         <GxSelect
           id="key-group"
           :model-value="form.group_id"
@@ -27,7 +24,7 @@
           aria-describedby="err-group"
           @update:model-value="(v) => (form.group_id = v as number | null)"
         />
-        <p v-if="errors.group_id" id="err-group" class="mt-1 text-caption text-danger-500" data-test="err-group">{{ errors.group_id }}</p>
+        <p v-if="errors.group_id" id="err-group" class="gx-form-error" data-test="err-group">{{ errors.group_id }}</p>
       </div>
 
       <GxInput

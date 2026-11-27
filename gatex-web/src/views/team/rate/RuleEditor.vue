@@ -1,7 +1,7 @@
 <template>
   <section class="rounded border border-border p-3" :data-test="`rules-${kind}`">
     <div class="mb-2 flex items-center justify-between gap-3">
-      <h4 class="text-body font-medium text-fg">{{ t(`rate.${kind}`) }}</h4>
+      <h4 class="gx-card-title">{{ t(`rate.${kind}`) }}</h4>
       <GxButton size="sm" :disabled="rules.length >= MAX_RULES_PER_KIND" :data-test="`rules-${kind}-add`" @click="emit('add')">
         <template #icon><GxIcon name="plus" /></template>
         {{ t('rate.addRule') }}
@@ -22,18 +22,18 @@
         <template #suffix><span class="text-caption text-fg-muted">{{ t(`rate.unit.${kind}`) }}</span></template>
       </GxInput>
       <div>
-        <label v-if="i === 0" :for="`rule-${kind}-${i}-window`" class="mb-1 block text-body text-fg">{{ t('rate.window') }}</label>
+        <label v-if="i === 0" :for="`rule-${kind}-${i}-window`" class="gx-form-label">{{ t('rate.window') }}</label>
         <div class="flex gap-2">
           <GxInput :id="`rule-${kind}-${i}-window`" class="min-w-0 flex-1" :model-value="rule.value" :aria-label="t('rate.window')" inputmode="numeric" autocomplete="off" @update:model-value="(v) => patch(i, { value: v })" />
           <div class="w-[88px] shrink-0">
             <GxSelect :id="`rule-${kind}-${i}-unit`" :model-value="rule.unit" :options="unitOptions" :searchable="false" :aria-label="t('rate.window')" @update:model-value="(v) => patch(i, { unit: v as WindowUnit })" />
           </div>
         </div>
-        <p v-if="windowError(i)" class="mt-1 text-caption text-danger-500">{{ windowError(i) }}</p>
+        <p v-if="windowError(i)" class="gx-form-error">{{ windowError(i) }}</p>
       </div>
       <button
         type="button"
-        class="flex h-ctl w-ctl items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover hover:text-danger-500"
+        class="gx-btn gx-btn-text gx-btn-md gx-btn-icon-only text-icon hover:text-danger-500"
         :class="i === 0 && 'mt-[26px]'"
         :aria-label="`${t('rate.removeRule')} ${i + 1}`"
         :data-test="`rule-${kind}-remove`"

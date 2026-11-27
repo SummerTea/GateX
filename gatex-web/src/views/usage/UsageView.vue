@@ -2,18 +2,7 @@
   <Page>
     <PageHeader v-if="scopes.length > 1 || tabs" :tabs="tabs" tab-query="tab">
       <template v-if="scopes.length > 1" #scope>
-        <nav class="gx-segmented" :aria-label="t('usage.scope.label')" data-test="usage-scope">
-          <RouterLink
-            v-for="s in scopes"
-            :key="s.key"
-            :to="s.to"
-            :aria-current="s.key === scope ? 'page' : undefined"
-            :class="['gx-segmented-item', s.key === scope && 'is-selected']"
-            :data-test="`scope-${s.key}`"
-          >
-            {{ s.label }}
-          </RouterLink>
-        </nav>
+        <ScopeTabs :scopes="scopes" :current="scope" :label="t('usage.scope.label')" data-test="usage-scope" />
       </template>
     </PageHeader>
 
@@ -35,11 +24,12 @@
 </template>
 
 <script setup lang="ts">
+import type { ScopeKey } from '@/components/house/ScopeTabs.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { listKeys } from '@/api/keys'
-import { Page, PageHeader, type PageTab } from '@/components/house'
+import { Page, PageHeader, type PageTab, ScopeTabs } from '@/components/house'
 import { decodeEntities } from '@/components/house'
 import { useFeaturesStore } from '@/stores/features'
 import { useSessionStore } from '@/stores/session'
@@ -64,7 +54,7 @@ const session = useSessionStore()
 const features = useFeaturesStore()
 
 const scopes = computed(() => {
-  const out = [{ key: 'mine', label: t('usage.scope.mine'), to: '/usage' }]
+  const out: Array<{ key: ScopeKey; label: string; to: string }> = [{ key: 'mine', label: t('usage.scope.mine'), to: '/usage' }]
   if (session.roles.includes('team_admin') || session.isPlatformAdmin) out.push({ key: 'team', label: t('usage.scope.team'), to: '/usage/team' })
   if (session.isPlatformAdmin) out.push({ key: 'all', label: t('usage.scope.all'), to: '/usage/all' })
   return out

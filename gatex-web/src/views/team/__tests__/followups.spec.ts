@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 const team = (id: number, name: string) => ({ id, code: name, name, parent_id: 1, kind: 'business', status: 'active' as const, path: `/1/${id}/`, depth: 1, created_at: '', updated_at: '' })
-const rows = (sel: string) => $$(sel).filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse'))
+const rows = (sel: string) => $$(sel).filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton'))
 
 describe('transfer history parties are native user ids (review 1)', () => {
   it('labels by native_user_id, never by member id; masked ids are 团队外账号; unknown ids are a neutral 账号 #id', async () => {

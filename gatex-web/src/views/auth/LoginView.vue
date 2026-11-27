@@ -1,14 +1,14 @@
 <template>
   <div>
     <header class="mb-7">
-      <h2 class="text-[30px] font-semibold leading-tight text-fg sm:text-[36px]" data-test="login-title">{{ t('auth.welcome') }}</h2>
+      <h2 class="text-3xl font-semibold tracking-normal text-heading sm:text-4xl" data-test="login-title">{{ t('auth.welcome') }}</h2>
       <p class="mt-2 text-body text-fg-muted">{{ t('auth.loginSubtitle') }}</p>
     </header>
 
     <!-- Whether the sign-in can be configured is told before anything else: without it the question is unknown. -->
-    <div v-if="optionsFailed" class="mb-5 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="login-options-error">
+    <div v-if="optionsFailed" class="gx-alert gx-alert-warning mb-5 flex items-center justify-between gap-3" role="alert" data-test="login-options-error">
       <span>{{ t('auth.optionsFailed') }}</span>
-      <button type="button" class="shrink-0 font-semibold hover:underline" data-test="login-options-retry" @click="loadOptions">{{ t('house.list.retry') }}</button>
+      <button type="button" class="gx-link shrink-0 font-semibold" data-test="login-options-retry" @click="loadOptions">{{ t('house.list.retry') }}</button>
     </div>
 
     <form class="space-y-5" novalidate @submit.prevent="submit">
@@ -41,7 +41,7 @@
         <template #suffix>
           <button
             type="button"
-            class="flex h-6 w-6 items-center justify-center rounded text-icon hover:text-fg"
+            class="gx-btn gx-btn-text h-6 w-6 min-w-0 p-0 text-tertiary hover:text-fg"
             :aria-label="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
             :title="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
             data-test="toggle-password"
@@ -53,10 +53,7 @@
       </GxInput>
 
       <div v-if="captchaVisible" class="space-y-1" data-test="captcha-field">
-        <label for="login-captcha" class="block text-body text-fg">
-          {{ t('auth.captchaLabel') }}
-          <span class="text-danger-500">*</span>
-        </label>
+        <label for="login-captcha" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('auth.captchaLabel') }}</label>
         <MathCaptchaInput
           id="login-captcha"
           v-model="mathCaptcha.answer.value"
@@ -75,7 +72,7 @@
 
       <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
 
-      <p v-if="error" role="alert" class="rounded border border-danger-500 bg-danger-50 px-3 py-2.5 text-body text-danger-700" data-test="login-error">{{ error }}</p>
+      <p v-if="error" role="alert" class="gx-alert gx-alert-error" data-test="login-error">{{ error }}</p>
 
       <GxButton type="submit" variant="primary" size="lg" class="w-full" :loading="loading" :disabled="cooldown > 0 || optionsFailed" data-test="login-submit">
         {{ cooldown > 0 ? t('auth.retryIn', { wait: waitLabel }) : loading ? t('auth.loggingIn') : t('auth.login') }}

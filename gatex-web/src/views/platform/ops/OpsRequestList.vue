@@ -30,7 +30,7 @@
         <template #cell-actions="{ row }">
           <div class="flex flex-col items-end gap-1">
             <GxButton v-if="row.error_id" size="sm" variant="link" data-test="ops-request-error" @click="emit('openError', row.error_id!)">{{ t('ops.requests.viewError') }}</GxButton>
-            <RouterLink v-if="row.request_id" :to="usageLinkOf(row.request_id, row.created_at)" class="text-body text-brand-500 hover:text-brand-600" data-test="ops-request-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
+            <RouterLink v-if="row.request_id" :to="usageLinkOf(row.request_id, row.created_at)" class="text-body gx-link" data-test="ops-request-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
           </div>
         </template>
         <template #empty><TableEmpty :error="error" :title="t('ops.requests.empty')" @retry="reload(page)" /></template>

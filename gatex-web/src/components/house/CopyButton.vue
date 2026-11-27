@@ -1,7 +1,7 @@
 <template>
   <button
     type="button"
-    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover hover:text-fg"
+    class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only text-icon hover:text-fg"
     :aria-label="label ?? t('house.copy.copy')"
     :title="label ?? t('house.copy.copy')"
     data-test="copy-button"

@@ -81,7 +81,7 @@ describe('登录页: the arithmetic question', () => {
     expect(cap.where('GET', '/gatex/auth/login-options')).toHaveLength(1)
     expect(asked()).toHaveLength(1)
     expect(image(wrapper).attributes('src')).toMatch(/^data:image\//)
-    expect(wrapper.find('[data-test=captcha-field] label').text()).toBe('图形验证码 *')
+    expect(wrapper.find('[data-test=captcha-field] label').text()).toBe('*图形验证码') // antd: the required mark before the label
     expect(answerBox(wrapper).attributes('placeholder')).toBe('输入验证码')
     expect(wrapper.find('[data-test=login-title]').text()).toBe('欢迎回来')
     expect(logins()).toHaveLength(0)

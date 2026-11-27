@@ -14,7 +14,7 @@ vi.setConfig({ testTimeout: 20000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('[data-test=usage-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('[data-test=usage-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const listCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/usage')
 const statsCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/usage/stats')
 const errorCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/usage/errors')

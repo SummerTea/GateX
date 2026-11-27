@@ -29,8 +29,8 @@
             <span v-if="finishHint(row as Leftover)" class="flex max-w-[260px] flex-col items-end gap-1 text-right text-caption text-fg-muted" data-test="claimed-hint">
               {{ t('billing.leftovers.claimedHint') }}
               <span class="flex gap-3">
-                <a href="/platform/users" class="text-brand-500 hover:text-brand-600" @click.prevent="router.push('/platform/users')">{{ t('billing.leftovers.goUsers') }}</a>
-                <a href="/platform/system" class="text-brand-500 hover:text-brand-600" @click.prevent="router.push('/platform/system')">{{ t('billing.leftovers.goSystem') }}</a>
+                <a href="/platform/users" class="gx-link" @click.prevent="router.push('/platform/users')">{{ t('billing.leftovers.goUsers') }}</a>
+                <a href="/platform/system" class="gx-link" @click.prevent="router.push('/platform/system')">{{ t('billing.leftovers.goSystem') }}</a>
               </span>
             </span>
           </div>

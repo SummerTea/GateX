@@ -15,7 +15,7 @@
           type="button"
           :disabled="page === 1"
           :aria-label="t('pagination.previous')"
-          :class="[pageButtonBase, 'text-ink-700']"
+          class="gx-page-item"
           @click="goToPage(page - 1)"
         >
           <GxIcon name="chevronLeft" size="12px" />
@@ -26,12 +26,7 @@
           :key="`${pageNum}-${index}`"
           type="button"
           :disabled="typeof pageNum !== 'number'"
-          :class="[
-            pageButtonBase,
-            'px-1.5',
-            pageNum === page ? 'border-brand-500 bg-brand-50 font-semibold text-brand-500' : 'text-ink-700',
-            typeof pageNum !== 'number' && 'cursor-default text-ink-400 hover:bg-transparent'
-          ]"
+          :class="['gx-page-item', pageNum === page && 'is-active', typeof pageNum !== 'number' && 'is-ellipsis']"
           :aria-label="typeof pageNum === 'number' ? t('pagination.goToPage', { page: pageNum }) : undefined"
           :aria-current="pageNum === page ? 'page' : undefined"
           @click="typeof pageNum === 'number' && goToPage(pageNum)"
@@ -43,7 +38,7 @@
           type="button"
           :disabled="page >= totalPages"
           :aria-label="t('pagination.next')"
-          :class="[pageButtonBase, 'text-ink-700']"
+          class="gx-page-item"
           @click="goToPage(page + 1)"
         >
           <GxIcon name="chevronRight" size="12px" />
@@ -87,10 +82,6 @@ import { getConfiguredTablePageSizeOptions, normalizeTablePageSize } from './int
 import { setPersistedPageSize } from './internal/usePersistedPageSize'
 
 const { t } = useI18n()
-
-// antd Pagination item (AIStack: 32px, transparent, hover ink-100, the current one outlined in brand)
-const pageButtonBase =
-  'inline-flex h-8 min-w-8 items-center justify-center rounded border border-transparent text-emphasis enabled:hover:bg-ink-100 disabled:cursor-not-allowed disabled:text-ink-400'
 
 interface Props {
   total: number

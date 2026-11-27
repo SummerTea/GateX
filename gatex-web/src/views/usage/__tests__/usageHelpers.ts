@@ -26,7 +26,7 @@ export async function openUsage(email: string, url: string, index = 0, setup?: (
   return { router, session, cap, get }
 }
 
-export const tableRows = () => $$('[data-test=usage-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+export const tableRows = () => $$('[data-test=usage-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 export const cellsOf = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
 export const headers = () => $$('[data-test=usage-table] thead th').map((th) => th.textContent!.trim())
 export const labelFor = (text: string) => $$('label').find((l) => l.textContent!.trim() === text)!.getAttribute('for')!

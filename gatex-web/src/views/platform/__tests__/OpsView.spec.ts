@@ -16,7 +16,7 @@ const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
 const PANELS = ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution', 'alert-events']
 /** The categories of the error distribution (upstream, client, system, other): one clickable legend row each. */
 const distRows = () => $$('[data-test=ops-error-dist] [data-test=chart-legend-item]')
-const drawerRows = () => $$('[data-test=ops-errors-drawer] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const drawerRows = () => $$('[data-test=ops-errors-drawer] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const setHidden = (v: boolean) => {
   hidden = v
   document.dispatchEvent(new Event('visibilitychange'))
@@ -65,7 +65,7 @@ describe('OpsView: the five panels and their requests', () => {
       ['P0', '错误率过高', '告警中'],
       ['P1', 'P99 延迟升高', '已恢复']
     ])
-    expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/text-(danger|warning)-500/)?.[1])).toEqual(['danger', 'warning'])
+    expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/gx-tag-(danger|warning)/)?.[1])).toEqual(['danger', 'warning'])
     expect($$('[data-test=ops-alert]')).toHaveLength(20)
     // the upstream console is hidden: no 高级运维 link
     expect($('[data-test=ops-console-link]')).toBeNull()

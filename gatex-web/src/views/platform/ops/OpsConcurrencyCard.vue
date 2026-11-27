@@ -14,11 +14,11 @@
         <span>{{ t('ops.conc.rows', { n: rows.length }) }}</span>
       </div>
       <p v-if="people.failed.value && dimension === 'user'" class="mb-2 text-caption text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
-      <p v-if="rows.length === 0" class="py-6 text-center text-body text-fg-muted" data-test="ops-conc-empty">{{ t('ops.conc.empty') }}</p>
+      <GxEmpty v-if="rows.length === 0" class="py-6" data-test="ops-conc-empty">{{ t('ops.conc.empty') }}</GxEmpty>
       <ul v-else class="max-h-[340px] divide-y divide-border overflow-y-auto" data-test="ops-conc-rows">
         <li v-for="r in rows" :key="r.key" class="py-2" data-test="ops-conc-row">
           <div class="flex items-center justify-between gap-2">
-            <button v-if="r.pick" type="button" class="min-w-0 truncate text-left text-body font-medium text-brand-600 hover:underline" :title="r.pickTitle" data-test="ops-conc-pick" @click="r.pick()">{{ r.name }}</button>
+            <button v-if="r.pick" type="button" class="min-w-0 truncate text-left text-body font-medium gx-link" :title="r.pickTitle" data-test="ops-conc-pick" @click="r.pick()">{{ r.name }}</button>
             <PersonCell v-else-if="r.user" :id="r.user.id" :email="r.user.email" :people="people.people.value" class="min-w-0" />
             <span v-else class="min-w-0 truncate text-body font-medium text-fg">{{ r.name }}</span>
             <span :class="['shrink-0 tabular-nums text-body', levelText(r.load)]" data-test="ops-conc-load">{{ r.used }} / {{ r.max }} · {{ r.load }}%</span>
@@ -53,7 +53,7 @@ import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsAvailability, getOpsConcurrency, getOpsUserConcurrency, type OpsAvailability, type OpsConcurrency, type OpsUserConcurrency } from '@/api/ops'
 import { platformLabel } from '@/api/limits'
-import { GxSkeleton, GxTag } from '@/components/base'
+import { GxSkeleton, GxTag, GxEmpty } from '@/components/base'
 import { Segmented } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { num } from './loaded'

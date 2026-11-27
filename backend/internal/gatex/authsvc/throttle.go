@@ -21,9 +21,18 @@ import (
 var ErrClientIPRequired = errors.New("authsvc: a trusted client ip is required")
 
 // NormalizeClientIP returns the throttle key of an address: IPv4 as is,
-// IPv4-mapped IPv6 unmapped, other IPv6 grouped by its /64 prefix.
+// IPv4-mapped IPv6 unmapped, other IPv6 grouped by its /64 prefix. It is
+// idempotent: the HTTP layer normalizes once and Login normalizes again, so an
+// IPv6 key it produced ("2001:db8::/64") must come back unchanged.
 func NormalizeClientIP(raw string) (string, error) {
-	a, err := netip.ParseAddr(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if p, err := netip.ParsePrefix(raw); err == nil {
+		if a := p.Addr(); a.Is6() && !a.Is4In6() && p.Bits() == 64 && p.Masked() == p {
+			return p.String(), nil
+		}
+		return "", ErrClientIPRequired
+	}
+	a, err := netip.ParseAddr(raw)
 	if err != nil {
 		return "", ErrClientIPRequired
 	}

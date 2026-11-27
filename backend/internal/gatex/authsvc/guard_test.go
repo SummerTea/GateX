@@ -165,13 +165,18 @@ func TestNormalizeClientIP(t *testing.T) {
 		"2001:db8:0:0:ffff::": "2001:db8::/64",
 		"2001:db8:0:1::1":     "2001:db8:0:1::/64",
 		"fe80::1%eth0":        "fe80::/64",
+		"2001:db8::/64":       "2001:db8::/64",
 	}
 	for in, want := range cases {
 		got, err := authsvc.NormalizeClientIP(in)
 		require.NoError(t, err, in)
 		require.Equal(t, want, got, in)
+		// Idempotent: the HTTP layer and Login both normalize.
+		again, err := authsvc.NormalizeClientIP(got)
+		require.NoError(t, err, got)
+		require.Equal(t, got, again, got)
 	}
-	for _, bad := range []string{"", "x", "1.2.3", "1.2.3.4:80"} {
+	for _, bad := range []string{"", "x", "1.2.3", "1.2.3.4:80", "2001:db8::/48", "2001:db8::1/64", "203.0.113.0/24", "::ffff:203.0.113.0/120"} {
 		_, err := authsvc.NormalizeClientIP(bad)
 		require.ErrorIs(t, err, authsvc.ErrClientIPRequired, bad)
 	}

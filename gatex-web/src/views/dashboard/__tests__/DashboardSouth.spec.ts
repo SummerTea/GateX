@@ -660,7 +660,7 @@ describe('今日活跃成员: yesterday and the month', () => {
   it('it fails: the card keeps its figure, and the line offers a retry', async () => {
     await mount(WIN, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/active-members', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
     expect(text('[data-test=dash-card-activeUsers]')).toContain('今日活跃成员')
-    expect(text('[data-test=dash-card-activeUsers] .font-semibold')).toBe('9')
+    expect(text('[data-test=dash-card-activeUsers] [data-test=stat-value]')).toBe('9')
     expect($('[data-test=dash-active-extra]')).toBeNull()
     click($('[data-test=dash-active-retry]'))
     await waitFor(() => !!$('[data-test=dash-active-extra]'))

@@ -20,7 +20,7 @@
       @keydown.down.prevent="onTriggerKeyDown"
       @keydown.up.prevent="onTriggerKeyDown"
     >
-      <span class="select-value">
+      <span :class="['select-value', !hasValue && !(selectedOption && selectedLabel === getOptionLabel(selectedOption)) && 'select-value-placeholder']">
         <slot name="selected" :option="selectedOption">
           {{ selectedLabel }}
         </slot>
@@ -40,7 +40,7 @@
       <span class="select-icon">
         <GxIcon
           name="chevronDown"
-          size="16px"
+          size="14px"
           :class="['transition-transform duration-200', isOpen && 'rotate-180']"
         />
       </span>
@@ -67,7 +67,7 @@
         >
           <!-- Search input -->
           <div v-if="isSearchable" class="select-search">
-            <GxIcon name="search" class="text-icon" />
+            <GxIcon name="magnifier" />
             <input
               ref="searchInputRef"
               v-model="searchQuery"
@@ -120,12 +120,6 @@
                   class="flex-shrink-0 text-icon"
                 />
                 <span class="select-option-label" :class="option._creatable && 'italic text-fg-muted'">{{ getOptionLabel(option) }}</span>
-                <GxIcon
-                  v-if="isSelected(option)"
-                  name="check"
-                  class="text-brand-500"
-                  :stroke-width="2"
-                />
               </slot>
             </div>
 
@@ -141,11 +135,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, computed, inject, watch, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxIcon } from '@/components/icons'
 import { useOverlayLayer } from './internal/overlayStack'
 import { useModalPortal } from './internal/modalPortal'
+import { fieldLabelKey } from './internal/fieldLabel'
 
 const { t } = useI18n()
 
@@ -307,7 +302,21 @@ const selectedOption = computed(() => {
   return props.options.find((opt) => getOptionValue(opt) === props.modelValue) || null
 })
 
+const hasValue = computed(
+  () => props.modelValue !== null && props.modelValue !== undefined && props.modelValue !== ''
+)
+
+// Inside a filter row: nothing chosen shows the filter's name (placeholder style), as AIStack's QueryFilter selects do.
+const fieldLabel = inject(fieldLabelKey, null)
+const GENERIC_ALL = '全部'
+
 const selectedLabel = computed(() => {
+  // A named "all" choice (全部分组) says itself; a bare 全部 gives way to the filter's name (AIStack: 全部供应商 / 供应商).
+  if (!hasValue.value && fieldLabel?.value) {
+    const own = selectedOption.value ? getOptionLabel(selectedOption.value) : ''
+    if (own && own !== GENERIC_ALL) return own
+    return props.placeholder && props.placeholder !== GENERIC_ALL ? props.placeholder : fieldLabel.value
+  }
   if (selectedOption.value) {
     return getOptionLabel(selectedOption.value)
   }
@@ -317,10 +326,6 @@ const selectedLabel = computed(() => {
   }
   return placeholderText.value
 })
-
-const hasValue = computed(
-  () => props.modelValue !== null && props.modelValue !== undefined && props.modelValue !== ''
-)
 
 const filteredOptions = computed(() => {
   let opts = props.options as any[]
@@ -548,111 +553,112 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* antd Select（AIStack tokens：30px、4px 圆角、--border-primary 描边、hover 加深、展开/聚焦边框变蓝无阴影） */
 .select-trigger {
-  @apply flex h-ctl w-full items-center justify-between gap-2;
-  @apply rounded px-2.5 text-body;
-  @apply bg-surface border border-border-strong text-fg;
-  @apply transition-colors duration-150;
-  @apply focus:border-brand-500 focus:outline-none;
-  @apply cursor-pointer;
+  @apply flex h-ctl w-full cursor-pointer items-center justify-between gap-1 rounded bg-white px-[11px] text-body text-fg;
+  border: 1px solid var(--border-primary);
+  outline: none;
+}
+.select-trigger:hover {
+  border-color: rgba(17, 20, 24, 0.3);
+}
+.select-trigger:focus-visible,
+.select-trigger-open,
+.select-trigger-open:hover {
+  border-color: #1b52ab;
+  outline: none;
 }
 
-.select-trigger-open {
-  @apply border-brand-500;
+.select-trigger-error,
+.select-trigger-error:hover {
+  border-color: #cd4246;
 }
 
-.select-trigger-error {
-  @apply border-danger-500 focus:border-danger-500;
-}
-
-.select-trigger-disabled {
-  @apply cursor-not-allowed bg-surface-2 opacity-60;
+.select-trigger-disabled,
+.select-trigger-disabled:hover {
+  @apply cursor-not-allowed;
+  color: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.04);
+  border-color: var(--border-primary);
 }
 
 .select-value {
   @apply flex-1 truncate text-left;
 }
+.select-value-placeholder {
+  color: #6e7780;
+}
 
 .select-icon {
-  @apply flex-shrink-0 text-icon;
+  @apply flex flex-shrink-0 items-center text-ink-300;
 }
 
 .select-clear {
-  @apply flex flex-shrink-0 cursor-pointer items-center justify-center;
-  @apply rounded text-icon transition-colors;
-  @apply hover:text-fg;
+  @apply flex flex-shrink-0 cursor-pointer items-center justify-center rounded text-ink-400 transition-colors;
+}
+.select-clear:hover {
+  @apply text-ink-500;
 }
 </style>
 
 <style>
+/* antd Select 下拉面板：4px 内边距、4px 圆角、二级投影；选中淡蓝底 + brand-600 + 600 字重，悬停 ink-100 */
 .select-dropdown-portal {
-  @apply w-max min-w-[120px];
-  @apply bg-surface text-fg;
-  @apply rounded-lg;
-  @apply border border-border;
-  @apply shadow-modal;
-  @apply overflow-hidden;
+  @apply w-max min-w-[120px] overflow-hidden rounded bg-white text-fg;
+  box-shadow:
+    0 6px 16px 0 rgba(0, 0, 0, 0.08),
+    0 3px 6px -4px rgba(0, 0, 0, 0.12),
+    0 9px 28px 8px rgba(0, 0, 0, 0.05);
   pointer-events: auto !important;
 }
 
 .select-dropdown-portal .select-search {
-  @apply flex items-center gap-2 px-3 py-1.5;
-  @apply border-b border-border;
+  @apply flex items-center gap-2 border-b border-border px-3 py-1.5 text-ink-400;
 }
 
 .select-dropdown-portal .select-search-input {
-  @apply flex-1 bg-transparent text-body;
-  @apply text-fg placeholder:text-fg-muted;
-  @apply focus:outline-none;
+  @apply flex-1 bg-transparent text-body text-fg focus:outline-none;
+}
+.select-dropdown-portal .select-search-input::placeholder {
+  color: #6e7780;
 }
 
 .select-dropdown-portal .select-options {
-  @apply max-h-80 overflow-y-auto py-1 outline-none;
+  @apply max-h-80 overflow-y-auto p-1 outline-none;
 }
 
 .select-dropdown-portal .select-option {
-  @apply flex h-ctl items-center justify-between gap-2;
-  @apply px-3 text-body;
-  @apply text-fg;
-  @apply cursor-pointer transition-colors duration-150;
-  @apply hover:bg-canvas-hover;
+  @apply flex min-h-ctl cursor-pointer items-center justify-between gap-2 rounded px-3 py-[5px] text-body text-fg;
   pointer-events: auto !important;
 }
-
-.select-dropdown-portal .select-option-selected {
-  @apply bg-brand-50 text-brand-600;
-}
-
+.select-dropdown-portal .select-option:hover,
 .select-dropdown-portal .select-option-focused {
-  @apply bg-canvas-hover;
+  @apply bg-ink-100;
 }
 
+.select-dropdown-portal .select-option-selected,
+.select-dropdown-portal .select-option-selected:hover,
 .select-dropdown-portal .select-option-selected.select-option-focused {
-  @apply bg-brand-100;
+  @apply bg-brand-50 font-semibold text-brand-600;
 }
 
-.select-dropdown-portal .select-option-disabled {
-  @apply cursor-not-allowed opacity-40;
+.select-dropdown-portal .select-option-disabled,
+.select-dropdown-portal .select-option-disabled:hover {
+  @apply cursor-not-allowed bg-transparent;
+  color: rgba(0, 0, 0, 0.25);
 }
 
-.select-dropdown-portal .select-option-group {
-  @apply cursor-default select-none;
-  @apply bg-canvas;
-  @apply text-caption font-medium;
-  @apply text-fg-muted;
-}
-
+.select-dropdown-portal .select-option-group,
 .select-dropdown-portal .select-option-group:hover {
-  @apply bg-canvas;
+  @apply min-h-0 cursor-default select-none bg-transparent pt-2 text-caption text-ink-400;
 }
 
 .select-dropdown-portal .select-option-label {
-  @apply flex-1 min-w-0 truncate text-left;
+  @apply min-w-0 flex-1 truncate text-left;
 }
 
 .select-dropdown-portal .select-empty {
-  @apply px-4 py-6 text-center text-body;
-  @apply text-fg-muted;
+  @apply px-4 py-6 text-center text-body text-ink-400;
 }
 
 .select-dropdown-enter-active,

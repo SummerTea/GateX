@@ -21,7 +21,7 @@
         </div>
       </template>
       <template v-else>
-        <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+        <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4"><GxSkeleton height="20px" width="60%" /></div>
       </template>
     </section>
 

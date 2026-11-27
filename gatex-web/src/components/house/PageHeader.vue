@@ -2,23 +2,26 @@
   <div class="flex flex-col gap-2">
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div class="flex min-w-0 items-center gap-3">
+        <!-- AIStack PageHeaderBack: an icon-only 32px button; its name is the label and the tooltip -->
         <RouterLink
           v-if="backTo"
           :to="backTo"
-          class="inline-flex shrink-0 items-center gap-1 text-body text-fg-muted hover:text-fg"
+          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900"
+          :aria-label="backLabel ?? t('house.page.back')"
+          :title="backLabel ?? t('house.page.back')"
           data-test="page-back"
         >
-          <GxIcon name="chevronLeft" />
-          {{ backLabel ?? t('house.page.back') }}
+          <GxIcon name="goBack" size="16px" />
         </RouterLink>
-        <span v-if="scope" class="truncate text-body text-fg-muted" data-test="page-scope">{{ scope }}</span>
+        <span v-if="scope" class="truncate text-caption text-ink-500" data-test="page-scope">{{ scope }}</span>
         <slot name="scope" />
       </div>
       <div v-if="$slots.actions" class="flex shrink-0 items-center gap-2" data-test="page-actions">
         <slot name="actions" />
       </div>
     </div>
-    <div v-if="tabs && tabs.length" role="tablist" class="flex gap-5 border-b border-border" data-test="page-tabs" @keydown="onKeydown">
+    <!-- antd Tabs (AIStack: the selected tab and its ink bar in brand-600) -->
+    <div v-if="tabs && tabs.length" role="tablist" class="flex gap-8 border-b border-border" data-test="page-tabs" @keydown="onKeydown">
       <button
         v-for="tab in tabs"
         :key="tab.key"
@@ -29,8 +32,8 @@
         :aria-controls="`tabpanel-${tab.key}`"
         :tabindex="tab.key === current ? 0 : -1"
         :class="[
-          '-mb-px h-ctl-lg border-b-2 text-body transition-colors',
-          tab.key === current ? 'border-brand-500 font-medium text-brand-500' : 'border-transparent text-fg-muted hover:text-fg'
+          '-mb-px border-b-2 py-3 text-body transition-colors',
+          tab.key === current ? 'border-brand-600 text-brand-600 [text-shadow:0_0_0.25px_currentcolor]' : 'border-transparent text-fg hover:text-brand-600'
         ]"
         @click="select(tab.key)"
       >

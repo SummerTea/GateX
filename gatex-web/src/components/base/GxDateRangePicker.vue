@@ -8,17 +8,12 @@
       @click="toggle"
       :class="['date-picker-trigger', isOpen && 'date-picker-trigger-open']"
     >
-      <span class="date-picker-icon">
-        <GxIcon name="calendar" />
-      </span>
       <span class="date-picker-value">
         {{ displayValue }}
       </span>
-      <span class="date-picker-chevron">
-        <GxIcon
-          name="chevronDown"
-          :class="['transition-transform duration-200', isOpen && 'rotate-180']"
-        />
+      <!-- antd RangePicker: the calendar mark at the right end -->
+      <span class="date-picker-icon">
+        <GxIcon name="calendar" />
       </span>
     </button>
 
@@ -54,7 +49,7 @@
             />
           </div>
           <div class="date-picker-separator">
-            <GxIcon name="arrowRight" class="text-icon" />
+            <GxIcon name="arrowRight" />
           </div>
           <div class="date-picker-field">
             <label class="date-picker-label">{{ t('dates.endDate') }}</label>
@@ -302,46 +297,51 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* antd RangePicker（AIStack tokens：30px、--border-primary、hover 加深、展开边框变蓝无阴影；日历标记在右） */
 .date-picker-trigger {
-  @apply flex h-ctl items-center gap-2;
-  @apply rounded px-2.5 text-body;
-  @apply bg-surface border border-border-strong text-fg;
-  @apply transition-colors duration-150;
-  @apply focus:border-brand-500 focus:outline-none;
-  @apply cursor-pointer;
+  @apply flex h-ctl w-full cursor-pointer items-center gap-2 rounded bg-white px-[11px] text-body text-fg;
+  border: 1px solid var(--border-primary);
+  outline: none;
+}
+.date-picker-trigger:hover {
+  border-color: rgba(17, 20, 24, 0.3);
+}
+.date-picker-trigger:focus-visible,
+.date-picker-trigger-open,
+.date-picker-trigger-open:hover {
+  border-color: #1b52ab;
 }
 
-.date-picker-trigger-open {
-  @apply border-brand-500;
+.date-picker-value {
+  @apply min-w-0 flex-1 truncate text-left;
 }
 
-.date-picker-icon,
-.date-picker-chevron {
-  @apply text-icon;
+.date-picker-icon {
+  @apply flex shrink-0 items-center text-ink-300;
 }
 
 .date-picker-dropdown {
-  @apply bg-surface text-fg;
-  @apply rounded-lg;
-  @apply border border-border;
-  @apply shadow-modal;
-  @apply overflow-hidden;
-  @apply min-w-[320px];
+  @apply min-w-[320px] overflow-hidden rounded bg-white text-fg;
+  box-shadow:
+    0 6px 16px 0 rgba(0, 0, 0, 0.08),
+    0 3px 6px -4px rgba(0, 0, 0, 0.12),
+    0 9px 28px 8px rgba(0, 0, 0, 0.05);
 }
 
 .date-picker-presets {
   @apply grid grid-cols-2 gap-1 p-2;
 }
 
+/* antd 预设：链接色文字，选中淡蓝底 */
 .date-picker-preset {
-  @apply h-ctl-sm rounded px-3 text-caption;
-  @apply text-fg;
-  @apply hover:bg-canvas-hover;
-  @apply transition-colors duration-150;
+  @apply h-ctl-sm rounded px-3 text-left text-body text-brand-600 transition-colors duration-150;
+}
+.date-picker-preset:hover {
+  @apply bg-ink-100;
 }
 
 .date-picker-preset-active {
-  @apply bg-brand-50 text-brand-600;
+  @apply bg-brand-50 font-semibold text-brand-600;
 }
 
 .date-picker-divider {
@@ -357,15 +357,18 @@ onBeforeUnmount(() => {
 }
 
 .date-picker-label {
-  @apply mb-1 block text-caption text-fg-muted;
+  @apply mb-1 block text-body text-fg;
 }
 
 .date-picker-input {
-  @apply h-ctl w-full rounded px-2 text-body;
-  @apply bg-surface;
-  @apply border border-border-strong;
-  @apply text-fg;
-  @apply focus:border-brand-500 focus:outline-none;
+  @apply h-ctl w-full rounded bg-white px-[11px] text-body text-fg focus:outline-none;
+  border: 1px solid var(--border-primary);
+}
+.date-picker-input:hover {
+  border-color: rgba(17, 20, 24, 0.3);
+}
+.date-picker-input:focus {
+  border-color: #1b52ab;
 }
 
 .date-picker-input::-webkit-calendar-picker-indicator {
@@ -373,18 +376,19 @@ onBeforeUnmount(() => {
 }
 
 .date-picker-separator {
-  @apply flex h-ctl items-center justify-center;
+  @apply flex h-ctl items-center justify-center text-ink-300;
 }
 
 .date-picker-actions {
-  @apply flex justify-end p-2 pt-0;
+  @apply flex justify-end border-t border-border px-3 py-2;
 }
 
 .date-picker-apply {
-  @apply h-ctl rounded px-4 text-body;
-  @apply bg-brand-500 text-white;
-  @apply hover:bg-brand-600;
-  @apply transition-colors duration-150;
+  @apply h-ctl-sm rounded bg-brand-500 px-2 text-body text-white transition-colors duration-150;
+  box-shadow: 0 1px 2px rgba(17, 20, 24, 0.1);
+}
+.date-picker-apply:hover {
+  @apply bg-brand-600;
 }
 
 .date-picker-dropdown-enter-active,

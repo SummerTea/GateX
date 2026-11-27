@@ -40,6 +40,8 @@ export default {
         md: '4px',
         lg: '6px',
         xl: '4px',
+        '2xl': '4px',
+        '3xl': '4px',
         full: '9999px'
       },
       fontSize: {
@@ -52,11 +54,14 @@ export default {
         modal: '0 6px 16px rgb(17 20 24 / 0.08)'
       },
       fontFamily: {
-        sans: ['"Inter Variable"', '"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'Menlo', 'ui-monospace', 'monospace']
+        // AIStack 同一字体栈（不加载网络字体：未装 Inter 时落到 PingFang SC / 微软雅黑）
+        sans: ['"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', '"Menlo"', 'monospace']
       },
       spacing: {
         sidebar: '240px',
+        // The logo row of the sidebar (AIStack: h-[54px]).
+        'sidebar-logo': '54px',
         // The icon-only sidebar of a collapsed shell.
         'sidebar-rail': '64px',
         // The height of the top bar AND of the logo row of the sidebar: one token, so their bottom borders are one line.

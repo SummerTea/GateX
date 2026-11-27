@@ -1,6 +1,7 @@
 <template>
-  <div class="flex items-center gap-1.5">
-    <span :class="['inline-block h-2 w-2 rounded-full', dotClass]"></span>
+  <!-- antd Badge status: a 6px dot, 8px before the text -->
+  <div class="flex items-center gap-2">
+    <span :class="['inline-block h-1.5 w-1.5 shrink-0 rounded-full', dotClass]"></span>
     <span class="text-body text-fg">{{ label }}</span>
   </div>
 </template>
@@ -26,7 +27,7 @@ const dotClass = computed(() => {
     case 'danger':
       return 'bg-danger-500'
     default:
-      return 'bg-ink-400'
+      return 'bg-ink-300'
   }
 })
 </script>

@@ -14,7 +14,7 @@
       <ul v-else class="divide-y divide-border rounded border border-border" data-test="groups-list">
         <li v-for="g in options" :key="g.id">
           <label :class="['flex items-center gap-3 px-3 py-2 text-body', readonly ? 'cursor-default' : 'cursor-pointer']">
-            <input v-model="selected" type="checkbox" :value="g.id" :disabled="readonly" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :data-group="g.id" />
+            <input v-model="selected" type="checkbox" :value="g.id" :disabled="readonly" class="gx-checkbox" :data-group="g.id" />
             <span class="min-w-0 flex-1 truncate text-fg">{{ g.name }}<span v-if="g.subscription_type === 'subscription'" class="ml-2 text-caption text-warning-700" data-test="group-subscription">{{ t('team.groups.subscriptionGrant') }}</span></span>
             <span class="text-caption text-fg-muted">{{ g.platform }}</span>
           </label>

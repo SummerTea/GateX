@@ -1,10 +1,9 @@
 <template>
   <div ref="root" class="flex items-center justify-end gap-1" data-test="row-actions" v-bind="$attrs">
+    <!-- AIStack DataTable row actions: the main one a small default button, the rest behind a ⋮ text button -->
     <GxButton
       v-if="inline"
-      variant="link"
       size="sm"
-      class="px-1"
       :disabled="inline.disabled"
       :title="inline.title"
       :aria-label="inline.disabled && inline.title ? `${inline.label}（${inline.title}）` : undefined"
@@ -15,7 +14,9 @@
     </GxButton>
     <GxDropdown v-if="items.length" align="right" :items="menu" :min-width="120" @select="onSelect">
       <template #trigger="{ triggerAttrs }">
-        <GxButton variant="text" size="sm" class="px-1.5" data-test="row-more" v-bind="triggerAttrs">{{ t('common.more') }}</GxButton>
+        <GxButton variant="text" size="sm" :aria-label="t('common.more')" :title="t('common.more')" data-test="row-more" v-bind="triggerAttrs">
+          <template #icon><GxIcon name="moreVertical" /></template>
+        </GxButton>
       </template>
     </GxDropdown>
   </div>
@@ -26,6 +27,7 @@
 import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxButton, GxDropdown } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import RowActionsProvider from './RowActionsProvider.vue'
 import { rowActionsKey } from './rowActionsContext'
 

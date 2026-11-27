@@ -1,13 +1,12 @@
 <template>
   <div class="w-full" :class="$attrs.class" :style="($attrs.style as StyleValue)">
-    <label v-if="label" :for="inputId" class="mb-1 block text-body text-fg">
-      {{ label }}
-      <span v-if="required" class="text-danger-500">*</span>
+    <label v-if="label" :for="inputId" class="mb-2 block text-body text-fg">
+      <span v-if="required" class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ label }}
     </label>
     <div class="relative">
       <div
         v-if="$slots.prefix"
-        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5 text-icon"
+        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-ink-400"
       >
         <slot name="prefix"></slot>
       </div>
@@ -29,12 +28,9 @@
         :aria-describedby="error || hint ? `${inputId}-desc` : undefined"
         :class="[
           size === 'lg' ? 'h-ctl-lg' : 'h-ctl',
-          'w-full rounded border bg-surface px-2.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted',
-          'focus:border-brand-500 focus-visible:outline-none',
-          error ? 'border-danger-500 focus:border-danger-500' : 'border-border-strong',
-          $slots.prefix ? 'pl-8' : '',
-          $slots.suffix ? 'pr-8' : '',
-          disabled ? 'cursor-not-allowed bg-surface-2 opacity-60' : ''
+          'gx-input px-[11px]',
+          $slots.prefix ? 'pl-[30px]' : '',
+          $slots.suffix ? 'pr-8' : ''
         ]"
         @input="onInput"
         @change="$emit('change', ($event.target as HTMLInputElement).value)"
@@ -43,17 +39,18 @@
         @keyup.enter="$emit('enter', $event)"
       />
 
-      <div v-if="$slots.suffix" class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-icon">
+      <div v-if="$slots.suffix" class="absolute inset-y-0 right-0 flex items-center pr-[11px] text-ink-400">
         <slot name="suffix"></slot>
       </div>
     </div>
-    <p v-if="error" :id="`${inputId}-desc`" class="mt-1 text-caption text-danger-500">{{ error }}</p>
+    <p v-if="error" :id="`${inputId}-desc`" class="mt-1 text-body text-danger-500">{{ error }}</p>
     <p v-else-if="hint" :id="`${inputId}-desc`" class="mt-1 text-caption text-fg-muted">{{ hint }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useAttrs, useId, type StyleValue } from 'vue'
+import { computed, inject, ref, useAttrs, useId, type StyleValue } from 'vue'
+import { fieldLabelKey } from './internal/fieldLabel'
 
 // `class` and `style` stay on the wrapper; every other attribute (maxlength, min, max, step,
 // data-*, listeners) belongs to the real <input>.
@@ -102,7 +99,9 @@ const inputAttrs = computed(() => {
 const generatedId = useId()
 const inputId = computed(() => props.id || `gx-input-${generatedId}`)
 const inputRef = ref<HTMLInputElement | null>(null)
-const placeholderText = computed(() => props.placeholder || '')
+// Inside a filter row (no caption): the filter's name stands in when the input has no placeholder of its own.
+const fieldLabel = inject(fieldLabelKey, null)
+const placeholderText = computed(() => props.placeholder || fieldLabel?.value || '')
 
 const onInput = (event: Event) => {
   emit('update:modelValue', (event.target as HTMLInputElement).value)

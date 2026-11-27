@@ -44,7 +44,7 @@ export const menu: MenuItem[] = [
       // and the page's tabs switch between the views; it stays highlighted on all of them and on their drill-downs.
       { key: 'dashboard', labelKey: 'nav.dashboard', icon: 'dashboard', to: MY_DASHBOARD, toFor: DASHBOARD_HOME, activeFor: ['/dashboard', '/team/dashboard', '/platform/dashboard'] },
       // No flag: while ops monitoring is off the page itself says so and where to turn it on.
-      { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'chartBar', to: '/platform/ops', roles: PLATFORM },
+      { key: 'p-ops', labelKey: 'nav.platformOps', icon: 'monitorService', to: '/platform/ops', roles: PLATFORM },
       // One entry for the own keys and the team's (/keys, /keys/team).
       { key: 'keys', labelKey: 'nav.keys', icon: 'key', to: '/keys', activeFor: ['/keys'] }
     ]
@@ -56,14 +56,14 @@ export const menu: MenuItem[] = [
     children: [
       // Members and team administrators; while the model plaza is off the page says so and who can turn it on.
       // The platform administrator has the managed catalog below instead (one 模型目录 entry per role).
-      { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/catalog', notRoles: PLATFORM },
+      { key: 'catalog', labelKey: 'nav.modelCatalog', icon: 'appstore', to: '/catalog', notRoles: PLATFORM },
       // Native (API Key accounts).
-      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'link', to: '/platform/providers', roles: PLATFORM },
+      { key: 'p-accounts', labelKey: 'nav.platformAccounts', icon: 'api', to: '/platform/providers', roles: PLATFORM },
       // 模型目录 management (drafts, prices, sources), placed as in AIStack: after 模型供应商, before 路由策略.
-      { key: 'p-models', labelKey: 'nav.modelCatalog', icon: 'grid', to: '/platform/models', roles: PLATFORM },
-      { key: 'p-routing', labelKey: 'nav.routing', icon: 'tree', to: '/platform/routing', roles: PLATFORM },
+      { key: 'p-models', labelKey: 'nav.modelCatalog', icon: 'appstore', to: '/platform/models', roles: PLATFORM },
+      { key: 'p-routing', labelKey: 'nav.routing', icon: 'ranking', to: '/platform/routing', roles: PLATFORM },
       // Rate-limit policies and their bindings: the platform administrator's (a member's limits are on 团队管理 → 成员).
-      { key: 'limits', labelKey: 'nav.limits', icon: 'lock', to: '/team/limits', activeFor: ['/team/limits'], roles: PLATFORM }
+      { key: 'limits', labelKey: 'nav.limits', icon: 'clock', to: '/team/limits', activeFor: ['/team/limits'], roles: PLATFORM }
     ]
   },
   {
@@ -72,9 +72,9 @@ export const menu: MenuItem[] = [
     icon: 'chartBar',
     children: [
       // One entry for the own, the team and the platform-wide list (/usage, /usage/team, /usage/all).
-      { key: 'usage', labelKey: 'nav.usage', icon: 'chartBar', to: '/usage', activeFor: ['/usage'] },
+      { key: 'usage', labelKey: 'nav.usage', icon: 'history', to: '/usage', activeFor: ['/usage'] },
       // One entry for the own, the team and the platform-wide figures (/billing, /billing/team, /billing/all).
-      { key: 'bills', labelKey: 'nav.billing', icon: 'inbox', to: '/billing', activeFor: ['/billing'] }
+      { key: 'bills', labelKey: 'nav.billing', icon: 'creditCard', to: '/billing', activeFor: ['/billing'] }
     ]
   },
   {
@@ -83,9 +83,9 @@ export const menu: MenuItem[] = [
     icon: 'users',
     roles: TEAM_ROLES,
     children: [
-      { key: 'team-manage', labelKey: 'nav.teamManage', icon: 'team', to: '/team/teams', activeFor: ['/team/teams', '/team/members', '/team/member-limits'], roles: TEAM_ROLES },
+      { key: 'team-manage', labelKey: 'nav.teamManage', icon: 'group', to: '/team/teams', activeFor: ['/team/teams', '/team/members', '/team/member-limits'], roles: TEAM_ROLES },
       // Member model grants (models with access 仅授权成员); a team admin passes on what it holds.
-      { key: 'model-grants', labelKey: 'nav.modelGrants', icon: 'key', to: '/team/model-grants', roles: TEAM_ROLES }
+      { key: 'model-grants', labelKey: 'nav.modelGrants', icon: 'shieldCheck', to: '/team/model-grants', roles: TEAM_ROLES }
     ]
   },
   {
@@ -94,12 +94,12 @@ export const menu: MenuItem[] = [
     icon: 'cog',
     roles: PLATFORM,
     children: [
-      { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'users', to: '/platform/users', roles: PLATFORM },
+      { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'human', to: '/platform/users', roles: PLATFORM },
       { key: 'p-announcements', labelKey: 'nav.announcements', icon: 'bell', to: '/platform/announcements', roles: PLATFORM },
-      { key: 'p-audit', labelKey: 'nav.auditLog', icon: 'eye', to: '/platform/audit', roles: PLATFORM },
-      { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'checkCircle', to: '/platform/system', roles: PLATFORM },
+      { key: 'p-audit', labelKey: 'nav.auditLog', icon: 'documentCheck', to: '/platform/audit', roles: PLATFORM },
+      { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'serverNode', to: '/platform/system', roles: PLATFORM },
       // Last in 系统, as in AIStack: the few upstream switches GateX needs now that the console is hidden.
-      { key: 'p-settings', labelKey: 'nav.platformSettings', icon: 'settings', to: '/platform/settings', roles: PLATFORM }
+      { key: 'p-settings', labelKey: 'nav.platformSettings', icon: 'gear', to: '/platform/settings', roles: PLATFORM }
     ]
   }
 ]

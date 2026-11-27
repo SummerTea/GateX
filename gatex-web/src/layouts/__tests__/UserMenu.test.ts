@@ -56,12 +56,12 @@ describe('UserMenu: the one menu at the top right', () => {
     useToast().clear()
   })
 
-  it('the trigger is the person (icon, name, arrow); the team name is not on it', async () => {
+  it('the trigger is the person (the avatar with the initial, named for assistive technology); the team name is not on it', async () => {
     const { wrapper: w } = await setup()
     const trigger = w.find('button')
     expect(trigger.text()).toBe('A')
     expect(trigger.text()).not.toContain('Parent')
-    expect(trigger.find('svg').exists()).toBe(true)
+    expect(trigger.attributes('aria-label')).toBe('A')
     expect(trigger.attributes('aria-haspopup')).toBe('menu')
     expect(trigger.attributes('aria-expanded')).toBe('true')
   })

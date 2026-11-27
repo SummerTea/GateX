@@ -1,7 +1,7 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-error-dist">
     <div class="mb-3 flex items-center justify-between gap-2">
-      <h3 class="text-body font-medium text-fg">{{ t('ops.errorDist') }}</h3>
+      <h3 class="text-body font-semibold text-ink-900">{{ t('ops.errorDist') }}</h3>
       <GxButton size="sm" data-test="ops-all-errors" @click="emit('open', null)">{{ t('ops.allErrors') }}</GxButton>
     </div>
     <p v-if="stale" class="mb-2 text-caption text-warning-700" data-test="ops-stale-dist">{{ stale }}</p>

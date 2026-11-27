@@ -79,6 +79,62 @@ export function paths(cs: Coord[], h: number, pad = 6): { line: string; area: st
   return { line: drawn.map(lineOf).join(' '), area: drawn.map(areaOf).join(' ') }
 }
 
+/**
+ * The same runs as `paths`, drawn as monotone cubic curves (recharts `type="monotone"`, as AIStack's charts are):
+ * `M x y C ...` per run; the curve never overshoots between two points, so a flat stretch stays flat.
+ */
+export function smoothPaths(cs: Coord[], h: number, pad = 6): { line: string; area: string } {
+  const runs: Coord[][] = []
+  for (const c of cs) {
+    if (c.gap) runs.push([])
+    else if (runs.length === 0) runs.push([c])
+    else runs[runs.length - 1].push(c)
+  }
+  const drawn = runs.filter((r) => r.length > 0)
+  if (drawn.length === 0) return { line: '', area: '' }
+  const n = (v: number): string => v.toFixed(1)
+  const at = (c: Coord): string => `${n(c.x)} ${n(c.y)}`
+  const base = h - pad
+  const lineOf = (r: Coord[]): string => {
+    if (r.length === 1) return `M${at(r[0])} L${at(r[0])}`
+    if (r.length === 2) return `M${at(r[0])} L${at(r[1])}`
+    // Fritsch-Carlson tangents.
+    const k = r.length
+    const dx: number[] = []
+    const m: number[] = []
+    for (let i = 0; i < k - 1; i++) {
+      dx.push(r[i + 1].x - r[i].x)
+      m.push(dx[i] === 0 ? 0 : (r[i + 1].y - r[i].y) / dx[i])
+    }
+    const tangent: number[] = [m[0]]
+    for (let i = 1; i < k - 1; i++) tangent.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2)
+    tangent.push(m[k - 2])
+    for (let i = 0; i < k - 1; i++) {
+      if (m[i] === 0) {
+        tangent[i] = 0
+        tangent[i + 1] = 0
+        continue
+      }
+      const a = tangent[i] / m[i]
+      const b = tangent[i + 1] / m[i]
+      const q = a * a + b * b
+      if (q > 9) {
+        const t = 3 / Math.sqrt(q)
+        tangent[i] = t * a * m[i]
+        tangent[i + 1] = t * b * m[i]
+      }
+    }
+    let d = `M${at(r[0])}`
+    for (let i = 0; i < k - 1; i++) {
+      const h3 = dx[i] / 3
+      d += ` C${n(r[i].x + h3)} ${n(r[i].y + tangent[i] * h3)} ${n(r[i + 1].x - h3)} ${n(r[i + 1].y - tangent[i + 1] * h3)} ${at(r[i + 1])}`
+    }
+    return d
+  }
+  const areaOf = (r: Coord[]): string => `${lineOf(r)} L${n(r[r.length - 1].x)} ${base} L${n(r[0].x)} ${base} Z`
+  return { line: drawn.map(lineOf).join(' '), area: drawn.map(areaOf).join(' ') }
+}
+
 export interface Slice {
   label: string
   value: number
@@ -94,14 +150,15 @@ export function shares(slices: Slice[]): number[] {
 
 /** Categorical colours of the house palette, in order of use (Tailwind classes, light theme). */
 export const SERIES_CLASSES = [
-  { stroke: 'stroke-brand-500', bg: 'bg-brand-500', fill: 'fill-brand-500' },
-  { stroke: 'stroke-success-500', bg: 'bg-success-500', fill: 'fill-success-500' },
-  { stroke: 'stroke-warning-500', bg: 'bg-warning-500', fill: 'fill-warning-500' },
-  { stroke: 'stroke-danger-500', bg: 'bg-danger-500', fill: 'fill-danger-500' },
-  { stroke: 'stroke-brand-300', bg: 'bg-brand-300', fill: 'fill-brand-300' },
-  { stroke: 'stroke-success-300', bg: 'bg-success-300', fill: 'fill-success-300' },
-  { stroke: 'stroke-warning-300', bg: 'bg-warning-300', fill: 'fill-warning-300' },
-  { stroke: 'stroke-danger-300', bg: 'bg-danger-300', fill: 'fill-danger-300' },
+  // AIStack dashboard CHART_COLORS / TOKEN_TREND_COLORS shades, keeping the house order (brand, success, warning, danger, …).
+  { stroke: 'stroke-brand-500', bg: 'bg-brand-500', fill: 'fill-brand-500', text: 'text-brand-500' },
+  { stroke: 'stroke-success-400', bg: 'bg-success-400', fill: 'fill-success-400', text: 'text-success-400' },
+  { stroke: 'stroke-warning-400', bg: 'bg-warning-400', fill: 'fill-warning-400', text: 'text-warning-500' },
+  { stroke: 'stroke-danger-400', bg: 'bg-danger-400', fill: 'fill-danger-400', text: 'text-danger-400' },
+  { stroke: 'stroke-brand-300', bg: 'bg-brand-300', fill: 'fill-brand-300', text: 'text-brand-300' },
+  { stroke: 'stroke-success-600', bg: 'bg-success-600', fill: 'fill-success-600', text: 'text-success-600' },
+  { stroke: 'stroke-warning-600', bg: 'bg-warning-600', fill: 'fill-warning-600', text: 'text-warning-600' },
+  { stroke: 'stroke-danger-300', bg: 'bg-danger-300', fill: 'fill-danger-300', text: 'text-danger-300' },
   /** Index 8: grey, for "the rest" (never reached by cycling in order of use for fewer than nine series). */
-  { stroke: 'stroke-fg-muted', bg: 'bg-fg-muted', fill: 'fill-fg-muted' }
+  { stroke: 'stroke-ink-400', bg: 'bg-ink-400', fill: 'fill-ink-400', text: 'text-ink-400' }
 ] as const

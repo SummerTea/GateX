@@ -1,12 +1,12 @@
 <template>
   <div class="relative w-full">
-    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5 text-icon">
-      <GxIcon name="search" />
+    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-ink-400">
+      <GxIcon name="magnifier" />
     </div>
     <input
       v-model="searchValue"
       type="text"
-      class="h-ctl w-full rounded border border-border-strong bg-surface pl-8 pr-2.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-brand-500 focus-visible:outline-none"
+      class="gx-input h-ctl pl-[30px] pr-[11px]"
       :placeholder="placeholder ?? t('common.searchEllipsis')"
     />
   </div>

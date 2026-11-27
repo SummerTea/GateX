@@ -37,7 +37,7 @@
               <p v-if="(choices.get(rule.key) ?? []).length === 0" class="text-body text-fg-muted" data-test="rule-no-accounts">{{ t('routing.drawer.noAccounts') }}</p>
               <div v-else class="max-h-44 space-y-0.5 overflow-y-auto rounded border border-border p-1">
                 <label v-for="c in choices.get(rule.key)" :key="c.id" class="flex min-h-ctl cursor-pointer items-center gap-2 rounded px-2 text-body text-fg hover:bg-canvas-hover">
-                  <input type="checkbox" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
+                  <input type="checkbox" class="gx-checkbox" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
                   <span class="min-w-0 truncate" :class="c.stale && 'text-warning-700'">{{ c.label }}</span>
                   <span v-if="!c.stale" class="text-caption text-fg-muted tabular-nums">#{{ c.id }}</span>
                 </label>

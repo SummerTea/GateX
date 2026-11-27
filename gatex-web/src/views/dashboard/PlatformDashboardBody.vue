@@ -8,10 +8,11 @@
 
     <RangeMetrics :tokens="totals" :latency="summary" @retry-tokens="loadModels" @retry-latency="loadSummary" />
 
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-4">
-      <ModelDistribution class="xl:col-span-2" :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
-      <TokenTtftTrend class="xl:col-span-2" :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
-      <TokenTrend class="xl:col-span-4" :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
+    <!-- AIStack: the three charts side by side on a wide screen -->
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <ModelDistribution :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
+      <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
+      <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
     </div>
 
     <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" @update:sort="(s) => (sort = s)" @retry="loadRanking" @open="openUser" />

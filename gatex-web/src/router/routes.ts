@@ -6,6 +6,8 @@ import { useSessionStore } from '@/stores/session'
 declare module 'vue-router' {
   interface RouteMeta {
     titleKey?: string
+    /** The description behind the ⓘ of the top bar; by default `navDesc.<key of titleKey>`. */
+    descKey?: string
     access?: 'public' | 'session' | 'member'
     roles?: Role[]
     /** Absent = bare (no layout), used by the showcase. */
@@ -243,7 +245,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/platform/models',
     name: 'platform-models',
     component: () => import('@/views/platform/CatalogAdminView.vue'),
-    meta: { titleKey: 'nav.modelCatalog', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
+    meta: { titleKey: 'nav.modelCatalog', descKey: 'navDesc.modelCatalogAdmin', access: 'member', roles: PLATFORM_ROLES, layout: 'app' }
   },
   {
     path: '/platform/system',

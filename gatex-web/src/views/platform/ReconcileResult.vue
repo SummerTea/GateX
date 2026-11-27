@@ -4,7 +4,7 @@
     <p v-if="!hasFindings" class="rounded bg-canvas px-3 py-2 text-body text-fg-muted" data-test="reconcile-clean">{{ t('platform.reconcile.clean') }}</p>
 
     <section v-if="report.failed.length" class="rounded border border-danger-500" data-test="rec-failed">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t('platform.reconcile.failed', { n: report.failed.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t('platform.reconcile.failed', { n: report.failed.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="f in report.failed" :key="f.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="text-fg">{{ t('house.outcome.member', { id: f.member_id }) }}</span>
@@ -18,7 +18,7 @@
     </section>
 
     <section v-if="report.tampered.length" class="rounded border border-warning-500" data-test="rec-tampered">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t('platform.reconcile.tampered', { n: report.tampered.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t('platform.reconcile.tampered', { n: report.tampered.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in report.tampered" :key="`${x.member_id}-${x.field}`" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="min-w-0 break-all text-fg" data-test="tampered-line">{{ tamperedLine(x) }}</span>
@@ -28,7 +28,7 @@
     </section>
 
     <section v-if="report.admin_row_anomalies.length" class="rounded border border-warning-500" data-test="rec-anomalies">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t('platform.reconcile.anomalies', { n: report.admin_row_anomalies.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t('platform.reconcile.anomalies', { n: report.admin_row_anomalies.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in report.admin_row_anomalies" :key="x.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="text-fg">{{ t('house.outcome.member', { id: x.member_id }) }} · {{ x.team_code }}</span>
@@ -38,7 +38,7 @@
     </section>
 
     <section v-if="suspicious.length" class="rounded border border-warning-500" data-test="rec-admin-rows">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t('platform.reconcile.adminRows', { n: suspicious.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t('platform.reconcile.adminRows', { n: suspicious.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in suspicious" :key="x.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="min-w-0 break-all text-fg">{{ x.email }} · {{ x.team_code }}</span>
@@ -48,14 +48,14 @@
     </section>
 
     <section v-for="s in changeSections" :key="s.key" class="rounded border border-border" :data-test="`rec-${s.key}`">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t(`platform.reconcile.${s.key}`, { n: s.rows.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t(`platform.reconcile.${s.key}`, { n: s.rows.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in s.rows" :key="x.member_id" class="px-3 py-2 text-body text-fg">{{ t('house.outcome.member', { id: x.member_id }) }}：{{ x.from }} → {{ x.to }}</li>
       </ul>
     </section>
 
     <section v-for="s in idSections" :key="s.key" class="rounded border border-border" :data-test="`rec-${s.key}`">
-      <h3 class="border-b border-border px-3 py-2 text-body font-medium text-fg">{{ t(`platform.reconcile.${s.key}`, { n: s.ids.length }) }}</h3>
+      <h3 class="border-b border-border px-3 py-2 text-body font-semibold text-ink-900">{{ t(`platform.reconcile.${s.key}`, { n: s.ids.length }) }}</h3>
       <p class="px-3 py-2 text-body text-fg-muted">{{ s.ids.map((id) => (s.team ? `#${id}` : t('house.outcome.member', { id }))).join('，') }}</p>
     </section>
   </div>

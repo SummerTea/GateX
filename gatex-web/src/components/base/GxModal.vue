@@ -27,7 +27,7 @@
             <button
               v-if="showCloseButton"
               type="button"
-              class="-mr-1.5 flex h-6 w-6 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover"
+              class="overlay-close"
               :aria-label="t('common.closeDialog')"
               @click="emit('close')"
             >

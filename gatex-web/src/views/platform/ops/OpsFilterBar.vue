@@ -14,11 +14,11 @@
       <form id="ops-custom-form" class="space-y-3" novalidate @submit.prevent="apply">
         <label class="flex flex-col gap-1 text-caption text-fg-muted">
           {{ t('ops.customStart') }}
-          <input v-model="from" type="datetime-local" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="ops-custom-start" />
+          <input v-model="from" type="datetime-local" class="gx-input h-ctl px-[11px]" data-test="ops-custom-start" />
         </label>
         <label class="flex flex-col gap-1 text-caption text-fg-muted">
           {{ t('ops.customEnd') }}
-          <input v-model="to" type="datetime-local" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="ops-custom-end" />
+          <input v-model="to" type="datetime-local" class="gx-input h-ctl px-[11px]" data-test="ops-custom-end" />
         </label>
         <p v-if="invalid" class="text-caption text-danger-500" data-test="ops-custom-error">{{ invalid === 'long' ? t('ops.customTooLong', { days: MAX_DAYS }) : t('ops.customInvalid') }}</p>
       </form>

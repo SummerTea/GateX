@@ -1,19 +1,19 @@
 <template>
-  <p v-if="items.length === 0" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <p v-if="items.length === 0" class="flex items-center justify-center text-body text-ink-400" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
   <div v-else ref="root" class="flex flex-col" :style="{ height: `${height}px` }" role="img" :aria-label="ariaLabel || t('chart.bar')" data-test="chart-bar">
     <!-- The bars have the track to themselves: 100% of it is the largest value, whatever the labels below need. -->
     <div class="flex min-h-0 flex-1" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-track">
       <div v-for="(it, i) in items" :key="i" class="relative h-full min-w-0 flex-1">
         <div
           v-if="share(it.value) > 0"
-          class="absolute inset-x-0 bottom-0 rounded-t bg-brand-500"
+          class="absolute bottom-0 left-1/2 w-full max-w-[48px] -translate-x-1/2 rounded-t bg-brand-500 hover:bg-brand-400"
           :style="{ height: `${share(it.value) * 100}%` }"
           :title="`${it.label} · ${format(it.value)}`"
           data-test="chart-bar-item"
         ></div>
       </div>
     </div>
-    <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-fg-muted" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-labels">
+    <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-ink-500" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-labels">
       <!-- Every bar keeps its slot so a label stays under its bar; a thinned row lets the label run over the empty slots after it. -->
       <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'break-words text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
     </div>

@@ -3,7 +3,7 @@
     <Transition name="drawer">
       <div
         v-if="show"
-        class="fixed inset-0 flex justify-end bg-ink-900/40"
+        class="fixed inset-0 flex justify-end bg-[rgba(0,0,0,0.45)]"
         :style="{ zIndex }"
         @mousedown="onOverlayDown"
         @mouseup="onOverlayUp"
@@ -14,28 +14,29 @@
           aria-modal="true"
           :aria-labelledby="titleId"
           tabindex="-1"
-          class="drawer-panel flex h-full flex-col border-l border-border bg-surface text-fg shadow-modal outline-none"
+          class="drawer-panel flex h-full flex-col bg-surface text-fg shadow-[-6px_0_16px_0_rgba(0,0,0,0.08),-3px_0_6px_-4px_rgba(0,0,0,0.12),-9px_0_28px_8px_rgba(0,0,0,0.05)] outline-none"
           :style="{ width: `min(${widthPx}, 92vw)` }"
           @keydown="(e) => trapTab(e, panelRef)"
         >
-          <div class="flex h-topbar shrink-0 items-center justify-between border-b border-border px-4">
-            <h3 :id="titleId" class="truncate text-emphasis font-semibold text-fg">{{ title }}</h3>
+          <!-- AIStack .app-drawer: 48px header, the close mark before the title (antd), 24px gutters -->
+          <div class="flex min-h-[48px] shrink-0 items-center gap-3 border-b border-border px-6 py-[13px]">
             <button
               v-if="showCloseButton"
               type="button"
-              class="-mr-1.5 flex h-6 w-6 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover"
+              class="overlay-close -ml-1"
               :aria-label="t('common.closeDrawer')"
               @click="emit('close')"
             >
               <GxIcon name="close" size="16px" />
             </button>
+            <h3 :id="titleId" class="min-w-0 flex-1 truncate text-emphasis font-semibold leading-[22px] text-fg">{{ title }}</h3>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto p-4">
+          <div class="min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-5">
             <slot></slot>
           </div>
 
-          <div v-if="$slots.footer" class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <div v-if="$slots.footer" class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-6 py-[9px]">
             <slot name="footer"></slot>
           </div>
         </div>

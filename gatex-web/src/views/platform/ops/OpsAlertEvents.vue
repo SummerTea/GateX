@@ -1,7 +1,7 @@
 <template>
   <section class="min-w-0 overflow-hidden rounded-lg border border-border bg-surface" data-test="ops-alerts">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-      <h3 class="text-body font-medium text-fg">{{ t('ops.alerts') }}</h3>
+      <h3 class="text-body font-semibold text-ink-900">{{ t('ops.alerts') }}</h3>
       <div class="flex flex-wrap items-center gap-2" data-test="ops-alert-filters">
         <GxSelect class="w-[110px]" :model-value="range" :options="rangeOptions" :aria-label="t('ops.window')" :searchable="false" data-test="ops-alert-range" @update:model-value="(v) => ((range = String(v)), first())" />
         <GxSelect class="w-[120px]" :model-value="severity" :options="severityOptions" :aria-label="t('ops.alertSeverity')" :searchable="false" data-test="ops-alert-severity" @update:model-value="(v) => ((severity = String(v ?? '')), first())" />

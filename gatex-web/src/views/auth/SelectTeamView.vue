@@ -1,12 +1,12 @@
 <template>
   <div v-if="session.mustChangePassword" class="space-y-3">
-    <h2 class="text-emphasis font-medium text-fg">{{ t('auth.changePassword') }}</h2>
+    <h2 class="text-emphasis font-semibold text-ink-900">{{ t('auth.changePassword') }}</h2>
     <p class="text-body text-fg-muted">{{ t('auth.mustChangePassword') }}</p>
     <ChangePasswordForm />
   </div>
 
   <div v-else-if="pending" class="space-y-3">
-    <h2 class="text-emphasis font-medium text-fg">{{ pending.team.name }}</h2>
+    <h2 class="text-emphasis font-semibold text-ink-900">{{ pending.team.name }}</h2>
     <GxInput
       v-model="totp"
       :label="t('auth.totpCode')"
@@ -22,7 +22,7 @@
   </div>
 
   <div v-else class="space-y-3">
-    <h2 class="text-emphasis font-medium text-fg">{{ t('auth.selectTeamTitle') }}</h2>
+    <h2 class="text-emphasis font-semibold text-ink-900">{{ t('auth.selectTeamTitle') }}</h2>
     <GxEmptyState v-if="options.length === 0" :title="t('auth.noMemberships')" />
     <ul v-else class="-mx-2 space-y-1">
       <li v-for="opt in options" :key="opt.membership.member_id">

@@ -1,28 +1,26 @@
 <template>
-  <div class="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-4" data-test="dash-filters">
-    <div class="flex flex-col gap-1">
-      <span class="text-caption text-fg-muted">{{ t('dash.window') }}</span>
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="w-[120px] max-w-full">
-          <GxSelect id="dash-preset" model-value="" :options="presetOptions" :placeholder="t('dash.preset')" :aria-label="t('dash.preset')" :searchable="false" data-test="dash-preset" @update:model-value="pickPreset" />
-        </div>
-        <!-- Typing changes nothing until the window is applied (the button, Enter, or leaving the field). -->
-        <form class="flex flex-wrap items-center gap-2" novalidate data-test="dash-window-form" @submit.prevent="apply">
-          <input v-model="from" type="datetime-local" :aria-label="t('dash.start')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-start" @blur="apply" />
-          <span class="text-fg-muted" aria-hidden="true">~</span>
-          <input v-model="to" type="datetime-local" :aria-label="t('dash.end')" class="h-ctl rounded border border-border-strong bg-surface px-2 text-body text-fg" data-test="dash-end" @blur="apply" />
-          <GxButton type="submit" data-test="dash-apply">{{ t('dash.apply') }}</GxButton>
-          <span v-if="zone" class="text-caption text-fg-muted" :title="t('dash.zoneHint')" data-test="dash-zone">{{ zone }}</span>
-        </form>
-      </div>
+  <!-- AIStack dashboard filter row (no card, no caption): the window as one range field, the granularity, 刷新 at the right. -->
+  <div class="flex flex-wrap items-center gap-2" data-test="dash-filters">
+    <div class="w-[120px] max-w-full">
+      <GxSelect id="dash-preset" model-value="" :options="presetOptions" :placeholder="t('dash.preset')" :aria-label="t('dash.preset')" :searchable="false" data-test="dash-preset" @update:model-value="pickPreset" />
     </div>
-    <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="dash-granularity" @update:model-value="(g) => emit('update:granularity', g)" />
+    <!-- Typing changes nothing until the window is applied (the button, Enter, or leaving the field). -->
+    <form class="flex flex-wrap items-center gap-2" novalidate :aria-label="t('dash.window')" data-test="dash-window-form" @submit.prevent="apply">
+      <div class="gx-field h-ctl w-auto gap-2 px-[11px]">
+        <input v-model="from" type="datetime-local" :aria-label="t('dash.start')" class="dash-range-input" data-test="dash-start" @blur="apply" />
+        <GxIcon name="arrowRight" class="shrink-0 text-ink-300" aria-hidden="true" />
+        <input v-model="to" type="datetime-local" :aria-label="t('dash.end')" class="dash-range-input" data-test="dash-end" @blur="apply" />
+      </div>
+      <GxButton type="submit" data-test="dash-apply">{{ t('dash.apply') }}</GxButton>
+      <span v-if="zone" class="text-caption text-ink-500" :title="t('dash.zoneHint')" data-test="dash-zone">{{ zone }}</span>
+    </form>
+    <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" size="md" data-test="dash-granularity" @update:model-value="(g) => emit('update:granularity', g)" />
     <slot />
     <GxButton :loading="busy" class="ml-auto" data-test="dash-refresh" @click="emit('refresh')">
       <template #icon><GxIcon name="refresh" /></template>
       {{ t('ops.refresh') }}
     </GxButton>
-    <p v-if="issue" class="w-full text-caption text-danger-500" data-test="dash-range-error">{{ issue === 'long' ? t('dash.rangeTooLong', { days: MAX_RANGE_DAYS }) : t('dash.rangeOrder') }}</p>
+    <p v-if="issue" class="w-full text-body text-danger-500" data-test="dash-range-error">{{ issue === 'long' ? t('dash.rangeTooLong', { days: MAX_RANGE_DAYS }) : t('dash.rangeOrder') }}</p>
   </div>
 </template>
 
@@ -81,3 +79,23 @@ function apply(): void {
   if (!issue.value && !same) emit('update:range', pickedRange(start, end))
 }
 </script>
+
+<style scoped>
+.dash-range-input {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+.dash-range-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.35;
+}
+.dash-range-input::-webkit-calendar-picker-indicator:hover {
+  opacity: 0.7;
+}
+</style>

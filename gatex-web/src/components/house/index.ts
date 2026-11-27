@@ -1,5 +1,6 @@
 export { default as Page } from './Page.vue'
 export { default as PageHeader } from './PageHeader.vue'
+export { default as CardHeader } from './CardHeader.vue'
 export type { PageTab } from './PageHeader.vue'
 export { default as QueryFilter } from './QueryFilter.vue'
 export { default as QueryField } from './QueryField.vue'

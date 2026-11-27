@@ -1,34 +1,34 @@
 <template>
   <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6" data-test="ops-system">
     <OpsTile title="CPU" data-test="ops-sys-cpu">
-      <p :class="['text-[22px] font-semibold leading-7 tabular-nums', toneOf(cpuLevel, cpu)]" :data-level="cpuLevel" data-test="ops-cpu">{{ percent(cpu) }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight tabular-nums', toneOf(cpuLevel, cpu)]" :data-level="cpuLevel" data-test="ops-cpu">{{ percent(cpu) }}</p>
       <p class="mt-1 text-caption text-fg-muted">{{ t('ops.sys.warn', { warn: 80, critical: 95 }) }}</p>
     </OpsTile>
 
     <OpsTile :title="t('ops.sys.memory')" data-test="ops-sys-memory">
-      <p :class="['text-[22px] font-semibold leading-7 tabular-nums', toneOf(memLevel, mem)]" :data-level="memLevel" data-test="ops-memory">{{ percent(mem) }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight tabular-nums', toneOf(memLevel, mem)]" :data-level="memLevel" data-test="ops-memory">{{ percent(mem) }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-memory-size">{{ sm?.memory_used_mb == null || sm?.memory_total_mb == null ? '-' : `${size(sm.memory_used_mb)} / ${size(sm.memory_total_mb)}` }}</p>
     </OpsTile>
 
     <OpsTile :title="t('ops.sys.db')" data-test="ops-sys-db">
-      <p :class="['text-[22px] font-semibold leading-7 tabular-nums', dbDown ? 'text-danger-500' : dbShare === null && sm?.db_ok !== true ? 'text-fg-muted' : tone(dbLevel)]" :data-level="dbDown ? 'critical' : dbLevel" data-test="ops-db">{{ dbLabel }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight tabular-nums', dbDown ? 'text-danger-500' : dbShare === null && sm?.db_ok !== true ? 'text-fg-muted' : tone(dbLevel)]" :data-level="dbDown ? 'critical' : dbLevel" data-test="ops-db">{{ dbLabel }}</p>
       <!-- Each part is kept whole (a label never parts from its figure); the line breaks between parts. -->
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-db-conns"><template v-for="(part, i) in dbParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
     </OpsTile>
 
     <OpsTile title="Redis" data-test="ops-sys-redis">
-      <p :class="['text-[22px] font-semibold leading-7 tabular-nums', redisDown ? 'text-danger-500' : redisShare === null && sm?.redis_ok !== true ? 'text-fg-muted' : tone(redisLevel)]" :data-level="redisDown ? 'critical' : redisLevel" data-test="ops-redis">{{ redisLabel }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight tabular-nums', redisDown ? 'text-danger-500' : redisShare === null && sm?.redis_ok !== true ? 'text-fg-muted' : tone(redisLevel)]" :data-level="redisDown ? 'critical' : redisLevel" data-test="ops-redis">{{ redisLabel }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-redis-conns"><template v-for="(part, i) in redisParts" :key="i"><template v-if="i"> · </template><span class="whitespace-nowrap">{{ part }}</span></template></p>
     </OpsTile>
 
     <OpsTile :title="t('ops.sys.goroutines')" data-test="ops-sys-goroutines">
-      <p :class="['text-[22px] font-semibold leading-7', toneOf(goroutineLevel, goroutines)]" :data-level="goroutineLevel" data-test="ops-goroutines">{{ goroutineText }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight', toneOf(goroutineLevel, goroutines)]" :data-level="goroutineLevel" data-test="ops-goroutines">{{ goroutineText }}</p>
       <p class="mt-1 text-caption text-fg-muted">{{ t('ops.sys.current') }} <span class="font-mono" data-test="ops-goroutine-count">{{ orDash(sm?.goroutine_count) }}</span> · {{ t('ops.sys.warn', { warn: GOROUTINES_WARN, critical: GOROUTINES_CRITICAL }) }}<template v-if="typeof sm?.concurrency_queue_depth === 'number'"> · {{ t('ops.sys.queue') }} <span class="font-mono">{{ sm.concurrency_queue_depth }}</span></template></p>
     </OpsTile>
 
     <OpsTile :title="t('ops.sys.jobs')" data-test="ops-sys-jobs">
       <template #action><GxButton v-if="jobs.length" size="sm" variant="link" data-test="ops-jobs-open" @click="jobsOpen = true">{{ t('ops.details') }}</GxButton></template>
-      <p :class="['text-[22px] font-semibold leading-7', jobs.length === 0 ? 'text-fg' : failing > 0 ? 'text-warning-700' : 'text-success-700']" :data-level="jobs.length === 0 ? 'normal' : failing > 0 ? 'warning' : 'normal'" data-test="ops-jobs">{{ jobs.length === 0 ? t('ops.sys.noData') : failing > 0 ? t('ops.health.warning') : t('ops.sys.ok') }}</p>
+      <p :class="['text-2xl font-bold leading-8 tracking-tight', jobs.length === 0 ? 'text-fg' : failing > 0 ? 'text-warning-700' : 'text-success-700']" :data-level="jobs.length === 0 ? 'normal' : failing > 0 ? 'warning' : 'normal'" data-test="ops-jobs">{{ jobs.length === 0 ? t('ops.sys.noData') : failing > 0 ? t('ops.health.warning') : t('ops.sys.ok') }}</p>
       <p class="mt-1 text-caption text-fg-muted" data-test="ops-jobs-count">{{ t('ops.sys.jobsTotal', { total: jobs.length, warn: failing }) }}</p>
     </OpsTile>
 

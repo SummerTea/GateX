@@ -1,5 +1,5 @@
 // 单一色板来源（Single Source of Truth）：Tailwind（tailwind.config.ts）从这里取值。
-// 数据逐字取自 AIStack aistack-tcl/frontend/src/theme/tokens.ts（palette / fontScale）。
+// 数据逐字取自 AIStack frontend/src/theme/tokens.ts（palette / fontScale）。
 
 export const palette = {
   // 主色蓝（UI 规范 brand 色阶：Figma DuowenWork 色板按 Ant Design 1~10 规则生成，
@@ -82,15 +82,15 @@ export const palette = {
   neutral: {
     0: "#ffffff",
     50: "#f6f7f9",
-    100: "#edeff2",
-    200: "#dfe3e8",
+    100: "#f1f2f4",
+    200: "#dce0e5",
     300: "#c0c5cc",
-    400: "#9da4ae",
-    500: "#5f6b7c",
-    600: "#4a5562",
-    700: "#2c333f",
-    800: "#1c2127",
-    900: "#111418",
+    400: "#8d959f",
+    500: "#6e7780",
+    600: "#50555e",
+    700: "#40444c",
+    800: "#2c313a",
+    900: "#1d2127",
     950: "#0c0e12",
   },
 };

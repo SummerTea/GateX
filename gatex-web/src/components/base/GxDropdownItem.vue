@@ -6,9 +6,9 @@
     :disabled="disabled"
     :aria-disabled="disabled || undefined"
     :class="[
-      'flex min-h-ctl w-full items-center gap-2 whitespace-nowrap px-3 text-left text-body transition-colors',
-      'disabled:cursor-not-allowed disabled:opacity-50',
-      danger ? 'text-danger-500 enabled:hover:bg-danger-50 focus:bg-danger-50' : 'text-fg enabled:hover:bg-canvas-hover focus:bg-canvas-hover',
+      'flex min-h-ctl w-full items-center gap-2 whitespace-nowrap rounded px-3 py-[5px] text-left text-body transition-colors',
+      'disabled:cursor-not-allowed disabled:text-ink-300',
+      danger ? 'text-danger-500 enabled:hover:bg-danger-50 focus:bg-danger-50' : 'text-fg enabled:hover:bg-ink-100 focus:bg-ink-100',
       'outline-none'
     ]"
     @click="onClick"

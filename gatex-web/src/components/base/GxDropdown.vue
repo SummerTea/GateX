@@ -227,11 +227,14 @@ defineExpose({ open, close, toggle })
 
 <style>
 .gx-dropdown-menu {
-  padding: 4px 0;
+  /* antd Dropdown（AIStack: borderRadiusLG 4）：4px 内边距、无描边、antd 二级投影 */
+  padding: 4px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgb(17 20 24 / 0.08);
+  border-radius: 4px;
+  box-shadow:
+    0 6px 16px 0 rgba(0, 0, 0, 0.08),
+    0 3px 6px -4px rgba(0, 0, 0, 0.12),
+    0 9px 28px 8px rgba(0, 0, 0, 0.05);
   outline: none;
 }
 

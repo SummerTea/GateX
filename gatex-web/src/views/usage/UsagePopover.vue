@@ -7,7 +7,7 @@
         ref="panel"
         role="dialog"
         :aria-label="label"
-        class="fixed z-[60] rounded-lg border border-border bg-surface shadow-modal"
+        class="fixed z-[60] gx-popover"
         :style="style"
         @keydown.esc.stop.prevent="close(true)"
       >

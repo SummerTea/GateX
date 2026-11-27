@@ -17,11 +17,9 @@
     <template v-else-if="!data || data.length === 0">
       <div class="rounded-lg border border-border bg-surface p-12 text-center">
         <slot name="empty">
-          <div class="flex flex-col items-center">
-            <GxIcon name="inbox" size="40px" class="mb-3 text-icon" />
-            <p class="text-emphasis font-medium text-fg">
-              {{ t('empty.noData') }}
-            </p>
+          <div class="flex flex-col items-center gap-2 text-body text-ink-500">
+            <GxEmptyImage />
+            <p>{{ t('empty.noData') }}</p>
           </div>
         </slot>
       </div>
@@ -32,7 +30,7 @@
         <label class="flex items-center gap-2 text-body text-fg-muted">
           <input
             type="checkbox"
-            class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+            class="gx-checkbox"
             :checked="allVisibleSelected"
             :indeterminate="someVisibleSelected"
             data-test="select-all-mobile"
@@ -55,7 +53,7 @@
           <div v-if="selectable" class="flex justify-end">
             <input
               type="checkbox"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :checked="isRowSelected(row, index)"
               :aria-label="getRowSelectionLabel(row, index)"
               data-test="select-row"
@@ -102,12 +100,12 @@
           <th
             v-if="selectable"
             scope="col"
-            :class="['sticky-header-cell h-th px-3 text-center', selectStickyClass]"
+            :class="['sticky-header-cell h-th px-4 text-center', selectStickyClass]"
             :style="selectColStyle"
           >
             <input
               type="checkbox"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :checked="allVisibleSelected"
               :indeterminate="someVisibleSelected"
               :aria-label="t('common.selectAll')"
@@ -121,9 +119,10 @@
             scope="col"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
-              'sticky-header-cell h-th text-left text-caption font-medium text-fg-muted',
+              // antd Table header (AIStack: 36px, ink-50 fill, 13px semibold ink-500, a short divider between cells)
+              'sticky-header-cell gx-th h-th text-left text-body font-semibold text-ink-500',
               getAdaptivePaddingClass(),
-              { 'cursor-pointer hover:bg-canvas-hover': column.sortable },
+              { 'cursor-pointer hover:bg-ink-100': column.sortable },
               getStickyColumnClass(column, index),
               column.class
             ]"
@@ -182,14 +181,12 @@
         <tr v-else-if="!data || data.length === 0">
           <td
             :colspan="tableColumnCount"
-            :class="['py-12 text-center text-fg-muted', getAdaptivePaddingClass()]"
+            :class="['h-[180px] text-center align-middle text-ink-500', getAdaptivePaddingClass()]"
           >
             <slot name="empty">
-              <div class="flex flex-col items-center">
-                <GxIcon name="inbox" size="40px" class="mb-3 text-icon" />
-                <p class="text-emphasis font-medium text-fg">
-                  {{ t('empty.noData') }}
-                </p>
+              <div class="flex flex-col items-center gap-3 text-body text-ink-500">
+                <GxEmptyImage />
+                <p>{{ t('empty.noData') }}</p>
               </div>
             </slot>
           </td>
@@ -208,7 +205,7 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-canvas-hover"
+            class="hover:bg-ink-100"
             :class="{
               'cursor-pointer': clickableRows,
               'bg-brand-50': selectable && isRowSelected(item.row, item.index)
@@ -219,7 +216,7 @@
               :style="selectColStyle">
               <input
                 type="checkbox"
-                class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+                class="gx-checkbox"
                 :checked="isRowSelected(item.row, item.index)"
                 :aria-label="getRowSelectionLabel(item.row, item.index)"
                 data-test="select-row"
@@ -231,7 +228,7 @@
               v-for="(column, colIndex) in columns"
               :key="column.key"
               :class="[
-                'h-tr whitespace-nowrap text-body text-fg',
+                'h-tr whitespace-nowrap py-[14px] text-body text-fg',
                 getAdaptivePaddingClass(),
                 getStickyColumnClass(column, colIndex),
                 column.class
@@ -263,8 +260,8 @@ import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useVirtualizer, observeElementRect as observeElementRectDefault } from '@tanstack/vue-virtual'
 import { useI18n } from 'vue-i18n'
 import type { Column } from './types'
-import { GxIcon } from '@/components/icons'
 import { SELECT_COL_WIDTH } from './internal/tableLayout'
+import GxEmptyImage from './GxEmptyImage.vue'
 
 const { t } = useI18n()
 
@@ -1022,9 +1019,24 @@ tbody .sticky-col {
   background-color: var(--surface);
 }
 
-/* hover 状态保持 */
+/* hover 状态保持（antd rowHoverBg = ink-100） */
 tbody tr:hover .sticky-col {
-  background-color: var(--bg-hover);
+  background-color: #f1f2f4;
+}
+
+/* antd 表头单元格分隔线：1.6em 高的竖线，末列与勾选列除外 */
+.gx-th {
+  position: sticky;
+}
+.gx-th:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 1.6em;
+  transform: translateY(-50%);
+  background-color: rgba(197, 203, 211, 0.5);
 }
 
 /* 阴影只在可滚动时显示 */

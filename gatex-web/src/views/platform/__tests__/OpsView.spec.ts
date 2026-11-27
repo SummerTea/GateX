@@ -65,7 +65,7 @@ describe('OpsView: the five panels and their requests', () => {
       ['P0', '错误率过高', '告警中'],
       ['P1', 'P99 延迟升高', '已恢复']
     ])
-    expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/text-(danger|warning)-700/)?.[1])).toEqual(['danger', 'warning'])
+    expect($$('[data-test=ops-severity]').slice(0, 2).map((e) => e.className.match(/text-(danger|warning)-500/)?.[1])).toEqual(['danger', 'warning'])
     expect($$('[data-test=ops-alert]')).toHaveLength(20)
     // the upstream console is hidden: no 高级运维 link
     expect($('[data-test=ops-console-link]')).toBeNull()

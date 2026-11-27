@@ -7,7 +7,7 @@
             v-for="col in columns"
             :key="col.key"
             scope="col"
-            :class="['h-th px-4 text-left text-caption font-medium text-fg-muted', col.class]"
+            :class="['h-th px-4 text-left text-body font-semibold text-ink-500', col.class]"
           >
             {{ col.label }}
           </th>
@@ -28,14 +28,14 @@
           v-for="item in flat"
           :key="item.row.id"
           :data-level="item.depth + 1"
-          class="hover:bg-canvas-hover"
+          class="hover:bg-ink-100"
           data-test="tree-row"
           :data-id="item.row.id"
         >
           <td
             v-for="(col, ci) in columns"
             :key="col.key"
-            :class="['h-tr whitespace-nowrap px-4 text-body text-fg', col.class]"
+            :class="['h-tr whitespace-nowrap px-4 py-[14px] text-body text-fg', col.class]"
           >
             <div v-if="ci === 0" class="flex items-center" :style="{ paddingLeft: `${item.depth * 20}px` }">
               <button

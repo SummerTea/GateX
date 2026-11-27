@@ -230,13 +230,13 @@ describe('OneTimeSecretDialog', () => {
 })
 
 describe('QueryField labelHidden', () => {
-  it('renders no caption (and no label element) but keeps the control level with its neighbours', () => {
+  it('renders no label element; a named field keeps its name for assistive technology only (AIStack filters have no captions)', () => {
     mountReal(QueryField, { props: { labelHidden: true }, slots: { default: '<input id="x" />' } })
     expect($('label')).toBeNull()
-    expect($('[aria-hidden=true]')!.className).toContain('h-4')
     cleanup()
     mountReal(QueryField, { props: { label: '搜索' }, slots: { default: '<input id="y" />' } })
     expect($('label')!.textContent).toBe('搜索')
+    expect($('label')!.className).toContain('sr-only')
   })
 })
 

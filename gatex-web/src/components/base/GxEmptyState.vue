@@ -1,22 +1,23 @@
 <template>
-  <div class="flex flex-col items-center justify-center px-4 py-12 text-center">
-    <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-lg bg-surface-2 text-icon">
+  <!-- antd Empty (simple image, AIStack DataTable / EmptyState simple): the grey box, the text under it -->
+  <div class="flex flex-col items-center justify-center px-4 py-8 text-center">
+    <div class="mb-2 flex h-10 items-center justify-center">
       <slot name="icon">
-        <component :is="icon" v-if="icon" class="h-6 w-6" aria-hidden="true" />
-        <GxIcon v-else name="inbox" size="24px" />
+        <component :is="icon" v-if="icon" class="h-8 w-8 text-ink-300" aria-hidden="true" />
+        <GxEmptyImage v-else />
       </slot>
     </div>
 
-    <h3 class="text-emphasis font-medium text-fg">{{ displayTitle }}</h3>
+    <h3 class="text-body text-ink-500">{{ displayTitle }}</h3>
 
-    <p v-if="description" class="mt-1 text-body text-fg-muted">{{ description }}</p>
+    <p v-if="description" class="mt-1 text-body text-ink-400">{{ description }}</p>
 
     <div v-if="actionText || $slots.action" class="mt-4">
       <slot name="action">
         <RouterLink
           v-if="actionText && actionTo"
           :to="actionTo"
-          class="inline-flex h-ctl items-center justify-center gap-1.5 rounded bg-brand-500 px-3 text-body text-white hover:bg-brand-600"
+          class="gx-btn gx-btn-md gx-btn-primary"
         >
           <GxIcon v-if="actionIcon" name="plus" />
           {{ actionText }}
@@ -38,6 +39,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { GxIcon } from '@/components/icons'
 import GxButton from './GxButton.vue'
+import GxEmptyImage from './GxEmptyImage.vue'
 
 const { t } = useI18n()
 

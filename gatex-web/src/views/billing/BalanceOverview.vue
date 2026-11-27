@@ -9,7 +9,7 @@
       <QueryField label-hidden>
         <template #default="{ id }">
           <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>

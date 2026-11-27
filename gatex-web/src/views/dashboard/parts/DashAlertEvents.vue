@@ -1,6 +1,6 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-alerts">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ t('ops.alerts') }}</h3>
+    <h3 class="mb-3 text-body font-semibold text-ink-900">{{ t('ops.alerts') }}</h3>
     <GxSkeleton v-if="state.loading && !state.data" height="120px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-alerts-error" @retry="emit('retry')" />
     <p v-else-if="(state.data ?? []).length === 0" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-alerts-empty">{{ t('ops.noAlerts') }}</p>

@@ -2,13 +2,13 @@
   <Page>
     <PageHeader v-if="scopes.length > 1 || tabs" :tabs="tabs" tab-query="tab">
       <template v-if="scopes.length > 1" #scope>
-        <nav class="inline-flex overflow-hidden rounded border border-border-strong" :aria-label="t('usage.scope.label')" data-test="usage-scope">
+        <nav class="gx-segmented" :aria-label="t('usage.scope.label')" data-test="usage-scope">
           <RouterLink
             v-for="s in scopes"
             :key="s.key"
             :to="s.to"
             :aria-current="s.key === scope ? 'page' : undefined"
-            :class="['flex h-ctl items-center px-3 text-body transition-colors', s.key === scope ? 'bg-brand-50 font-medium text-brand-600' : 'bg-surface text-fg hover:bg-canvas-hover']"
+            :class="['gx-segmented-item', s.key === scope && 'is-selected']"
             :data-test="`scope-${s.key}`"
           >
             {{ s.label }}

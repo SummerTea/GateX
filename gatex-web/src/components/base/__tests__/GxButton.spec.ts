@@ -6,18 +6,20 @@ describe('GxButton', () => {
   it('renders each variant with distinct classes', () => {
     const cls = (variant: string) =>
       mount(GxButton, { props: { variant: variant as any }, slots: { default: 'x' } }).classes().join(' ')
-    expect(cls('primary')).toContain('bg-brand-500')
-    expect(cls('default')).toContain('border-border-strong')
-    expect(cls('danger')).toContain('bg-danger-500')
-    expect(cls('text')).not.toContain('bg-brand-500')
-    expect(cls('link')).toContain('text-brand-500')
+    // The antd look of AIStack (styles/components.css .gx-btn-*)
+    expect(cls('primary')).toContain('gx-btn-primary')
+    expect(cls('default')).toContain('gx-btn-default')
+    expect(cls('danger')).toContain('gx-btn-danger')
+    expect(cls('text')).toContain('gx-btn-text')
+    expect(cls('text')).not.toContain('gx-btn-primary')
+    expect(cls('link')).toContain('gx-btn-link')
   })
 
   it('maps sizes to 24/30/40px heights', () => {
     const cls = (size: string) => mount(GxButton, { props: { size: size as any } }).classes()
-    expect(cls('sm')).toContain('h-ctl-sm')
-    expect(cls('md')).toContain('h-ctl')
-    expect(cls('lg')).toContain('h-ctl-lg')
+    expect(cls('sm')).toContain('gx-btn-sm')
+    expect(cls('md')).toContain('gx-btn-md')
+    expect(cls('lg')).toContain('gx-btn-lg')
   })
 
   it('shows spinner and blocks clicks while loading', async () => {

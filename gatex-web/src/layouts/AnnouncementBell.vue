@@ -1,13 +1,13 @@
 <template>
   <button
     type="button"
-    class="relative flex h-ctl w-ctl shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover"
+    class="relative flex h-ctl w-ctl shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-[rgba(143,153,168,0.15)] active:bg-[rgba(143,153,168,0.3)]"
     :aria-label="unread > 0 ? t('announce.bellUnread', { n: unread }) : t('announce.bell')"
     data-test="bell"
     @click="open"
   >
-    <GxIcon name="bell" size="18px" />
-    <span v-if="unread > 0" class="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-500 px-1 text-caption leading-4 text-white" data-test="bell-count">{{ unread > 99 ? '99+' : unread }}</span>
+    <GxIcon name="bell" size="15px" />
+    <span v-if="unread > 0" class="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-500 px-1 text-center text-caption font-semibold leading-4 text-white" data-test="bell-count">{{ unread > 99 ? '99+' : unread }}</span>
   </button>
 
   <GxDrawer :show="shown" :title="t('announce.title')" size="md" @close="shown = false">

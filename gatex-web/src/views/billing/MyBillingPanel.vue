@@ -18,7 +18,7 @@
     </p>
 
     <section class="rounded-lg border border-border bg-surface p-4" data-test="subscriptions">
-      <h2 class="mb-2 text-body font-medium text-fg">{{ t('billing.subscriptions') }}</h2>
+      <h2 class="mb-2 text-body font-semibold text-ink-900">{{ t('billing.subscriptions') }}</h2>
       <GxSkeleton v-if="subs.loading.value && !subs.data.value" height="40px" />
       <p v-else-if="subs.error.value" class="flex items-center gap-2 text-body text-danger-500" data-test="subscriptions-error">
         {{ subs.error.value }}

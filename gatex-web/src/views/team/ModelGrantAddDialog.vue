@@ -17,7 +17,7 @@
               type="checkbox"
               :checked="held.has(m.id) || selected.has(m.id)"
               :disabled="held.has(m.id)"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :data-member="m.id"
               @change="toggle(m.id)"
             />

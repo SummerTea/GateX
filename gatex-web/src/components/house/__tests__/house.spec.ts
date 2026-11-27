@@ -46,7 +46,9 @@ describe('QueryFilter (AIStack QueryFilter.tsx / DataTable.tsx DataTableFilterAc
     expect(btns[1].textContent!.trim()).toBe('')
     expect(btns[2].textContent!.trim()).toBe('搜索')
     expect(btns[2].getAttribute('type')).toBe('submit')
-    expect($('[data-test=query-filter-actions]')!.className).toContain('ml-auto')
+    // AIStack: the actions follow the fields directly (no push to the far right), at their natural width
+    expect($('[data-test=query-filter-actions]')!.className).not.toContain('ml-auto')
+    expect($('[data-test=query-filter-actions]')!.className).toContain('shrink-0')
   })
 
   it('has no toggle when there are no extra fields', () => {

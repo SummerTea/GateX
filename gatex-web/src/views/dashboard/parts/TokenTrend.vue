@@ -1,9 +1,9 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" :data-test="testId">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ title }}</h3>
-    <GxSkeleton v-if="state.loading && !state.data" height="220px" />
+  <section class="gx-card min-w-0 p-4" :data-test="testId">
+    <CardHeader :title="title" :subtitle="t('dash.trend.tokensSubtitle')" />
+    <GxSkeleton v-if="state.loading && !state.data" height="280px" />
     <PanelError v-else-if="state.error" :message="state.error" :data-test="`${testId}-error`" @retry="emit('retry')" />
-    <LineChart v-else :series="series" area :height="200" :aria-label="title" :format-value="formatCompact" />
+    <LineChart v-else :series="series" :height="220" :aria-label="title" :format-value="formatCompact" />
   </section>
 </template>
 
@@ -13,7 +13,7 @@ import { useI18n } from 'vue-i18n'
 import { GxSkeleton } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
-import { formatCompact } from '@/components/house'
+import { CardHeader, formatCompact } from '@/components/house'
 import type { TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'

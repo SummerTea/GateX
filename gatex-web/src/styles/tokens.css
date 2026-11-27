@@ -1,26 +1,30 @@
+/* 取自 AIStack frontend/src/app/globals.css（Token Nexus theme）。 */
 :root {
-  --bg: #f6f7f9;
-  --bg-hover: #edeff2;
-  --surface: #ffffff;
-  --surface-2: #edeff2;
+  --bg: #f6f7f9; /* ink-50（UI 规范 --bg）：侧栏、表头等次级底色 */
+  --bg-hover: #edeff2; /* 悬浮背景，侧栏选中项 */
+  --surface: #ffffff; /* 内容区、卡片 */
+  --surface-2: #f1f2f4; /* ink-100 */
+  /* 结构发丝边框：全站结构边框统一色，与顶栏底边框一致 */
   --border: rgba(197, 203, 211, 0.5);
-  --border-primary: rgba(17, 20, 24, 0.15);
-  --text: #111418;
-  --text-muted: #5f6b7c;
-  --icon: #4a5562;
+  --border-primary: rgba(17, 20, 24, 0.15); /* 交互控件边框，不用作结构边框 */
+  --text: #1d2127; /* ink-900 */
+  --text-muted: #6e7780; /* ink-500 */
+  --icon: #4a5562; /* 图标默认色 */
   --brand: #2d72d2;
+  --scrollbar-thumb: rgba(17, 20, 24, 0.16);
+  --scrollbar-thumb-hover: rgba(17, 20, 24, 0.3);
 }
 
 /* 暗色模式（暂未启用，取自 AIStack globals.css）
 html.dark {
   --bg: #0c0e12;
-  --bg-hover: #1c2127;
-  --surface: #111418;
-  --surface-2: #1c2127;
+  --bg-hover: #2c313a;
+  --surface: #1d2127;
+  --surface-2: #2c313a;
   --border: rgba(255, 255, 255, 0.1);
   --border-primary: rgba(255, 255, 255, 0.2);
   --text: #f6f7f9;
-  --text-muted: #9da4ae;
+  --text-muted: #8d959f;
   --icon: #abb3bf;
   --brand: #4d92e6;
 }
@@ -28,5 +32,5 @@ html.dark {
 
 html {
   color: var(--text);
-  background: var(--bg);
+  background: var(--surface);
 }

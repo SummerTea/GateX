@@ -22,7 +22,7 @@
       role="dialog"
       tabindex="-1"
       :aria-label="t('ops.health.diagnosis')"
-      class="fixed z-[99999] overflow-y-auto rounded-lg border border-border bg-surface p-3 text-body text-fg shadow-modal outline-none"
+      class="gx-popover fixed z-[99999] overflow-y-auto p-3 text-body text-fg outline-none"
       :style="style"
       data-test="ops-diagnosis-popup"
     >

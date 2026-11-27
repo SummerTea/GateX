@@ -17,7 +17,7 @@
       <QueryField label-hidden>
         <template #default="{ id }">
           <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>
@@ -30,7 +30,7 @@
     <template v-else>
       <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="usage-stats">
         <template v-if="!result">
-          <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+          <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4"><GxSkeleton height="20px" width="60%" /></div>
         </template>
         <template v-else>
           <GxStatCard :title="t('team.usage.requests')" :value="formatNumber(result.requests)" :icon="icon('chartBar')" />
@@ -45,7 +45,7 @@
       <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="trend-panel">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-body font-medium text-fg">{{ t('team.dashboard.trend') }}</h3>
+            <h3 class="text-body font-semibold text-ink-900">{{ t('team.dashboard.trend') }}</h3>
             <div class="flex flex-wrap items-center gap-2">
               <Segmented v-model="metric" :options="metricOptions" :label="t('team.dashboard.metric')" data-test="trend-metric" />
               <Segmented v-model="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="trend-granularity" />
@@ -60,7 +60,7 @@
         </section>
 
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="models-panel">
-          <h3 class="mb-3 text-body font-medium text-fg">{{ t('team.dashboard.models') }}</h3>
+          <h3 class="mb-3 text-body font-semibold text-ink-900">{{ t('team.dashboard.models') }}</h3>
           <GxSkeleton v-if="models.loading" height="180px" />
           <div v-else-if="models.error" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="models-error">
             <span class="text-fg">{{ models.error }}</span>
@@ -80,7 +80,7 @@
       </section>
 
       <section v-if="topMembers.length > 1" class="rounded-lg border border-border bg-surface p-4" data-test="top-members">
-        <h3 class="mb-3 text-body font-medium text-fg">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
+        <h3 class="mb-3 text-body font-semibold text-ink-900">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
         <BarChart :items="topMembers" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" />
       </section>
 

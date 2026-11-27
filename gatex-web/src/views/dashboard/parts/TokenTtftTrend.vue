@@ -1,17 +1,18 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-ttft-trend">
-    <h3 class="mb-3 flex items-center text-body font-medium text-fg">
-      {{ t('dash.trend.ttft') }}
-      <GxTooltip trigger="click" :content="t('dash.trend.ttftHelp')">
-        <template #trigger>
-          <button type="button" :title="t('dash.trend.ttftHelp')" :aria-label="t('dash.trend.ttft')" class="inline-flex rounded text-icon hover:text-brand-500" data-test="ttft-help-trigger"><GxIcon name="info" /></button>
-        </template>
-      </GxTooltip>
-    </h3>
-    <GxSkeleton v-if="state.loading && !state.data" height="220px" />
+  <section class="gx-card min-w-0 p-4" data-test="dash-ttft-trend">
+    <CardHeader :title="t('dash.trend.ttft')" :subtitle="t('dash.trend.ttftSubtitle')">
+      <template #help>
+        <GxTooltip trigger="click" :content="t('dash.trend.ttftHelp')">
+          <template #trigger>
+            <button type="button" :title="t('dash.trend.ttftHelp')" :aria-label="t('dash.trend.ttft')" class="inline-flex h-5 w-5 items-center justify-center rounded text-caption font-normal text-ink-400 hover:text-brand-500" data-test="ttft-help-trigger"><GxIcon name="info" /></button>
+          </template>
+        </GxTooltip>
+      </template>
+    </CardHeader>
+    <GxSkeleton v-if="state.loading && !state.data" height="280px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-ttft-trend-error" @retry="emit('retry')" />
     <template v-else>
-      <LineChart :series="series" area :height="200" :aria-label="t('dash.trend.ttft')" />
+      <LineChart :series="series" :height="220" :aria-label="t('dash.trend.ttft')" />
       <PanelError v-if="latencyError" class="mt-2" :message="latencyError" data-test="dash-ttft-latency-error" @retry="emit('retry-latency')" />
     </template>
   </section>
@@ -24,7 +25,7 @@ import { GxSkeleton, GxTooltip } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
-import { formatCompact } from '@/components/house'
+import { CardHeader, formatCompact } from '@/components/house'
 import { msText, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'

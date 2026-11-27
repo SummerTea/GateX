@@ -2,7 +2,7 @@
   <Page>
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="pending-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.pending') }}</h2>
+        <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.pending') }}</h2>
         <div class="flex items-center gap-2">
           <GxButton :loading="pending.loading.value" data-test="pending-refresh" @click="pending.reload">{{ t('platform.system.refresh') }}</GxButton>
           <GxButton variant="primary" :loading="draining" :disabled="!canDrain" :title="canDrain ? undefined : drainReason" data-test="drain" @click="drain">{{ t('platform.system.drain') }}</GxButton>
@@ -25,7 +25,7 @@
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="preflight-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.preflight') }}</h2>
+        <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.preflight') }}</h2>
         <GxButton :loading="preflight.loading.value" data-test="preflight-refresh" @click="preflight.reload">{{ t('platform.system.refresh') }}</GxButton>
       </div>
       <div v-if="preflight.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="preflight-error">
@@ -47,9 +47,9 @@
     <FeatureFlagsCard />
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="reconcile-card">
-      <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.reconcile') }}</h2>
+      <h2 class="text-emphasis font-semibold text-ink-900">{{ t('platform.system.reconcile') }}</h2>
       <label class="flex items-start gap-2 text-body text-fg">
-        <input v-model="containTampered" type="checkbox" class="mt-1 h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="contain-tampered" />
+        <input v-model="containTampered" type="checkbox" class="gx-checkbox mt-0.5" data-test="contain-tampered" />
         <span>{{ t('platform.system.containTampered') }}</span>
       </label>
       <div>

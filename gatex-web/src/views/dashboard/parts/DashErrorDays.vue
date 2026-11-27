@@ -1,6 +1,6 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-error-days">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ t('ops.errorDist') }}</h3>
+    <h3 class="mb-3 text-body font-semibold text-ink-900">{{ t('ops.errorDist') }}</h3>
     <GxSkeleton v-if="state.loading && !state.data" height="160px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-error-days-error" @retry="emit('retry')" />
     <!-- No trustworthy error log for the window (ops monitoring off, or older than the log is kept): a dash, never "no errors". -->

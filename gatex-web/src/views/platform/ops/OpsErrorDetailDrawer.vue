@@ -57,7 +57,7 @@
       </template>
     </div>
     <template v-if="gatewayId" #footer>
-      <RouterLink :to="usageLink" class="inline-flex h-ctl items-center rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="ops-detail-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
+      <RouterLink :to="usageLink" class="gx-btn gx-btn-md gx-btn-default" data-test="ops-detail-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
     </template>
   </GxDrawer>
 </template>

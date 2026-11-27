@@ -166,7 +166,7 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     expect($$('[data-test=ops-error-dist] [data-test=chart-arc]')).toHaveLength(3)
     // a category keeps its colour: upstream (502...) orange, client (4xx) blue, system (500) red
     const arcClass = $$('[data-test=ops-error-dist] [data-test=chart-arc]').map((a) => a.getAttribute('class'))
-    expect(arcClass[0]).toContain('stroke-warning-500')
+    expect(arcClass[0]).toContain('stroke-warning-400')
     expect(arcClass.join(' ')).toContain('stroke-brand-500')
     click($$('[data-test=ops-error-dist] [data-test=chart-legend-item]')[0])
     await waitFor(() => errorRows().length === 3)

@@ -35,7 +35,7 @@
           <label class="flex min-w-0 flex-1 items-center gap-2" :class="isFixed(k) ? 'text-fg-muted' : 'cursor-pointer text-fg'">
             <input
               type="checkbox"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :checked="!api.state.hidden.includes(k)"
               :disabled="isFixed(k)"
               :data-test="`column-toggle-${k}`"

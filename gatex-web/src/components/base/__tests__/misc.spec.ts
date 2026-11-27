@@ -15,7 +15,8 @@ describe('GxPagination with custom options', () => {
     $('.select-trigger')!.click()
     await flush()
     const labels = $$('.select-option').map((e) => e.textContent?.trim())
-    expect(labels).toEqual(['25', '100'])
+    // antd Pagination size changer labels (AIStack): "25 条/页"
+    expect(labels).toEqual(['25 条/页', '100 条/页'])
     $$('.select-option')[1].click()
     await flush()
     expect(w.emitted('update:pageSize')).toEqual([[100]])

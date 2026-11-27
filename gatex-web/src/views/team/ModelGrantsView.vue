@@ -32,7 +32,7 @@
         </template>
         <template #cell-actions="{ row }">
           <div class="flex justify-end">
-            <GxButton v-if="removable(row as GrantHolder)" variant="link" size="sm" class="px-1" data-test="holder-remove" @click="removing = row as GrantHolder">{{ t('modelGrants.remove') }}</GxButton>
+            <GxButton v-if="removable(row as GrantHolder)" size="sm" danger data-test="holder-remove" @click="removing = row as GrantHolder">{{ t('modelGrants.remove') }}</GxButton>
           </div>
         </template>
         <template #empty>

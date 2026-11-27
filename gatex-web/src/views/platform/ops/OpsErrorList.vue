@@ -3,17 +3,27 @@
     <div class="space-y-3 p-4" data-test="ops-errors-drawer">
       <Segmented :model-value="kind" :options="kindOptions" :label="t('ops.errors.title')" data-test="ops-errors-kind" @update:model-value="(k) => emit('update:kind', k)" />
 
-      <div class="grid grid-cols-2 gap-2 md:grid-cols-4" data-test="ops-errors-filters">
-        <GxSearchInput v-model="search" class="col-span-2" :placeholder="t('ops.errors.search')" data-test="ops-errors-search" @search="reload(1)" />
-        <GxSelect :model-value="status" :options="statusOptions" :aria-label="t('usage.col.status')" :searchable="false" data-test="ops-errors-status" @update:model-value="(v) => ((status = String(v ?? '')), reload(1))" />
+      <!-- AIStack QueryFilter (as every list page): the fields in one row, 阶段 / 归属 under 更多, then 重置 / 搜索. -->
+      <QueryFilter data-test="ops-errors-filters" @search="reload(1)" @reset="reset">
+        <QueryField v-slot="{ id }" :label="t('ops.errors.search')" :active="search.trim() !== ''">
+          <GxSearchInput :id="id" v-model="search" :placeholder="t('ops.errors.search')" data-test="ops-errors-search" @search="reload(1)" />
+        </QueryField>
+        <QueryField :label="t('usage.col.status')" :active="status !== ''">
+          <GxSelect :model-value="status" :options="statusOptions" :aria-label="t('usage.col.status')" :searchable="false" data-test="ops-errors-status" @update:model-value="(v) => ((status = String(v ?? '')), reload(1))" />
+        </QueryField>
+        <QueryField :label="t('ops.errors.view')" :active="view !== 'errors'">
+          <GxSelect :model-value="view" :options="viewOptions" :aria-label="t('ops.errors.view')" :searchable="false" data-test="ops-errors-view" @update:model-value="(v) => ((view = v as OpsErrorView), reload(1))" />
+        </QueryField>
         <!-- Only the request-error list reads these: the upstream list is fixed to the provider's upstream failures. -->
-        <GxSelect v-if="kind === 'request'" :model-value="phase" :options="phaseOptions" :aria-label="t('ops.errors.phase')" :searchable="false" data-test="ops-errors-phase" @update:model-value="(v) => ((phase = String(v ?? '')), reload(1))" />
-        <GxSelect v-if="kind === 'request'" :model-value="owner" :options="ownerOptions" :aria-label="t('ops.errors.owner')" :searchable="false" data-test="ops-errors-owner" @update:model-value="(v) => ((owner = String(v ?? '')), reload(1))" />
-        <GxSelect :model-value="view" :options="viewOptions" :aria-label="t('ops.errors.view')" :searchable="false" data-test="ops-errors-view" @update:model-value="(v) => ((view = v as OpsErrorView), reload(1))" />
-        <div class="flex items-center gap-2">
-          <GxButton size="sm" data-test="ops-errors-reset" @click="reset">{{ t('house.filter.reset') }}</GxButton>
-        </div>
-      </div>
+        <template v-if="kind === 'request'" #more>
+          <QueryField :label="t('ops.errors.phase')" :active="phase !== ''">
+            <GxSelect :model-value="phase" :options="phaseOptions" :aria-label="t('ops.errors.phase')" :searchable="false" data-test="ops-errors-phase" @update:model-value="(v) => ((phase = String(v ?? '')), reload(1))" />
+          </QueryField>
+          <QueryField :label="t('ops.errors.owner')" :active="owner !== ''">
+            <GxSelect :model-value="owner" :options="ownerOptions" :aria-label="t('ops.errors.owner')" :searchable="false" data-test="ops-errors-owner" @update:model-value="(v) => ((owner = String(v ?? '')), reload(1))" />
+          </QueryField>
+        </template>
+      </QueryFilter>
 
       <!-- Opened from a category of the distribution: the codes behind it, and a way to drop them. -->
       <p v-if="codes && codes.length" class="flex items-center gap-2 text-body text-fg-muted" data-test="ops-errors-codes">
@@ -21,7 +31,7 @@
         <GxButton size="sm" variant="link" data-test="ops-errors-codes-clear" @click="clearCodes">{{ t('ops.errors.clearCodes') }}</GxButton>
       </p>
 
-      <p v-if="people.failed.value" class="rounded border border-border bg-canvas px-3 py-2 text-body text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
+      <p v-if="people.failed.value" class="gx-alert gx-alert-warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
 
       <!-- A page change keeps the rows on screen, dimmed, until the next page is there. -->
       <div :class="loading && items.length > 0 && 'opacity-60'" :aria-busy="loading" data-test="ops-errors-table">
@@ -46,7 +56,7 @@
         </template>
         <template #cell-message="{ row }"><span class="block max-w-[260px] truncate text-fg-muted" :title="row.message">{{ row.message }}</span></template>
         <template #cell-actions="{ row }">
-          <GxButton size="sm" variant="link" data-test="ops-error-open" @click="emit('openDetail', row.id)">{{ t('usage.detail') }}</GxButton>
+          <RowDetailButton data-test="ops-error-open" @click="emit('openDetail', row.id)" />
         </template>
         <template #empty><TableEmpty :error="error" :filtered="filtered" :title="t('ops.noErrors')" @retry="reload(page)" @reset="reset" /></template>
       </GxDataTable>
@@ -63,7 +73,7 @@ import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { listOpsErrors, type OpsErrorKind, type OpsErrorView, type OpsRequestError } from '@/api/ops'
 import { GxButton, GxDataTable, GxDrawer, GxPagination, GxSearchInput, GxSelect, GxTag, type Column } from '@/components/base'
-import { formatDateTime, Segmented, TableEmpty } from '@/components/house'
+import { formatDateTime, QueryField, QueryFilter, RowDetailButton, Segmented, TableEmpty } from '@/components/house'
 import { num } from './loaded'
 import { queryOf, type OpsFilters } from './opsFilters'
 import PersonCell from './PersonCell.vue'

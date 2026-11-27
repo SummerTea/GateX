@@ -1,10 +1,10 @@
 <template>
   <div class="space-y-3" data-test="reconcile-result">
     <p class="text-body text-fg" data-test="reconcile-scanned">{{ t('platform.reconcile.scanned', { n: report.scanned }) }}</p>
-    <p v-if="!hasFindings" class="rounded bg-canvas px-3 py-2 text-body text-fg-muted" data-test="reconcile-clean">{{ t('platform.reconcile.clean') }}</p>
+    <p v-if="!hasFindings" class="gx-alert gx-alert-success" data-test="reconcile-clean">{{ t('platform.reconcile.clean') }}</p>
 
-    <section v-if="report.failed.length" class="rounded border border-danger-500" data-test="rec-failed">
-      <h3 class="gx-card-title border-b border-border px-3 py-2">{{ t('platform.reconcile.failed', { n: report.failed.length }) }}</h3>
+    <section v-if="report.failed.length" class="rounded border border-border" data-test="rec-failed">
+      <h3 class="gx-card-title flex items-center gap-2 border-b border-border px-3 py-2"><GxIcon name="closeCircle" class="text-danger-500" />{{ t('platform.reconcile.failed', { n: report.failed.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="f in report.failed" :key="f.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="text-fg">{{ t('house.outcome.member', { id: f.member_id }) }}</span>
@@ -17,8 +17,8 @@
       </ul>
     </section>
 
-    <section v-if="report.tampered.length" class="rounded border border-warning-500" data-test="rec-tampered">
-      <h3 class="gx-card-title border-b border-border px-3 py-2">{{ t('platform.reconcile.tampered', { n: report.tampered.length }) }}</h3>
+    <section v-if="report.tampered.length" class="rounded border border-border" data-test="rec-tampered">
+      <h3 class="gx-card-title flex items-center gap-2 border-b border-border px-3 py-2"><GxIcon name="warning" class="text-warning-500" />{{ t('platform.reconcile.tampered', { n: report.tampered.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in report.tampered" :key="`${x.member_id}-${x.field}`" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="min-w-0 break-all text-fg" data-test="tampered-line">{{ tamperedLine(x) }}</span>
@@ -27,8 +27,8 @@
       </ul>
     </section>
 
-    <section v-if="report.admin_row_anomalies.length" class="rounded border border-warning-500" data-test="rec-anomalies">
-      <h3 class="gx-card-title border-b border-border px-3 py-2">{{ t('platform.reconcile.anomalies', { n: report.admin_row_anomalies.length }) }}</h3>
+    <section v-if="report.admin_row_anomalies.length" class="rounded border border-border" data-test="rec-anomalies">
+      <h3 class="gx-card-title flex items-center gap-2 border-b border-border px-3 py-2"><GxIcon name="warning" class="text-warning-500" />{{ t('platform.reconcile.anomalies', { n: report.admin_row_anomalies.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in report.admin_row_anomalies" :key="x.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="text-fg">{{ t('house.outcome.member', { id: x.member_id }) }} · {{ x.team_code }}</span>
@@ -37,8 +37,8 @@
       </ul>
     </section>
 
-    <section v-if="suspicious.length" class="rounded border border-warning-500" data-test="rec-admin-rows">
-      <h3 class="gx-card-title border-b border-border px-3 py-2">{{ t('platform.reconcile.adminRows', { n: suspicious.length }) }}</h3>
+    <section v-if="suspicious.length" class="rounded border border-border" data-test="rec-admin-rows">
+      <h3 class="gx-card-title flex items-center gap-2 border-b border-border px-3 py-2"><GxIcon name="warning" class="text-warning-500" />{{ t('platform.reconcile.adminRows', { n: suspicious.length }) }}</h3>
       <ul class="divide-y divide-border">
         <li v-for="x in suspicious" :key="x.member_id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
           <span class="min-w-0 break-all text-fg">{{ x.email }} · {{ x.team_code }}</span>
@@ -66,6 +66,7 @@ import { computed, defineComponent, h } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ReconcileReport } from '@/api/types'
 import { GxButton, GxTag } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 
 const props = defineProps<{ report: ReconcileReport; busy: Set<number> }>()
 const emit = defineEmits<{ (e: 'contain', memberId: number): void }>()

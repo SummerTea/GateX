@@ -84,7 +84,11 @@
         </template>
         <template #cell-actions="{ row }">
           <div class="flex items-center justify-end gap-2">
-            <span v-if="blocked(row as TeamKey)" class="max-w-[200px] text-right text-caption text-fg-muted" data-test="key-blocked">{{ blocked(row as TeamKey) }}</span>
+            <!-- AIStack: an action that cannot run is a disabled button whose tooltip says why (and the reason is read out) -->
+            <template v-if="blocked(row as TeamKey)">
+              <GxButton size="sm" disabled :title="blocked(row as TeamKey)" data-test="key-toggle-blocked">{{ row.status === 'active' ? t('keys.action.disable') : t('keys.action.enable') }}</GxButton>
+              <span class="sr-only" data-test="key-blocked">{{ blocked(row as TeamKey) }}</span>
+            </template>
             <template v-else>
               <!-- A key its owner switched off themselves is not locked: the owner could switch it on again. 锁定 makes it stick. -->
               <GxButton v-if="lockable(row as TeamKey)" size="sm" :loading="busy.has(row.id)" data-test="key-lock" @click="ask = { key: row as TeamKey, next: 'inactive' }">{{ t('teamKeys.lock') }}</GxButton>

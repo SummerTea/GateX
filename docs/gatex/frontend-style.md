@@ -36,8 +36,9 @@ node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
 
 | 场景 | 用法 |
 |---|---|
-| 按钮 | `GxButton`（default / primary / danger / text / link / filled）；图标按钮 `gx-btn gx-btn-text gx-btn-icon-only` |
-| 输入 | `GxInput` / `GxSelect` / `GxDateRangePicker`；裸 input 用 `gx-input`，组合框用 `gx-field` + `gx-field-input` |
+| 按钮 | `GxButton`（default / primary / danger / text / link / filled）；红边危险默认钮 `<GxButton danger>`；图标按钮 `gx-btn gx-btn-text gx-btn-icon-only` |
+| 表格行操作 | AIStack DataTableActions：1–2 个操作全部做成小号默认钮；3 个及以上时显示 1 个，其余进 ⋮（`RowActions`）。破坏性的行内操作用 `danger`；详情用 `RowDetailButton`（眼睛图标文字钮，标签作提示）；不能执行的操作是禁用按钮，`title` 说原因 |
+| 输入 | `GxInput` / `GxSelect` / `GxDateRangePicker`；裸 input 用 `gx-input`，组合框用 `gx-field` + `gx-field-input`。`GxInput type="number"` 带 antd InputNumber 的上下把手，`type="date"` 空值显示占位色 |
 | 表单标签 | `gx-form-label`（必填 `*` 在前），帮助 `gx-form-help`，错误 `gx-form-error` |
 | 复选 / 单选 | `gx-checkbox` / `gx-radio`，文字标签 `gx-check-label` |
 | 卡片 | `gx-card` + `CardHeader`（`gx-card-title` 13px 半粗 + `gx-card-subtitle`） |
@@ -47,7 +48,8 @@ node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
 | 页签 | `PageHeader` 的 tabs（`gx-tabs` / `gx-tab`）；我的 / 团队 / 全平台 用 `ScopeTabs` |
 | 空态 | 表格走 `GxDataTable` 默认；卡片和图表用 `GxEmpty` |
 | 加载 | `GxSkeleton` / `gx-skeleton`（AIStack shimmer） |
-| 筛选行 | `QueryFilter` + `QueryField`（无字段标题，名称进占位） |
+| 筛选行 | `QueryFilter` + `QueryField`（无字段标题，名称进占位）；抽屉里的筛选也用它，放不下的字段进「更多」 |
+| 403 / 404 | `views/errors/ErrorPage.vue`（AIStack `/forbidden`：不带外壳、灰底居中，路由 `layout: 'blank'`） |
 
 ## 3. 闸门
 
@@ -56,6 +58,7 @@ node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
 - 模板、`<style>`、样式表里的色值字面量（`#…`、`rgb()`）；AIStack AuthShell 原样装饰除外
 - 任意字号 `text-[Npx]`、任意颜色值 `bg-[#…]`
 - Tailwind 默认色板（gray / blue / rose …）
-- 没有 `gx-table` 的裸 `<table>`、没有 `gx-checkbox` 的复选框、`hover:underline`、`animate-pulse`
-- 手写的语义色提示框、caption 字号的表单标签
+- 没有 `gx-table` 的裸 `<table>`、没有 `gx-checkbox` 的复选框、`animate-pulse`
+- 手写的语义色提示框、用状态色画的边框（状态放进图标或标签）、caption 字号的表单标签
+- 带下划线的链接（虚线下划线的提示触发器除外）
 - 读了未定义的 `var(--…)`

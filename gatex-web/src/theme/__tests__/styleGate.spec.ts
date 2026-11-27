@@ -84,8 +84,9 @@ describe('style gate: one way to draw each thing', () => {
     expect(offenders(/<input\b(?=[^>]*type="(?:checkbox|radio)")(?![^>]*\bgx-(?:checkbox|radio)\b)[^>]*>/, markup)).toEqual([])
   })
 
-  it('links are antd links (.gx-link / link buttons), never underlined on hover', () => {
-    expect(offenders(/hover:underline/, markup)).toEqual([])
+  it('links are antd links (.gx-link / link buttons), never underlined', () => {
+    // (a dotted underline marks a tooltip trigger, not a link)
+    expect(offenders(/class="(?![^"]*decoration-dotted)[^"]*\b(?:hover:)?underline\b[^"]*"/, markup)).toEqual([])
   })
 
   it('loading placeholders are the AIStack shimmer (.gx-skeleton / GxSkeleton)', () => {
@@ -94,6 +95,8 @@ describe('style gate: one way to draw each thing', () => {
 
   it('warnings and errors in a page are antd alerts (.gx-alert-*), not hand-tinted boxes', () => {
     expect(offenders(/border-(?:warning|danger|success|brand)-500 bg-(?:warning|danger|success|brand)-50\b/, markup)).toEqual([])
+    // nor a frame drawn in a status colour (the antd card frame is --border; the status goes in an icon or a tag)
+    expect(offenders(/\bborder border-(?:warning|danger|success)-\d{3}\b/, markup)).toEqual([])
   })
 
   it('form labels are .gx-form-label (no caption-size labels over a field)', () => {

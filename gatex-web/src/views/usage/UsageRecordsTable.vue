@@ -37,7 +37,7 @@
     <template #cell-cost="{ row }"><span class="tabular-nums">{{ rowCost(row.actual_cost) }}</span></template>
     <template #cell-duration="{ row }"><span class="tabular-nums">{{ durationLabel(row.duration_ms) }}</span></template>
     <template #cell-actions="{ row }">
-      <GxButton size="sm" variant="link" data-test="usage-detail" @click="emit('detail', row)">{{ t('usage.detail') }}</GxButton>
+      <RowDetailButton data-test="usage-detail" @click="emit('detail', row)" />
     </template>
     <template #empty><slot name="empty" /></template>
   </GxDataTable>
@@ -47,8 +47,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
-import { GxButton, GxDataTable, GxTag, type Column } from '@/components/base'
-import { formatDateTime, formatNumber, showEmailUnder } from '@/components/house'
+import { GxDataTable, GxTag, type Column } from '@/components/base'
+import { formatDateTime, formatNumber, RowDetailButton, showEmailUnder } from '@/components/house'
 import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'
 import type { UsageExtraColumn } from './usageSource'
 

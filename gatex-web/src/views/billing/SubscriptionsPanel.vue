@@ -57,13 +57,30 @@
           <p v-if="(row as AdminSubscription).revoked_at" class="text-caption text-fg-muted" data-test="sub-revoked-at">{{ t('billing.subs.revokedAt', { date: formatDateTime((row as AdminSubscription).revoked_at) }) }}</p>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <!-- AIStack DataTableActions: one small default button, the rest behind the ⋮ text button -->
+          <div class="flex items-center justify-end gap-1">
             <template v-if="shownStatus(row as AdminSubscription) !== 'revoked'">
-              <GxButton size="sm" variant="link" :disabled="busy !== 0" data-test="sub-extend" @click="extendRow = row as AdminSubscription">{{ t('billing.subs.extend') }}</GxButton>
-              <GxButton size="sm" variant="link" :disabled="busy !== 0" data-test="sub-reset" @click="resetRow = row as AdminSubscription">{{ t('billing.subs.reset') }}</GxButton>
-              <GxButton size="sm" variant="link" :loading="busy === (row as AdminSubscription).id" :disabled="busy !== 0" data-test="sub-revoke" @click="revokeRow = row as AdminSubscription">{{ t('billing.subs.revoke') }}</GxButton>
+              <GxButton size="sm" :disabled="busy !== 0" data-test="sub-extend" @click="extendRow = row as AdminSubscription">{{ t('billing.subs.extend') }}</GxButton>
+              <GxDropdown align="right" :min-width="120">
+                <template #trigger="{ triggerAttrs }">
+                  <GxButton
+                    variant="text"
+                    size="sm"
+                    :loading="busy === (row as AdminSubscription).id"
+                    :disabled="busy !== 0"
+                    :aria-label="t('common.more')"
+                    :title="t('common.more')"
+                    data-test="sub-more"
+                    v-bind="triggerAttrs"
+                  >
+                    <template #icon><GxIcon name="moreVertical" /></template>
+                  </GxButton>
+                </template>
+                <GxDropdownItem data-test="sub-reset" @click="resetRow = row as AdminSubscription">{{ t('billing.subs.reset') }}</GxDropdownItem>
+                <GxDropdownItem danger data-test="sub-revoke" @click="revokeRow = row as AdminSubscription">{{ t('billing.subs.revoke') }}</GxDropdownItem>
+              </GxDropdown>
             </template>
-            <GxButton v-else size="sm" variant="link" :loading="busy === (row as AdminSubscription).id" :disabled="busy !== 0" data-test="sub-restore" @click="restoreRow = row as AdminSubscription">{{ t('billing.subs.restore') }}</GxButton>
+            <GxButton v-else size="sm" :loading="busy === (row as AdminSubscription).id" :disabled="busy !== 0" data-test="sub-restore" @click="restoreRow = row as AdminSubscription">{{ t('billing.subs.restore') }}</GxButton>
           </div>
         </template>
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('billing.subs.empty')" @retry="list.reload" @reset="list.reset()" /></template>
@@ -104,7 +121,8 @@ import { useI18n } from 'vue-i18n'
 import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import { listSubscriptionGroups, listSubscriptions, restoreSubscription, revokeSubscription, SUBSCRIPTION_STATUSES, type AdminGroup, type AdminSubscription } from '@/api/subscriptions'
-import { GxButton, GxConfirmDialog, GxDataTable, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxDropdown, GxDropdownItem, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { formatDateTime, formatMoney, QueryField, QueryFilter, TableEmpty } from '@/components/house'
 import { enumField, idField } from '@/composables/listFields'
 import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'

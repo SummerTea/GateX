@@ -345,6 +345,30 @@ body.overlay-open {
   background: var(--color-error-active);
   border-color: var(--color-error-active);
 }
+/* antd <Button danger>（默认按钮 + danger，AIStack 行内的危险操作）：白底红边红字，hover 变浅 */
+.gx-btn-default.gx-btn-dangerous {
+  color: var(--color-error);
+  border-color: var(--color-error);
+  box-shadow: var(--btn-danger-shadow);
+}
+.gx-btn-default.gx-btn-dangerous:not(:disabled):hover {
+  background: var(--btn-default-bg);
+  color: var(--color-error-hover);
+  border-color: var(--color-error-border-hover);
+}
+.gx-btn-default.gx-btn-dangerous:not(:disabled):active {
+  background: var(--btn-default-bg);
+  color: var(--color-error-active);
+  border-color: var(--color-error-active);
+}
+.gx-btn-default.gx-btn-dangerous .gx-btn-icon {
+  color: inherit;
+}
+.gx-btn-default.gx-btn-dangerous:disabled {
+  color: var(--btn-disabled-color);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+}
 .gx-btn-text {
   background: transparent;
   color: var(--color-text);
@@ -687,6 +711,68 @@ input[type='radio'].gx-radio:disabled {
 .gx-alert-error {
   background: var(--color-error-bg);
   border-color: var(--color-error-border);
+}
+
+/* ===== 浏览器自带的数字 / 日期输入，画成 antd InputNumber / DatePicker ===== */
+/* 数字：去掉原生微调钮，GxInput 画 antd 的上下把手（22px 一列，左侧发丝线，悬停或聚焦时出现） */
+.gx-input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.gx-input[type='number']::-webkit-inner-spin-button,
+.gx-input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.gx-input-number-handler {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  display: flex;
+  width: 22px;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border);
+  border-radius: 0 var(--border-radius) var(--border-radius) 0;
+  background: var(--color-bg-container);
+  opacity: 0;
+  transition: opacity 0.2s linear;
+}
+.gx-input-wrap:hover .gx-input-number-handler,
+.gx-input-wrap:focus-within .gx-input-number-handler {
+  opacity: 1;
+}
+.gx-input-number-handler > button {
+  display: flex;
+  flex: 1 1 50%;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-description);
+  transition: flex-basis 0.2s, color 0.2s;
+}
+.gx-input-number-handler > button + button {
+  border-top: 1px solid var(--color-border);
+}
+.gx-input-number-handler > button:hover {
+  flex-basis: 60%;
+  color: var(--color-primary);
+}
+.gx-input-number-handler > button:active {
+  background: var(--color-fill-alter);
+}
+/* 日期：日历钮是 antd 后缀的灰（colorTextQuaternary 透明度），空值的年月日用占位色 */
+.gx-input[type='date']::-webkit-calendar-picker-indicator,
+.gx-input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.25;
+}
+.gx-input[type='date']:hover::-webkit-calendar-picker-indicator,
+.gx-input[type='datetime-local']:hover::-webkit-calendar-picker-indicator {
+  opacity: 0.45;
+}
+.gx-input[data-empty='true']::-webkit-datetime-edit {
+  color: var(--color-text-placeholder);
 }
 
 /* ===== 链接（antd Typography.Link / link 按钮：无下划线，hover 变浅） ===== */

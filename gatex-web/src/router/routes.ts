@@ -10,8 +10,9 @@ declare module 'vue-router' {
     descKey?: string
     access?: 'public' | 'session' | 'member'
     roles?: Role[]
-    /** Absent = bare (no layout), used by the showcase. */
-    layout?: 'auth' | 'app'
+    /** app: the console shell; auth: the AuthShell brand panel; blank or absent: a page of its own (AIStack
+     *  /forbidden; the showcase). */
+    layout?: 'auth' | 'app' | 'blank'
   }
 }
 
@@ -61,7 +62,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/403',
     name: 'forbidden',
     component: () => import('@/views/errors/ForbiddenView.vue'),
-    meta: { titleKey: 'nav.forbidden', access: 'public', layout: 'auth' }
+    meta: { titleKey: 'nav.forbidden', access: 'public', layout: 'blank' }
   },
   {
     path: '/dashboard',
@@ -271,6 +272,6 @@ export const routes: RouteRecordRaw[] = [
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/views/errors/NotFoundView.vue'),
-    meta: { titleKey: 'nav.notFound', access: 'public', layout: 'auth' }
+    meta: { titleKey: 'nav.notFound', access: 'public', layout: 'blank' }
   }
 ]

@@ -46,8 +46,8 @@
         <div v-for="row in rows" :key="row.platform" class="rounded border border-border p-3" :class="row.removed && 'bg-canvas'" :data-test="`quota-${row.platform}`">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium text-fg">{{ platformLabel(row.platform) }}</span>
-            <GxButton v-if="!row.removed" size="sm" variant="link" data-test="quota-remove" @click="row.removed = true">{{ t('limits.removePlatform') }}</GxButton>
-            <GxButton v-else-if="supported(row.platform)" size="sm" variant="link" data-test="quota-restore" @click="row.removed = false">{{ t('limits.restorePlatform') }}</GxButton>
+            <GxButton v-if="!row.removed" size="sm" danger data-test="quota-remove" @click="row.removed = true">{{ t('limits.removePlatform') }}</GxButton>
+            <GxButton v-else-if="supported(row.platform)" size="sm" data-test="quota-restore" @click="row.removed = false">{{ t('limits.restorePlatform') }}</GxButton>
           </div>
 
           <!-- Removing a platform's quota also throws its usage counters away: said before it is saved. -->

@@ -3,7 +3,7 @@
     :type="type"
     :disabled="disabled || loading"
     :aria-busy="loading || undefined"
-    :class="['gx-btn', variantClass, sizeClass, iconOnly && 'gx-btn-icon-only']"
+    :class="['gx-btn', variantClass, sizeClass, iconOnly && 'gx-btn-icon-only', danger && 'gx-btn-dangerous']"
   >
     <span v-if="loading" class="gx-btn-icon inline-flex"><GxSpinner size="sm" color="current" /></span>
     <span v-else-if="$slots.icon" class="gx-btn-icon inline-flex"><slot name="icon" /></span>
@@ -28,9 +28,11 @@ const props = withDefaults(
     size?: Size
     loading?: boolean
     disabled?: boolean
+    /** antd `danger` on a default button: the red outline (a destructive row action). */
+    danger?: boolean
     type?: 'button' | 'submit' | 'reset'
   }>(),
-  { variant: 'default', size: 'md', loading: false, disabled: false, type: 'button' }
+  { variant: 'default', size: 'md', loading: false, disabled: false, danger: false, type: 'button' }
 )
 
 const slots = useSlots()

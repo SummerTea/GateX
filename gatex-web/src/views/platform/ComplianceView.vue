@@ -20,7 +20,7 @@
         <p class="gx-alert gx-alert-warning" data-test="compliance-notice">{{ t('compliance.notice') }}</p>
         <section
           v-if="versionMismatch"
-          class="space-y-2 rounded-lg border border-danger-500 bg-surface p-4 text-body"
+          class="gx-alert gx-alert-error space-y-2"
           data-test="compliance-version-mismatch"
         >
           <p class="text-fg">{{ t('compliance.versionMismatch', { bundled: bundledVersion || t('compliance.unknownVersion'), required: status.data.value.version }) }}</p>
@@ -29,7 +29,7 @@
             :href="status.data.value.document_url_zh"
             target="_blank"
             rel="noopener noreferrer"
-            class="text-brand-500 underline"
+            class="gx-link"
             data-test="compliance-document-link"
           >{{ t('compliance.openDocument', { required: status.data.value.version }) }}</a>
           <div class="flex justify-end"><GxButton data-test="compliance-logout" @click="logout">{{ t('auth.logout') }}</GxButton></div>

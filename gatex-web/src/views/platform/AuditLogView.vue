@@ -55,7 +55,7 @@
         <template #cell-path="{ row }"><span class="break-all font-mono text-caption text-fg-muted">{{ row.method }} {{ row.path }}</span></template>
         <template #cell-status="{ row }"><GxTag :tone="row.status_code < 400 ? 'success' : row.status_code >= 500 ? 'danger' : 'warning'" data-test="audit-status">{{ row.status_code }}</GxTag></template>
         <template #cell-actions="{ row }">
-          <GxButton size="sm" variant="link" data-test="audit-detail" @click="openDetail(row.id)">{{ t('usage.detail') }}</GxButton>
+          <RowDetailButton data-test="audit-detail" @click="openDetail(row.id)" />
         </template>
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('audit.empty')" @retry="list.reload" @reset="list.reset()" /></template>
       </GxDataTable>
@@ -91,8 +91,8 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAuditLog, listAuditLogs, type AuditLogDetail } from '@/api/audit'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxDataTable, GxDateRangePicker, GxDrawer, GxInput, GxPagination, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, TableEmpty, type KeyValueItem } from '@/components/house'
+import { GxDataTable, GxDateRangePicker, GxDrawer, GxInput, GxPagination, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { dateRangeField, enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import { formatJson } from '@/views/usage/sse'

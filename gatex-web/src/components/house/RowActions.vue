@@ -4,6 +4,7 @@
     <GxButton
       v-if="inline"
       size="sm"
+      :danger="inline.danger"
       :disabled="inline.disabled"
       :title="inline.title"
       :aria-label="inline.disabled && inline.title ? `${inline.label}（${inline.title}）` : undefined"
@@ -36,6 +37,8 @@ defineOptions({ inheritAttrs: false })
 export interface RowAction {
   key: string
   label: string
+  /** Inline: the antd danger default button (red outline); in the menu: the red item. */
+  danger?: boolean
   disabled?: boolean
   /** Tooltip; use it to say why the action is disabled. */
   title?: string
@@ -48,8 +51,7 @@ export interface ConfirmText {
 }
 
 export interface RowMenuItem extends RowAction {
-  /** Rendered in the danger colour; asks for confirmation unless `confirm: false`. */
-  danger?: boolean
+  /** `danger` items ask for confirmation unless `confirm: false`. */
   divider?: boolean
   /** Ask before running (default: true for `danger`). An object customises the dialog text. */
   confirm?: boolean | ConfirmText

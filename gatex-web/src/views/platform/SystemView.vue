@@ -18,7 +18,7 @@
         <GxStatCard :title="t('platform.system.maxAttempts')" :value="pending.data.value.max_attempts" :icon="icon('refresh')" />
       </div>
       <GxSkeleton v-else height="74px" />
-      <p v-if="drained" class="rounded bg-canvas px-3 py-2 text-body text-fg" data-test="drain-result">
+      <p v-if="drained" class="gx-alert gx-alert-info" data-test="drain-result">
         {{ t('platform.system.drained', { attempted: drained.attempted, ok: drained.drained, failed: drained.failed, remaining: drained.remaining }) }}
       </p>
     </section>
@@ -36,8 +36,8 @@
       <p v-else-if="preflight.data.value.length === 0" class="flex items-center gap-2 text-body text-fg" data-test="preflight-ok">
         <GxIcon name="checkCircle" class="text-success-500" />{{ t('platform.system.preflightOk') }}
       </p>
-      <ul v-else class="divide-y divide-border rounded border border-warning-500" data-test="preflight-list">
-        <li v-for="w in preflight.data.value" :key="`${w.source}-${w.code}`" class="flex flex-col gap-1 px-3 py-2 text-body" data-test="preflight-item">
+      <ul v-else class="gx-alert gx-alert-warning space-y-2" role="alert" data-test="preflight-list">
+        <li v-for="w in preflight.data.value" :key="`${w.source}-${w.code}`" class="flex flex-col gap-1 text-body" data-test="preflight-item">
           <span v-if="!translated(w.code)" class="flex flex-wrap items-center gap-2"><GxTag tone="warning">{{ w.source }}</GxTag><code class="font-mono text-caption text-fg-muted">{{ w.code }}</code></span>
           <span class="text-fg">{{ translated(w.code) ? t(`platform.system.warn.${w.code}`) : w.message }}</span>
         </li>

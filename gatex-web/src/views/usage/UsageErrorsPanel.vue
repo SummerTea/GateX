@@ -12,7 +12,7 @@
         <template #cell-category="{ row }">{{ categoryText(row.category) }}</template>
         <template #cell-message="{ row }"><span class="block max-w-[320px] truncate text-fg-muted" :title="row.message">{{ row.message }}</span></template>
         <template #cell-actions="{ row }">
-          <GxButton size="sm" variant="link" data-test="error-detail" @click="openDetail(row.id)">{{ t('usage.detail') }}</GxButton>
+          <RowDetailButton data-test="error-detail" @click="openDetail(row.id)" />
         </template>
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.errorsEmpty')" @retry="list.reload" @reset="list.reset()" /></template>
       </GxDataTable>
@@ -40,8 +40,8 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { getUsageError, isErrorViewDisabled, listUsageErrors, type UsageErrorDetail } from '@/api/usageRecords'
-import { GxButton, GxDataTable, GxDrawer, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { decodeEntities, formatDateTime, KeyValue, TableEmpty, type KeyValueItem } from '@/components/house'
+import { GxDataTable, GxDrawer, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { decodeEntities, formatDateTime, KeyValue, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { useListPage } from '@/composables/useListPage'
 import UsageFilterBar from './UsageFilterBar.vue'
 import { errorFields, toErrorParams } from './usageFilters'

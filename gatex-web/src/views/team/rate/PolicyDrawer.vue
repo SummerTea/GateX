@@ -46,7 +46,7 @@
           <template #cell-updated_at="{ row }"><span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span></template>
           <template #cell-actions="{ row }">
             <div class="flex justify-end">
-              <GxButton variant="link" size="sm" class="px-1" data-test="rate-unbind" @click="asking = row as RateBinding">{{ t('rate.unbind') }}</GxButton>
+              <GxButton size="sm" danger data-test="rate-unbind" @click="asking = row as RateBinding">{{ t('rate.unbind') }}</GxButton>
             </div>
           </template>
           <template #empty>

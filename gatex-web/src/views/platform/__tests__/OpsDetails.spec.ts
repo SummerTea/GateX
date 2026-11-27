@@ -211,7 +211,7 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     await waitFor(() => ops('request-errors').at(-1)!.params.phase === 'upstream')
 
     // reset: the default view again
-    click($('[data-test=ops-errors-reset]'))
+    click($('[data-test=ops-errors-drawer] [data-test=qf-reset]'))
     await waitFor(() => errorRows().length === 5)
     expect(ops('request-errors').at(-1)!.params).toMatchObject({ view: 'errors' })
     expect(ops('request-errors').at(-1)!.params.error_owner).toBeUndefined()
@@ -227,7 +227,7 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await waitFor(() => ops('request-errors').at(-1)!.params.q === 'req-err-59')
     await waitFor(() => errorRows().length === 1)
-    click($('[data-test=ops-errors-reset]'))
+    click($('[data-test=ops-errors-drawer] [data-test=qf-reset]'))
     await waitFor(() => errorRows().length === 5)
     const header = $$('[data-test=ops-errors-drawer] thead th').find((th) => th.textContent!.includes('状态码'))!
     click(header)
@@ -247,7 +247,7 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     expect(ops('upstream-errors')[0].params.phase).toBeUndefined()
     expect(ops('upstream-errors')[0].params.error_owner).toBeUndefined()
     expect($('[data-test=list-no-results]')).toBeNull()
-    click($('[data-test=ops-errors-reset]'))
+    click($('[data-test=ops-errors-drawer] [data-test=qf-reset]'))
     await waitFor(() => ops('upstream-errors').length === 2)
     expect(ops('upstream-errors')[1].params.phase).toBeUndefined()
     // a call that failed and was recovered by a retry (the client got a success) is listed, and is not painted as a failure

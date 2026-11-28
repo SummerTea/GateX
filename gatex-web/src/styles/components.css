@@ -651,6 +651,13 @@ input[type='radio'].gx-radio:disabled {
 }
 
 /* ===== 表单（antd 垂直表单：标签 8px 下距、必填 * 在前、帮助与错误 13px） ===== */
+/* antd Form.Item：每个字段块（标签 + 控件 + 帮助/错误）下距 24px；抽屉、弹窗里最后一项为 0（AIStack .app-drawer） */
+.gx-form-item {
+  margin-bottom: 24px;
+}
+.gx-form-item:last-child {
+  margin-bottom: 0;
+}
 .gx-form-label {
   display: block;
   padding-bottom: 8px;

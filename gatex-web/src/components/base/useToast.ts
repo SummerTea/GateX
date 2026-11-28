@@ -6,6 +6,7 @@ export interface Toast {
   id: string
   type: ToastType
   message: string
+  /** a notification card's title; error / warning cards fall back to 操作失败 / 请注意 */
   title?: string
   /** 毫秒；undefined 表示不自动关闭 */
   duration?: number
@@ -74,9 +75,11 @@ export function useToast() {
     pause,
     resume,
     clear,
-    success: (message: string, duration = 3000) => show('success', message, duration),
-    error: (message: string, duration = 5000) => show('error', message, duration),
-    warning: (message: string, duration = 4000) => show('warning', message, duration),
-    info: (message: string, duration = 3000) => show('info', message, duration)
+    // error / warning render as a notification card (title + message; default title 操作失败 / 请注意, 4s as AIStack
+    // notify), success / info as the message pill unless a title is given
+    success: (message: string, duration = 3000, title?: string) => show('success', message, duration, title),
+    error: (message: string, duration = 4000, title?: string) => show('error', message, duration, title),
+    warning: (message: string, duration = 4000, title?: string) => show('warning', message, duration, title),
+    info: (message: string, duration = 3000, title?: string) => show('info', message, duration, title)
   }
 }

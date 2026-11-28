@@ -1,5 +1,5 @@
 <template>
-  <GxDrawer :show="!!provider" :title="provider ? `${providerName(provider)} · ${model}` : ''" size="lg" @close="emit('close')">
+  <GxDrawer :show="!!provider" :title="provider ? `${providerName(provider)} · ${model}` : ''" :width="920" @close="emit('close')">
     <div v-if="provider" class="space-y-5" data-test="provider-drawer">
       <p class="text-caption text-fg-muted tabular-nums" data-test="provider-window">{{ rangeText(range) }}</p>
 

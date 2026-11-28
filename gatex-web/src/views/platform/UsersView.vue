@@ -12,7 +12,9 @@
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.users.keywordPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.users.keywordPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('platform.users.status')">
@@ -44,7 +46,7 @@
             <span v-else class="text-fg-muted">{{ t('team.members.neverLoggedIn') }}</span>
           </template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'memberships', label: t('platform.users.memberships') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'memberships', label: t('platform.users.memberships'), icon: 'group' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('platform.users.empty')" @retry="list.reload" @reset="list.reset()" />
@@ -115,7 +117,7 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('team.members.status') },
   { key: 'membership_count', label: t('platform.users.membershipCount'), class: 'text-right' },
   { key: 'last_login_at', label: t('team.members.lastLogin') },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 const statusOptions = computed(() => [{ value: '', label: t('keys.filter.all') }, ...STATUSES.map((s) => ({ value: s, label: t(`platform.users.state.${s}`) }))])
@@ -138,16 +140,19 @@ function menuItems(row: PersonInfo): RowMenuItem[] {
     {
       key: 'reset',
       label: t('platform.users.resetPassword'),
+      icon: 'key',
       confirm: { title: t('platform.users.resetPassword'), message: t('platform.users.resetMessage', { name: row.email }) }
     },
     {
       key: 'logout',
       label: t('team.members.forceLogout'),
+      icon: 'logoutRight',
       confirm: { title: t('team.members.forceLogout'), message: t('platform.users.logoutMessage', { name: row.email }) }
     },
     {
       key: 'status',
       label: active ? t('team.members.disable') : t('team.members.enable'),
+      icon: active ? 'stop' : 'play',
       disabled: self || noTeam,
       title: noTeam ? t('platform.users.noTeamEnable') : reason,
       confirm: {
@@ -160,6 +165,7 @@ function menuItems(row: PersonInfo): RowMenuItem[] {
       // The server decides whether it can be done (memberships left, balance held, a platform-admin holder).
       key: 'delete',
       label: t('platform.users.delete'),
+      icon: 'trash',
       danger: true,
       disabled: self,
       title: reason,

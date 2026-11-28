@@ -8,7 +8,7 @@
       </slot>
     </div>
 
-    <h3 class="text-body text-description">{{ displayTitle }}</h3>
+    <h3 class="gx-empty-description">{{ displayTitle }}</h3>
 
     <p v-if="description" class="mt-1 text-body text-tertiary">{{ description }}</p>
 

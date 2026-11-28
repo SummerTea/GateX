@@ -1,6 +1,6 @@
 <template>
   <GxModal :show="show" :title="t('team.move.title', { name: team?.name ?? '' })" size="md" @close="emit('close')">
-    <form id="team-move-form" class="space-y-3" novalidate @submit.prevent="submit">
+    <form id="team-move-form" novalidate @submit.prevent="submit">
       <div>
         <label for="team-move-parent" class="gx-form-label">{{ t('team.move.newParent') }}</label>
         <TeamPicker id="team-move-parent" v-model="parentId" :teams="teams" :disabled-ids="blocked" :aria-label="t('team.move.newParent')" :error="!!error" />

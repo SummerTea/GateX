@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <!-- AIStack feedback: a titled notice is an antd notification (top right), a plain one an antd message (top centre). -->
+    <!-- AIStack feedback: an antd message pill (top centre) for successes and infos -->
     <div class="pointer-events-none fixed inset-x-0 top-2 z-[100000] flex flex-col items-center gap-2 px-3">
       <TransitionGroup
         enter-active-class="transition ease-out duration-200"
@@ -28,7 +28,8 @@
         </div>
       </TransitionGroup>
     </div>
-    <div class="pointer-events-none fixed right-6 top-6 z-[100000] flex flex-col items-end gap-4">
+    <!-- antd notification (placement topRight): 384px cards 24px from the corner, 16px apart -->
+    <div class="gx-notification-stack pointer-events-none">
       <TransitionGroup
         enter-active-class="transition ease-out duration-200"
         enter-from-class="opacity-0 translate-x-4"
@@ -43,17 +44,18 @@
           :role="toast.type === 'error' ? 'alert' : 'status'"
           :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
           aria-atomic="true"
-          class="gx-toast-notice gx-popover pointer-events-auto relative flex w-[min(384px,92vw)] items-start gap-3 rounded bg-surface px-6 py-5"
+          :class="['gx-notification pointer-events-auto', `gx-notification-${toast.type}`]"
+          :data-type="toast.type"
           @mouseenter="pause(toast.id)"
           @mouseleave="resume(toast.id)"
         >
-          <span :class="['flex shrink-0', accentText[toast.type]]"><GxIcon :name="iconName[toast.type]" size="24px" /></span>
-          <div class="min-w-0 flex-1 pr-4">
-            <p class="text-emphasis font-medium leading-6 text-heading">{{ toast.title }}</p>
-            <p class="mt-2 text-body text-fg">{{ toast.message }}</p>
+          <AntdIcon :name="filledIcon[toast.type]" size="24px" class="gx-notification-icon" />
+          <div class="min-w-0 flex-1">
+            <p class="gx-notification-title">{{ toast.title || t(defaultTitle[toast.type]) }}</p>
+            <p class="gx-notification-desc">{{ toast.message }}</p>
           </div>
-          <button type="button" class="overlay-close absolute right-5 top-5" :aria-label="t('common.closeNotification')" @click="remove(toast.id)">
-            <GxIcon name="close" size="14px" />
+          <button type="button" class="gx-notification-close" :aria-label="t('common.closeNotification')" @click="remove(toast.id)">
+            <AntdIcon name="close" size="14px" />
           </button>
         </div>
       </TransitionGroup>
@@ -66,14 +68,32 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxIcon } from '@/components/icons'
 import type { GxIconName } from '@/components/icons'
+import AntdIcon from './internal/AntdIcon.vue'
 import { useToast } from './useToast'
-import type { ToastType } from './useToast'
+import type { Toast, ToastType } from './useToast'
 
 const { t } = useI18n()
 const { toasts, remove, pause, resume } = useToast()
 
-const messages = computed(() => toasts.value.filter((x) => !x.title))
-const notices = computed(() => toasts.value.filter((x) => !!x.title))
+// AIStack Feedback: errors and warnings (notify / notifyError) are antd notification cards at the top right, short
+// successes and infos the antd message pill at the top centre; a titled notice is always a card.
+const asCard = (x: Toast) => !!x.title || x.type === 'error' || x.type === 'warning'
+const messages = computed(() => toasts.value.filter((x) => !asCard(x)))
+const notices = computed(() => toasts.value.filter(asCard))
+
+const defaultTitle: Record<ToastType, string> = {
+  success: 'common.noticeSuccess',
+  error: 'common.noticeError',
+  warning: 'common.noticeWarning',
+  info: 'common.noticeInfo'
+}
+
+const filledIcon = {
+  success: 'checkCircleFilled',
+  error: 'closeCircleFilled',
+  warning: 'exclamationCircleFilled',
+  info: 'infoCircleFilled'
+} as const satisfies Record<ToastType, string>
 
 const iconName: Record<ToastType, GxIconName> = {
   success: 'checkCircle',

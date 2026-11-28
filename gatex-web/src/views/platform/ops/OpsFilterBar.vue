@@ -11,12 +11,12 @@
     <span v-if="filters.range === 'custom' && filters.start && filters.end" class="max-w-full text-caption tabular-nums text-fg-muted" data-test="ops-custom-range">{{ bucketLabel(filters.start, true) }} ~ {{ bucketLabel(filters.end, true) }}</span>
 
     <GxModal :show="dialog" :title="t('ops.customTitle')" size="sm" @close="dialog = false">
-      <form id="ops-custom-form" class="space-y-3" novalidate @submit.prevent="apply">
-        <label class="block">
+      <form id="ops-custom-form" novalidate @submit.prevent="apply">
+        <label class="gx-form-item block">
           <span class="gx-form-label">{{ t('ops.customStart') }}</span>
           <input v-model="from" type="datetime-local" class="gx-input h-ctl px-[11px]" data-test="ops-custom-start" />
         </label>
-        <label class="block">
+        <label class="gx-form-item block">
           <span class="gx-form-label">{{ t('ops.customEnd') }}</span>
           <input v-model="to" type="datetime-local" class="gx-input h-ctl px-[11px]" data-test="ops-custom-end" />
         </label>

@@ -248,7 +248,8 @@ describe('RowActions disabled reasons', () => {
         setup: () => () =>
           h(RowActions, {
             inline: { key: 'a', label: '甲', disabled: dis.value, title: '不能操作自己' },
-            items: [{ key: 'b', label: '乙', disabled: true, title: '平台管理员不可停用' }]
+            // Three actions: 甲 inline, the rest behind ⋮ (two would both be inline).
+            items: [{ key: 'b', label: '乙', disabled: true, title: '平台管理员不可停用' }, { key: 'c', label: '丙' }]
           })
       })
     )

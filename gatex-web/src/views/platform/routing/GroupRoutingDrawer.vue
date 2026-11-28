@@ -13,10 +13,10 @@
           {{ group.platform === COMPOSITE_PLATFORM ? t('routing.drawer.compositeNote') : t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
         </p>
         <template v-else>
-          <div v-if="conflict" class="gx-alert gx-alert-warning flex flex-wrap items-center justify-between gap-2" data-test="routing-conflict">
+          <GxAlert v-if="conflict" type="warning" data-test="routing-conflict">
             <span>{{ t('routing.drawer.conflict') }}</span>
-            <GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton>
-          </div>
+            <template #action><GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton></template>
+          </GxAlert>
           <label class="gx-check-label">
             <GxToggle v-model="enabled" :aria-label="t('routing.drawer.routingEnabled')" data-test="routing-enabled" />
             {{ t('routing.drawer.routingEnabled') }}
@@ -53,24 +53,24 @@
         </template>
       </section>
 
-      <section class="space-y-3" data-test="fallback-section">
-        <h4 class="gx-card-title">{{ t('routing.drawer.fallbackSection') }}</h4>
+      <section data-test="fallback-section">
+        <h4 class="gx-card-title mb-3">{{ t('routing.drawer.fallbackSection') }}</h4>
 
-        <div class="space-y-1">
+        <div class="gx-form-item">
           <label for="fallback-group" class="gx-form-label">{{ t('routing.drawer.fallbackLabel') }}</label>
           <GxSelect id="fallback-group" v-model="fallback" :options="fallbackOptions" :disabled="!fallbackEditable" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.fallbackLabel')" />
-          <p v-if="!supportsFallback(group.platform)" class="text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
-          <p v-else-if="!fallbackEditable" class="text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
-          <p v-else-if="fallbackLocked" class="text-caption text-fg-muted" data-test="fallback-locked">{{ t('routing.drawer.fallbackLocked') }}</p>
+          <p v-if="!supportsFallback(group.platform)" class="mt-1 text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
+          <p v-else-if="!fallbackEditable" class="mt-1 text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
+          <p v-else-if="fallbackLocked" class="mt-1 text-caption text-fg-muted" data-test="fallback-locked">{{ t('routing.drawer.fallbackLocked') }}</p>
         </div>
 
-        <div class="space-y-1">
+        <div class="gx-form-item">
           <label for="invalid-fallback-group" class="gx-form-label">{{ t('routing.drawer.invalidLabel') }}</label>
           <GxSelect id="invalid-fallback-group" v-model="invalidFallback" :options="invalidOptions" :disabled="!invalidSupported" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.invalidLabel')" />
-          <p v-if="!invalidSupported" class="text-caption text-fg-muted" data-test="invalid-unsupported">
+          <p v-if="!invalidSupported" class="mt-1 text-caption text-fg-muted" data-test="invalid-unsupported">
             {{ group.subscription_type === 'subscription' && supportsInvalidPlatform ? t('routing.drawer.invalidUnsupportedSubscription') : t('routing.drawer.invalidUnsupportedPlatform') }}
           </p>
-          <p v-else-if="invalidUsers.length > 0" class="text-caption text-fg-muted" data-test="invalid-target-of">{{ t('routing.drawer.invalidTargetOf', { names: invalidUsers.map((g) => g.name).join('、') }) }}</p>
+          <p v-else-if="invalidUsers.length > 0" class="mt-1 text-caption text-fg-muted" data-test="invalid-target-of">{{ t('routing.drawer.invalidTargetOf', { names: invalidUsers.map((g) => g.name).join('、') }) }}</p>
         </div>
       </section>
 
@@ -91,7 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
 import { getRoutingGroup, listGroupAccounts, updateRoutingGroup, type GroupRoutingPatch, type RoutingGroup, type SchedulingAccount } from '@/api/routing'
-import { GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import {

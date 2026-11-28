@@ -6,6 +6,7 @@
     row-key="id"
     server-side-sort
     dense
+    :column-settings="false"
     default-sort-key="time"
     :default-sort-order="order"
     data-test="platform-records"
@@ -141,7 +142,8 @@ const { t, te } = useI18n()
 const columns = computed<Array<Column & { key: PlatformColumnKey }>>(() =>
   props.api.state.order
     .filter((k) => !props.api.state.hidden.includes(k))
-    .map((k) => ({ key: k, label: t(`usageAll.col.${k}`), sortable: k === 'time', class: alignOf(k) === 'right' ? 'text-right' : undefined }))
+    // The widths are this table's own (inner divs, resizable); the actions column too keeps its own instead of the default 120.
+    .map((k) => ({ key: k, label: t(`usageAll.col.${k}`), sortable: k === 'time', class: alignOf(k) === 'right' ? 'text-right' : undefined, width: null }))
 )
 
 const upstreamShown = computed(() => !props.api.state.hidden.includes('upstream'))

@@ -9,6 +9,9 @@ import { antdComponentTokens as c, borderTokens, palette } from './tokens'
 
 const px = (n: number): string => `${n}px`
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+/** antd Switch prepareComponentToken: the track is one text line tall, the handle sits 2px in. */
+const switchTrack = Math.round(d.fontSize * d.lineHeight)
+const switchPadding = 2
 
 /** AIStack globals.css :root (light). */
 const globals = {
@@ -105,8 +108,11 @@ const global = {
   '--font-size': px(d.fontSize),
   '--font-size-sm': px(d.fontSizeSM),
   '--font-size-lg': px(d.fontSizeLG),
+  '--font-size-heading-3': px(d.fontSizeHeading3),
   '--font-size-heading-5': px(d.fontSizeHeading5),
+  // unitless, as antd: 13px × 1.6153846 = 21px (fontHeight); the 12px tag line 12 × 1.8 = 21.6px
   '--line-height': String(d.lineHeight),
+  '--line-height-sm': String(d.lineHeightSM),
   '--font-weight-strong': String(d.fontWeightStrong),
   '--box-shadow': oneLine(d.boxShadow),
   '--box-shadow-secondary': oneLine(d.boxShadowSecondary),
@@ -179,6 +185,12 @@ const components = {
   '--switch-off-hover-bg': d.colorTextTertiary,
   // antd Switch handleShadow (its component default)
   '--switch-handle-shadow': '0 2px 4px 0 rgba(0, 35, 11, 0.2)',
+  // antd Switch component defaults: track height = fontSize × lineHeight, handle = height - 2 × padding,
+  // min width = 2 × handle + 4 × padding (21 / 17 / 42 / 2)
+  '--switch-track-height': px(switchTrack),
+  '--switch-handle-size': px(switchTrack - 2 * switchPadding),
+  '--switch-track-min-width': px((switchTrack - 2 * switchPadding) * 2 + switchPadding * 4),
+  '--switch-track-padding': px(switchPadding),
 
   '--checkbox-color': c.Checkbox.colorPrimary,
   '--checkbox-border': c.Checkbox.colorBorder,
@@ -234,4 +246,24 @@ const components = {
   '--pagination-radius': px(c.Pagination.borderRadius)
 }
 
-export const cssVariables: Record<string, string> = { ...globals, ...global, ...components }
+/**
+ * AIStack notify() / notifyError() cards (components/ui/Feedback.tsx). Its FeedbackProvider's antd <App> sits outside
+ * the themed ConfigProvider, so these notification cards render with antd's DEFAULT theme, not the Token Nexus one
+ * (measured: text rgba(0,0,0,.88), info icon #1677ff, radius 8). Mirrored here so GateX draws what AIStack shows.
+ */
+const notification = {
+  '--notification-width': '384px',
+  '--notification-radius': '8px',
+  '--notification-bg': '#ffffff',
+  '--notification-shadow': '0 6px 16px 0 rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12), 0 9px 28px 8px rgba(0, 0, 0, 0.05)',
+  '--notification-text': 'rgba(0, 0, 0, 0.88)',
+  '--notification-close': 'rgba(0, 0, 0, 0.45)',
+  '--notification-close-hover': 'rgba(0, 0, 0, 0.88)',
+  '--notification-close-hover-bg': 'rgba(0, 0, 0, 0.06)',
+  '--notification-icon-success': '#52c41a',
+  '--notification-icon-info': '#1677ff',
+  '--notification-icon-warning': '#faad14',
+  '--notification-icon-error': '#ff4d4f'
+}
+
+export const cssVariables: Record<string, string> = { ...globals, ...global, ...components, ...notification }

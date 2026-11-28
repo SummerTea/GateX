@@ -18,10 +18,10 @@
       {{ phase === 'success' ? t('platform.providers.test.success') : t('platform.providers.test.failed', { error: failure }) }}
     </p>
 
-    <div v-if="needsRecovery" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" role="alert" data-test="ct-recovery">
+    <GxAlert v-if="needsRecovery" type="warning" role="alert" data-test="ct-recovery">
       <span>{{ t('platform.providers.onboard.needsRecovery') }}</span>
-      <GxButton size="sm" :loading="recovering" data-test="ct-recover" @click="recover">{{ t('platform.providers.recover') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" :loading="recovering" data-test="ct-recover" @click="recover">{{ t('platform.providers.recover') }}</GxButton></template>
+    </GxAlert>
   </section>
 </template>
 
@@ -31,7 +31,7 @@ import { useI18n } from 'vue-i18n'
 import { streamAccountTest, type AccountTestEvent } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
 import { getProvider, recoverProvider, type ProviderItem } from '@/api/providers'
-import { GxButton, GxSelect, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxSelect, useToast } from '@/components/base'
 
 /**
  * 测试连接 of a saved account (upstream's test reads the stored account, so it runs after the save; `autorun`

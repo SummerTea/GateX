@@ -2,14 +2,16 @@
   <div class="space-y-4" :data-test="`body-${part}`">
     <GxSkeleton v-if="state.status === 'loading' || state.status === 'idle'" height="200px" />
 
-    <div v-else-if="state.status === 'error'" class="gx-alert gx-alert-error space-y-3" data-test="body-error" :data-reason="state.reason">
-      <p class="text-fg">{{ errorText }}</p>
-      <div v-if="retryable" class="flex flex-wrap items-center gap-3">
-        <GxButton size="sm" :disabled="wait > 0" data-test="body-retry" @click="emit('retry')">{{ t('house.list.retry') }}</GxButton>
-        <!-- The server said when it may be asked again: the button stays off until then, and says so. -->
-        <span v-if="wait > 0" class="text-body text-fg-muted tabular-nums" role="status" data-test="body-retry-wait">{{ t('usage.body.retryAfter', { seconds: wait }) }}</span>
+    <GxAlert v-else-if="state.status === 'error'" type="error" data-test="body-error" :data-reason="state.reason">
+      <div class="space-y-3">
+        <p class="text-fg">{{ errorText }}</p>
+        <div v-if="retryable" class="flex flex-wrap items-center gap-3">
+          <GxButton size="sm" :disabled="wait > 0" data-test="body-retry" @click="emit('retry')">{{ t('house.list.retry') }}</GxButton>
+          <!-- The server said when it may be asked again: the button stays off until then, and says so. -->
+          <span v-if="wait > 0" class="text-fg-muted tabular-nums" role="status" data-test="body-retry-wait">{{ t('usage.body.retryAfter', { seconds: wait }) }}</span>
+        </div>
       </div>
-    </div>
+    </GxAlert>
 
     <template v-else-if="d">
       <KeyValue label-width="112px" :items="meta" />
@@ -42,7 +44,7 @@
           </div>
         </div>
 
-        <p v-if="truncated" class="gx-alert gx-alert-warning" data-test="body-truncated">{{ t('usage.body.truncated', { size: bytesLabel(bytes) }) }}</p>
+        <GxAlert v-if="truncated" type="warning" data-test="body-truncated">{{ t('usage.body.truncated', { size: bytesLabel(bytes) }) }}</GxAlert>
         <p v-if="omitted" class="text-body text-fg-muted" data-test="body-omitted">{{ omitted }}</p>
         <p v-if="kind === 'stream-unknown'" class="text-body text-fg-muted" data-test="sse-fallback">{{ t('usage.body.sseFallback') }}</p>
 
@@ -70,7 +72,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RequestBody } from '@/api/usageRecords'
-import { GxButton, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxSkeleton } from '@/components/base'
 import { CopyButton, formatDateTime, KeyValue, Segmented, type KeyValueItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { assembleSse, formatJson } from './sse'

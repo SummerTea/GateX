@@ -1,14 +1,14 @@
 <template>
   <GxDrawer :show="show" :title="t('team.members.addTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
-    <form id="member-add-form" class="space-y-4 p-4" novalidate @submit.prevent="submit">
-      <div>
+    <form id="member-add-form" novalidate @submit.prevent="submit">
+      <div class="gx-form-item">
         <label for="member-team" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('team.members.team') }}</label>
         <TeamPicker id="member-team" v-model="teamId" :teams="teams" :disabled-ids="disabledIds" :aria-label="t('team.members.team')" :error="!!errors.team" />
         <p v-if="errors.team" class="gx-form-error">{{ errors.team }}</p>
       </div>
-      <GxInput id="member-email" v-model="email" type="email" :label="t('team.members.email')" :error="errors.email" required maxlength="254" autocomplete="off" />
-      <GxInput id="member-name" v-model="displayName" :label="t('team.members.name')" :error="errors.name" maxlength="100" autocomplete="off" />
-      <div>
+      <GxInput id="member-email" v-model="email" class="gx-form-item" type="email" :label="t('team.members.email')" :error="errors.email" required maxlength="254" autocomplete="off" />
+      <GxInput id="member-name" v-model="displayName" class="gx-form-item" :label="t('team.members.name')" :error="errors.name" maxlength="100" autocomplete="off" />
+      <div class="gx-form-item">
         <label for="member-role" class="gx-form-label">{{ t('team.members.role') }}</label>
         <GxSelect id="member-role" :aria-label="t('team.members.role')" :model-value="role" :options="roleOptions" :searchable="false" @update:model-value="(v) => (role = v as MemberRole)" />
       </div>

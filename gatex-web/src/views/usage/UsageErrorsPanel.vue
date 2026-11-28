@@ -19,8 +19,8 @@
       <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />
     </div>
 
-    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="md" @close="drawer.open = false">
-      <div class="space-y-4 p-4" data-test="error-detail-body">
+    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="lg" @close="drawer.open = false">
+      <div class="space-y-4" data-test="error-detail-body">
         <GxSkeleton v-if="drawer.loading" height="160px" />
         <p v-else-if="drawer.error" class="gx-form-error" data-test="error-detail-failed">{{ drawer.error }}</p>
         <template v-else-if="drawer.data">
@@ -83,7 +83,7 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('usage.col.status') },
   { key: 'category', label: t('usage.col.category') },
   { key: 'message', label: t('usage.col.message') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 const categoryText = (c: string): string => (te(`usage.category.${c}`) ? t(`usage.category.${c}`) : c)
 /** Key names are stored html-escaped (entities.ts). */

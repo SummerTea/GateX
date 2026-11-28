@@ -1,6 +1,6 @@
 <template>
-  <GxDrawer :show="show" :title="t('team.keys.title', { name: label })" size="lg" @close="emit('close')">
-    <div class="space-y-3 p-4">
+  <GxDrawer :show="show" :title="t('team.keys.title', { name: label })" :width="920" @close="emit('close')">
+    <div class="space-y-3">
       <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
         <template #cell-masked_key="{ row }"><code class="font-mono text-body">{{ row.masked_key }}</code></template>
         <template #cell-status="{ row }"><GxStatusBadge :status="row.status === 'active' ? 'active' : row.status === 'inactive' ? 'inactive' : 'warning'" :label="t(`keys.status.${row.status}`)" /></template>

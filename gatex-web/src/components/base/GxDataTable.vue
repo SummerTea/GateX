@@ -114,7 +114,7 @@
             />
           </th>
           <th
-            v-for="(column, index) in columns"
+            v-for="(column, index) in visibleColumns"
             :key="column.key"
             scope="col"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
@@ -126,9 +126,12 @@
               getStickyColumnClass(column, index),
               column.class
             ]"
+            :style="columnStyle(column, index)"
             @click="column.sortable && handleSort(column.key)"
           >
-            <div :class="['flex items-center space-x-1', getHeaderContentAlignmentClass(column)]">
+            <!-- AIStack DataTable: the 列设置 gear sits in the last header cell, after its title -->
+            <div :class="settingsAt(index) ? 'flex min-w-0 items-center gap-1' : 'contents'">
+            <div :class="['flex items-center space-x-1', settingsAt(index) && 'min-w-0 flex-1', getHeaderContentAlignmentClass(column)]">
               <slot
                 :name="`header-${column.key}`"
                 :column="column"
@@ -160,6 +163,49 @@
                 </svg>
               </span>
             </div>
+            <span v-if="settingsAt(index)" :ref="setSettingsAnchor" class="inline-flex shrink-0" @click.stop>
+              <GxButton
+                variant="text"
+                size="sm"
+                class="h-8 min-w-8 text-ink-500"
+                :aria-label="t('common.columnSettings')"
+                :title="t('common.columnSettings')"
+                aria-haspopup="dialog"
+                :aria-expanded="settingsOpen"
+                data-test="column-settings"
+                @click="settingsOpen = !settingsOpen"
+              >
+                <template #icon><GxIcon name="gear" /></template>
+              </GxButton>
+              <Teleport :to="settingsPortal">
+                <div
+                  v-if="settingsOpen"
+                  :ref="setSettingsPanel"
+                  role="dialog"
+                  :aria-label="t('common.columnSettings')"
+                  class="gx-popover gx-column-settings"
+                  :style="settingsStyle"
+                  data-test="column-settings-panel"
+                >
+                  <span class="gx-column-settings-arrow" :style="{ right: `${settingsArrowRight}px` }" aria-hidden="true"></span>
+                  <div class="grid max-w-64 gap-2">
+                    <label v-for="option in settingOptions" :key="option.key" class="gx-check-label">
+                      <input
+                        type="checkbox"
+                        class="gx-checkbox"
+                        :value="option.key"
+                        :checked="!hiddenKeys.has(option.key)"
+                        :disabled="!hiddenKeys.has(option.key) && shownOptionCount <= 1"
+                        :data-test="`column-setting-${option.key}`"
+                        @change="setColumnShown(option.key, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span>{{ option.label }}</span>
+                    </label>
+                  </div>
+                </div>
+              </Teleport>
+            </span>
+            </div>
           </th>
         </tr>
       </thead>
@@ -170,7 +216,7 @@
             :style="selectColStyle">
             <div class="gx-skeleton mx-auto h-4 w-4"></div>
           </td>
-          <td v-for="column in columns" :key="column.key" :class="['h-tr whitespace-nowrap', getAdaptivePaddingClass()]">
+          <td v-for="(column, colIndex) in visibleColumns" :key="column.key" :class="['h-tr whitespace-nowrap', getAdaptivePaddingClass()]" :style="columnStyle(column, colIndex)">
             <div class="gx-skeleton h-4 w-3/4"></div>
           </td>
         </tr>
@@ -223,7 +269,7 @@
               />
             </td>
             <td
-              v-for="(column, colIndex) in columns"
+              v-for="(column, colIndex) in visibleColumns"
               :key="column.key"
               :class="[
                 'gx-td whitespace-nowrap',
@@ -231,6 +277,7 @@
                 getStickyColumnClass(column, colIndex),
                 column.class
               ]"
+              :style="columnStyle(column, colIndex)"
             >
               <slot :name="`cell-${column.key}`"
                     :row="item.row"
@@ -254,11 +301,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch, nextTick, type ComponentPublicInstance } from 'vue'
 import { useVirtualizer, observeElementRect as observeElementRectDefault } from '@tanstack/vue-virtual'
 import { useI18n } from 'vue-i18n'
+import { GxIcon } from '@/components/icons'
 import type { Column } from './types'
 import { SELECT_COL_WIDTH } from './internal/tableLayout'
+import { useOverlayLayer } from './internal/overlayStack'
+import { useModalPortal } from './internal/modalPortal'
+import GxButton from './GxButton.vue'
 import GxEmptyImage from './GxEmptyImage.vue'
 
 const { t } = useI18n()
@@ -473,6 +524,11 @@ interface Props {
   selectionLabel?: string | ((row: any) => string)
   /** The tighter cell padding (12px) whatever the column count, for a wide table that must fit its box. */
   dense?: boolean
+  /**
+   * AIStack DataTable column settings: a 列设置 gear in the last header cell opens a checkbox list that shows / hides
+   * the titled columns (kept per table instance). `false` for a table with its own column menu.
+   */
+  columnSettings?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -483,7 +539,8 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   serverSideSort: false,
   selectable: false,
-  selectedKeys: () => []
+  selectedKeys: () => [],
+  columnSettings: true
 })
 
 const sortKey = ref<string>('')
@@ -636,7 +693,102 @@ const resolveStableRowKey = (row: any): string | number | undefined => {
 
 const resolveRowKey = (row: any, index: number) => resolveStableRowKey(row) ?? index
 
-const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'))
+// --- 列设置（AIStack DataTableColumnSettingsControl）---
+const hiddenKeys = ref<Set<string>>(new Set())
+/** The titled columns the settings list; the actions column (操作) always stays. */
+const settingOptions = computed(() =>
+  props.columns.filter((column) => column.key !== 'actions' && column.key !== 'select' && !!column.label && column.hideable !== false)
+)
+const shownOptionCount = computed(() => settingOptions.value.filter((column) => !hiddenKeys.value.has(column.key)).length)
+const visibleColumns = computed(() => props.columns.filter((column) => !hiddenKeys.value.has(column.key)))
+const showColumnSettings = computed(() => props.columnSettings && settingOptions.value.length > 0)
+const settingsAt = (index: number) => showColumnSettings.value && index === visibleColumns.value.length - 1
+
+function setColumnShown(key: string, shown: boolean) {
+  const next = new Set(hiddenKeys.value)
+  if (shown) next.delete(key)
+  else next.add(key)
+  hiddenKeys.value = next
+}
+
+const settingsOpen = ref(false)
+const settingsAnchor = ref<HTMLElement | null>(null)
+const settingsPanel = ref<HTMLElement | null>(null)
+const settingsRect = ref<DOMRect | null>(null)
+const setSettingsAnchor = (el: Element | ComponentPublicInstance | null) => {
+  settingsAnchor.value = el instanceof HTMLElement ? el : null
+}
+const setSettingsPanel = (el: Element | ComponentPublicInstance | null) => {
+  settingsPanel.value = el instanceof HTMLElement ? el : null
+}
+const settingsPortal = useModalPortal(settingsAnchor, settingsOpen)
+
+function closeSettings(refocus = false) {
+  if (!settingsOpen.value) return
+  settingsOpen.value = false
+  if (refocus) settingsAnchor.value?.querySelector<HTMLElement>('button')?.focus()
+}
+
+const { zIndex: settingsZ } = useOverlayLayer(settingsOpen, {
+  close: () => closeSettings(true),
+  closeOnOutside: true,
+  contains: (target) => !!(settingsAnchor.value?.contains(target) || settingsPanel.value?.contains(target))
+})
+
+const measureSettings = () => {
+  if (settingsAnchor.value) settingsRect.value = settingsAnchor.value.getBoundingClientRect()
+}
+
+// antd Popover placement bottomRight: the panel's right edge on the trigger's, below it with the arrow in between,
+// the arrow pointing at the trigger's centre.
+const SETTINGS_GAP = 12
+const settingsStyle = computed(() => {
+  const r = settingsRect.value
+  if (!r) return { position: 'fixed' as const, visibility: 'hidden' as const }
+  return {
+    position: 'fixed' as const,
+    top: `${r.bottom + SETTINGS_GAP}px`,
+    right: `${Math.max(8, window.innerWidth - r.right)}px`,
+    zIndex: String(settingsZ.value)
+  }
+})
+/** The arrow's distance from the panel's right edge: under the trigger's centre. */
+const settingsArrowRight = computed(() => {
+  const r = settingsRect.value
+  if (!r) return 0
+  const panelRight = window.innerWidth - Math.max(8, window.innerWidth - r.right)
+  return panelRight - (r.left + r.width / 2)
+})
+
+watch(settingsOpen, async (open) => {
+  if (open) {
+    measureSettings()
+    window.addEventListener('scroll', measureSettings, { capture: true, passive: true })
+    window.addEventListener('resize', measureSettings)
+    await nextTick()
+    measureSettings()
+    settingsPanel.value?.querySelector<HTMLElement>('input:not(:disabled)')?.focus()
+  } else {
+    window.removeEventListener('scroll', measureSettings, { capture: true })
+    window.removeEventListener('resize', measureSettings)
+  }
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', measureSettings, { capture: true })
+  window.removeEventListener('resize', measureSettings)
+})
+
+// 列宽：操作列默认 120（AIStack withRowActionsColumn）；末列带齿轮时至少容下「标题 + 齿轮」（标题宽 + 72）
+const ACTIONS_COLUMN_WIDTH = 120
+const SETTINGS_HEADER_EXTRA = 72
+const columnStyle = (column: Column, index: number) => {
+  let width = column.width === undefined ? (column.key === 'actions' ? ACTIONS_COLUMN_WIDTH : null) : column.width
+  if (width === null) return undefined
+  if (settingsAt(index)) width = Math.max(width, column.label.length * 12 + SETTINGS_HEADER_EXTRA)
+  return { width: `${width}px`, minWidth: `${width}px` }
+}
+
+const dataColumns = computed(() => visibleColumns.value.filter((column) => column.key !== 'actions'))
 const columnsSignature = computed(() =>
   props.columns.map((column) => `${column.key}:${column.sortable ? '1' : '0'}`).join('|')
 )
@@ -706,7 +858,7 @@ const sortedData = computed(() => {
     .map(item => item.row)
 })
 
-const tableColumnCount = computed(() => props.columns.length + (props.selectable ? 1 : 0))
+const tableColumnCount = computed(() => visibleColumns.value.length + (props.selectable ? 1 : 0))
 const selectedKeySet = computed(() => new Set(props.selectedKeys))
 const visibleRowKeys = computed(() =>
   (sortedData.value ?? []).map((row, index) => resolveRowKey(row, index))
@@ -851,7 +1003,7 @@ const hasActionsColumn = computed(() => {
 })
 
 const hasSelectColumn = computed(() => {
-  return props.columns.length > 0 && props.columns[0].key === 'select'
+  return visibleColumns.value.length > 0 && visibleColumns.value[0].key === 'select'
 })
 
 // 生成固定列的 CSS 类
@@ -887,7 +1039,7 @@ const getStickyColumnClass = (column: Column, index: number) => {
 
 // 根据列数自适应调整内边距
 const getAdaptivePaddingClass = () => {
-  const columnCount = props.columns.length
+  const columnCount = visibleColumns.value.length
 
   // 列数越多，内边距越小
   // 单元格内边距默认 16px，仅在列数很多时收紧
@@ -1046,6 +1198,21 @@ tbody .sticky-col {
 .gx-tr.is-selected,
 .gx-tr.is-selected .sticky-col {
   background-color: var(--table-row-selected-bg);
+}
+
+/* 列设置弹层（antd Popover bottomRight：12px 内边距，上沿一个 16×8 的箭头指向齿轮） */
+.gx-column-settings {
+  padding: 12px;
+}
+.gx-column-settings-arrow {
+  position: absolute;
+  top: -5.65px;
+  width: 11.3px;
+  height: 11.3px;
+  border-top-left-radius: 2px;
+  background: var(--color-bg-elevated);
+  transform: translateX(50%) rotate(45deg);
+  pointer-events: none;
 }
 
 /* antd 表头单元格分隔线：1.6em 高的竖线，末列与勾选列除外 */

@@ -1,12 +1,13 @@
 <template>
   <div class="relative w-full">
-    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-tertiary">
+    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[12px] text-tertiary">
       <GxIcon name="magnifier" />
     </div>
     <input
+      :id="id"
       v-model="searchValue"
       type="text"
-      class="gx-input h-ctl pl-[30px] pr-[11px]"
+      class="gx-input h-ctl pl-[28px] pr-[11px]"
       :placeholder="placeholder ?? t('common.searchEllipsis')"
     />
   </div>
@@ -24,6 +25,8 @@ const props = withDefaults(
   defineProps<{
     modelValue: string
     placeholder?: string
+    /** On the input itself (a QueryField's label points at it); other attributes stay on the wrapper. */
+    id?: string
     debounceMs?: number
   }>(),
   { debounceMs: 300 }

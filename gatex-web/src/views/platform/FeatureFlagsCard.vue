@@ -12,10 +12,10 @@
         </div>
       </template>
     </CardHeader>
-    <div v-if="flags.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="flags-error">
+    <GxAlert v-if="flags.error.value" type="warning" data-test="flags-error">
       <span>{{ flags.error.value }}</span>
-      <GxButton size="sm" @click="flags.reload">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" @click="flags.reload">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
     <GxSkeleton v-else-if="!flags.data.value" height="120px" />
     <dl v-else class="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3" data-test="flags-list">
       <div v-for="row in rows" :key="row.key" :data-test="`flag-${row.key}`">
@@ -34,7 +34,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { getAdminSettings } from '@/api/settings'
-import { GxButton, GxSkeleton, GxTag } from '@/components/base'
+import { GxAlert, GxButton, GxSkeleton, GxTag } from '@/components/base'
 import { CardHeader } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 

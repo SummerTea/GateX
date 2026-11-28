@@ -31,7 +31,7 @@
     </template>
 
     <GxDrawer :show="!!selected" :title="selected?.title || t('ops.alerts')" size="lg" @close="selected = null">
-      <div v-if="selected" class="space-y-4 p-4" data-test="ops-alert-detail">
+      <div v-if="selected" class="space-y-4" data-test="ops-alert-detail">
         <GxSkeleton v-if="detailLoading" height="120px" />
         <KeyValue v-else :items="detailItems" label-width="110px">
           <template #value-severity><GxTag :tone="severityTone(selected.severity)">{{ severityText(selected.severity) }}</GxTag></template>

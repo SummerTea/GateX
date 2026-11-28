@@ -1,15 +1,15 @@
 <template>
   <GxModal :show="show" :title="target ? t('announce.admin.editTitle') : t('announce.admin.createTitle')" size="lg" @close="emit('close')">
-    <form id="announcement-form" class="space-y-4" novalidate @submit.prevent="submit">
-      <GxInput id="ann-title" v-model="form.title" :label="t('announce.admin.titleField')" :error="errors.title" required maxlength="200" autocomplete="off" />
-      <div>
+    <form id="announcement-form" novalidate @submit.prevent="submit">
+      <GxInput id="ann-title" v-model="form.title" class="gx-form-item" :label="t('announce.admin.titleField')" :error="errors.title" required maxlength="200" autocomplete="off" />
+      <div class="gx-form-item">
         <label for="ann-content" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('announce.admin.content') }}</label>
         <GxTextArea id="ann-content" v-model="form.content" rows="8" :placeholder="t('announce.admin.contentHint')" />
         <p v-if="errors.content" class="gx-form-error" data-test="ann-content-error">{{ errors.content }}</p>
       </div>
       <!-- What readers will see: the same safe renderer as the bell. -->
-      <div v-if="form.content.trim()" class="rounded border border-border bg-canvas p-3" data-test="ann-preview"><MarkdownLite :source="form.content" /></div>
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div v-if="form.content.trim()" class="gx-form-item rounded border border-border bg-canvas p-3" data-test="ann-preview"><MarkdownLite :source="form.content" /></div>
+      <div class="gx-form-item grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
         <div>
           <label for="ann-status" class="gx-form-label">{{ t('announce.admin.status') }}</label>
           <GxSelect id="ann-status" v-model="form.status" :options="statusOptions" :searchable="false" :aria-label="t('announce.admin.status')" />

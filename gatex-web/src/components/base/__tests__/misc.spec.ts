@@ -34,7 +34,7 @@ describe('GxTooltip', () => {
     await w.trigger('mouseenter')
     await flush()
     const tip = document.querySelector<HTMLElement>('[role="tooltip"]')!
-    expect(tip.style.top).toBe('calc(92px)') // jsdom 会折叠 calc；关键是不含 scrollY 偏移
+    expect(tip.style.top).toBe('calc(88px)') // 12px above (antd: half the arrow + 4); jsdom 会折叠 calc；关键是不含 scrollY 偏移
     expect(tip.style.left).toBe('60px')
     w.unmount()
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
@@ -87,6 +87,44 @@ describe('GxDataTable select column', () => {
     expect(tds[1].classes()).toContain('sticky-col-left-second')
     expect(w.findAll('thead th')[0].classes()).toContain('sticky-col-left-first')
     expect(w.findAll('thead th')[1].classes()).toContain('sticky-col-left-second')
+    w.unmount()
+  })
+})
+
+describe('GxDataTable column settings and actions column (AIStack DataTable)', () => {
+  const columns = [
+    { key: 'name', label: '名称' },
+    { key: 'status', label: '状态' },
+    { key: 'actions', label: '操作' }
+  ]
+  const data = [{ id: 1, name: 'a', status: 'on' }]
+
+  it('puts the 列设置 gear in the last header cell; its checkboxes show and hide the titled columns, never 操作', async () => {
+    const w = mountReal(GxDataTable, { props: { columns, data, rowKey: 'id' } })
+    const ths = () => w.findAll('thead th')
+    expect(ths()[2].find('[data-test=column-settings]').exists()).toBe(true)
+    expect(ths()[2].find('[data-test=column-settings]').attributes('aria-label')).toBe('列设置')
+    $<HTMLButtonElement>('[data-test=column-settings]')!.click()
+    await flush()
+    const boxes = $$('[data-test=column-settings-panel] input[type=checkbox]') as HTMLInputElement[]
+    expect(boxes.map((b) => b.value)).toEqual(['name', 'status'])
+    expect(boxes.every((b) => b.checked)).toBe(true)
+    boxes[1].click()
+    await flush()
+    expect(ths().map((th) => th.text())).toEqual(['名称', '操作'])
+    expect(w.findAll('tbody tr:first-child td')).toHaveLength(2)
+    // the last shown column cannot be hidden too
+    expect(($$('[data-test=column-settings-panel] input[type=checkbox]')[0] as HTMLInputElement).disabled).toBe(true)
+    w.unmount()
+  })
+
+  it('the actions column is 120px wide by default and sticks to the right; opt out of the gear with column-settings=false', () => {
+    const w = mountReal(GxDataTable, { props: { columns, data, rowKey: 'id', columnSettings: false } })
+    expect($('[data-test=column-settings]')).toBeNull()
+    const th = w.findAll('thead th')[2]
+    expect((th.element as HTMLElement).style.width).toBe('120px')
+    expect(th.classes()).toContain('sticky-col-right')
+    expect(th.classes()).toContain('text-left')
     w.unmount()
   })
 })

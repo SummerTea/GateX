@@ -1,6 +1,6 @@
 <template>
-  <GxDrawer :show="show" :title="title" size="lg" :close-on-click-outside="false" @close="requestClose">
-    <div class="space-y-5 p-4">
+  <GxDrawer :show="show" :title="title" :width="920" :close-on-click-outside="false" @close="requestClose">
+    <div class="space-y-5">
       <ol v-if="!current" class="flex flex-wrap items-center gap-2 text-body" data-test="vd-steps">
         <li v-for="s in STEPS" :key="s" class="flex items-center gap-2" :aria-current="s === step ? 'step' : undefined">
           <span :class="['flex h-6 w-6 items-center justify-center rounded-full text-caption tabular-nums', s === step ? 'bg-brand-600 text-white' : s < step ? 'bg-brand-50 text-brand-600' : 'bg-surface-2 text-fg-muted']">{{ s }}</span>
@@ -20,8 +20,8 @@
       </div>
 
       <form id="vendor-form" class="space-y-5" novalidate autocomplete="off" @submit.prevent="next">
-        <section v-show="current || step === 1" class="space-y-4" data-test="vd-step-1">
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <section v-show="current || step === 1" data-test="vd-step-1">
+          <div class="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
             <div>
               <label for="vd-preset" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('platform.providers.onboard.preset') }}</label>
               <GxSelect id="vd-preset" :model-value="form.preset || null" :options="presetOptions" :error="!!msg('preset')" searchable data-test="vd-preset" @update:model-value="(v) => onPreset(String(v ?? ''))" />
@@ -46,7 +46,7 @@
               <label for="vd-protocol" class="gx-form-label">{{ t('platform.providers.onboard.protocol') }}</label>
               <GxSelect id="vd-protocol" v-model="form.openai_protocol" :options="protocolOptions" :searchable="false" data-test="vd-protocol" />
             </div>
-            <div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+            <div class="grid grid-cols-1 gap-x-4 gap-y-6 sm:col-span-2 sm:grid-cols-3">
               <GxInput id="vd-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="vd-priority" />
               <GxInput id="vd-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" :placeholder="t('platform.providers.onboard.weightDefault')" inputmode="numeric" data-test="vd-load-factor" />
               <GxInput id="vd-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="vd-concurrency" />

@@ -1,12 +1,12 @@
 <template>
   <GxModal :show="show" :title="target ? t('rate.editTitle') : t('rate.createTitle')" size="lg" @close="emit('close')">
-    <form id="rate-policy-form" class="space-y-4" novalidate data-test="rate-policy-form" @submit.prevent="submit">
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <form id="rate-policy-form" novalidate data-test="rate-policy-form" @submit.prevent="submit">
+      <div class="gx-form-item grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
         <GxInput id="rate-name" v-model="form.name" :label="t('rate.name')" :error="tried ? nameError : undefined" required :maxlength="POLICY_NAME_MAX" autocomplete="off" />
         <GxInput id="rate-description" v-model="form.description" :label="t('rate.description')" :maxlength="POLICY_DESCRIPTION_MAX" autocomplete="off" />
       </div>
       <!-- The rule behind 默认策略 is on hover (and read to assistive tech), not a second line under the label. -->
-      <div class="flex items-center justify-between gap-4">
+      <div class="gx-form-item flex items-center justify-between gap-4">
         <div class="flex items-center gap-1.5">
           <span id="rate-default-label" class="text-body text-fg">{{ t('rate.isDefault') }}</span>
           <GxTooltip width-class="w-64">
@@ -19,7 +19,7 @@
         </div>
         <GxToggle v-model="form.is_default" aria-labelledby="rate-default-label" aria-describedby="rate-default-desc" data-test="rate-default" />
       </div>
-      <RuleEditor v-for="kind in KINDS" :key="kind" :kind="kind" :rules="form[kind]" :errors="tried ? errorsOf[kind] : []" @add="form[kind].push(emptyRule())" @remove="(i) => form[kind].splice(i, 1)" @patch="(i, p) => Object.assign(form[kind][i], p)" />
+      <RuleEditor v-for="kind in KINDS" :key="kind" class="gx-form-item" :kind="kind" :rules="form[kind]" :errors="tried ? errorsOf[kind] : []" @add="form[kind].push(emptyRule())" @remove="(i) => form[kind].splice(i, 1)" @patch="(i, p) => Object.assign(form[kind][i], p)" />
       <p v-if="formError" class="gx-form-error" data-test="rate-form-error">{{ formError }}</p>
     </form>
     <template #footer>

@@ -7,10 +7,10 @@
   <GxModal :show="show" :title="t('platform.providers.discover.title')" size="md" @close="close">
     <div class="space-y-3">
       <GxSkeleton v-if="loading" height="120px" />
-      <div v-else-if="failure" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" role="alert" data-test="dm-error">
+      <GxAlert v-else-if="failure" type="warning" role="alert" data-test="dm-error">
         <span>{{ failure }}</span>
-        <GxButton size="sm" data-test="dm-retry" @click="load">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" data-test="dm-retry" @click="load">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <p v-else-if="models.length === 0" class="text-body text-fg-muted" data-test="dm-empty">{{ t('platform.providers.discover.empty') }}</p>
       <template v-else>
         <GxInput v-model="query" :aria-label="t('platform.providers.discover.search')" :placeholder="t('platform.providers.discover.search')" data-test="dm-search" />
@@ -50,7 +50,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { discoverModels, type DiscoverModelsBody } from '@/api/providers'
-import { GxButton, GxInput, GxModal, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, GxSkeleton } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 
 /**

@@ -6,10 +6,10 @@
     </header>
 
     <!-- Whether the sign-in can be configured is told before anything else: without it the question is unknown. -->
-    <div v-if="optionsFailed" class="gx-alert gx-alert-warning mb-5 flex items-center justify-between gap-3" role="alert" data-test="login-options-error">
+    <GxAlert v-if="optionsFailed" type="warning" class="mb-5" role="alert" data-test="login-options-error">
       <span>{{ t('auth.optionsFailed') }}</span>
-      <button type="button" class="gx-link shrink-0 font-semibold" data-test="login-options-retry" @click="loadOptions">{{ t('house.list.retry') }}</button>
-    </div>
+      <template #action><button type="button" class="gx-link shrink-0 font-semibold" data-test="login-options-retry" @click="loadOptions">{{ t('house.list.retry') }}</button></template>
+    </GxAlert>
 
     <form class="space-y-5" novalidate @submit.prevent="submit">
       <GxInput
@@ -72,7 +72,7 @@
 
       <LoginCaptcha v-if="challenge" ref="captcha" :key="challengeKey" :challenge="challenge" @token="turnstileToken = $event" />
 
-      <p v-if="error" role="alert" class="gx-alert gx-alert-error" data-test="login-error">{{ error }}</p>
+      <GxAlert v-if="error" type="error" role="alert" data-test="login-error">{{ error }}</GxAlert>
 
       <GxButton type="submit" variant="primary" size="lg" class="w-full" :loading="loading" :disabled="cooldown > 0 || optionsFailed" data-test="login-submit">
         {{ cooldown > 0 ? t('auth.retryIn', { wait: waitLabel }) : loading ? t('auth.loggingIn') : t('auth.login') }}
@@ -89,7 +89,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from '@/api/errors'
 import { getLoginOptions } from '@/api/gatexAuth'
 import type { ApiError, CaptchaChallenge, CaptchaProof, LoginOptions } from '@/api/types'
-import { GxButton, GxInput } from '@/components/base'
+import { GxAlert, GxButton, GxInput } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { enterApp, goToRedirect } from '@/session/enter'
 import { useSessionStore } from '@/stores/session'

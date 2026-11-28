@@ -13,8 +13,8 @@
           <span class="font-medium tabular-nums text-fg">{{ memberBalance == null ? '-' : formatMoney(memberBalance, 2) }}</span>
         </div>
       </div>
-      <p v-if="unknown" class="gx-alert gx-alert-warning" data-test="balance-unknown">{{ t('team.balance.unknown') }}</p>
-      <fieldset v-if="mode === 'transfer'" class="flex gap-4" data-test="direction">
+      <GxAlert v-if="unknown" type="warning" data-test="balance-unknown">{{ t('team.balance.unknown') }}</GxAlert>
+      <fieldset v-if="mode === 'transfer'" class="gx-form-item flex gap-4" data-test="direction">
         <label class="gx-check-label">
           <input v-model="direction" type="radio" value="grant" class="gx-radio" />{{ t('team.balance.grant') }}
         </label>
@@ -22,8 +22,8 @@
           <input v-model="direction" type="radio" value="reclaim" class="gx-radio" />{{ t('team.balance.reclaim') }}
         </label>
       </fieldset>
-      <GxInput id="balance-amount" v-model="amount" type="text" inputmode="decimal" :label="t('team.balance.amount')" :hint="t('team.balance.amountHint')" :error="errors.amount" required autocomplete="off" />
-      <GxInput id="balance-notes" v-model="notes" :label="t('team.balance.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
+      <GxInput id="balance-amount" v-model="amount" class="gx-form-item" type="text" inputmode="decimal" :label="t('team.balance.amount')" :hint="t('team.balance.amountHint')" :error="errors.amount" required autocomplete="off" />
+      <GxInput id="balance-notes" v-model="notes" class="gx-form-item" :label="t('team.balance.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
       <p v-if="errors.form" class="gx-form-error" data-test="balance-error">{{ errors.form }}</p>
     </form>
     <template #footer>
@@ -38,7 +38,7 @@ import { reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mintBalance, ownBalance, transferBalance } from '@/api/team'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxInput, GxModal, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, useToast } from '@/components/base'
 import { formatMoney } from '@/components/house'
 
 const props = defineProps<{ show: boolean; mode: 'transfer' | 'mint'; memberId: number | null; label: string; memberBalance?: number | null }>()

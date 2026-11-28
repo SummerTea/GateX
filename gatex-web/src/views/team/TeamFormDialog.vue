@@ -1,16 +1,17 @@
 <template>
   <GxModal :show="show" :title="mode === 'create' ? t('team.form.createTitle') : t('team.form.renameTitle')" size="md" @close="emit('close')">
-    <form id="team-form" class="space-y-4" novalidate @submit.prevent="submit">
-      <div v-if="mode === 'create'">
+    <form id="team-form" novalidate @submit.prevent="submit">
+      <div v-if="mode === 'create'" class="gx-form-item">
         <label for="team-parent" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('team.form.parent') }}</label>
         <TeamPicker id="team-parent" v-model="parentId" :teams="teams" :disabled-ids="disabledIds" :aria-label="t('team.form.parent')" :error="!!errors.parent" />
         <p v-if="errors.parent" class="gx-form-error">{{ errors.parent }}</p>
       </div>
-      <GxInput id="team-name" v-model="name" :label="t('team.form.name')" :error="errors.name" required maxlength="100" autocomplete="off" />
+      <GxInput id="team-name" v-model="name" class="gx-form-item" :label="t('team.form.name')" :error="errors.name" required maxlength="100" autocomplete="off" />
       <GxInput
         v-if="mode === 'create'"
         id="team-code"
         v-model="code"
+        class="gx-form-item"
         :label="t('team.form.code')"
         :hint="t('team.form.codeHint')"
         :error="errors.code"

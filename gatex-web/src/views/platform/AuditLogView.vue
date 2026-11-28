@@ -14,7 +14,9 @@
       </QueryField>
       <QueryField :label="t('audit.actor')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.actor" :placeholder="t('audit.actorHint')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.actor" :placeholder="t('audit.actorHint')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('audit.result')">
@@ -25,7 +27,9 @@
       <template #more>
         <QueryField :label="t('platform.users.keyword')" :active="list.filters.q !== ''">
           <template #default="{ id }">
-            <GxInput :id="id" v-model="list.filters.q" :placeholder="t('audit.keywordHint')" autocomplete="off" />
+            <GxInput :id="id" v-model="list.filters.q" :placeholder="t('audit.keywordHint')" autocomplete="off">
+              <template #prefix><GxIcon name="magnifier" /></template>
+            </GxInput>
           </template>
         </QueryField>
         <QueryField :label="t('audit.method')" :active="list.filters.method !== ''">
@@ -92,6 +96,7 @@ import { useI18n } from 'vue-i18n'
 import { getAuditLog, listAuditLogs, type AuditLogDetail } from '@/api/audit'
 import { errorMessage } from '@/api/errors'
 import { GxDataTable, GxDateRangePicker, GxDrawer, GxInput, GxPagination, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { dateRangeField, enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -173,7 +178,7 @@ const columns = computed<Column[]>(() => [
   { key: 'action', label: t('audit.action') },
   { key: 'path', label: t('audit.path') },
   { key: 'status', label: t('audit.result') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 
 /* ---- detail (GET /admin/audit-logs/:id) ---- */

@@ -18,8 +18,8 @@ const lists = () => cap.calls.filter((c) => c.method === 'GET' && /^\/gatex\/tea
 const patches = () => cap.calls.filter((c) => c.method === 'PATCH' && /^\/gatex\/team\/keys\/\d+$/.test(c.url))
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const labelFor = (text: string) => $$('label').find((l) => l.textContent!.trim() === text)!.getAttribute('for')!
-/** The first row that offers the action with this label. */
-const rowWith = (label: string) => rows().find((r) => r.querySelector('[data-test=key-toggle]')?.textContent?.trim() === label)!
+/** The first row that offers the action with this label (the icon-only button's accessible name). */
+const rowWith = (label: string) => rows().find((r) => r.querySelector('[data-test=key-toggle]')?.getAttribute('aria-label') === label)!
 
 /** alice is the administrator of 研发中心 (team 2); with 含下级 the list holds bob's keys (team 3). */
 async function mount(url = '/keys/team?subtree=1', email = 'alice@gatex.dev', setup?: () => void) {
@@ -117,7 +117,7 @@ describe('TeamKeysView: switching a member\'s key off and on', () => {
   it('a key its owner switched off (inactive, not locked) offers 锁定 next to 启用: it sends inactive again, which records the lock', async () => {
     await mount('/keys/team?subtree=1&status=inactive&member=4')
     const row = rows()[0]
-    expect([...row.querySelectorAll('[data-test=key-lock],[data-test=key-toggle]')].map((b) => b.textContent!.trim())).toEqual(['锁定', '启用'])
+    expect([...row.querySelectorAll('[data-test=key-lock],[data-test=key-toggle]')].map((b) => b.getAttribute('aria-label'))).toEqual(['锁定', '启用'])
     expect(row.querySelector('[data-test=admin-locked]')).toBeNull()
     click(row.querySelector('[data-test=key-lock]'))
     await waitFor(() => document.body.textContent!.includes('锁定成员密钥'))
@@ -133,14 +133,14 @@ describe('TeamKeysView: switching a member\'s key off and on', () => {
     // a locked key is only offered 启用
     const locked = $('[data-test=admin-locked]')!.closest('tr')!
     expect(locked.querySelector('[data-test=key-lock]')).toBeNull()
-    expect(locked.querySelector('[data-test=key-toggle]')!.textContent!.trim()).toBe('启用')
+    expect(locked.querySelector('[data-test=key-toggle]')!.getAttribute('aria-label')).toBe('启用')
   })
 
   it('an active key is not offered 锁定 (停用 locks it)', async () => {
     await mount('/keys/team?subtree=1&status=active&member=4')
     expect(rows().length).toBeGreaterThan(0)
     expect($$('[data-test=key-lock]')).toHaveLength(0)
-    expect($$('[data-test=key-toggle]').every((b) => b.textContent!.trim() === '停用')).toBe(true)
+    expect($$('[data-test=key-toggle]').every((b) => b.getAttribute('aria-label') === '停用')).toBe(true)
   })
 
   it('usage that upstream does not count is 未统计, never $0: a key without a quota, and a key without any window limit', async () => {

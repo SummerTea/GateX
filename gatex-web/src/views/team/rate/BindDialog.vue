@@ -1,13 +1,13 @@
 <template>
   <GxModal :show="show" :title="fixedType === 'member' ? t('rate.bindMember') : fixedType === 'api_key' ? t('rate.bindKey') : t('rate.bindTitle')" size="md" @close="emit('close')">
-    <form id="rate-bind-form" class="space-y-4" novalidate data-test="rate-bind-form" @submit.prevent="submit">
-      <Segmented v-if="!fixedType" v-model="type" :options="typeOptions" :label="t('rate.col.type')" />
-      <div>
+    <form id="rate-bind-form" novalidate data-test="rate-bind-form" @submit.prevent="submit">
+      <div v-if="!fixedType" class="gx-form-item"><Segmented v-model="type" :options="typeOptions" :label="t('rate.col.type')" /></div>
+      <div class="gx-form-item">
         <MemberSelect v-if="type === 'member'" id="rate-bind-member" v-model="memberNative" :root-id="rootId" :placeholder="t('rate.pickMember')" :aria-label="t('rate.target.member')" :error="tried && !targetId" @select="(m) => (memberId = m?.id ?? null)" />
         <KeySelect v-else id="rate-bind-key" v-model="keyId" :root-id="rootId" :placeholder="t('rate.pickKey')" :aria-label="t('rate.target.api_key')" :error="tried && !targetId" />
         <p v-if="tried && !targetId" class="gx-form-error">{{ t('rate.targetRequired') }}</p>
       </div>
-      <div>
+      <div class="gx-form-item">
         <label for="rate-bind-policy" class="gx-form-label">{{ t('rate.col.policyName') }}</label>
         <GxSelect id="rate-bind-policy" v-model="chosenPolicy" :options="policyOptions" :placeholder="t('rate.pickPolicy')" :aria-label="t('rate.col.policyName')" :error="tried && !chosenPolicy" />
         <p v-if="tried && !chosenPolicy" class="gx-form-error">{{ t('rate.policyRequired') }}</p>

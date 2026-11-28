@@ -7,17 +7,23 @@
   >
     <span v-if="loading" class="gx-btn-icon inline-flex"><GxSpinner size="sm" color="current" /></span>
     <span v-else-if="$slots.icon" class="gx-btn-icon inline-flex"><slot name="icon" /></span>
-    <slot />
+    <!-- antd autoInsertSpace ("取 消"): the gap is drawn by CSS, the text stays "取消" (one-item loop = a local) -->
+    <template v-for="label in [spaced($slots.default?.())]" :key="label ?? ''">
+      <span v-if="label" class="gx-btn-cjk2"><span class="gx-btn-cjk2-first">{{ label[0] }}</span>{{ label[1] }}</span>
+      <slot v-else />
+    </template>
   </button>
 </template>
 
 <script setup lang="ts">
-import { computed, useSlots } from 'vue'
+import { computed, Comment, onMounted, Text, useSlots, type VNode } from 'vue'
 import GxSpinner from './GxSpinner.vue'
+import { installIconTooltips } from './internal/iconTooltip'
 
 /**
  * A button with the look of AIStack's antd Button (theme/tokens.ts): 24 / 30 / 40px, 4px corners, the white default
  * with a hairline border and a faint shadow, brand primary, red danger, a minimal text button and a link.
+ * Icon-only, it shows its title / aria-label in the antd tooltip (internal/iconTooltip.ts).
  */
 type Variant = 'primary' | 'default' | 'danger' | 'text' | 'link' | 'filled'
 type Size = 'sm' | 'md' | 'lg'
@@ -37,6 +43,18 @@ const props = withDefaults(
 
 const slots = useSlots()
 const iconOnly = computed(() => !slots.default && (!!slots.icon || props.loading))
+
+onMounted(installIconTooltips)
+
+/** antd Button autoInsertSpace: /^[一-龥]{2}$/ as the only child, no icon, not a text / link button. */
+const TWO_CJK = /^[一-龥]{2}$/
+function spaced(nodes: VNode[] | undefined): string | null {
+  if (!nodes || slots.icon || props.variant === 'text' || props.variant === 'link') return null
+  const real = nodes.filter((n) => n.type !== Comment && !(n.type === Text && !String(n.children).trim()))
+  if (real.length !== 1 || real[0].type !== Text) return null
+  const label = String(real[0].children).trim()
+  return TWO_CJK.test(label) ? label : null
+}
 
 const sizeClass = computed(() => {
   if (props.variant === 'link') return ''

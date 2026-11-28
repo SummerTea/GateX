@@ -8,19 +8,19 @@
           <GxButton variant="primary" :loading="draining" :disabled="!canDrain" :title="canDrain ? undefined : drainReason" data-test="drain" @click="drain">{{ t('platform.system.drain') }}</GxButton>
         </div>
       </div>
-      <div v-if="pending.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="pending-error">
+      <GxAlert v-if="pending.error.value" type="warning" data-test="pending-error">
         <span>{{ pending.error.value }}</span>
-        <GxButton size="sm" @click="pending.reload">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" @click="pending.reload">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <div v-else-if="pending.data.value" class="grid grid-cols-1 gap-3 sm:grid-cols-3" data-test="pending-stats">
         <GxStatCard :title="t('platform.system.queueCount')" :value="pending.data.value.count" :icon="icon('clock')" />
         <GxStatCard :title="t('platform.system.oldest')" :value="pending.data.value.count ? formatDuration(pending.data.value.oldest_age_seconds) : '-'" :icon="icon('chartBar')" icon-variant="warning" />
         <GxStatCard :title="t('platform.system.maxAttempts')" :value="pending.data.value.max_attempts" :icon="icon('refresh')" />
       </div>
       <GxSkeleton v-else height="74px" />
-      <p v-if="drained" class="gx-alert gx-alert-info" data-test="drain-result">
+      <GxAlert v-if="drained" type="info" data-test="drain-result">
         {{ t('platform.system.drained', { attempted: drained.attempted, ok: drained.drained, failed: drained.failed, remaining: drained.remaining }) }}
-      </p>
+      </GxAlert>
     </section>
 
     <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="preflight-card">
@@ -28,20 +28,22 @@
         <h2 class="gx-card-title">{{ t('platform.system.preflight') }}</h2>
         <GxButton :loading="preflight.loading.value" data-test="preflight-refresh" @click="preflight.reload">{{ t('platform.system.refresh') }}</GxButton>
       </div>
-      <div v-if="preflight.error.value" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="preflight-error">
+      <GxAlert v-if="preflight.error.value" type="warning" data-test="preflight-error">
         <span>{{ preflight.error.value }}</span>
-        <GxButton size="sm" @click="preflight.reload">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" @click="preflight.reload">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <GxSkeleton v-else-if="preflight.data.value === null" height="40px" />
       <p v-else-if="preflight.data.value.length === 0" class="flex items-center gap-2 text-body text-fg" data-test="preflight-ok">
         <GxIcon name="checkCircle" class="text-success-500" />{{ t('platform.system.preflightOk') }}
       </p>
-      <ul v-else class="gx-alert gx-alert-warning space-y-2" role="alert" data-test="preflight-list">
-        <li v-for="w in preflight.data.value" :key="`${w.source}-${w.code}`" class="flex flex-col gap-1 text-body" data-test="preflight-item">
-          <span v-if="!translated(w.code)" class="flex flex-wrap items-center gap-2"><GxTag tone="warning">{{ w.source }}</GxTag><code class="font-mono text-caption text-fg-muted">{{ w.code }}</code></span>
-          <span class="text-fg">{{ translated(w.code) ? t(`platform.system.warn.${w.code}`) : w.message }}</span>
-        </li>
-      </ul>
+      <GxAlert v-else type="warning" role="alert" data-test="preflight-list">
+        <ul class="space-y-2">
+          <li v-for="w in preflight.data.value" :key="`${w.source}-${w.code}`" class="flex flex-col gap-1" data-test="preflight-item">
+            <span v-if="!translated(w.code)" class="flex flex-wrap items-center gap-2"><GxTag tone="warning">{{ w.source }}</GxTag><code class="font-mono text-caption text-fg-muted">{{ w.code }}</code></span>
+            <span class="text-fg">{{ translated(w.code) ? t(`platform.system.warn.${w.code}`) : w.message }}</span>
+          </li>
+        </ul>
+      </GxAlert>
     </section>
 
     <FeatureFlagsCard />
@@ -89,7 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { containMember, drainPending, pendingStats, preflight as fetchPreflight, reconcile } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { DrainResult, ReconcileReport } from '@/api/types'
-import { GxButton, GxConfirmDialog, GxSkeleton, GxStatCard, GxTag, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxConfirmDialog, GxSkeleton, GxStatCard, GxTag, useToast } from '@/components/base'
 import { formatDuration, Page } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'

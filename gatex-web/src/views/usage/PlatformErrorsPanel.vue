@@ -30,7 +30,7 @@
       <p class="mt-1 text-body text-fg-muted">{{ t('usageAll.errors.disabledHint') }}</p>
     </div>
     <template v-else>
-      <p v-if="people.failed.value" class="gx-alert gx-alert-warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
+      <GxAlert v-if="people.failed.value" type="warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</GxAlert>
 
       <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-test="errors-table">
         <GxDataTable
@@ -71,7 +71,7 @@ import { useI18n } from 'vue-i18n'
 import { errorKey } from '@/api/errors'
 import { listOpsErrors } from '@/api/ops'
 import { listAllGroups } from '@/api/team'
-import { GxDataTable, GxInput, GxPagination, GxSelect, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxDataTable, GxInput, GxPagination, GxSelect, GxTag, type Column } from '@/components/base'
 import { RowDetailButton, TableEmpty } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useListPage } from '@/composables/useListPage'
@@ -191,6 +191,6 @@ const columns = computed<Column[]>(() => [
   { key: 'group', label: t('usageAll.col.group') },
   { key: 'phase', label: t('usageAll.filter.phase') },
   { key: 'message', label: t('usage.col.message') },
-  { key: 'actions', label: t('usageAll.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usageAll.col.actions'), width: 80 }
 ])
 </script>

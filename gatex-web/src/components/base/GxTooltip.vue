@@ -131,10 +131,10 @@ onBeforeUnmount(detach)
         v-show="show"
         role="tooltip"
         :class="[
-          'gx-tooltip fixed z-[99999] -translate-x-1/2 -translate-y-full rounded px-2 py-1.5 text-body selection:bg-brand-200 selection:text-ink-900 before:absolute before:inset-x-0 before:top-full before:h-3',
+          'gx-tooltip fixed z-[99999] -translate-x-1/2 -translate-y-full selection:bg-brand-200 selection:text-ink-900 before:absolute before:inset-x-0 before:top-full before:h-3',
           props.widthClass,
         ]"
-        :style="{ top: `calc(${tooltipStyle.top} - 8px)`, left: tooltipStyle.left }"
+        :style="{ top: `calc(${tooltipStyle.top} - 12px)`, left: tooltipStyle.left }"
         @mouseleave="onTooltipLeave"
       >
         <button
@@ -147,7 +147,7 @@ onBeforeUnmount(detach)
           <GxIcon name="close" size="14px" />
         </button>
         <slot>{{ content }}</slot>
-        <div class="gx-tooltip-arrow absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45"></div>
+        <div class="gx-tooltip-arrow"></div>
       </div>
     </Teleport>
   </div>

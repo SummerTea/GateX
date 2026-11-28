@@ -65,7 +65,7 @@ describe('style gate: one set of tokens', () => {
 
   it('every var(--…) a style reads is a defined token (a misspelt one would silently draw nothing)', () => {
     // set inline by the components themselves
-    const local = new Set(['--modal-width', '--h', '--select-col-width'])
+    const local = new Set(['--modal-width', '--h', '--select-col-width', '--gx-tooltip-arrow-x'])
     const read = files.flatMap((f) => [...f.text.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => ({ name: m[1], path: f.path })))
     const tailwind = readFileSync(join(SRC, '..', 'tailwind.config.ts'), 'utf8')
     const all = [...read, ...[...tailwind.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => ({ name: m[1], path: 'tailwind.config.ts' }))]

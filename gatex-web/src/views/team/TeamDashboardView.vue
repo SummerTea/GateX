@@ -52,20 +52,20 @@
             </div>
           </div>
           <GxSkeleton v-if="trend.loading" height="180px" />
-          <div v-else-if="trend.error" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="trend-error">
+          <GxAlert v-else-if="trend.error" type="error" data-test="trend-error">
             <span class="text-fg">{{ trend.error }}</span>
-            <GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton>
-          </div>
+            <template #action><GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton></template>
+          </GxAlert>
           <LineChart v-else :points="trendPoints" area :aria-label="t('team.dashboard.trend')" :format-value="metricFormat" />
         </section>
 
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="models-panel">
           <h3 class="gx-card-title mb-4">{{ t('team.dashboard.models') }}</h3>
           <GxSkeleton v-if="models.loading" height="180px" />
-          <div v-else-if="models.error" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="models-error">
+          <GxAlert v-else-if="models.error" type="error" data-test="models-error">
             <span class="text-fg">{{ models.error }}</span>
-            <GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton>
-          </div>
+            <template #action><GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton></template>
+          </GxAlert>
           <DonutChart v-else :slices="modelSlices" :aria-label="t('team.dashboard.models')" :format-value="modelFormat" />
         </section>
       </div>
@@ -127,7 +127,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { teamUsage, teamUsageModels, teamUsageTrend, type TeamModels, type TeamTrend } from '@/api/team'
-import { GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
 import { BarChart, DonutChart, LineChart } from '@/components/charts'
 import { formatCompact, formatDate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'

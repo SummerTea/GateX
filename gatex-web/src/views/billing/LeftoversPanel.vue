@@ -21,12 +21,15 @@
         <template #cell-balance="{ row }"><span class="tabular-nums" data-test="row-balance">{{ formatMoney((row as Leftover).balance, 4) }}</span></template>
         <template #cell-frozen="{ row }"><span class="tabular-nums" data-test="row-frozen">{{ formatMoney((row as Leftover).frozen, 4) }}</span></template>
         <template #cell-actions="{ row }">
-          <div class="flex flex-wrap items-center justify-end gap-2">
+          <div class="flex flex-wrap items-center justify-start gap-2">
             <!-- A hold that has not settled blocks the settling: say why instead of a dead button. -->
-            <span v-if="(row as Leftover).frozen !== 0" class="max-w-[200px] text-right text-caption text-fg-muted" data-test="settle-blocked">{{ t('billing.leftovers.frozenBlocked') }}</span>
-            <GxButton v-else-if="(row as Leftover).balance !== 0" size="sm" :loading="busy === (row as Leftover).member_id" :disabled="busy !== 0" data-test="settle" @click="ask = row as Leftover">{{ t('billing.leftovers.settle') }}</GxButton>
+            <span v-if="(row as Leftover).frozen !== 0" class="max-w-[200px] text-caption text-fg-muted" data-test="settle-blocked">{{ t('billing.leftovers.frozenBlocked') }}</span>
+            <!-- AIStack DataTableActions: an icon-only text button, its label the tooltip -->
+            <GxButton v-else-if="(row as Leftover).balance !== 0" variant="text" size="sm" :loading="busy === (row as Leftover).member_id" :disabled="busy !== 0" :aria-label="t('billing.leftovers.settle')" :title="t('billing.leftovers.settle')" data-test="settle" @click="ask = row as Leftover">
+              <template #icon><GxIcon name="success" /></template>
+            </GxButton>
             <!-- An unfinished purge, or a row left behind by a deleted team with nothing to settle, is finished by deleting again or by the reconcile run, not by settling. -->
-            <span v-if="finishHint(row as Leftover)" class="flex max-w-[260px] flex-col items-end gap-1 text-right text-caption text-fg-muted" data-test="claimed-hint">
+            <span v-if="finishHint(row as Leftover)" class="flex max-w-[260px] flex-col items-start gap-1 text-caption text-fg-muted" data-test="claimed-hint">
               {{ t('billing.leftovers.claimedHint') }}
               <span class="flex gap-3">
                 <a href="/platform/users" class="gx-link" @click.prevent="router.push('/platform/users')">{{ t('billing.leftovers.goUsers') }}</a>
@@ -59,6 +62,7 @@ import { useRouter } from 'vue-router'
 import { errorMessage } from '@/api/errors'
 import { listLeftovers, type Leftover } from '@/api/billing'
 import { GxButton, GxConfirmDialog, GxDataTable, GxPagination, GxTag, useToast, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { formatMoney, TableEmpty } from '@/components/house'
 import { useListPage } from '@/composables/useListPage'
 import { settleHeld } from '@/views/platform/settle'
@@ -88,7 +92,7 @@ const columns = computed<Column[]>(() => [
   { key: 'state', label: t('billing.col.state') },
   { key: 'balance', label: t('billing.col.balance') },
   { key: 'frozen', label: t('billing.col.frozen') },
-  { key: 'actions', label: t('billing.col.actions'), class: 'min-w-[120px] text-right' }
+  { key: 'actions', label: t('billing.col.actions') }
 ])
 
 /** The server lists a removed member for an unfinished purge, a balance, a hold, or a deleted team (store/leftovers.go). */

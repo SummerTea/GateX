@@ -184,6 +184,8 @@ describe('账单 & 充值 · 全平台流水', () => {
 
 describe('账单 & 充值 · 余留', () => {
   const rows = () => tableRows('leftovers-table')
+  /** The row's 结清: an icon-only button, found by its accessible name. */
+  const settle = (row: Element) => [...row.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '结清')
 
   it('lists removed members that still hold a balance; settling asks first, then refreshes the list', async () => {
     // frank (13, 平台组) holds $12.50; gone (14) is a debt of $3
@@ -195,7 +197,7 @@ describe('账单 & 充值 · 余留', () => {
       ['Frankfrank@gatex.dev', '平台组', '已移除', '$12.5000', '$0.0000'],
       ['Gonegone@gatex.dev', '平台组', '已移除', '-$3.0000', '$0.0000']
     ])
-    click(btn('结清', rows()[0])!)
+    click(settle(rows()[0])!)
     expect((await dialog()).textContent).toContain('「frank@gatex.dev」剩余的 $12.5000')
     // nothing is sent before the confirmation
     expect(page.cap.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/settle'))).toHaveLength(0)
@@ -207,7 +209,7 @@ describe('账单 & 充值 · 余留', () => {
     await dialogGone()
 
     // a debt is written off with a mint, and says so in the confirmation
-    click(btn('结清', rows()[0])!)
+    click(settle(rows()[0])!)
     expect((await dialog()).textContent).toContain('补平欠额')
     click(btn('结清', await dialog())!)
     await waitFor(() => toasts().includes('已发放 $3.0000 补平欠额'))
@@ -217,7 +219,7 @@ describe('账单 & 充值 · 余留', () => {
 
   it('cancelling the confirmation settles nothing', async () => {
     await open('/billing/all?tab=leftovers', () => setMockBalance(13, 5), 'leftovers-table')
-    click(btn('结清', rows()[0])!)
+    click(settle(rows()[0])!)
     click(btn('取消', await dialog())!)
     await dialogGone()
     expect(page.cap.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/settle'))).toHaveLength(0)
@@ -230,7 +232,7 @@ describe('账单 & 充值 · 余留', () => {
       setMockFrozen(13, 2)
     }, 'leftovers-table')
     expect(text('[data-test=settle-blocked]')).toBe('有冻结余额未结算，稍后再试')
-    expect(btn('结清', rows()[0])).toBeUndefined()
+    expect(settle(rows()[0])).toBeUndefined()
     expect(cellsOf(rows()[0])[4]).toBe('$2.0000')
   })
 
@@ -238,7 +240,7 @@ describe('账单 & 充值 · 余留', () => {
     await open('/billing/all?tab=leftovers', () => setMockClaimed(14), 'leftovers-table')
     expect(rows()).toHaveLength(1)
     expect(text('[data-test=claimed]')).toBe('清除未完成')
-    expect(btn('结清', rows()[0])).toBeUndefined()
+    expect(settle(rows()[0])).toBeUndefined()
     const links = $$('[data-test=claimed-hint] a')
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['用户管理', '/platform/users'],
@@ -257,7 +259,7 @@ describe('账单 & 充值 · 余留', () => {
     }, 'leftovers-table')
     expect(rows()).toHaveLength(1)
     expect(cellsOf(rows()[0]).slice(0, 5)).toEqual(['leaver@gatex.dev', '已删团队 团队已删除', '已移除', '$0.0000', '$0.0000'])
-    expect(btn('结清', rows()[0])).toBeUndefined()
+    expect(settle(rows()[0])).toBeUndefined()
     expect($$('[data-test=claimed-hint] a').map((a) => a.getAttribute('href'))).toEqual(['/platform/users', '/platform/system'])
     // it was not claimed: no "清除未完成" tag
     expect($('[data-test=claimed]')).toBeNull()
@@ -272,18 +274,18 @@ describe('账单 & 充值 · 余留', () => {
     expect(rows()).toHaveLength(2)
     // the refresh after the settling is slow too
     setMockFault({ method: 'GET', path: '/gatex/admin/leftovers', delayMs: 400, times: 1 })
-    click(btn('结清', rows()[0])!)
+    click(settle(rows()[0])!)
     click(btn('结清', await dialog())!)
     await waitFor(() => page.cap.calls.some((c) => c.method === 'POST' && c.url.endsWith('/settle')))
     // in flight: the second row's button is locked
-    expect((btn('结清', rows()[1]) as HTMLButtonElement).disabled).toBe(true)
+    expect((settle(rows()[1]) as HTMLButtonElement).disabled).toBe(true)
     await waitFor(() => toasts().includes('已回收 $5.0000，转入你的余额'))
     // settled, the list not yet refreshed: still locked, and the old rows are still on screen
     await waitFor(() => leftoverCalls().length === 2)
     expect(rows()).toHaveLength(2)
-    expect((btn('结清', rows()[1]) as HTMLButtonElement).disabled).toBe(true)
+    expect((settle(rows()[1]) as HTMLButtonElement).disabled).toBe(true)
     await waitFor(() => rows().length === 1)
-    await waitFor(() => !(btn('结清', rows()[0]) as HTMLButtonElement).disabled)
+    await waitFor(() => !(settle(rows()[0]) as HTMLButtonElement).disabled)
   })
 
   it('a refused settling shows the server\'s reason and keeps the row', async () => {
@@ -291,7 +293,7 @@ describe('账单 & 充值 · 余留', () => {
       setMockBalance(13, 5)
       setMockFault({ method: 'POST', path: '/gatex/admin/members/:id/settle', status: 409, body: { code: 409, message: '成员有未结算的冻结余额', reason: 'GATEX_MEMBER_HAS_FROZEN_BALANCE' }, times: 1 })
     }, 'leftovers-table')
-    click(btn('结清', rows()[0])!)
+    click(settle(rows()[0])!)
     click(btn('结清', await dialog())!)
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error' && x.message.includes('冻结')))
     expect(rows()).toHaveLength(1)

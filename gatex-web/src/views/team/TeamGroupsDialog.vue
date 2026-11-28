@@ -6,10 +6,10 @@
       <div v-if="loading" class="space-y-2" data-test="groups-loading">
         <GxSkeleton v-for="i in 3" :key="i" height="28px" />
       </div>
-      <div v-else-if="loadError" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="groups-load-error">
+      <GxAlert v-else-if="loadError" type="warning" data-test="groups-load-error">
         <span>{{ loadError }}</span>
-        <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <p v-else-if="options.length === 0" class="py-6 text-center text-body text-fg-muted" data-test="groups-none">{{ t('team.groups.none') }}</p>
       <ul v-else class="divide-y divide-border rounded border border-border" data-test="groups-list">
         <li v-for="g in options" :key="g.id">
@@ -36,7 +36,7 @@ import { getAvailableGroups } from '@/api/groups'
 import { getTeamGroups, listAllGroups, listMembers, putTeamGroups } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { GroupOption, TeamNode } from '@/api/types'
-import { GxButton, GxModal, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxModal, GxSkeleton } from '@/components/base'
 import { failedRows, useOutcome } from '@/components/house'
 
 const props = defineProps<{

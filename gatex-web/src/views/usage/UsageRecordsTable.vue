@@ -72,6 +72,6 @@ const allColumns = computed<Column[]>(() => [
   { key: 'cache', label: `${t('usage.col.cache')} Token`, class: 'text-right' },
   { key: 'cost', label: t('usage.col.cost'), class: 'text-right' },
   { key: 'duration', label: t('usage.col.duration'), class: 'text-right' },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 </script>

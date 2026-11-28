@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-3" data-test="reconcile-result">
     <p class="text-body text-fg" data-test="reconcile-scanned">{{ t('platform.reconcile.scanned', { n: report.scanned }) }}</p>
-    <p v-if="!hasFindings" class="gx-alert gx-alert-success" data-test="reconcile-clean">{{ t('platform.reconcile.clean') }}</p>
+    <GxAlert v-if="!hasFindings" type="success" data-test="reconcile-clean">{{ t('platform.reconcile.clean') }}</GxAlert>
 
     <section v-if="report.failed.length" class="rounded border border-border" data-test="rec-failed">
       <h3 class="gx-card-title flex items-center gap-2 border-b border-border px-3 py-2"><GxIcon name="closeCircle" class="text-danger-500" />{{ t('platform.reconcile.failed', { n: report.failed.length }) }}</h3>
@@ -65,7 +65,7 @@
 import { computed, defineComponent, h } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ReconcileReport } from '@/api/types'
-import { GxButton, GxTag } from '@/components/base'
+import { GxAlert, GxButton, GxTag } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 
 const props = defineProps<{ report: ReconcileReport; busy: Set<number> }>()

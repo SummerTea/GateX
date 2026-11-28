@@ -14,7 +14,7 @@
       :aria-invalid="error ? 'true' : undefined"
       :rows="rows"
       :class="[
-        'gx-input min-h-[80px] resize-y px-[11px] py-[4px]'
+        'gx-input min-h-[80px] resize-y px-[11px] py-[3.5px]'
       ]"
       @input="onInput"
       @change="$emit('change', ($event.target as HTMLTextAreaElement).value)"

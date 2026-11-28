@@ -1,6 +1,6 @@
 <template>
-  <GxDrawer :show="show" :title="t('platform.users.membershipsTitle', { name: person?.email ?? '' })" size="lg" @close="emit('close')">
-    <div class="space-y-3 p-4">
+  <GxDrawer :show="show" :title="t('platform.users.membershipsTitle', { name: person?.email ?? '' })" :width="920" @close="emit('close')">
+    <div class="space-y-3">
       <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
         <template #cell-team="{ row }">
           <span class="font-medium text-fg">{{ row.team.name }}</span>
@@ -10,16 +10,21 @@
         <template #cell-status="{ row }"><GxStatusBadge :status="shown(row as MemberView) === 'active' ? 'active' : shown(row as MemberView) === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${shown(row as MemberView)}`)" data-test="membership-status" /></template>
         <template #cell-balance="{ row }"><span class="tabular-nums" data-test="membership-balance">{{ formatMoney(row.balance, 4) }}</span></template>
         <template #cell-actions="{ row }">
-          <div class="flex flex-wrap items-center justify-end gap-2">
+          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+          <div class="flex flex-wrap items-center justify-start gap-2">
             <!-- A removed membership whose upstream row still holds (or owes) balance: it blocks deleting the person and the team until settled. -->
             <template v-if="row.status === 'removed'">
               <span v-if="settled[row.id]" class="text-caption text-success-700" data-test="settled">{{ settled[row.id] }}</span>
-              <GxButton v-else-if="row.balance !== 0" size="sm" :loading="busy.has(row.id)" data-test="settle" @click="askSettle = row">{{ t('house.outcome.settle') }}</GxButton>
+              <GxButton v-else-if="row.balance !== 0" variant="text" size="sm" :loading="busy.has(row.id)" :aria-label="t('house.outcome.settle')" :title="t('house.outcome.settle')" data-test="settle" @click="askSettle = row">
+                <template #icon><GxIcon name="success" /></template>
+              </GxButton>
               <span v-else class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
             </template>
             <template v-else>
               <span v-if="lockReason(row)" class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
-              <GxButton size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" data-test="force-logout" @click="ask = row">{{ t('team.members.forceLogout') }}</GxButton>
+              <GxButton variant="text" size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" :aria-label="t('team.members.forceLogout')" :title="lockReason(row) ? `${t('team.members.forceLogout')}（${lockReason(row)}）` : t('team.members.forceLogout')" data-test="force-logout" @click="ask = row">
+                <template #icon><GxIcon name="logoutRight" /></template>
+              </GxButton>
             </template>
           </div>
         </template>
@@ -57,6 +62,7 @@ import { forceLogoutMember } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDataTable, GxDrawer, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { displayStatus, formatMoney, TableEmpty } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
 import { settleHeld } from './settle'
@@ -79,7 +85,7 @@ const columns = computed<Column[]>(() => [
   { key: 'role', label: t('team.members.role') },
   { key: 'status', label: t('team.members.status') },
   { key: 'balance', label: t('team.members.balanceCol'), class: 'text-right' },
-  { key: 'actions', label: t('team.col.actions'), class: 'text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 /** The server's `display_status`. */

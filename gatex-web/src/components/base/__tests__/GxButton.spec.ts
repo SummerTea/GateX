@@ -45,3 +45,30 @@ describe('GxButton', () => {
     expect(w.find('.ic').exists()).toBe(true)
   })
 })
+
+describe('GxButton two-character label (antd autoInsertSpace)', () => {
+  const spaced = (props: Record<string, unknown>, slots: Record<string, string>) => {
+    const w = mount(GxButton, { props, slots })
+    return { w, spaced: w.find('.gx-btn-cjk2').exists() }
+  }
+
+  it('keeps the text "保存" while drawing the gap after the first character', () => {
+    const { w, spaced: s } = spaced({ variant: 'primary' }, { default: '保存' })
+    expect(s).toBe(true)
+    expect(w.text()).toBe('保存')
+    expect(w.element.textContent!.trim()).toBe('保存')
+    expect(w.find('.gx-btn-cjk2-first').text()).toBe('保')
+  })
+
+  it('only for bordered variants, exactly two CJK characters and no icon', () => {
+    expect(spaced({}, { default: ' 取消 ' }).spaced).toBe(true)
+    expect(spaced({ variant: 'danger' }, { default: '删除' }).spaced).toBe(true)
+    expect(spaced({ variant: 'filled' }, { default: '重置' }).spaced).toBe(true)
+    expect(spaced({ variant: 'text' }, { default: '取消' }).spaced).toBe(false)
+    expect(spaced({ variant: 'link' }, { default: '详情' }).spaced).toBe(false)
+    expect(spaced({}, { default: '新建密钥' }).spaced).toBe(false)
+    expect(spaced({}, { default: 'OK' }).spaced).toBe(false)
+    expect(spaced({}, { default: '保存', icon: '<i class="ic"></i>' }).spaced).toBe(false)
+    expect(spaced({}, { default: '<b>保存</b>' }).spaced).toBe(false)
+  })
+})

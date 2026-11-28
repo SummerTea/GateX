@@ -1,7 +1,7 @@
 <template>
-  <GxDrawer :show="show" :title="current ? t('platform.providers.form.editTitle', { name: current.name }) : t('platform.providers.onboard.selfHostedTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
-    <form id="self-hosted-form" class="space-y-5 p-4" novalidate autocomplete="off" @submit.prevent="submit">
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+  <GxDrawer :show="show" :title="current ? t('platform.providers.form.editTitle', { name: current.name }) : t('platform.providers.onboard.selfHostedTitle')" :width="600" :close-on-click-outside="false" @close="requestClose">
+    <form id="self-hosted-form" class="space-y-6" novalidate autocomplete="off" @submit.prevent="submit">
+      <div class="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
         <GxInput id="sh-name" v-model="form.name" :label="t('platform.providers.onboard.modelName')" :error="msg('name')" required maxlength="100" data-test="sh-name" />
         <GxInput
           id="sh-upstream"
@@ -43,7 +43,7 @@
           <GxSelect id="sh-type" v-model="form.model.model_type" :options="typeOptions" :searchable="false" />
         </div>
         <GxInput id="sh-context" v-model="form.model.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('models.0.context_window')" inputmode="numeric" placeholder="32768" data-test="sh-context" />
-        <div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3">
+        <div class="grid grid-cols-1 gap-x-4 gap-y-6 sm:col-span-2 sm:grid-cols-3">
           <GxInput id="sh-priority" v-model="form.priority" :label="t('platform.providers.form.priority')" :error="msg('priority')" inputmode="numeric" required data-test="sh-priority" />
           <GxInput id="sh-load-factor" v-model="form.load_factor" :label="t('platform.providers.form.loadFactor')" :error="msg('load_factor')" :placeholder="t('platform.providers.onboard.weightDefault')" inputmode="numeric" data-test="sh-load-factor" />
           <GxInput id="sh-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="sh-concurrency" />

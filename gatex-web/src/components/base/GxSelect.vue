@@ -562,7 +562,7 @@ onUnmounted(() => {
   background: var(--select-selector-bg);
   color: var(--color-text);
   font-size: var(--font-size);
-  line-height: 20px;
+  line-height: var(--line-height);
   outline: none;
 }
 .select-trigger:hover {
@@ -630,11 +630,11 @@ onUnmounted(() => {
   @apply max-h-80 overflow-y-auto p-1 outline-none;
 }
 .select-dropdown-portal .select-option {
-  @apply flex cursor-pointer items-center justify-between gap-2 px-3 py-[5px];
+  @apply flex cursor-pointer items-center justify-between gap-2 px-3 py-[4.5px];
   min-height: var(--control-height);
   border-radius: var(--border-radius-sm);
   font-size: var(--font-size);
-  line-height: 20px;
+  line-height: var(--line-height);
   color: var(--color-text);
   pointer-events: auto !important;
 }

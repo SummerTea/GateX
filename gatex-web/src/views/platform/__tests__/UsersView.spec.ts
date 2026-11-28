@@ -208,8 +208,9 @@ describe('person memberships drawer', () => {
     click(rowOf('bob@gatex.dev').querySelector('[data-test=row-inline]'))
     await waitFor(() => !!$('[data-test=force-logout]'))
     click($('[data-test=force-logout]'))
+    // The row's 强制下线 is an icon-only button (its label the accessible name); the dialog's confirm carries the text.
     const confirmBtn = () => $$('button').filter((b) => b.textContent!.trim() === '强制下线').pop()!
-    await waitFor(() => $$('button').filter((b) => b.textContent!.trim() === '强制下线').length === 2)
+    await waitFor(() => $$('button').filter((b) => b.textContent!.trim() === '强制下线').length === 1)
     expect(cap.where('POST', '/force-logout')).toHaveLength(0)
     click(confirmBtn())
     await waitFor(() => cap.where('POST', '/force-logout').length === 1)

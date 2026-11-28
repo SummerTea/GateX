@@ -24,7 +24,7 @@
             <span class="tabular-nums" data-test="team-members">{{ row.member_count }}</span>
           </template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'create', label: t('team.teams.createChild'), disabled: row.status !== 'active', title: row.status !== 'active' ? t('team.teams.disabledParent') : undefined }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'create', label: t('team.teams.createChild'), icon: 'add', disabled: row.status !== 'active', title: row.status !== 'active' ? t('team.teams.disabledParent') : undefined }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="scope.error.value" :title="t('team.teams.empty')" @retry="scope.reload" />
@@ -87,7 +87,7 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('team.col.status') },
   { key: 'members', label: t('team.col.members') },
   // Sticky: on a narrow screen the table scrolls sideways and the actions stay in reach.
-  { key: 'actions', label: t('team.col.actions'), class: 'sticky right-0 w-[132px] min-w-[132px] bg-inherit text-right' }
+  { key: 'actions', label: t('team.col.actions'), class: 'sticky right-0 w-[120px] min-w-[120px] bg-inherit' }
 ])
 
 const isRoot = (x: TeamNode) => x.kind === 'root'
@@ -98,11 +98,12 @@ function menuItems(row: TeamNode): RowMenuItem[] {
   const statusBlocked = isRoot(row) ? t('team.teams.rootImmutable') : isOwn(row) ? t('team.teams.ownTeam') : undefined
   const disabling = row.status === 'active'
   const items: RowMenuItem[] = [
-    { key: 'rename', label: t('team.teams.rename') },
-    { key: 'groups', label: t('team.teams.groups') },
+    { key: 'rename', label: t('team.teams.rename'), icon: 'pencil' },
+    { key: 'groups', label: t('team.teams.groups'), icon: 'appstore' },
     {
       key: 'status',
       label: disabling ? t('team.teams.disable') : t('team.teams.enable'),
+      icon: disabling ? 'stop' : 'play',
       disabled: !!statusBlocked,
       title: statusBlocked,
       confirm: { title: disabling ? t('team.teams.disable') : t('team.teams.enable'), message: disabling ? t('team.teams.disableMessage', { name: row.name }) : t('team.teams.enableMessage', { name: row.name }) }
@@ -110,11 +111,12 @@ function menuItems(row: TeamNode): RowMenuItem[] {
   ]
   // Moving and deleting teams are platform-only (teamsvc MoveTeam / DeleteTeam): never offered to team admins.
   if (platform) {
-    items.push({ key: 'move', label: t('team.teams.move'), disabled: isRoot(row), title: isRoot(row) ? t('team.teams.rootImmutable') : undefined })
+    items.push({ key: 'move', label: t('team.teams.move'), icon: 'folderShare', disabled: isRoot(row), title: isRoot(row) ? t('team.teams.rootImmutable') : undefined })
     items.push({ key: 'sep', label: '', divider: true })
     items.push({
       key: 'delete',
       label: t('team.teams.delete'),
+      icon: 'trash',
       danger: true,
       disabled: isRoot(row),
       title: isRoot(row) ? t('team.teams.rootImmutable') : undefined,

@@ -6,10 +6,10 @@
       <div>
         <label for="pt-model" class="gx-form-label">{{ t('platform.providers.test.model') }}</label>
         <GxSkeleton v-if="modelsLoading" height="32px" />
-        <div v-else-if="modelsError" class="gx-alert gx-alert-warning flex items-center justify-between gap-3" data-test="models-error">
+        <GxAlert v-else-if="modelsError" type="warning" data-test="models-error">
           <span>{{ modelsError }}</span>
-          <GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton>
-        </div>
+          <template #action><GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton></template>
+        </GxAlert>
         <p v-else-if="models.length === 0" class="text-body text-fg-muted" data-test="models-none">{{ t('platform.providers.test.noModels') }}</p>
         <GxSelect v-else id="pt-model" v-model="modelId" :options="modelOptions" :searchable="models.length > 8" :disabled="running" />
       </div>
@@ -50,7 +50,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listAccountModels, streamAccountTest, type AccountModel, type AccountTestEvent, type ProviderAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxModal, GxSelect, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxModal, GxSelect, GxSkeleton } from '@/components/base'
 
 /**
  * Sends one real request to the account's upstream and shows the stream. The HTTP answer is 200 whether the

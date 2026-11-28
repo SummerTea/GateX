@@ -6,7 +6,7 @@
     <div class="gx-input-wrap relative">
       <div
         v-if="$slots.prefix"
-        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[11px] text-tertiary"
+        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-[12px] text-tertiary"
       >
         <slot name="prefix"></slot>
       </div>
@@ -30,7 +30,8 @@
         :class="[
           size === 'lg' ? 'h-ctl-lg' : 'h-ctl',
           'gx-input px-[11px]',
-          $slots.prefix ? 'pl-[30px]' : '',
+          // antd affix wrapper: 1px border + 11px padding, the 13px prefix, 4px gap → the text starts 29px in
+          $slots.prefix ? 'pl-[28px]' : '',
           $slots.suffix || numberHandler ? 'pr-8' : ''
         ]"
         @input="onInput"

@@ -159,14 +159,40 @@ describe('RowActions', () => {
     await nextTick()
   }
 
-  it('renders one inline action plus one 更多 dropdown per row; the inline action is optional', () => {
+  it('renders one inline action plus one 更多 dropdown per row; without an inline action the first item leads', async () => {
     table()
     expect($$('[data-test=row-inline]')).toHaveLength(2)
     expect($$('[data-test=row-more]')).toHaveLength(2)
     cleanup()
     mountReal(RowActions, { props: { items } })
-    expect($('[data-test=row-inline]')).toBeNull()
-    expect($('[data-test=row-more]')).not.toBeNull()
+    expect($('[data-test=row-inline]')!.textContent!.trim()).toBe('停用')
+    $('[data-test=row-more]')!.click()
+    await nextTick()
+    expect($$('[role=menuitem]').map((e) => e.textContent!.trim())).toEqual(['删除', '归档'])
+  })
+
+  it('AIStack DataTableActions: two actions are both inline (no one-item menu); icons make icon-only buttons and lead menu items', async () => {
+    const handler = vi.fn()
+    mountReal(RowActions, { props: { inline: { key: 'edit', label: '编辑', icon: 'pencil' }, items: [{ key: 'delete', label: '删除', icon: 'trash', danger: true }], handler } })
+    expect($('[data-test=row-more]')).toBeNull()
+    const edit = $('[data-test=row-inline]')!
+    expect(edit.textContent!.trim()).toBe('')
+    expect(edit.getAttribute('aria-label')).toBe('编辑')
+    expect(edit.querySelector('svg')).not.toBeNull()
+    // The promoted item keeps its confirmation.
+    $('[data-test=row-inline-delete]')!.click()
+    await nextTick()
+    await flush()
+    expect($('.modal-content')).not.toBeNull()
+    expect(handler).not.toHaveBeenCalled()
+    cleanup()
+    mountReal(RowActions, { props: { inline: { key: 'edit', label: '编辑', icon: 'pencil' }, items: [{ key: 'copy', label: '复制', icon: 'copy' }, { key: 'sep', label: '', divider: true }, { key: 'delete', label: '删除', icon: 'trash', danger: true }] } })
+    $('[data-test=row-more]')!.click()
+    await nextTick()
+    const menu = $$('[role=menuitem]')
+    expect(menu.map((e) => e.textContent!.trim())).toEqual(['复制', '删除'])
+    expect(menu.every((e) => e.querySelector('svg'))).toBe(true)
+    expect($$('[role=separator]')).toHaveLength(1)
   })
 
   it('uses ONE confirm dialog for the whole table', async () => {
@@ -316,7 +342,15 @@ describe('PageHeader tabs', () => {
 describe('KeyValue', () => {
   it('label width and column count are configurable', () => {
     mountReal(KeyValue, { props: { items: [{ key: 'a', label: '甲', value: 1 }], labelWidth: '120px', columns: 2 } })
-    expect($('[data-test=key-value]')!.style.gridTemplateColumns).toBe('repeat(2, 120px minmax(0, 1fr))')
+    expect($('[data-test=key-value]')!.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))')
+    expect($('[data-test=key-value] dt')!.style.width).toBe('120px')
+  })
+
+  it('is antd Descriptions: one "label value" row per item, labels as wide as their text by default', () => {
+    mountReal(KeyValue, { props: { items: [{ key: 'a', label: '甲', value: 1 }, { key: 'b', label: '乙乙', value: null }] } })
+    const rows = $$('[data-test=key-value] .gx-desc-item')
+    expect(rows.map((r) => [r.querySelector('dt')!.textContent, r.querySelector('dd')!.textContent!.trim()])).toEqual([['甲', '1'], ['乙乙', '-']])
+    expect(rows[0].querySelector('dt')!.style.width).toBe('')
   })
 })
 

@@ -1,6 +1,6 @@
 <template>
-  <GxDrawer :show="show" :title="t('ops.errors.title')" size="lg" @close="emit('close')">
-    <div class="space-y-3 p-4" data-test="ops-errors-drawer">
+  <GxDrawer :show="show" :title="t('ops.errors.title')" size="xl" @close="emit('close')">
+    <div class="space-y-3" data-test="ops-errors-drawer">
       <Segmented :model-value="kind" :options="kindOptions" :label="t('ops.errors.title')" data-test="ops-errors-kind" @update:model-value="(k) => emit('update:kind', k)" />
 
       <!-- AIStack QueryFilter (as every list page): the fields in one row, 阶段 / 归属 under 更多, then 重置 / 搜索. -->
@@ -31,7 +31,7 @@
         <GxButton size="sm" variant="link" data-test="ops-errors-codes-clear" @click="clearCodes">{{ t('ops.errors.clearCodes') }}</GxButton>
       </p>
 
-      <p v-if="people.failed.value" class="gx-alert gx-alert-warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
+      <GxAlert v-if="people.failed.value" type="warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</GxAlert>
 
       <!-- A page change keeps the rows on screen, dimmed, until the next page is there. -->
       <div :class="loading && items.length > 0 && 'opacity-60'" :aria-busy="loading" data-test="ops-errors-table">
@@ -72,7 +72,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { listOpsErrors, type OpsErrorKind, type OpsErrorView, type OpsRequestError } from '@/api/ops'
-import { GxButton, GxDataTable, GxDrawer, GxPagination, GxSearchInput, GxSelect, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxDrawer, GxPagination, GxSearchInput, GxSelect, GxTag, type Column } from '@/components/base'
 import { formatDateTime, QueryField, QueryFilter, RowDetailButton, Segmented, TableEmpty } from '@/components/house'
 import { num } from './loaded'
 import { queryOf, type OpsFilters } from './opsFilters'
@@ -134,7 +134,7 @@ const columns = computed<Column[]>(() => [
   { key: 'who', label: props.kind === 'request' ? t('usage.col.user') : t('usage.col.account') },
   { key: 'type', label: t('ops.errors.phase') },
   { key: 'message', label: t('usage.col.message') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 
 /** Anything but the default view and sort narrows the list. */

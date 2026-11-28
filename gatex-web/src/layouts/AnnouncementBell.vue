@@ -13,10 +13,10 @@
   <GxDrawer :show="shown" :title="t('announce.title')" size="md" @close="shown = false">
     <div data-test="bell-drawer">
       <!-- Only when there is nothing to show: a refresh that fails keeps the list (and an open announcement) on screen. -->
-      <p v-if="error && items.length === 0" class="gx-alert gx-alert-error flex flex-wrap items-center justify-between gap-3" data-test="bell-error">
+      <GxAlert v-if="error && items.length === 0" type="error" data-test="bell-error">
         <span>{{ error }}</span>
-        <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
-      </p>
+        <template #action><GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <GxSkeleton v-else-if="loading && items.length === 0" height="120px" />
       <GxEmpty v-else-if="items.length === 0" class="py-10" data-test="bell-empty">{{ t('announce.empty') }}</GxEmpty>
       <ul v-else class="divide-y divide-border">
@@ -42,7 +42,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listAnnouncements, markAnnouncementRead, type UserAnnouncement } from '@/api/announcements'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxDrawer, GxSkeleton, GxEmpty } from '@/components/base'
+import { GxAlert, GxButton, GxDrawer, GxSkeleton, GxEmpty } from '@/components/base'
 import { formatDateTime, MarkdownLite } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'

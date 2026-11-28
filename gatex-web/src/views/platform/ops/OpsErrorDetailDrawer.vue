@@ -1,6 +1,6 @@
 <template>
   <GxDrawer :show="show" :title="id ? t('ops.detail.titleWithId', { id }) : t('ops.detail.title')" size="lg" @close="emit('close')">
-    <div class="space-y-4 p-4" data-test="ops-error-detail">
+    <div class="space-y-4" data-test="ops-error-detail">
       <GxSkeleton v-if="loading" height="160px" />
       <PanelError v-else-if="error" :message="error" data-test="ops-detail-error" @retry="load" />
       <template v-else-if="detail">
@@ -19,10 +19,9 @@
 
         <p v-if="people.failed.value && kind === 'request'" class="text-caption text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
 
-        <section v-if="cause" class="gx-alert gx-alert-warning" data-test="ops-detail-cause">
-          <h4 class="mb-1 text-caption font-medium text-warning-700">{{ t('ops.detail.rootCause') }}</h4>
-          <p class="break-words text-body text-fg">{{ cause }}</p>
-        </section>
+        <GxAlert v-if="cause" type="warning" :title="t('ops.detail.rootCause')" data-test="ops-detail-cause">
+          <p class="break-words">{{ cause }}</p>
+        </GxAlert>
 
         <section data-test="ops-detail-payloads">
           <h4 class="gx-card-title mb-2">{{ t('ops.detail.payloads') }}</h4>
@@ -69,7 +68,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsError, listOpsRelatedUpstreamErrors, type OpsErrorDetail, type OpsErrorKind } from '@/api/ops'
-import { GxButton, GxDrawer, GxSkeleton, GxTag } from '@/components/base'
+import { GxAlert, GxButton, GxDrawer, GxSkeleton, GxTag } from '@/components/base'
 import { CopyButton, formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { displayModel, hasModelMapping, payloadSections, pretty, rootCause, upstreamPreview } from './errorDetail'

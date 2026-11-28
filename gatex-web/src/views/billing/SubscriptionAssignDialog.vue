@@ -1,22 +1,22 @@
 <template>
   <GxModal :show="show" :title="t('billing.subs.assign')" size="md" @close="requestClose">
     <form id="sub-assign-form" class="space-y-4" novalidate @submit.prevent="submit">
-      <div class="flex min-w-0 flex-col gap-1" data-test="assign-member">
+      <div class="gx-form-item min-w-0" data-test="assign-member">
         <label for="sub-assign-member" class="gx-form-label">{{ t('billing.subs.member') }}</label>
         <MemberSelect id="sub-assign-member" v-model="member" :root-id="rootId" :placeholder="t('billing.subs.pickMember')" :aria-label="t('billing.subs.member')" :error="!!errors.member" @select="(m) => (row = m)" />
         <p v-if="errors.member" class="gx-form-error">{{ errors.member }}</p>
       </div>
-      <div class="flex min-w-0 flex-col gap-1" data-test="assign-group">
+      <div class="gx-form-item min-w-0" data-test="assign-group">
         <label for="sub-assign-group" class="gx-form-label">{{ t('billing.subs.group') }}</label>
         <GxSelect id="sub-assign-group" v-model="group" :options="groupOptions" :searchable="false" :placeholder="t('billing.subs.pickGroup')" :aria-label="t('billing.subs.group')" :disabled="groups.length === 0" :error="!!errors.group" />
         <p v-if="errors.group" class="gx-form-error">{{ errors.group }}</p>
+        <p v-if="groups.length === 0" class="mt-1 text-caption text-fg-muted" data-test="assign-no-groups">{{ t('billing.subs.groupNone') }}</p>
+        <p v-else-if="selectedGroup" class="mt-1 text-caption tabular-nums text-fg-muted" data-test="assign-group-limits">{{ t('billing.subs.groupUnits', limits) }}</p>
       </div>
-      <p v-if="groups.length === 0" class="text-caption text-fg-muted" data-test="assign-no-groups">{{ t('billing.subs.groupNone') }}</p>
-      <p v-else-if="selectedGroup" class="text-caption tabular-nums text-fg-muted" data-test="assign-group-limits">{{ t('billing.subs.groupUnits', limits) }}</p>
-      <p v-if="notGranted" class="gx-alert gx-alert-warning" data-test="assign-not-granted">{{ t('billing.subs.notGranted') }}</p>
+      <GxAlert v-if="notGranted" type="warning" data-test="assign-not-granted">{{ t('billing.subs.notGranted') }}</GxAlert>
       <p v-else-if="grantsFailed" class="text-caption text-fg-muted" data-test="assign-grants-failed">{{ t('billing.subs.grantsFailed') }}</p>
-      <GxInput id="sub-assign-days" v-model="days" type="text" inputmode="numeric" :label="t('billing.subs.validity')" :error="errors.days" required autocomplete="off" />
-      <GxInput id="sub-assign-notes" v-model="notes" :label="t('billing.subs.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
+      <GxInput id="sub-assign-days" v-model="days" class="gx-form-item" type="text" inputmode="numeric" :label="t('billing.subs.validity')" :error="errors.days" required autocomplete="off" />
+      <GxInput id="sub-assign-notes" v-model="notes" class="gx-form-item" :label="t('billing.subs.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
       <p v-if="errors.form" class="gx-form-error" data-test="assign-error">{{ errors.form }}</p>
     </form>
     <template #footer>
@@ -33,7 +33,7 @@ import { errorMessage } from '@/api/errors'
 import { assignSubscription, listSubscriptions, type AdminGroup } from '@/api/subscriptions'
 import { getTeamGroups } from '@/api/team'
 import type { MemberView } from '@/api/types'
-import { GxButton, GxInput, GxModal, GxSelect, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, GxSelect, useToast } from '@/components/base'
 import MemberSelect from './MemberSelect.vue'
 import { assignOutcome, groupLimitsParts } from './subscriptionHelpers'
 

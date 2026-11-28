@@ -1,9 +1,9 @@
 <template>
   <GxDrawer :show="show" :title="title ?? t('team.transfers.title')" :width="920" @close="emit('close')">
     <div class="space-y-3">
-      <PageHeader :tabs="tabs" :active-tab="tab" @update:active-tab="(k) => ((tab = k as 'member' | 'team'), (page = 1), load())" />
+      <PageHeader :tabs="tabs" :active-tab="tab" @update:active-tab="(k) => ((tab = k), (page = 1), load())" />
       <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
-        <template #cell-kind="{ row }">{{ t(`team.transfers.kind.${row.kind}`) }}</template>
+        <template #cell-kind="{ row }">{{ transferKindLabel(row.kind, t, te) }}</template>
         <template #cell-amount="{ row }"><span class="tabular-nums">{{ formatMoney(row.amount, 2) }}</span></template>
         <template #cell-from="{ row }">{{ party(row.from, row.from_external) }}</template>
         <template #cell-to="{ row }">{{ party(row.to, row.to_external) }}</template>
@@ -22,12 +22,12 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listMembers, memberTransfers, teamTransfers } from '@/api/team'
 import { errorMessage } from '@/api/errors'
-import type { TransferRow } from '@/api/types'
+import type { MemberView, TransferRow } from '@/api/types'
 import { GxDataTable, GxDrawer, GxPagination, type Column } from '@/components/base'
 import { formatDateTime, formatMoney, PageHeader, TableEmpty } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useSessionStore } from '@/stores/session'
-import { transferNote } from './transferNotes'
+import { transferKindLabel, transferNote } from './transferNotes'
 
 const props = defineProps<{
   show: boolean
@@ -39,13 +39,19 @@ const props = defineProps<{
   nativeLabel: (nativeId: number) => string | null
   /** Replaces the default title (the billing page says the team ledger includes the teams below). */
   title?: string
+  /**
+   * Opened for a person (用户管理 · 余额记录): every membership is its own upstream account, so there is one tab
+   * per membership (its team's name) instead of the member / team pair; `memberId` and `teamId` are not used.
+   */
+  memberships?: MemberView[] | null
 }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const session = useSessionStore()
 const resolver = createNativeResolver()
 
-const tab = ref<'member' | 'team'>('member')
+/** 'member' | 'team', or `m:<member id>` for a membership of a person. */
+const tab = ref('member')
 const rows = ref<TransferRow[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -56,13 +62,17 @@ let seq = 0
 
 // Opened for a team alone (no member), there is only the team's ledger: no tabs.
 const tabs = computed(() =>
-  props.memberId === null
-    ? []
-    : [
-        { key: 'member', label: t('team.transfers.tabMember') },
-        { key: 'team', label: props.teamName || t('team.transfers.tabTeam') }
-      ]
+  props.memberships
+    ? props.memberships.map((m) => ({ key: `m:${m.id}`, label: m.status === 'removed' ? `${m.team.name}（${t('team.memberStatus.removed')}）` : m.team.name }))
+    : props.memberId === null
+      ? []
+      : [
+          { key: 'member', label: t('team.transfers.tabMember') },
+          { key: 'team', label: props.teamName || t('team.transfers.tabTeam') }
+        ]
 )
+/** The membership a person's tab shows, or null outside the person view. */
+const personMember = (key: string): number | null => (key.startsWith('m:') ? Number(key.slice(2)) : null)
 const columns = computed<Column[]>(() => [
   { key: 'created_at', label: t('team.transfers.col.time') },
   { key: 'kind', label: t('team.transfers.col.kind') },
@@ -119,10 +129,15 @@ async function load() {
   loading.value = true
   error.value = null
   try {
+    const own = personMember(tab.value)
     const res =
-      tab.value === 'member' && props.memberId !== null
-        ? await memberTransfers(props.memberId, { page: page.value, page_size: pageSize })
-        : await teamTransfers(props.teamId ?? 0, { page: page.value, page_size: pageSize })
+      own !== null
+        ? await memberTransfers(own, { page: page.value, page_size: pageSize })
+        : props.memberships
+          ? { items: [], total: 0 } // a person without memberships has no ledger
+          : tab.value === 'member' && props.memberId !== null
+            ? await memberTransfers(props.memberId, { page: page.value, page_size: pageSize })
+            : await teamTransfers(props.teamId ?? 0, { page: page.value, page_size: pageSize })
     if (id !== seq) return
     rows.value = res.items
     total.value = res.total
@@ -141,7 +156,7 @@ watch(
   () => props.show,
   (open) => {
     if (!open) return
-    tab.value = 'member'
+    tab.value = props.memberships?.length ? `m:${props.memberships[0].id}` : 'member'
     page.value = 1
     rows.value = []
     looked.value = new Map()

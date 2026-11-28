@@ -1,5 +1,5 @@
 /**
- * Mock of the GateX team API (`/gatex/team/*`, `/gatex/admin/members/:id/mint`). Shapes, reasons, status
+ * Mock of the GateX team API (`/gatex/team/*`, `/gatex/admin/members/:id/mint|deduct`). Shapes, reasons, status
  * codes and rules mirror backend/internal/gatex/httpapi (dto.go, handlers_team.go, errors.go) and
  * teamsvc (actor.go, teams.go, members.go, balance.go, groups.go) and usage/usage.go.
  *
@@ -522,7 +522,7 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
   /** The `kind`, `start` and `end` filters of the own and the platform ledgers (ledgerFilter in handlers_team.go). */
   const ledgerWindow = (rows: typeof ledger, c: Req): typeof ledger => {
     const p = q(c)
-    if (p.kind && !['transfer', 'reclaim', 'mint'].includes(p.kind)) fail(400, 'GATEX_INVALID_INPUT', 'kind must be transfer, reclaim or mint')
+    if (p.kind && !['transfer', 'reclaim', 'mint', 'deduct'].includes(p.kind)) fail(400, 'GATEX_INVALID_INPUT', 'kind must be transfer, reclaim, mint or deduct')
     // A date without a time is a day of the request's own time zone (`timezone`, which http.ts adds to every GET).
     const bound = (s: string, name: string) => {
       const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? startOfDay(s, p.timezone) : Date.parse(s)
@@ -535,9 +535,15 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     return out
   }
 
-  function movement(c: Req, body: Record<string, unknown>, kind: 'transfer' | 'reclaim' | 'mint', memberId: number): LedgerRow {
-    const { a, m } = kind === 'mint' ? { a: ctx.actor(c), m: memberById(memberId) } : target(c, memberId)
-    if (!m) fail(404, 'GATEX_NOT_FOUND', 'not found')
+  /**
+   * transfer / reclaim move money between the actor and the member; mint creates it on the member (no `from`),
+   * deduct takes it off the member (no `to`: the money leaves, teamsvc/balance.go Deduct). Mint and deduct are
+   * for platform administrators and need a live member (teamsvc requireLive: an active membership in a live team).
+   */
+  function movement(c: Req, body: Record<string, unknown>, kind: 'transfer' | 'reclaim' | 'mint' | 'deduct', memberId: number): LedgerRow {
+    const platformOnly = kind === 'mint' || kind === 'deduct'
+    const { a, m } = platformOnly ? { a: ctx.actor(c), m: memberById(memberId) } : target(c, memberId)
+    if (!m || (platformOnly && (m.purged || !team(m.team_id)))) fail(404, 'GATEX_NOT_FOUND', 'not found')
     const amount = body.amount
     if (typeof amount !== 'number' || !(amount > 0) || amount > 1e9) fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: amount')
     if (Math.abs(Math.round(amount * 1e8) - amount * 1e8) > 1e-3) fail(400, 'GATEX_INVALID_AMOUNT', 'invalid amount')
@@ -545,8 +551,8 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     if (notes.length > 500) fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: notes')
     const hdr = (c.headers as { get?: (n: string) => unknown; [k: string]: unknown })
     const key = String((typeof hdr.get === 'function' ? hdr.get('Idempotency-Key') : undefined) ?? hdr['Idempotency-Key'] ?? '').trim()
-    const from = kind === 'reclaim' ? m.native_user_id : kind === 'mint' ? null : a.nativeId
-    const to = kind === 'reclaim' ? a.nativeId : m.native_user_id
+    const from = kind === 'reclaim' || kind === 'deduct' ? m.native_user_id : kind === 'mint' ? null : a.nativeId
+    const to = kind === 'reclaim' ? a.nativeId : kind === 'deduct' ? null : m.native_user_id
     const sig = `${kind}|${from}|${to}|${amount}|${notes}`
     if (key) {
       const prior = ledger.find((r) => r.key === key && r.actorNative === a.nativeId)
@@ -555,15 +561,18 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
         return ledgerRow(prior, a.nativeId)
       }
     }
-    if (kind !== 'mint') {
+    if (platformOnly) {
+      if (m.status !== 'active') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
+    } else {
       if (a.nativeId === m.native_user_id) fail(403, 'GATEX_SELF_TARGET', 'you cannot target yourself')
       if (m.status === 'removed') fail(409, 'GATEX_INVALID_STATE', 'invalid state transition')
     }
     const bal = (id: number | null) => (id === null ? Infinity : balances.get(id) ?? 0)
+    if (kind === 'deduct' && bal(from) < amount) fail(409, 'GATEX_MEMBER_BALANCE_INSUFFICIENT', "the member's balance is lower than the deduction")
     if (from !== null && bal(from) < amount) fail(409, 'GATEX_INSUFFICIENT_BALANCE', 'insufficient balance')
-    if (bal(to) < 0 && bal(to) + amount < 0) fail(409, 'GATEX_RECIPIENT_BALANCE_NEGATIVE', "the recipient's balance would remain negative")
+    if (to !== null && bal(to) < 0 && bal(to) + amount < 0) fail(409, 'GATEX_RECIPIENT_BALANCE_NEGATIVE', "the recipient's balance would remain negative")
     if (from !== null) balances.set(from, +(bal(from) - amount).toFixed(8))
-    balances.set(to, +(bal(to) + amount).toFixed(8))
+    if (to !== null) balances.set(to, +(bal(to) + amount).toFixed(8))
     const row = {
       id: seq.ledger++,
       kind,
@@ -1204,6 +1213,12 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       if (!a.platform) fail(403, 'GATEX_FORBIDDEN', 'forbidden')
       const body = (raw ?? {}) as Record<string, unknown>
       return movement(c, body, 'mint', idOf(c, 'members'))
+    },
+    'POST /gatex/admin/members/:id/deduct': (c, raw) => {
+      const a = ctx.actor(c)
+      if (!a.platform) fail(403, 'GATEX_FORBIDDEN', 'forbidden')
+      const body = (raw ?? {}) as Record<string, unknown>
+      return movement(c, body, 'deduct', idOf(c, 'members'))
     },
     /** Test hook: the balance of an upstream row. */
     'GET /__mock/balance': () => Object.fromEntries(balances)

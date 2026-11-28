@@ -1,4 +1,4 @@
-/** GateX team API (backend/internal/gatex/httpapi/api.go: /api/v1/gatex/team/*, /admin/members/:id/mint). */
+/** GateX team API (backend/internal/gatex/httpapi/api.go: /api/v1/gatex/team/*, /admin/members/:id/mint|deduct). */
 import type { AxiosResponse } from 'axios'
 import { http } from './http'
 import type {
@@ -145,6 +145,15 @@ export async function transferBalance(id: number, body: BalanceBody, idempotency
 /** Platform only: create balance on the member's row. */
 export async function mintBalance(id: number, body: { amount: number; notes?: string }, idempotencyKey: string): Promise<LedgerRow> {
   return (await http.post<LedgerRow>(`/gatex/admin/members/${id}/mint`, body, { headers: { 'Idempotency-Key': idempotencyKey } })).data
+}
+
+/**
+ * Platform only: take balance off the member's row (the counterpart of mint; the money leaves the system, a
+ * ledger row of kind `deduct` with the member as `from` and no `to`). Same body and idempotency rules as mint;
+ * 409 GATEX_MEMBER_BALANCE_INSUFFICIENT when the amount is more than the member's balance.
+ */
+export async function deductBalance(id: number, body: { amount: number; notes?: string }, idempotencyKey: string): Promise<LedgerRow> {
+  return (await http.post<LedgerRow>(`/gatex/admin/members/${id}/deduct`, body, { headers: { 'Idempotency-Key': idempotencyKey } })).data
 }
 
 export interface TransfersParams {

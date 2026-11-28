@@ -373,7 +373,10 @@ export interface PersonInfo {
 
 /** dto.go personListItemDTO (GET /admin/users) */
 export interface PersonListItem extends PersonInfo {
+  /** The person's non-removed memberships in live teams. */
   membership_count: number
+  /** The sum of the upstream balances of those memberships (each membership is its own upstream account). */
+  balance: number
 }
 
 /** dto.go personLogoutDTO (POST /admin/users/:id/force-logout; a 500 carries it as `data`) */
@@ -431,7 +434,11 @@ export interface MemberKey {
   quota_used: number
 }
 
-export type TransferKind = 'transfer' | 'reclaim' | 'mint' | string
+/**
+ * transfer / reclaim: between an administrator and a member; mint: a platform administrator creates balance on a
+ * member (no `from`); deduct: a platform administrator takes balance off a member (no `to`, the money leaves).
+ */
+export type TransferKind = 'transfer' | 'reclaim' | 'mint' | 'deduct' | string
 
 /**
  * dto.go:141 transferDTO. `from`/`to` are NATIVE (upstream) user ids (teamsvc/balance.go), `actor_member_id` is a member id.

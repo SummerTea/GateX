@@ -1048,7 +1048,15 @@ export default {
       deleteFailed: '用户未删除',
       enabled: '账号已启用',
       disabled: '账号已停用',
-      empty: '暂无账号'
+      empty: '暂无账号',
+      balance: '余额',
+      topUp: '充值',
+      deduct: '扣减余额',
+      balanceHistory: '余额记录',
+      balanceHistoryTitle: '{name} 的余额记录',
+      noTeamBalance: '该用户未加入团队，没有可操作的账号',
+      membershipInactive: '该成员关系已停用，不能充值或扣减',
+      membershipRemoved: '该成员关系已移除'
     },
     settings: {
       switch: {
@@ -1263,6 +1271,7 @@ export default {
     ADMIN_COMPLIANCE_INVALID_PHRASE: '确认语句与要求的不一致',
     GATEX_TAMPERED_ADMIN_ROW: '该成员的上游账号带有管理员角色，请先在上游处理',
     GATEX_INSUFFICIENT_BALANCE: '余额不足',
+    GATEX_MEMBER_BALANCE_INSUFFICIENT: '扣减金额超过该账号的余额',
     GATEX_RECIPIENT_BALANCE_NEGATIVE: '对方余额为负，调入金额需至少补足欠额',
     GATEX_KEY_ADMIN_LOCKED: '此密钥已被管理员停用，请联系团队管理员',
     GATEX_LIMITS_CHANGED: '其他管理员已修改此成员的限额，请载入最新限额后重试',
@@ -1708,7 +1717,9 @@ export default {
       roleChanged: '角色已调整',
       granted: '已调拨额度',
       reclaimed: '已收回额度',
-      minted: '已发放额度'
+      minted: '已发放额度',
+      toppedUp: '已充值',
+      deducted: '已扣减余额'
     },
     members: {
       team: '团队',
@@ -1733,6 +1744,7 @@ export default {
       balance: '额度调拨',
       transfers: '调拨记录',
       mint: '发放额度',
+      deduct: '扣减余额',
       disable: '停用',
       enable: '启用',
       disableMessage: '停用「{name}」后，该成员的密钥将立即失效。确定停用吗？',
@@ -1757,6 +1769,21 @@ export default {
     balance: {
       title: '额度调拨：{name}',
       mintTitle: '发放额度：{name}',
+      topUpTitle: '充值：{name}',
+      deductTitle: '扣减余额：{name}',
+      account: '团队账号',
+      accountPlaceholder: '选择要操作的团队账号',
+      accountRequired: '请选择团队账号',
+      accountHelp: '每个团队身份是一个独立的账号，余额分别计算',
+      noLiveAccount: '该用户没有可操作的团队账号：成员关系均已停用或已移除。',
+      current: '当前余额',
+      after: '操作后余额',
+      all: '全部',
+      deductNote: '扣减的余额直接从该账号扣除，不转入任何账号。',
+      noBalance: '该账号没有可扣减的余额',
+      exceedsBalance: '超过该账号当前余额',
+      unknownMint: '没有收到结果，充值可能已经生效。请先到余额记录确认；确认未生效再点击确认重试，重试沿用同一个操作编号，不会重复充值。',
+      unknownDeduct: '没有收到结果，扣减可能已经生效。请先到余额记录确认；确认未生效再点击确认重试，重试沿用同一个操作编号，不会重复扣减。',
       own: '我的可用余额',
       member: '成员余额',
       exceedsMember: '超过成员当前余额',
@@ -1779,7 +1806,7 @@ export default {
       empty: '暂无记录',
       external: '团队外账号',
       unknownAccount: '账号 #{id}',
-      kind: { transfer: '调拨', reclaim: '收回', mint: '发放' },
+      kind: { transfer: '调拨', reclaim: '收回', mint: '发放', deduct: '扣减' },
       note: { removedMember: '移除成员时回收', settle: '结清' },
       col: { time: '时间', kind: '类型', amount: '金额', from: '转出', to: '转入', notes: '备注' }
     },

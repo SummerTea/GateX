@@ -1,48 +1,45 @@
 <template>
   <GxDrawer :show="show" :title="t('platform.users.membershipsTitle', { name: person?.email ?? '' })" :width="920" @close="emit('close')">
-    <div class="space-y-3">
-      <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
-        <template #cell-team="{ row }">
-          <span class="font-medium text-fg">{{ row.team.name }}</span>
-          <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
-        </template>
-        <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
-        <template #cell-status="{ row }"><GxStatusBadge :status="shown(row as MemberView) === 'active' ? 'active' : shown(row as MemberView) === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${shown(row as MemberView)}`)" data-test="membership-status" /></template>
-        <template #cell-balance="{ row }"><span class="tabular-nums" data-test="membership-balance">{{ formatMoney(row.balance, 4) }}</span></template>
-        <template #cell-actions="{ row }">
-          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
-          <div class="flex flex-wrap items-center justify-start gap-2">
-            <!-- A removed membership whose upstream row still holds (or owes) balance: it blocks deleting the person and the team until settled. -->
-            <template v-if="row.status === 'removed'">
-              <span v-if="settled[row.id]" class="text-caption text-success-700" data-test="settled">{{ settled[row.id] }}</span>
-              <GxButton v-else-if="row.balance !== 0" variant="text" size="sm" :loading="busy.has(row.id)" :aria-label="t('house.outcome.settle')" :title="t('house.outcome.settle')" data-test="settle" @click="askSettle = row">
-                <template #icon><GxIcon name="success" /></template>
-              </GxButton>
-              <span v-else class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
-            </template>
-            <template v-else>
-              <!-- AIStack: a disabled action says why in its tooltip; the reason is read out, not printed in the cell -->
-              <span v-if="lockReason(row)" class="sr-only" data-test="logout-reason">{{ lockReason(row) }}</span>
-              <GxButton variant="text" size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" :aria-label="t('team.members.forceLogout')" :title="lockReason(row) ? `${t('team.members.forceLogout')}（${lockReason(row)}）` : t('team.members.forceLogout')" data-test="force-logout" @click="ask = row">
-                <template #icon><GxIcon name="logoutRight" /></template>
-              </GxButton>
-            </template>
-          </div>
-        </template>
-        <template #empty><TableEmpty :error="error" :title="t('platform.users.noMemberships')" @retry="load" /></template>
-      </GxDataTable>
-    </div>
+    <RowActionsProvider>
+      <div class="space-y-3" data-focus-fallback tabindex="-1">
+        <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
+          <template #cell-team="{ row }">
+            <span class="font-medium text-fg">{{ row.team.name }}</span>
+            <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
+          </template>
+          <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
+          <template #cell-status="{ row }"><GxStatusBadge :status="shown(row as MemberView) === 'active' ? 'active' : shown(row as MemberView) === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${shown(row as MemberView)}`)" data-test="membership-status" /></template>
+          <template #cell-balance="{ row }"><span class="tabular-nums" data-test="membership-balance">{{ formatMoney(row.balance, 4) }}</span></template>
+          <template #cell-actions="{ row }">
+            <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+            <div class="flex flex-wrap items-center justify-start gap-2">
+              <!-- A removed membership whose upstream row still holds (or owes) balance: it blocks deleting the person and the team until settled. -->
+              <template v-if="row.status === 'removed'">
+                <span v-if="settled[row.id]" class="text-caption text-success-700" data-test="settled">{{ settled[row.id] }}</span>
+                <GxButton v-else-if="row.balance !== 0" variant="text" size="sm" :loading="busy.has(row.id)" :aria-label="t('house.outcome.settle')" :title="t('house.outcome.settle')" data-test="settle" @click="askSettle = row">
+                  <template #icon><GxIcon name="success" /></template>
+                </GxButton>
+                <span v-else class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
+              </template>
+              <!-- A live membership: 充值 inline, 扣减余额 and 强制下线 behind ⋮ (AIStack: three actions or more, the first inline) -->
+              <RowActions v-else :items="menuItems(row as MemberView)" :handler="(k) => onAction(k, row as MemberView)" />
+            </div>
+          </template>
+          <template #empty><TableEmpty :error="error" :title="t('platform.users.noMemberships')" @retry="load" /></template>
+        </GxDataTable>
+      </div>
+    </RowActionsProvider>
   </GxDrawer>
 
-  <GxConfirmDialog
-    :show="!!ask"
-    danger
-    :title="t('team.members.forceLogout')"
-    :message="t('platform.users.forceLogoutMessage', { name: person?.email ?? '', team: ask?.team.name ?? '' })"
-    :confirm-text="t('team.members.forceLogout')"
-    :cancel-text="t('common.cancel')"
-    @confirm="forceLogout"
-    @cancel="ask = null"
+  <BalanceDialog
+    :show="balance.open"
+    :mode="balance.mode"
+    :member-id="balance.row?.id ?? null"
+    :label="balance.row ? `${person?.email ?? ''}（${balance.row.team.name}）` : ''"
+    :member-balance="balance.row?.balance ?? null"
+    top-up
+    @close="balance.open = false"
+    @done="onBalanceDone"
   />
   <GxConfirmDialog
     :show="!!askSettle"
@@ -64,12 +61,14 @@ import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo } from '@/api/types'
 import { GxButton, GxConfirmDialog, GxDataTable, GxDrawer, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
-import { displayStatus, formatMoney, TableEmpty } from '@/components/house'
+import { displayStatus, formatMoney, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
+import BalanceDialog from '@/views/team/BalanceDialog.vue'
 import { settleHeld } from './settle'
 
 const props = defineProps<{ show: boolean; person: PersonInfo | null }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+/** `changed`: a balance moved (the users list shows the sum of the memberships' balances). */
+const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void }>()
 const { t } = useI18n()
 const toast = useToast()
 const session = useSessionStore()
@@ -77,7 +76,6 @@ const session = useSessionStore()
 const rows = ref<MemberView[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
-const ask = ref<MemberView | null>(null)
 const busy = reactive(new Set<number>())
 let seq = 0
 
@@ -151,18 +149,47 @@ function lockReason(row: MemberView): string | undefined {
   return undefined
 }
 
-async function forceLogout() {
-  const row = ask.value
-  ask.value = null
-  if (!row) return
-  busy.add(row.id)
-  try {
-    await forceLogoutMember(row.id)
-    toast.success(t('team.toast.loggedOut'))
-  } catch (e) {
-    toast.error(errorMessage(e))
-  } finally {
-    busy.delete(row.id)
+/**
+ * 充值 / 扣减余额 (platform only, POST /gatex/admin/members/:id/mint|deduct) need an active membership: the
+ * server refuses the others. 强制下线 is refused for the administrator's own membership.
+ */
+function menuItems(row: MemberView): RowMenuItem[] {
+  const inactive = row.status === 'active' ? undefined : t('platform.users.membershipInactive')
+  const locked = lockReason(row)
+  return [
+    { key: 'topUp', label: t('platform.users.topUp'), icon: 'addCircle', disabled: !!inactive, title: inactive },
+    { key: 'deduct', label: t('platform.users.deduct'), icon: 'subtractCircle', disabled: !!inactive, title: inactive },
+    {
+      key: 'logout',
+      label: t('team.members.forceLogout'),
+      icon: 'logoutRight',
+      disabled: !!locked,
+      title: locked,
+      confirm: { title: t('team.members.forceLogout'), message: t('platform.users.forceLogoutMessage', { name: props.person?.email ?? '', team: row.team.name }) }
+    }
+  ]
+}
+
+const balance = reactive<{ open: boolean; mode: 'mint' | 'deduct'; row: MemberView | null }>({ open: false, mode: 'mint', row: null })
+
+async function onAction(key: string, row: MemberView): Promise<void> {
+  if (key === 'topUp' || key === 'deduct') {
+    balance.row = row
+    balance.mode = key === 'topUp' ? 'mint' : 'deduct'
+    balance.open = true
+  } else if (key === 'logout') {
+    try {
+      await forceLogoutMember(row.id)
+      toast.success(t('team.toast.loggedOut'))
+    } catch (e) {
+      toast.error(errorMessage(e))
+    }
   }
+}
+
+async function onBalanceDone() {
+  balance.open = false
+  emit('changed')
+  await load()
 }
 </script>

@@ -36,9 +36,11 @@ const props = withDefaults(
     disabled?: boolean
     /** antd `danger` on a default button: the red outline (a destructive row action). */
     danger?: boolean
+    /** antd autoInsertSpace; AIStack turns it off on the filter row's 搜索 and 重置 ("搜索", not "搜 索"). */
+    autoInsertSpace?: boolean
     type?: 'button' | 'submit' | 'reset'
   }>(),
-  { variant: 'default', size: 'md', loading: false, disabled: false, danger: false, type: 'button' }
+  { variant: 'default', size: 'md', loading: false, disabled: false, danger: false, autoInsertSpace: true, type: 'button' }
 )
 
 const slots = useSlots()
@@ -49,7 +51,7 @@ onMounted(installIconTooltips)
 /** antd Button autoInsertSpace: /^[一-龥]{2}$/ as the only child, no icon, not a text / link button. */
 const TWO_CJK = /^[一-龥]{2}$/
 function spaced(nodes: VNode[] | undefined): string | null {
-  if (!nodes || slots.icon || props.variant === 'text' || props.variant === 'link') return null
+  if (!props.autoInsertSpace || !nodes || slots.icon || props.variant === 'text' || props.variant === 'link') return null
   const real = nodes.filter((n) => n.type !== Comment && !(n.type === Text && !String(n.children).trim()))
   if (real.length !== 1 || real[0].type !== Text) return null
   const label = String(real[0].children).trim()

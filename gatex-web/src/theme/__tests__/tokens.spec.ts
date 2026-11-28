@@ -18,7 +18,7 @@ describe('tokens -> tailwind', () => {
     expect(resolved.theme.spacing.ctl).toBe('30px')
     expect(resolved.theme.spacing.tr).toBe('48px')
     expect(resolved.theme.borderRadius.DEFAULT).toBe('4px')
-    expect(resolved.theme.width['drawer-lg']).toBe('960px')
+    expect(resolved.theme.spacing.sidebar).toBe('240px')
     expect(resolved.darkMode).toBe('class')
   })
 })

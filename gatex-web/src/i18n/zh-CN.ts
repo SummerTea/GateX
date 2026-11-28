@@ -1069,6 +1069,7 @@ export default {
     },
     system: {
       pending: '待同步队列',
+      pendingSubtitle: '等待写入上游的变更，失败的会自动重试',
       refresh: '刷新',
       drain: '立即处理',
       queueCount: '待处理',
@@ -1094,8 +1095,10 @@ export default {
         }
       },
       preflight: '启动自检',
+      preflightSubtitle: '服务启动时检查的配置风险，出现时请按提示处理',
       preflightOk: '全部检查通过',
       reconcile: '对账',
+      reconcileSubtitle: '逐行比对 GateX 与上游，修复不一致的状态和分组',
       containTampered: '同时隔离被篡改的管理员行',
       warn: {
         ACCESS_TOKEN_LIFETIME: '访问令牌有效期超过 15 分钟：退出登录、移除成员和停用团队无法立即收回已签发的令牌。请把 jwt.access_token_expire_minutes 设为 15 或更小。',

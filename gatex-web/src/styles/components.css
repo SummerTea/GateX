@@ -780,14 +780,15 @@ input[type='radio'].gx-radio:disabled {
   font-family: SimSun, sans-serif;
   line-height: 1;
 }
+/* antd .ant-form-item-extra：紧贴控件（无上距），最小高度 controlHeightSM 24px */
 .gx-form-help {
-  margin-top: 4px;
+  min-height: var(--control-height-sm);
   font-size: var(--font-size);
   line-height: var(--line-height);
   color: var(--color-text-description);
 }
+/* antd .ant-form-item-explain：同样紧贴控件 */
 .gx-form-error {
-  margin-top: 4px;
   font-size: var(--font-size);
   line-height: var(--line-height);
   color: var(--color-error);

@@ -1,13 +1,15 @@
 <template>
   <Page>
-    <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="pending-card">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="gx-card-title">{{ t('platform.system.pending') }}</h2>
-        <div class="flex items-center gap-2">
-          <GxButton :loading="pending.loading.value" data-test="pending-refresh" @click="pending.reload">{{ t('platform.system.refresh') }}</GxButton>
-          <GxButton variant="primary" :loading="draining" :disabled="!canDrain" :title="canDrain ? undefined : drainReason" data-test="drain" @click="drain">{{ t('platform.system.drain') }}</GxButton>
-        </div>
-      </div>
+    <!-- AIStack cards: CardHeader (title, subtitle, actions on the right), as the flags card below -->
+    <section class="gx-card space-y-3 p-4" data-test="pending-card">
+      <CardHeader :title="t('platform.system.pending')" :subtitle="t('platform.system.pendingSubtitle')" class="!mb-0">
+        <template #action>
+          <div class="flex items-center gap-2">
+            <GxButton :loading="pending.loading.value" data-test="pending-refresh" @click="pending.reload">{{ t('platform.system.refresh') }}</GxButton>
+            <GxButton variant="primary" :loading="draining" :disabled="!canDrain" :title="canDrain ? undefined : drainReason" data-test="drain" @click="drain">{{ t('platform.system.drain') }}</GxButton>
+          </div>
+        </template>
+      </CardHeader>
       <GxAlert v-if="pending.error.value" type="warning" data-test="pending-error">
         <span>{{ pending.error.value }}</span>
         <template #action><GxButton size="sm" @click="pending.reload">{{ t('house.list.retry') }}</GxButton></template>
@@ -23,11 +25,12 @@
       </GxAlert>
     </section>
 
-    <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="preflight-card">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="gx-card-title">{{ t('platform.system.preflight') }}</h2>
-        <GxButton :loading="preflight.loading.value" data-test="preflight-refresh" @click="preflight.reload">{{ t('platform.system.refresh') }}</GxButton>
-      </div>
+    <section class="gx-card space-y-3 p-4" data-test="preflight-card">
+      <CardHeader :title="t('platform.system.preflight')" :subtitle="t('platform.system.preflightSubtitle')" class="!mb-0">
+        <template #action>
+          <GxButton :loading="preflight.loading.value" data-test="preflight-refresh" @click="preflight.reload">{{ t('platform.system.refresh') }}</GxButton>
+        </template>
+      </CardHeader>
       <GxAlert v-if="preflight.error.value" type="warning" data-test="preflight-error">
         <span>{{ preflight.error.value }}</span>
         <template #action><GxButton size="sm" @click="preflight.reload">{{ t('house.list.retry') }}</GxButton></template>
@@ -48,8 +51,8 @@
 
     <FeatureFlagsCard />
 
-    <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="reconcile-card">
-      <h2 class="gx-card-title">{{ t('platform.system.reconcile') }}</h2>
+    <section class="gx-card space-y-3 p-4" data-test="reconcile-card">
+      <CardHeader :title="t('platform.system.reconcile')" :subtitle="t('platform.system.reconcileSubtitle')" class="!mb-0" />
       <label class="gx-check-label items-start">
         <input v-model="containTampered" type="checkbox" class="gx-checkbox mt-0.5" data-test="contain-tampered" />
         <span>{{ t('platform.system.containTampered') }}</span>
@@ -92,7 +95,7 @@ import { containMember, drainPending, pendingStats, preflight as fetchPreflight,
 import { errorMessage } from '@/api/errors'
 import type { DrainResult, ReconcileReport } from '@/api/types'
 import { GxAlert, GxButton, GxConfirmDialog, GxSkeleton, GxStatCard, GxTag, useToast } from '@/components/base'
-import { formatDuration, Page } from '@/components/house'
+import { CardHeader, formatDuration, Page } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import FeatureFlagsCard from './FeatureFlagsCard.vue'

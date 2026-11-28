@@ -83,6 +83,8 @@ var (
 	// result and offers no unguarded credit, so a member whose balance is below
 	// zero can only be credited with at least the shortfall.
 	ErrRecipientBalanceNegative = errors.New("teamsvc: recipient balance would remain negative")
+	// ErrMemberBalanceInsufficient: a deduction is larger than the member's balance.
+	ErrMemberBalanceInsufficient = errors.New("teamsvc: member balance lower than the deduction")
 	// ErrProjectionIncomplete: the GateX change committed but some upstream
 	// rows could not be updated; Reconcile repairs them.
 	ErrProjectionIncomplete = errors.New("teamsvc: upstream projection incomplete")

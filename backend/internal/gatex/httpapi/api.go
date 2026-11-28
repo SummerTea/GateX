@@ -199,6 +199,7 @@ func (a *API) Register(r gin.IRouter) {
 	ad.POST("/users/:id/reset-password", a.resetPassword)
 	ad.POST("/users/:id/force-logout", a.forceLogoutUser)
 	ad.POST("/members/:id/mint", a.mint)
+	ad.POST("/members/:id/deduct", a.deduct)
 	ad.POST("/members/:id/contain", a.contain)
 	ad.POST("/members/:id/settle", a.settleMember)
 	ad.GET("/native-users/resolve", a.resolveNativeUsers)

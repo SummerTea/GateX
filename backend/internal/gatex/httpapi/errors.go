@@ -108,6 +108,7 @@ var errTable = []errEntry{
 	{err: teamsvc.ErrTamperedAdminRow, status: http.StatusConflict, reason: "GATEX_TAMPERED_ADMIN_ROW", msg: "the member's upstream row has the admin role; fix it upstream first"},
 	{err: teamsvc.ErrInsufficientBalance, status: http.StatusConflict, reason: "GATEX_INSUFFICIENT_BALANCE", msg: "insufficient balance"},
 	{err: teamsvc.ErrRecipientBalanceNegative, status: http.StatusConflict, reason: "GATEX_RECIPIENT_BALANCE_NEGATIVE", msg: "the recipient's balance would remain negative"},
+	{err: teamsvc.ErrMemberBalanceInsufficient, status: http.StatusConflict, reason: "GATEX_MEMBER_BALANCE_INSUFFICIENT", msg: "the member's balance is lower than the deduction"},
 	{err: teamsvc.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_INVALID_INPUT", msg: "invalid input"},
 	{err: teamsvc.ErrLockInTransaction, status: http.StatusInternalServerError, reason: reasonInternal, msg: "internal error"},
 

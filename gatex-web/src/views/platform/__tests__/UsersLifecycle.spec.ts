@@ -220,6 +220,6 @@ describe('成员关系: settle a removed membership', () => {
     click(rowOf('bob@gatex.dev').querySelector('[data-test=row-inline]'))
     await waitFor(() => $$('[data-test=membership-balance]').length > 0)
     expect($('[data-test=settle]')).toBeNull()
-    expect($('[data-test=force-logout]')).not.toBeNull()
+    expect($('.drawer-panel [data-test=row-actions]')).not.toBeNull()
   })
 })

@@ -6,7 +6,7 @@ import { setMockFault } from '@/api/mock'
 import { setMockBalance, setMockClaimed, setMockFrozen } from '@/api/mock/teamData'
 import { adminTransfers, listLeftovers } from '@/api/billing'
 import { http } from '@/api/http'
-import { createMember, createTeam, deleteTeam, removeMember } from '@/api/team'
+import { createMember, createTeam, deductBalance, deleteTeam, removeMember } from '@/api/team'
 import { mintBalance, reclaimBalance, transferBalance } from './seedLedger'
 import { $, $$, btn, click, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { cellsOf, openBilling, tableRows, text } from './billingHelpers'
@@ -106,6 +106,22 @@ describe('账单 & 充值 · 全平台', () => {
 })
 
 describe('账单 & 充值 · 全平台流水', () => {
+  it('a deduct is 扣减 with the member as 转出 and nobody as 转入; kind=deduct is asked of the server', async () => {
+    await open('/billing/all?tab=transfers', async () => {
+      await mintBalance(10, 7, 'dd1')
+      await deductBalance(4, { amount: 2.5, notes: '退款' }, 'dd2')
+    }, 'platform-transfers-table')
+    await waitFor(() => cellsOf(tableRows('platform-transfers-table')[0])[3].includes('Bob'))
+    const [deduct, mint] = tableRows('platform-transfers-table').map(cellsOf)
+    expect([deduct[1], deduct[2], deduct[4], deduct[5]]).toEqual(['扣减', '$2.5000', '-', '退款'])
+    expect([mint[1], mint[3]]).toEqual(['发放', '-'])
+    await pickOption(labelFor('类型'), '扣减')
+    await waitFor(() => transferCalls().some((c) => c.params.kind === 'deduct'))
+    await waitFor(() => tableRows('platform-transfers-table').length === 1)
+    expect(page.router.currentRoute.value.query.kind).toBe('deduct')
+    expect(cellsOf(tableRows('platform-transfers-table')[0])[1]).toBe('扣减')
+  })
+
   const seed = async () => {
     await transferBalance(4, 10, 's1', '季度补充')
     await reclaimBalance(4, 4, 's2')

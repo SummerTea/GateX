@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <!-- AIStack feedback: an antd message pill (top centre) for successes and infos -->
+    <!-- AIStack feedback: an antd message pill (top centre) for successes and infos; no close button, it goes by itself -->
     <div class="pointer-events-none fixed inset-x-0 top-2 z-[100000] flex flex-col items-center gap-2 px-3">
       <TransitionGroup
         enter-active-class="transition ease-out duration-200"
@@ -22,9 +22,6 @@
         >
           <span :class="['flex h-5 shrink-0 items-center', accentText[toast.type]]"><GxIcon :name="iconName[toast.type]" size="16px" /></span>
           <p class="min-w-0 text-body text-fg">{{ toast.message }}</p>
-          <button type="button" class="overlay-close -mr-1 h-5 w-5" :aria-label="t('common.closeNotification')" @click="remove(toast.id)">
-            <GxIcon name="close" size="12px" />
-          </button>
         </div>
       </TransitionGroup>
     </div>

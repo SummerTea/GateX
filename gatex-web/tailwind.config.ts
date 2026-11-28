@@ -91,14 +91,6 @@ export default {
         'ctl-lg': '40px',
         th: '36px',
         tr: '48px'
-      },
-      width: {
-        'drawer-sm': '400px',
-        drawer: '600px',
-        'drawer-lg': '960px',
-        'modal-sm': '400px',
-        modal: '520px',
-        'modal-lg': '720px'
       }
     }
   },

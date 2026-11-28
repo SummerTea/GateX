@@ -20,7 +20,7 @@
     <section class="gx-card p-4" data-test="profile-password">
       <CardHeader :title="t('auth.changePassword')" :subtitle="t('profile.passwordSubtitle')" />
       <!-- Remounted after a change: neither password stays in the page. -->
-      <ProfilePasswordForm :key="passwordForm" @done="passwordForm++" />
+      <ChangePasswordForm :key="passwordForm" layout="card" @done="passwordForm++" />
     </section>
 
     <section class="gx-card p-4" data-test="profile-memberships">
@@ -49,7 +49,7 @@ import { errorMessage } from '@/api/errors'
 import { GxButton, GxDataTable, GxInput, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import { CardHeader, formatDateTime, Page } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
-import ProfilePasswordForm from './ProfilePasswordForm.vue'
+import ChangePasswordForm from '@/views/auth/ChangePasswordForm.vue'
 
 const { t } = useI18n()
 const toast = useToast()

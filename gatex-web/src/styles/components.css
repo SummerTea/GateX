@@ -684,13 +684,15 @@ input[type='radio'].gx-radio:disabled {
   padding: 0 11px;
   border-radius: var(--border-radius-sm);
   font-size: var(--font-size);
-  line-height: var(--line-height);
+  /* antd Segmented label: line-height = item height (26px; small 20px) */
+  line-height: calc(var(--control-height) - 4px);
   color: var(--segmented-item-color);
   cursor: pointer;
   white-space: nowrap;
 }
 .gx-segmented-sm .gx-segmented-item {
   min-height: calc(var(--control-height-sm) - 4px);
+  line-height: calc(var(--control-height-sm) - 4px);
   padding: 0 7px;
 }
 .gx-segmented-item:hover:not(.is-selected):not(:disabled):not([aria-disabled='true']) {

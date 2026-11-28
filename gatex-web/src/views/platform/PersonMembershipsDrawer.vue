@@ -21,7 +21,8 @@
               <span v-else class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
             </template>
             <template v-else>
-              <span v-if="lockReason(row)" class="text-caption text-fg-muted" data-test="logout-reason">{{ lockReason(row) }}</span>
+              <!-- AIStack: a disabled action says why in its tooltip; the reason is read out, not printed in the cell -->
+              <span v-if="lockReason(row)" class="sr-only" data-test="logout-reason">{{ lockReason(row) }}</span>
               <GxButton variant="text" size="sm" :disabled="!!lockReason(row)" :loading="busy.has(row.id)" :aria-label="t('team.members.forceLogout')" :title="lockReason(row) ? `${t('team.members.forceLogout')}（${lockReason(row)}）` : t('team.members.forceLogout')" data-test="force-logout" @click="ask = row">
                 <template #icon><GxIcon name="logoutRight" /></template>
               </GxButton>

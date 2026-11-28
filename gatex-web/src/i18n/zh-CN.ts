@@ -19,7 +19,14 @@ export default {
     closeDialog: '关闭对话框',
     closeNotification: '关闭通知',
     closeDrawer: '关闭抽屉',
-    more: '更多'
+    // the default title of a notification card (AIStack notify / notifyError)
+    noticeError: '操作失败',
+    noticeWarning: '请注意',
+    noticeSuccess: '操作成功',
+    noticeInfo: '提示',
+    more: '更多',
+    actions: '操作',
+    columnSettings: '列设置'
   },
   empty: {
     noData: '暂无数据'
@@ -791,7 +798,10 @@ export default {
     nameRequired: '请输入姓名',
     nameSaved: '姓名已保存',
     memberships: '我的团队',
-    current: '当前'
+    current: '当前',
+    accountSubtitle: '登录邮箱与在平台中显示的姓名',
+    passwordSubtitle: '新密码长度为 8 至 72 位，且不能与当前密码相同',
+    membershipsSubtitle: '你所在的团队、角色与成员状态'
   },
   duration: { s: '{s} 秒', m: '{m} 分钟', h: '{h} 小时', hm: '{h} 小时 {m} 分钟', d: '{d} 天', dh: '{d} 天 {h} 小时' },
   compliance: {
@@ -1046,6 +1056,13 @@ export default {
         ops_monitoring_enabled: '运维监控',
         allow_user_view_error_requests: '成员查看错误请求'
       },
+      title: '功能开关',
+      subtitle: '切换后立即保存，对全平台生效',
+      desc: {
+        model_plaza_enabled: '开启后，成员可在模型目录中查看各分组的模型与价格',
+        ops_monitoring_enabled: '开启后，运维监控显示吞吐、错误与延迟',
+        allow_user_view_error_requests: '开启后，成员可在调用明细中查看自己的错误请求'
+      },
       lockedByConfig: '已被服务器配置关闭',
       saved: '已保存',
       saveFailed: '保存失败'
@@ -1067,7 +1084,14 @@ export default {
         ops_monitoring: '运维监控',
         payment: '支付',
         backend_mode: '后端模式',
-        openSettings: '前往系统设置'
+        openSettings: '前往系统设置',
+        subtitle: '只读，模型广场与运维监控在系统设置中修改',
+        desc: {
+          model_plaza: '开启后，成员可在模型目录中查看各分组的模型与价格',
+          ops_monitoring: '开启后，运维监控显示吞吐、错误与延迟',
+          payment: '上游控制台的在线支付，GateX 没有对应的页面与开关',
+          backend_mode: '开启后会拦截所有非管理员用户，须保持关闭'
+        }
       },
       preflight: '启动自检',
       preflightOk: '全部检查通过',

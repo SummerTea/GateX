@@ -64,11 +64,13 @@ describe('SystemView', () => {
     await mount(async () => setMockFlags({ model_plaza_enabled: false, ops_monitoring_enabled: true, payment_enabled: true, backend_mode_enabled: true }))
     await waitFor(() => !!$('[data-test=flags-list]'))
     expect(cap.where('GET', '/admin/settings')).toHaveLength(1)
-    const row = (k: string) => $(`[data-test=flag-${k}]`)!.textContent
+    // each flag: its name and its state, with a description under them
+    const row = (k: string) => [`[data-test=flag-${k}] dt`, `[data-test=flag-${k}] .gx-tag`].map((sel) => $(sel)!.textContent!.trim()).join('')
     expect(row('model_plaza')).toBe('模型广场已关闭')
     expect(row('ops_monitoring')).toBe('运维监控已开启')
     expect(row('payment')).toBe('支付已开启')
     expect(row('backend_mode')).toBe('后端模式已开启')
+    expect($$('[data-test=flags-list] dd.gx-form-help').filter((d) => d.textContent!.trim() !== '')).toHaveLength(4)
     expect($('[data-test=flags-console-link]')).toBeNull()
     expect(($('[data-test=flags-settings-link]') as HTMLAnchorElement).getAttribute('href')).toBe('/platform/settings')
     expect($('[data-test=flags-card] input, [data-test=flags-card] [role=switch]')).toBeNull() // nothing to toggle

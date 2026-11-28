@@ -1,28 +1,36 @@
 <template>
   <Page>
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-      <section class="rounded-lg border border-border bg-surface p-4" data-test="settings-features">
-        <PanelError v-if="switches.error.value && !current" :message="switches.error.value" data-test="settings-error" @retry="switches.reload" />
-        <GxSkeleton v-else-if="!current" height="120px" />
-        <div v-else class="space-y-3">
-          <label
-            v-for="key in SYSTEM_SWITCHES"
-            :key="key"
-            class="flex items-center justify-between gap-4 rounded border border-border px-3 py-2 text-body text-fg"
-            :data-test="`switch-${key}`"
-            :data-locked="locked.has(key) ? 'true' : undefined"
-            :title="locked.has(key) ? t('platform.settings.lockedByConfig') : undefined"
-          >
-            <span>{{ t(`platform.settings.switch.${key}`) }}</span>
+    <!-- AIStack settings template (偏好设置 / 消息通知): a card with a title and subtitle, each switch a labelled form item
+         (label above, the switch, its description under it) in a grid. A flip is saved at once, so there is no 保存 footer;
+         the rows are 24px apart (antd's item margin) with nothing after the last one. -->
+    <section class="gx-card p-4" data-test="settings-features">
+      <CardHeader :title="t('platform.settings.title')" :subtitle="t('platform.settings.subtitle')" />
+      <PanelError v-if="switches.error.value && !current" :message="switches.error.value" data-test="settings-error" @retry="switches.reload" />
+      <GxSkeleton v-else-if="!current" height="120px" />
+      <div v-else class="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          v-for="key in SYSTEM_SWITCHES"
+          :key="key"
+          :data-test="`switch-${key}`"
+          :data-locked="locked.has(key) ? 'true' : undefined"
+          :title="locked.has(key) ? t('platform.settings.lockedByConfig') : undefined"
+        >
+          <label :for="`setting-${key}`" class="gx-form-label">{{ t(`platform.settings.switch.${key}`) }}</label>
+          <div class="flex min-h-ctl items-center">
             <GxToggle
+              :id="`setting-${key}`"
+              :aria-describedby="`setting-${key}-desc`"
               :model-value="locked.has(key) ? false : current[key]"
               :disabled="locked.has(key) || saving.has(key)"
               @update:model-value="(v) => save(key, v)"
             />
-          </label>
+          </div>
+          <p :id="`setting-${key}-desc`" class="gx-form-help">
+            {{ t(`platform.settings.desc.${key}`) }}<template v-if="locked.has(key)"><br />{{ t('platform.settings.lockedByConfig') }}</template>
+          </p>
         </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </Page>
 </template>
 
@@ -32,7 +40,7 @@ import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { getSystemSwitches, setSystemSwitches, SYSTEM_SWITCHES, type SystemSwitches, type SystemSwitchKey } from '@/api/settings'
 import { GxSkeleton, GxToggle, useToast } from '@/components/base'
-import { Page } from '@/components/house'
+import { CardHeader, Page } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'

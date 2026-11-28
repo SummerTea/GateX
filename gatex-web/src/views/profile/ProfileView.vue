@@ -1,38 +1,43 @@
 <template>
   <Page>
-    <section class="space-y-4 rounded-lg border border-border bg-surface p-4" data-test="profile-account">
-      <h2 class="gx-card-title">{{ t('profile.account') }}</h2>
-      <KeyValue
-        :items="[
-          { key: 'email', label: t('auth.email'), value: session.gatex?.user.email },
-          { key: 'last', label: t('team.members.lastLogin'), value: lastLogin }
-        ]"
-      />
-      <form class="flex flex-col gap-2 sm:flex-row sm:items-end" novalidate @submit.prevent="saveName">
-        <GxInput id="profile-name" v-model="name" class="sm:max-w-sm sm:flex-1" :label="t('profile.displayName')" :error="nameError" maxlength="100" autocomplete="name" />
-        <GxButton type="submit" variant="primary" :loading="savingName" :disabled="!nameChanged" data-test="profile-name-save">{{ t('common.save') }}</GxButton>
+    <!-- AIStack settings template (admin/templates/settings): one card per section, a title with a subtitle, the fields in a
+         grid with their labels above (antd vertical form), and the section's own action at the bottom right after a divider. -->
+    <section class="gx-card p-4" data-test="profile-account">
+      <CardHeader :title="t('profile.account')" :subtitle="t('profile.accountSubtitle')" />
+      <form novalidate @submit.prevent="saveName">
+        <div class="grid grid-cols-1 gap-x-6 md:grid-cols-2 xl:grid-cols-3">
+          <GxInput id="profile-name" v-model="name" class="gx-form-item" :label="t('profile.displayName')" required :error="nameError" maxlength="100" autocomplete="name" />
+          <GxInput id="profile-email" class="gx-form-item" :model-value="session.gatex?.user.email ?? ''" :label="t('auth.email')" disabled />
+          <GxInput id="profile-last-login" class="gx-form-item" :model-value="lastLogin" :label="t('team.members.lastLogin')" disabled />
+          <!-- in the grid, so every field above keeps antd's 24px item margin before the divider -->
+          <div class="col-span-full flex justify-end border-t border-border pt-4">
+            <GxButton type="submit" variant="primary" :loading="savingName" :disabled="!nameChanged" data-test="profile-name-save">{{ t('common.save') }}</GxButton>
+          </div>
+        </div>
       </form>
     </section>
 
-    <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="profile-password">
-      <h2 class="gx-card-title">{{ t('auth.changePassword') }}</h2>
+    <section class="gx-card p-4" data-test="profile-password">
+      <CardHeader :title="t('auth.changePassword')" :subtitle="t('profile.passwordSubtitle')" />
       <!-- Remounted after a change: neither password stays in the page. -->
-      <div class="max-w-sm"><ChangePasswordForm :key="passwordForm" @done="passwordForm++" /></div>
+      <ProfilePasswordForm :key="passwordForm" @done="passwordForm++" />
     </section>
 
-    <section class="overflow-hidden rounded-lg border border-border bg-surface" data-test="profile-memberships">
-      <h2 class="gx-card-title border-b border-border px-4 py-3">{{ t('profile.memberships') }}</h2>
-      <GxDataTable :columns="columns" :data="rows" row-key="member_id">
-        <template #cell-team="{ row }">
-          <span class="font-medium text-fg">{{ row.team.name }}</span>
-          <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
-          <GxTag v-if="row.member_id === session.member?.member_id" tone="brand" class="ml-2" data-test="current-team">{{ t('profile.current') }}</GxTag>
-        </template>
-        <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
-        <template #cell-status="{ row }">
-          <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`team.memberStatus.${row.status}`)" />
-        </template>
-      </GxDataTable>
+    <section class="gx-card p-4" data-test="profile-memberships">
+      <CardHeader :title="t('profile.memberships')" :subtitle="t('profile.membershipsSubtitle')" />
+      <div class="gx-table-frame">
+        <GxDataTable :columns="columns" :data="rows" row-key="member_id">
+          <template #cell-team="{ row }">
+            <span class="font-medium text-fg">{{ row.team.name }}</span>
+            <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
+            <GxTag v-if="row.member_id === session.member?.member_id" tone="brand" class="ml-2" data-test="current-team">{{ t('profile.current') }}</GxTag>
+          </template>
+          <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
+          <template #cell-status="{ row }">
+            <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`team.memberStatus.${row.status}`)" />
+          </template>
+        </GxDataTable>
+      </div>
     </section>
   </Page>
 </template>
@@ -42,9 +47,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { GxButton, GxDataTable, GxInput, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
-import { formatDateTime, KeyValue, Page } from '@/components/house'
+import { CardHeader, formatDateTime, Page } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
-import ChangePasswordForm from '@/views/auth/ChangePasswordForm.vue'
+import ProfilePasswordForm from './ProfilePasswordForm.vue'
 
 const { t } = useI18n()
 const toast = useToast()

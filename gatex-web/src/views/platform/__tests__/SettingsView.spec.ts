@@ -41,10 +41,16 @@ afterEach(() => {
 })
 
 describe('SettingsView (系统设置)', () => {
-  it('shows the three switches as the server has them, labelled, with no card heading, and reads nothing else', async () => {
+  it('shows the three switches as the server has them, labelled and described, and reads nothing else', async () => {
     await mount(async () => setMockFlags({ model_plaza_enabled: false }))
-    expect($$('[data-test^=switch-]').map((r) => r.textContent!.trim())).toEqual(['模型广场', '运维监控', '成员查看错误请求'])
-    expect($('[data-test=settings-features] h2')).toBeNull()
+    expect($('[data-test=settings-features] [data-test=card-header] h3')!.textContent!.trim()).toBe('功能开关')
+    expect($$('[data-test^=switch-] label').map((r) => r.textContent!.trim())).toEqual(['模型广场', '运维监控', '成员查看错误请求'])
+    // each label names its switch, and the description under it describes it
+    for (const row of $$('[data-test^=switch-]')) {
+      const sw = row.querySelector<HTMLButtonElement>('[role=switch]')!
+      expect(row.querySelector('label')!.getAttribute('for')).toBe(sw.id)
+      expect(document.getElementById(sw.getAttribute('aria-describedby')!)!.textContent!.trim()).not.toBe('')
+    }
     expect(on('model_plaza_enabled')).toBe(false)
     expect(on('ops_monitoring_enabled')).toBe(true)
     expect(on('allow_user_view_error_requests')).toBe(true)

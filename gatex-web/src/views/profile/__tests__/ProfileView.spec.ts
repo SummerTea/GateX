@@ -52,9 +52,13 @@ const submitPassword = async (o: string, n: string, c = n) => {
 describe('ProfileView: account', () => {
   it('shows e-mail, last login and my teams with the current one marked', async () => {
     await open('alice@gatex.dev', 0)
-    const text = $('[data-test=profile-account]')!.textContent!
-    expect(text).toContain('alice@gatex.dev')
-    expect(text).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
+    // read-only fields of the account card (disabled inputs, as AIStack's settings template shows 登录账号)
+    const email = $<HTMLInputElement>('[data-test=profile-account] #profile-email')!
+    const last = $<HTMLInputElement>('[data-test=profile-account] #profile-last-login')!
+    expect(email.value).toBe('alice@gatex.dev')
+    expect(email.disabled).toBe(true)
+    expect(last.value).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
+    expect(last.disabled).toBe(true)
     const rows = $$('[data-test=profile-memberships] tbody tr').filter((r) => r.querySelector('td'))
     expect(rows).toHaveLength(2)
     expect($$('[data-test=current-team]')).toHaveLength(1)

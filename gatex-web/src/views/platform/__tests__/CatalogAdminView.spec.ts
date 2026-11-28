@@ -249,7 +249,9 @@ describe('row actions', () => {
     })
     expect($('[data-test=catalog-drift]')).toBeNull()
     expect(await menuLabels('gemini-2.5-pro')).toEqual(['设为仅授权成员', '删除'])
-    expect(await menuLabels('gpt-5')).toEqual(['设为仅授权成员'])
+    // 编辑 and one more action: both inline (AIStack draws no one-item ⋮ menu)
+    expect(rowOf('gpt-5').querySelector('[data-test=row-more]')).toBeNull()
+    expect([...rowOf('gpt-5').querySelectorAll('[data-test=row-actions] button')].map((b) => b.getAttribute('aria-label'))).toEqual(['编辑', '设为仅授权成员'])
   })
 
   it('access applies at once and makes no draft (nothing to publish)', async () => {

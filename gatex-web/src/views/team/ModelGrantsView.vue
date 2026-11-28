@@ -31,8 +31,11 @@
           <span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.created_at) }}</span>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex justify-end">
-            <GxButton v-if="removable(row as GrantHolder)" variant="link" size="sm" class="px-1" data-test="holder-remove" @click="removing = row as GrantHolder">{{ t('modelGrants.remove') }}</GxButton>
+          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <GxButton v-if="removable(row as GrantHolder)" variant="text" size="sm" danger :aria-label="t('modelGrants.remove')" :title="t('modelGrants.remove')" data-test="holder-remove" @click="removing = row as GrantHolder">
+              <template #icon><GxIcon name="humanSubtract" /></template>
+            </GxButton>
           </div>
         </template>
         <template #empty>
@@ -114,7 +117,7 @@ const columns = computed<Column[]>(() => [
   { key: 'team', label: t('modelGrants.col.team') },
   { key: 'grantedBy', label: t('modelGrants.col.grantedBy') },
   { key: 'createdAt', label: t('modelGrants.col.createdAt') },
-  { key: 'actions', label: t('modelGrants.col.actions'), class: 'min-w-[96px] text-right' }
+  { key: 'actions', label: t('modelGrants.col.actions') }
 ])
 
 /** A team administrator's own grant comes from above (403 GATEX_SELF_TARGET): no action on that row. */

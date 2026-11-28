@@ -1,6 +1,6 @@
 <template>
-  <GxDrawer :show="show" :title="title ?? t('team.transfers.title')" size="lg" @close="emit('close')">
-    <div class="space-y-3 p-4">
+  <GxDrawer :show="show" :title="title ?? t('team.transfers.title')" :width="920" @close="emit('close')">
+    <div class="space-y-3">
       <PageHeader :tabs="tabs" :active-tab="tab" @update:active-tab="(k) => ((tab = k as 'member' | 'team'), (page = 1), load())" />
       <GxDataTable :columns="columns" :data="rows" :loading="loading && rows.length === 0" row-key="id">
         <template #cell-kind="{ row }">{{ t(`team.transfers.kind.${row.kind}`) }}</template>

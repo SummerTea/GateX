@@ -1,7 +1,7 @@
 <template>
   <GxModal :show="show" :title="title" size="md" :close-on-escape="false" :show-close-button="false" @close="() => {}">
     <div class="space-y-3">
-      <p class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="secret-warning">{{ warning }}</p>
+      <GxAlert type="warning" data-test="secret-warning">{{ warning }}</GxAlert>
       <KeyValue v-if="items?.length" :items="items" />
       <div class="flex items-center gap-2 rounded bg-canvas px-2 py-1.5">
         <code class="min-w-0 flex-1 select-all break-all font-mono text-body text-fg" data-test="secret-value">{{ value }}</code>
@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { GxButton, GxModal } from '@/components/base'
+import { GxAlert, GxButton, GxModal } from '@/components/base'
 import CopyButton from './CopyButton.vue'
 import KeyValue, { type KeyValueItem } from './KeyValue.vue'
 

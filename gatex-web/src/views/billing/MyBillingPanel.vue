@@ -9,7 +9,7 @@
       </div>
       <div data-test="own-consumption" class="relative">
         <GxStatCard :title="t('billing.consumption')" :value="usage.data.value?.total_actual_cost ?? '-'" :format-value="money" />
-        <RouterLink to="/usage" class="absolute right-3 top-2 text-caption text-brand-500 hover:text-brand-600" data-test="to-usage">{{ t('billing.toUsage') }}</RouterLink>
+        <RouterLink to="/usage" class="absolute right-3 top-2 text-caption gx-link" data-test="to-usage">{{ t('billing.toUsage') }}</RouterLink>
       </div>
     </div>
     <p v-if="account.error.value || usage.error.value" class="flex items-center gap-2 text-body text-danger-500" data-test="cards-error">
@@ -18,7 +18,7 @@
     </p>
 
     <section class="rounded-lg border border-border bg-surface p-4" data-test="subscriptions">
-      <h2 class="mb-2 text-body font-medium text-fg">{{ t('billing.subscriptions') }}</h2>
+      <h2 class="gx-card-title mb-2">{{ t('billing.subscriptions') }}</h2>
       <GxSkeleton v-if="subs.loading.value && !subs.data.value" height="40px" />
       <p v-else-if="subs.error.value" class="flex items-center gap-2 text-body text-danger-500" data-test="subscriptions-error">
         {{ subs.error.value }}

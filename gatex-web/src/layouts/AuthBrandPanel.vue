@@ -7,7 +7,7 @@
 
     <div class="relative my-auto max-w-md py-8">
       <p class="mb-3 text-body font-semibold text-brand-600">{{ t('auth.brand.eyebrow') }}</p>
-      <h1 class="text-[36px] font-semibold leading-tight text-ink-950 xl:text-[44px]">
+      <h1 class="text-4xl font-semibold leading-tight text-ink-950 xl:text-5xl">
         {{ t('auth.brand.titleBefore') }}<span class="text-brand-600">{{ t('auth.brand.titleAccent') }}</span>{{ t('auth.brand.titleAfter') }}
       </h1>
       <p class="mt-5 max-w-sm text-emphasis leading-7 text-ink-600">{{ t('auth.brand.description') }}</p>

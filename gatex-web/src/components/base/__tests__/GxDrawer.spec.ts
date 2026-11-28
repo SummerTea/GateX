@@ -21,13 +21,31 @@ describe('GxDrawer', () => {
     w.unmount()
   })
 
-  it('applies size widths with a 92vw cap', () => {
-    const sizes: Record<string, string> = { sm: '400px', md: '600px', lg: '960px' }
+  it('applies the AIStack size widths with a 92vw cap', () => {
+    const sizes: Record<string, string> = { sm: '384px', md: '448px', lg: '672px', xl: '1152px' }
     for (const [size, px] of Object.entries(sizes)) {
       const w = mountDrawer({ size })
       expect(w.find('[role="dialog"]').attributes('style')).toContain(`min(${px}, 92vw)`)
       w.unmount()
     }
+  })
+
+  it('takes an explicit width over the size', () => {
+    const px = mountDrawer({ size: 'sm', width: 920 })
+    expect(px.find('[role="dialog"]').attributes('style')).toContain('min(920px, 92vw)')
+    px.unmount()
+    const pct = mountDrawer({ width: '50%' })
+    expect(pct.find('[role="dialog"]').attributes('style')).toContain('min(50%, 92vw)')
+    pct.unmount()
+  })
+
+  it('puts the close mark at the end of the header, after the title', () => {
+    const w = mountDrawer()
+    const header = w.find('.drawer-header')
+    const kids = header.element.children
+    expect(kids[0].tagName).toBe('H3')
+    expect(kids[kids.length - 1].classList.contains('overlay-close')).toBe(true)
+    w.unmount()
   })
 
   it('emits close on Escape, close button and overlay click', async () => {

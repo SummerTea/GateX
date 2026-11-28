@@ -1,6 +1,6 @@
 <template>
   <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-latency">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ t('ops.latency') }}</h3>
+    <h3 class="gx-card-title mb-4">{{ t('ops.latency') }}</h3>
     <p v-if="stale" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ stale }}</p>
     <GxSkeleton v-if="loading && !latency" height="140px" />
     <PanelError v-else-if="error && !latency" :message="error" data-test="ops-latency-error" @retry="emit('retry')" />

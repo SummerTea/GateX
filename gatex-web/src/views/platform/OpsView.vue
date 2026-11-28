@@ -4,7 +4,7 @@
     <section v-if="disabled" class="rounded-lg border border-border bg-surface" data-test="ops-disabled">
       <GxEmptyState :title="t('ops.disabledTitle')" :description="t('ops.disabledDesc')">
         <template #action>
-          <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded border border-border-strong bg-surface px-3 text-body text-fg hover:bg-canvas-hover" data-test="ops-settings-link">
+          <RouterLink to="/platform/settings" class="gx-btn gx-btn-md gx-btn-default" data-test="ops-settings-link">
             {{ t('models.openSettings') }}
           </RouterLink>
         </template>

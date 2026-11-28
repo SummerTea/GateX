@@ -1,10 +1,9 @@
-@import '@fontsource-variable/inter';
 @import './tokens.css';
+/* 组件样式排在 preflight 之后（否则 preflight 的 button 透明底会盖掉按钮底色）、utilities 之前（工具类可覆盖） */
+@import 'tailwindcss/base';
 @import './components.css';
-
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
 
 @layer base {
   *,
@@ -12,17 +11,115 @@
   ::after {
     border-color: var(--border);
   }
+  html,
+  body {
+    min-height: 100%;
+  }
   body {
     margin: 0;
-    background: var(--bg);
+    /* AIStack：内容区白底，侧栏 --bg 灰底 */
+    background: var(--surface);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--font-size);
     line-height: 20px;
     font-family: theme('fontFamily.sans');
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
-  :focus-visible {
-    outline: 1px solid theme('colors.brand.500');
-    outline-offset: 1px;
+}
+
+/* 全站 6px 细滚动条 + 半透明 thumb + 透明轨道（AIStack globals.css） */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+/* 侧栏滚动：隐藏滚动条，保留滚动能力 */
+.sidebar-scroll {
+  scrollbar-width: none;
+}
+.sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 背景、边框色切换的平滑过渡（AIStack 同款） */
+*,
+*::before,
+*::after {
+  transition-property: background-color, border-color;
+  transition-duration: 0.15s;
+  transition-timing-function: ease;
+}
+button,
+a,
+input,
+select,
+textarea {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  transition-duration: 0.15s;
+  transition-timing-function: ease;
+}
+
+/* 焦点环（Blueprint focus-outline，令牌 --focus-outline） */
+:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+/* 输入类控件由外框自身表达焦点（边框变蓝），不再叠加焦点环 */
+input:focus-visible,
+textarea:focus-visible,
+[role='combobox']:focus-visible {
+  outline: none;
+}
+
+/* 图标与文字对齐（同 antd .anticon）：内联块 + 光学基线偏移 */
+svg.gx-icon {
+  display: inline-block;
+  vertical-align: -0.125em;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fadeIn {
+  animation: fadeIn 0.15s ease-out;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn {
+    animation: none;
   }
 }

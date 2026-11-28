@@ -2,7 +2,7 @@
   <section ref="root" class="space-y-3 border-t border-border pt-4" data-test="connection-test">
     <div class="flex flex-wrap items-end gap-3">
       <div v-if="models.length > 1" class="min-w-[200px] flex-1">
-        <label :for="`ct-model-${accountId}`" class="mb-1 block text-body text-fg">{{ t('platform.providers.test.model') }}</label>
+        <label :for="`ct-model-${accountId}`" class="gx-form-label">{{ t('platform.providers.test.model') }}</label>
         <GxSelect :id="`ct-model-${accountId}`" v-model="modelId" :options="modelOptions" :searchable="models.length > 8" :disabled="running" />
       </div>
       <GxButton :loading="running" :disabled="running || !modelId" data-test="ct-run" @click="run">
@@ -18,10 +18,10 @@
       {{ phase === 'success' ? t('platform.providers.test.success') : t('platform.providers.test.failed', { error: failure }) }}
     </p>
 
-    <div v-if="needsRecovery" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="ct-recovery">
+    <GxAlert v-if="needsRecovery" type="warning" role="alert" data-test="ct-recovery">
       <span>{{ t('platform.providers.onboard.needsRecovery') }}</span>
-      <GxButton size="sm" :loading="recovering" data-test="ct-recover" @click="recover">{{ t('platform.providers.recover') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" :loading="recovering" data-test="ct-recover" @click="recover">{{ t('platform.providers.recover') }}</GxButton></template>
+    </GxAlert>
   </section>
 </template>
 
@@ -31,7 +31,7 @@ import { useI18n } from 'vue-i18n'
 import { streamAccountTest, type AccountTestEvent } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
 import { getProvider, recoverProvider, type ProviderItem } from '@/api/providers'
-import { GxButton, GxSelect, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxSelect, useToast } from '@/components/base'
 
 /**
  * 测试连接 of a saved account (upstream's test reads the stored account, so it runs after the save; `autorun`

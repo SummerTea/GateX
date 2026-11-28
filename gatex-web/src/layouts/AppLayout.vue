@@ -1,8 +1,9 @@
 <template>
-  <div class="flex h-screen bg-canvas text-fg">
+  <!-- AIStack (admin)/layout: grey sidebar, white content column; the layout gives the scroll box, the page its gutter. -->
+  <div class="flex h-dvh overflow-hidden bg-surface text-fg">
     <div v-if="menuOpen" class="fixed inset-0 z-20 bg-ink-900/40 md:hidden" @click="menuOpen = false"></div>
     <AppSidebar :open="menuOpen" />
-    <div class="flex min-w-0 flex-1 flex-col">
+    <div class="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">
       <TopBar @toggle-menu="menuOpen = !menuOpen" />
       <main class="min-h-0 flex-1 overflow-auto"><slot /></main>
     </div>

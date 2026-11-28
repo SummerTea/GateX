@@ -56,12 +56,12 @@ describe('UserMenu: the one menu at the top right', () => {
     useToast().clear()
   })
 
-  it('the trigger is the person (icon, name, arrow); the team name is not on it', async () => {
+  it('the trigger is the person (the avatar with the initial, named for assistive technology); the team name is not on it', async () => {
     const { wrapper: w } = await setup()
     const trigger = w.find('button')
     expect(trigger.text()).toBe('A')
     expect(trigger.text()).not.toContain('Parent')
-    expect(trigger.find('svg').exists()).toBe(true)
+    expect(trigger.attributes('aria-label')).toBe('A')
     expect(trigger.attributes('aria-haspopup')).toBe('menu')
     expect(trigger.attributes('aria-expanded')).toBe('true')
   })
@@ -74,7 +74,8 @@ describe('UserMenu: the one menu at the top right', () => {
     const order = [...menu.querySelectorAll('[data-test=team-row], [role=separator], [data-test=menu-profile], [data-test=menu-logout]')].map((e) => (e.getAttribute('role') === 'separator' ? 'line' : e.getAttribute('data-test')))
     expect(order).toEqual(['team-row', 'team-row', 'team-row', 'line', 'menu-profile', 'menu-logout'])
     // 退出登录 is red
-    expect(document.querySelector('[data-test=menu-logout]')!.className).toContain('text-danger-500')
+    // antd Dropdown danger item
+    expect(document.querySelector('[data-test=menu-logout]')!.className).toContain('gx-menu-item-danger')
     // no heading over the team list; the group is named for assistive technology
     expect(menu.querySelector('[role=group]')!.getAttribute('aria-label')).toBe('切换团队')
     expect(menu.querySelectorAll('h1, h2, h3, h4, h5').length).toBe(0)

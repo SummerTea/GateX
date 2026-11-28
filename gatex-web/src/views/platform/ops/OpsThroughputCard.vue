@@ -9,7 +9,7 @@
         :key="c.key"
         type="button"
         :title="c.title"
-        class="inline-flex h-6 items-center gap-2 rounded-full border border-border-strong bg-surface px-2.5 text-caption text-fg hover:bg-canvas-hover"
+        class="inline-flex items-center justify-center gap-1 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-ink-600 transition-colors hover:border-brand-300"
         data-test="ops-chip"
         @click="c.pick()"
       >
@@ -19,7 +19,7 @@
     </div>
     <GxSkeleton v-if="!snapshot && !error" :height="`${height}px`" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-snapshot-error" @retry="emit('retry')" />
-    <p v-else-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="ops-throughput-empty">{{ t('ops.chart.emptyRequests') }}</p>
+    <GxEmpty v-else-if="empty" :style="{ height: `${height}px` }" data-test="ops-throughput-empty">{{ t('ops.chart.emptyRequests') }}</GxEmpty>
     <LineChart v-else :series="series" area :height="height" :aria-label="t('ops.chart.throughput')" :format-value="rate" />
   </OpsCard>
 </template>
@@ -29,7 +29,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsSnapshot } from '@/api/ops'
 import { platformLabel } from '@/api/limits'
-import { GxSkeleton } from '@/components/base'
+import { GxSkeleton, GxEmpty } from '@/components/base'
 import { LineChart, type ChartSeries } from '@/components/charts'
 import { formatNumber } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'

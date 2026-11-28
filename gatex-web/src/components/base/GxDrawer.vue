@@ -3,7 +3,7 @@
     <Transition name="drawer">
       <div
         v-if="show"
-        class="fixed inset-0 flex justify-end bg-ink-900/40"
+        class="drawer-mask fixed inset-0 flex justify-end"
         :style="{ zIndex }"
         @mousedown="onOverlayDown"
         @mouseup="onOverlayUp"
@@ -14,28 +14,29 @@
           aria-modal="true"
           :aria-labelledby="titleId"
           tabindex="-1"
-          class="drawer-panel flex h-full flex-col border-l border-border bg-surface text-fg shadow-modal outline-none"
-          :style="{ width: `min(${widthPx}, 92vw)` }"
+          class="drawer-panel flex h-full flex-col text-fg outline-none"
+          :style="{ width: `min(${widthCss}, 92vw)` }"
           @keydown="(e) => trapTab(e, panelRef)"
         >
-          <div class="flex h-topbar shrink-0 items-center justify-between border-b border-border px-4">
-            <h3 :id="titleId" class="truncate text-emphasis font-semibold text-fg">{{ title }}</h3>
+          <!-- AIStack .app-drawer: 48px header (border included), the close mark at its end (closable placement "end") -->
+          <div class="drawer-header">
+            <h3 :id="titleId" class="drawer-title min-w-0 flex-1 truncate">{{ title }}</h3>
             <button
               v-if="showCloseButton"
               type="button"
-              class="-mr-1.5 flex h-6 w-6 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover"
+              class="overlay-close"
               :aria-label="t('common.closeDrawer')"
               @click="emit('close')"
             >
-              <GxIcon name="close" size="16px" />
+              <AntdIcon name="close" size="14px" />
             </button>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto p-4">
+          <div class="drawer-body min-h-0 flex-1 overflow-y-auto">
             <slot></slot>
           </div>
 
-          <div v-if="$slots.footer" class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <div v-if="$slots.footer" class="drawer-footer">
             <slot name="footer"></slot>
           </div>
         </div>
@@ -51,32 +52,40 @@ let drawerIdCounter = 0
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxIcon } from '@/components/icons'
+import AntdIcon from './internal/AntdIcon.vue'
 import { useOverlayLayer } from './internal/overlayStack'
 import { restoreFocus, trapTab } from './internal/focusTrap'
 
 const { t } = useI18n()
 
-type DrawerSize = 'sm' | 'md' | 'lg'
+type DrawerSize = 'sm' | 'md' | 'lg' | 'xl'
+
+/** AIStack components/ui/Modal.tsx DRAWER_WIDTH */
+const DRAWER_WIDTH: Record<DrawerSize, number> = { sm: 384, md: 448, lg: 672, xl: 1152 }
 
 const props = withDefaults(
   defineProps<{
     show: boolean
     title: string
-    /** sm=400px, md=600px, lg=960px */
+    /** sm=384px, md=448px 表单, lg=672px 详情, xl=1152px */
     size?: DrawerSize
+    /** 显式宽度（数字为像素，字符串如 "50%"），优先于 size；放宽表格的抽屉用 */
+    width?: number | string
     closeOnEscape?: boolean
     closeOnClickOutside?: boolean
     showCloseButton?: boolean
   }>(),
-  { size: 'md', closeOnEscape: true, closeOnClickOutside: true, showCloseButton: true }
+  { size: 'md', width: undefined, closeOnEscape: true, closeOnClickOutside: true, showCloseButton: true }
 )
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const titleId = `drawer-title-${++drawerIdCounter}`
 const panelRef = ref<HTMLElement | null>(null)
-const widthPx = computed(() => ({ sm: '400px', md: '600px', lg: '960px' })[props.size])
+const widthCss = computed(() => {
+  const w = props.width ?? DRAWER_WIDTH[props.size]
+  return typeof w === 'number' ? `${w}px` : w
+})
 let previousActive: HTMLElement | null = null
 let downOnOverlay = false
 

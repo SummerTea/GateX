@@ -1,8 +1,7 @@
 <template>
   <div class="w-full">
-    <label v-if="label" :for="id" class="mb-1 block text-body text-fg">
-      {{ label }}
-      <span v-if="required" class="text-danger-500">*</span>
+    <label v-if="label" :for="id" class="gx-form-label">
+      <span v-if="required" class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ label }}
     </label>
     <textarea
       :id="id"
@@ -12,20 +11,18 @@
       :required="required"
       :placeholder="placeholderText"
       :readonly="readonly"
+      :aria-invalid="error ? 'true' : undefined"
       :rows="rows"
       :class="[
-        'min-h-[80px] w-full resize-y rounded border bg-surface px-2.5 py-1.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted',
-        'focus:border-brand-500 focus-visible:outline-none',
-        error ? 'border-danger-500 focus:border-danger-500' : 'border-border-strong',
-        disabled ? 'cursor-not-allowed bg-surface-2 opacity-60' : ''
+        'gx-input min-h-[80px] resize-y px-[11px] py-[3.5px]'
       ]"
       @input="onInput"
       @change="$emit('change', ($event.target as HTMLTextAreaElement).value)"
       @blur="$emit('blur', $event)"
       @focus="$emit('focus', $event)"
     ></textarea>
-    <p v-if="error" class="mt-1 text-caption text-danger-500">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1 text-caption text-fg-muted">{{ hint }}</p>
+    <p v-if="error" class="gx-form-error">{{ error }}</p>
+    <p v-else-if="hint" class="gx-form-help">{{ hint }}</p>
   </div>
 </template>
 

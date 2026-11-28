@@ -6,21 +6,21 @@
       <div v-if="loading" class="space-y-2" data-test="groups-loading">
         <GxSkeleton v-for="i in 3" :key="i" height="28px" />
       </div>
-      <div v-else-if="loadError" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="groups-load-error">
+      <GxAlert v-else-if="loadError" type="warning" data-test="groups-load-error">
         <span>{{ loadError }}</span>
-        <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <p v-else-if="options.length === 0" class="py-6 text-center text-body text-fg-muted" data-test="groups-none">{{ t('team.groups.none') }}</p>
       <ul v-else class="divide-y divide-border rounded border border-border" data-test="groups-list">
         <li v-for="g in options" :key="g.id">
           <label :class="['flex items-center gap-3 px-3 py-2 text-body', readonly ? 'cursor-default' : 'cursor-pointer']">
-            <input v-model="selected" type="checkbox" :value="g.id" :disabled="readonly" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :data-group="g.id" />
+            <input v-model="selected" type="checkbox" :value="g.id" :disabled="readonly" class="gx-checkbox" :data-group="g.id" />
             <span class="min-w-0 flex-1 truncate text-fg">{{ g.name }}<span v-if="g.subscription_type === 'subscription'" class="ml-2 text-caption text-warning-700" data-test="group-subscription">{{ t('team.groups.subscriptionGrant') }}</span></span>
             <span class="text-caption text-fg-muted">{{ g.platform }}</span>
           </label>
         </li>
       </ul>
-      <p v-if="error" class="text-caption text-danger-500" data-test="groups-error">{{ error }}</p>
+      <p v-if="error" class="gx-form-error" data-test="groups-error">{{ error }}</p>
     </div>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ readonly ? t('team.groups.close') : t('common.cancel') }}</GxButton>
@@ -36,7 +36,7 @@ import { getAvailableGroups } from '@/api/groups'
 import { getTeamGroups, listAllGroups, listMembers, putTeamGroups } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { GroupOption, TeamNode } from '@/api/types'
-import { GxButton, GxModal, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxModal, GxSkeleton } from '@/components/base'
 import { failedRows, useOutcome } from '@/components/house'
 
 const props = defineProps<{

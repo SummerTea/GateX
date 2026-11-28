@@ -8,8 +8,8 @@
       </QueryField>
       <QueryField label-hidden>
         <template #default="{ id }">
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+          <label class="gx-check-label h-ctl">
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>
@@ -41,8 +41,11 @@
           <span :class="['tabular-nums', (row as TeamBalance).removed_with_balance > 0 && 'text-warning-700']" data-test="row-removed">{{ (row as TeamBalance).removed_with_balance }}</span>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex justify-end">
-            <GxButton size="sm" data-test="row-transfers" @click="opened = (row as TeamBalance).team">{{ t('billing.overview.transfers') }}</GxButton>
+          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <GxButton variant="text" size="sm" :aria-label="t('billing.overview.transfers')" :title="t('billing.overview.transfers')" data-test="row-transfers" @click="opened = (row as TeamBalance).team">
+              <template #icon><GxIcon name="wallet" /></template>
+            </GxButton>
           </div>
         </template>
         <template #empty><TableEmpty :error="list.error.value" :title="t('billing.overview.empty')" @retry="list.reload" /></template>
@@ -60,6 +63,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { teamBalances, type BalanceTeam, type BalanceTotals, type TeamBalance } from '@/api/billing'
 import { GxButton, GxDataTable, GxPagination, GxStatCard, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { formatMoney, QueryField, QueryFilter, TableEmpty, TeamPicker } from '@/components/house'
 import { boolField, idField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -100,7 +104,7 @@ const columns = computed<Column[]>(() => [
   { key: 'frozen_total', label: t('billing.col.frozen') },
   { key: 'negative_count', label: t('billing.col.negative') },
   { key: 'removed_with_balance', label: t('billing.col.removed') },
-  { key: 'actions', label: t('billing.col.actions'), class: 'min-w-[96px] text-right' }
+  { key: 'actions', label: t('billing.col.actions') }
 ])
 
 /** The team whose ledger is open (the same drawer as under 团队管理, without a member). */

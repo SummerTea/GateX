@@ -12,7 +12,9 @@
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('announce.admin.searchHint')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('announce.admin.searchHint')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('announce.admin.status')">
@@ -31,7 +33,7 @@
           <template #cell-window="{ row }"><span class="tabular-nums">{{ windowText(row as Announcement) }}</span></template>
           <template #cell-updated_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.updated_at) }}</span></template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'edit', label: t('announce.admin.edit') }" :items="menuItems(row as Announcement)" :handler="(k) => onAction(k, row as Announcement)" />
+            <RowActions :inline="{ key: 'edit', label: t('announce.admin.edit'), icon: 'pencil' }" :items="menuItems(row as Announcement)" :handler="(k) => onAction(k, row as Announcement)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('announce.admin.empty')" @retry="list.reload" @reset="list.reset()" />
@@ -110,14 +112,14 @@ const columns = computed<Column[]>(() => [
   { key: 'notify', label: t('announce.admin.notify') },
   { key: 'window', label: t('announce.admin.window') },
   { key: 'updated_at', label: t('announce.admin.updatedAt') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('usage.col.actions') }
 ])
 /** `立即 至 长期`, or the bounds that are set. */
 const windowText = (a: Announcement): string => `${a.starts_at ? formatDateTime(a.starts_at) : t('announce.admin.fromNow')} ${t('announce.admin.to')} ${a.ends_at ? formatDateTime(a.ends_at) : t('announce.admin.forever')}`
 
 const menuItems = (a: Announcement): RowMenuItem[] => [
-  { key: 'reads', label: t('announce.admin.reads') },
-  { key: 'delete', label: t('announce.admin.delete'), danger: true, confirm: { title: t('announce.admin.delete'), message: t('announce.admin.deleteMessage', { title: a.title }) } }
+  { key: 'reads', label: t('announce.admin.reads'), icon: 'eye' },
+  { key: 'delete', label: t('announce.admin.delete'), icon: 'trash', danger: true, confirm: { title: t('announce.admin.delete'), message: t('announce.admin.deleteMessage', { title: a.title }) } }
 ]
 
 const form = reactive<{ open: boolean; target: Announcement | null }>({ open: false, target: null })

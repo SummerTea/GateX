@@ -9,11 +9,7 @@
       :placeholder="t('auth.captchaPlaceholder')"
       :aria-invalid="error ? 'true' : undefined"
       :disabled="disabled"
-      :class="[
-        'h-ctl-lg min-w-0 flex-1 rounded border bg-surface px-2.5 text-body text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-brand-500',
-        error ? 'border-danger-500' : 'border-border-strong',
-        disabled ? 'cursor-not-allowed bg-surface-2 opacity-60' : ''
-      ]"
+      class="gx-input h-ctl-lg min-w-0 flex-1 px-[11px]"
       data-test="captcha-answer"
       @input="onInput"
       @keyup.enter="emit('enter')"

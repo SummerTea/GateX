@@ -1,7 +1,8 @@
 <template>
   <GxModal :show="show" :title="title" size="sm" @close="handleCancel">
+    <!-- AIStack ConfirmDialog: the description in text-ink-600, not muted -->
     <div class="space-y-3">
-      <p class="text-body text-fg-muted">{{ message }}</p>
+      <p class="text-body text-ink-600">{{ message }}</p>
       <slot></slot>
     </div>
 

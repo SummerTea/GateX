@@ -6,6 +6,7 @@
     row-key="id"
     server-side-sort
     dense
+    :column-settings="false"
     default-sort-key="time"
     :default-sort-order="order"
     data-test="platform-records"
@@ -111,7 +112,7 @@
         <span v-else-if="c.key === 'ttft'" class="tabular-nums">{{ durationLabel(row.first_token_ms) }}</span>
         <span v-else-if="c.key === 'duration'" class="tabular-nums">{{ durationLabel(row.duration_ms) }}</span>
         <span v-else-if="c.key === 'ip'" class="font-mono text-caption" :title="row.ip_address ?? ''">{{ row.ip_address || '-' }}</span>
-        <GxButton v-else-if="c.key === 'actions'" size="sm" variant="link" data-test="usage-detail" @click="emit('detail', row)">{{ t('usage.detail') }}</GxButton>
+        <RowDetailButton v-else-if="c.key === 'actions'" data-test="usage-detail" @click="emit('detail', row)" />
       </div>
     </template>
     <template #empty><slot name="empty" /></template>
@@ -122,8 +123,8 @@
 import { computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
-import { GxButton, GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
-import { formatNumber, showEmailUnder } from '@/components/house'
+import { GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
+import { formatNumber, RowDetailButton, showEmailUnder } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { alignOf, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type PlatformColumnKey } from './platformColumns'
 import { wallSeconds } from './usageFilters'
@@ -141,7 +142,8 @@ const { t, te } = useI18n()
 const columns = computed<Array<Column & { key: PlatformColumnKey }>>(() =>
   props.api.state.order
     .filter((k) => !props.api.state.hidden.includes(k))
-    .map((k) => ({ key: k, label: t(`usageAll.col.${k}`), sortable: k === 'time', class: alignOf(k) === 'right' ? 'text-right' : undefined }))
+    // The widths are this table's own (inner divs, resizable); the actions column too keeps its own instead of the default 120.
+    .map((k) => ({ key: k, label: t(`usageAll.col.${k}`), sortable: k === 'time', class: alignOf(k) === 'right' ? 'text-right' : undefined, width: null }))
 )
 
 const upstreamShown = computed(() => !props.api.state.hidden.includes('upstream'))

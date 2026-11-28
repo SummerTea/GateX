@@ -1,59 +1,24 @@
 <template>
-  <div class="flex items-center justify-between border-t border-border bg-surface px-4 py-2">
+  <!-- AIStack PaginationBar: 共 N 条 on the left, antd Pagination (pages, then the page size) on the right. -->
+  <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 text-body text-ink-500">
     <div class="flex flex-1 items-center justify-between sm:hidden">
       <GxButton size="sm" :disabled="page === 1" @click="goToPage(page - 1)">{{ t('pagination.previous') }}</GxButton>
-      <span class="text-body text-fg-muted">{{ t('pagination.pageOf', { page, total: totalPages }) }}</span>
+      <span class="text-body text-ink-500">{{ t('pagination.pageOf', { page, total: totalPages }) }}</span>
       <GxButton size="sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">{{ t('pagination.next') }}</GxButton>
     </div>
 
-    <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
-      <div class="flex items-center gap-4">
-        <p class="text-body text-fg-muted">
-          {{ t('pagination.showing') }}
-          <span class="font-medium text-fg">{{ fromItem }}</span>
-          {{ t('pagination.to') }}
-          <span class="font-medium text-fg">{{ toItem }}</span>
-          {{ t('pagination.of') }}
-          <span class="font-medium text-fg">{{ total }}</span>
-          {{ t('pagination.results') }}
-        </p>
+    <div class="hidden min-w-0 sm:block" data-test="pagination-total">{{ t('pagination.total', { total }) }}</div>
 
-        <div v-if="showPageSizeSelector" class="flex items-center gap-2">
-          <span class="text-body text-fg-muted">{{ t('pagination.perPage') }}</span>
-          <div class="w-20">
-            <GxSelect
-              :model-value="pageSize"
-              :options="pageSizeSelectOptions"
-              :searchable="false"
-              @update:model-value="handlePageSizeChange"
-            />
-          </div>
-        </div>
-
-        <div v-if="showJump" class="flex items-center gap-2">
-          <span class="text-body text-fg-muted">{{ t('pagination.jumpTo') }}</span>
-          <input
-            v-model="jumpPage"
-            type="number"
-            min="1"
-            :max="totalPages"
-            class="h-ctl w-20 rounded border border-border-strong bg-surface px-2.5 text-body text-fg outline-none focus:border-brand-500"
-            :placeholder="t('pagination.jumpPlaceholder')"
-            @keyup.enter="submitJump"
-          />
-          <GxButton @click="submitJump">{{ t('pagination.jumpAction') }}</GxButton>
-        </div>
-      </div>
-
-      <nav class="flex items-center gap-1" :aria-label="t('pagination.label')">
+    <div class="hidden flex-wrap items-center gap-2 sm:flex">
+      <nav class="flex items-center gap-2" :aria-label="t('pagination.label')">
         <button
           type="button"
           :disabled="page === 1"
           :aria-label="t('pagination.previous')"
-          :class="[pageButtonBase, 'border-border-strong bg-surface text-icon enabled:hover:bg-canvas-hover']"
+          class="gx-page-item"
           @click="goToPage(page - 1)"
         >
-          <GxIcon name="chevronLeft" size="16px" />
+          <GxIcon name="chevronLeft" size="12px" />
         </button>
 
         <button
@@ -61,31 +26,48 @@
           :key="`${pageNum}-${index}`"
           type="button"
           :disabled="typeof pageNum !== 'number'"
-          :class="[
-            pageButtonBase,
-            'px-2',
-            pageNum === page
-              ? 'border-brand-500 bg-brand-50 text-brand-600'
-              : 'border-border-strong bg-surface text-fg enabled:hover:bg-canvas-hover',
-            typeof pageNum !== 'number' && 'cursor-default border-transparent bg-transparent'
-          ]"
+          :class="['gx-page-item', pageNum === page && 'is-active', typeof pageNum !== 'number' && 'is-ellipsis']"
           :aria-label="typeof pageNum === 'number' ? t('pagination.goToPage', { page: pageNum }) : undefined"
           :aria-current="pageNum === page ? 'page' : undefined"
           @click="typeof pageNum === 'number' && goToPage(pageNum)"
         >
-          {{ pageNum }}
+          {{ typeof pageNum === 'number' ? pageNum : '•••' }}
         </button>
 
         <button
           type="button"
           :disabled="page >= totalPages"
           :aria-label="t('pagination.next')"
-          :class="[pageButtonBase, 'border-border-strong bg-surface text-icon enabled:hover:bg-canvas-hover']"
+          class="gx-page-item"
           @click="goToPage(page + 1)"
         >
-          <GxIcon name="chevronRight" size="16px" />
+          <GxIcon name="chevronRight" size="12px" />
         </button>
       </nav>
+
+      <div v-if="showPageSizeSelector" class="w-[100px]">
+        <GxSelect
+          :model-value="pageSize"
+          :options="pageSizeSelectOptions"
+          :searchable="false"
+          :aria-label="t('pagination.perPage')"
+          @update:model-value="handlePageSizeChange"
+        />
+      </div>
+
+      <div v-if="showJump" class="flex items-center gap-2 text-ink-700">
+        <span>{{ t('pagination.jumpTo') }}</span>
+        <input
+          v-model="jumpPage"
+          type="number"
+          min="1"
+          :max="totalPages"
+          class="gx-input h-ctl w-[60px] px-[11px]"
+          :placeholder="t('pagination.jumpPlaceholder')"
+          @keyup.enter="submitJump"
+        />
+        <GxButton @click="submitJump">{{ t('pagination.jumpAction') }}</GxButton>
+      </div>
     </div>
   </div>
 </template>
@@ -100,9 +82,6 @@ import { getConfiguredTablePageSizeOptions, normalizeTablePageSize } from './int
 import { setPersistedPageSize } from './internal/usePersistedPageSize'
 
 const { t } = useI18n()
-
-const pageButtonBase =
-  'inline-flex h-ctl min-w-ctl items-center justify-center rounded border text-body disabled:cursor-not-allowed disabled:opacity-50'
 
 interface Props {
   total: number
@@ -129,21 +108,11 @@ const emit = defineEmits<Emits>()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
 
-const fromItem = computed(() => {
-  if (props.total === 0) return 0
-  return (props.page - 1) * props.pageSize + 1
-})
-
-const toItem = computed(() => {
-  const to = props.page * props.pageSize
-  return to > props.total ? props.total : to
-})
-
 const pageSizeSelectOptions = computed(() => {
   const options = Array.from(new Set([...props.pageSizeOptions, normalizeTablePageSize(props.pageSize, props.pageSizeOptions)])).sort(
     (a, b) => a - b
   )
-  return options.map((size) => ({ value: size, label: String(size) }))
+  return options.map((size) => ({ value: size, label: t('pagination.sizeOption', { size }) }))
 })
 
 const jumpPage = ref('')

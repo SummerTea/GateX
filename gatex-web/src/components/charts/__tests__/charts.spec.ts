@@ -51,7 +51,8 @@ describe('LineChart', () => {
   it('empty data renders the empty text, no svg', () => {
     mountReal(LineChart, { props: { points: [] } })
     expect(html().querySelector('[data-test=chart-empty]')!.textContent).toBe('暂无数据')
-    expect(html().querySelector('svg')).toBeNull()
+    // the antd empty picture only, no chart
+    expect(html().querySelector('svg[role=img]')).toBeNull()
   })
 
   it('one point: a dot, no line path, the label once', () => {
@@ -90,7 +91,8 @@ describe('LineChart with several series', () => {
     expect([...html().querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['QPS', '错误'])
     const hover = [...html().querySelectorAll('[data-test=chart-hover]')].map((h) => h.getAttribute('title'))
     expect(hover).toEqual(['10:00 · QPS 1.0 · 错误 0.0', '10:01 · QPS 4.0 · 错误 1.0', '10:02 · QPS 2.0 · 错误 0.0'])
-    expect(html().querySelector('figcaption')!.textContent).toBe('10:0010:02')
+    // the time ticks under the plot (recharts XAxis look): up to five, here all three
+    expect(html().querySelector('[data-test=chart-x-ticks]')!.textContent).toBe('10:0010:0110:02')
   })
 
   it('series on the left share one maximum; a right-axis series has its own, named at the right edge', () => {
@@ -100,7 +102,8 @@ describe('LineChart with several series', () => {
     expect(html().querySelector('[data-test=chart-axis-left]')!.textContent).toBe('20次')
     expect(html().querySelector('[data-test=chart-axis-right]')!.textContent).toBe('0.4k')
     // both peak at the same height although the numbers are 20 and 400
-    const top = (key: string) => /^M[\d.]+ ([\d.]+) L[\d.]+ ([\d.]+)/.exec(html().querySelector(`[data-test=chart-path-${key}]`)!.getAttribute('d')!)!.slice(1).map(Number)
+    // monotone curves: the first point and the end of the first segment
+    const top = (key: string) => /^M[\d.]+ ([\d.]+) C(?:[\d.-]+ ){4}[\d.]+ ([\d.]+)/.exec(html().querySelector(`[data-test=chart-path-${key}]`)!.getAttribute('d')!)!.slice(1).map(Number)
     expect(top('a')).toEqual(top('b'))
   })
 
@@ -216,9 +219,10 @@ describe('DonutChart colour', () => {
   it('a slice with a colour keeps it whichever slices are present; one without takes its position', () => {
     mountReal(DonutChart, { props: { slices: [{ label: 'a', value: 1, colour: 3 }, { label: 'b', value: 1 }, { label: 'c', value: 1, colour: 8 }] } })
     const arcs = [...html().querySelectorAll('[data-test=chart-arc]')]
-    expect(arcs[0].getAttribute('class')).toContain('stroke-danger-500')
-    expect(arcs[1].getAttribute('class')).toContain('stroke-success-500')
-    expect(arcs[2].getAttribute('class')).toContain('stroke-fg-muted')
+    // AIStack chart shades: danger-400, success-400 and the grey ink-400
+    expect(arcs[0].getAttribute('class')).toContain('stroke-danger-400')
+    expect(arcs[1].getAttribute('class')).toContain('stroke-success-400')
+    expect(arcs[2].getAttribute('class')).toContain('stroke-ink-400')
   })
 })
 

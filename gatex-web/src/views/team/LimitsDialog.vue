@@ -5,24 +5,25 @@
       <GxSkeleton height="34px" />
       <GxSkeleton height="120px" />
     </div>
-    <div v-else-if="loadError" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="limits-load-error">
+    <GxAlert v-else-if="loadError" type="error" data-test="limits-load-error">
       <span class="text-fg">{{ loadError }}</span>
-      <GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" @click="load">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
 
     <form v-else-if="base" id="limits-form" class="space-y-5" novalidate @submit.prevent="submit">
       <!-- Somebody else saved in between: nothing of ours was saved; their values are shown, ours stay below until the user decides. -->
-      <section v-if="conflict" class="space-y-2 rounded border border-warning-500 bg-warning-50 p-3" data-test="limits-conflict">
-        <p class="font-medium text-fg">{{ t('limits.conflictTitle') }}</p>
-        <p class="text-body text-fg">{{ t('limits.conflictNote') }}</p>
-        <ul class="space-y-0.5 text-body text-fg" data-test="limits-conflict-current">
-          <li>{{ t('limits.concurrency') }}：{{ conflict.concurrency > 0 ? conflict.concurrency : t('limits.unlimited') }}</li>
-          <li>{{ t('limits.rpm') }}：{{ conflict.rpm_limit > 0 ? conflict.rpm_limit : t('limits.unlimited') }}</li>
-          <li v-for="q in conflict.platform_quotas" :key="q.platform">{{ platformLabel(q.platform) }}：{{ limitsText(q) }}</li>
-          <li v-if="conflict.platform_quotas.length === 0">{{ t('limits.noQuota') }}</li>
-        </ul>
-        <GxButton size="sm" data-test="limits-reload" @click="takeCurrent">{{ t('limits.reload') }}</GxButton>
-      </section>
+      <GxAlert v-if="conflict" type="warning" :title="t('limits.conflictTitle')" data-test="limits-conflict">
+        <div class="space-y-2">
+          <p>{{ t('limits.conflictNote') }}</p>
+          <ul class="space-y-0.5" data-test="limits-conflict-current">
+            <li>{{ t('limits.concurrency') }}：{{ conflict.concurrency > 0 ? conflict.concurrency : t('limits.unlimited') }}</li>
+            <li>{{ t('limits.rpm') }}：{{ conflict.rpm_limit > 0 ? conflict.rpm_limit : t('limits.unlimited') }}</li>
+            <li v-for="q in conflict.platform_quotas" :key="q.platform">{{ platformLabel(q.platform) }}：{{ limitsText(q) }}</li>
+            <li v-if="conflict.platform_quotas.length === 0">{{ t('limits.noQuota') }}</li>
+          </ul>
+          <GxButton size="sm" data-test="limits-reload" @click="takeCurrent">{{ t('limits.reload') }}</GxButton>
+        </div>
+      </GxAlert>
 
       <!-- Read only: the policy is bound on 限流策略 (platform administrator). -->
       <p class="flex flex-wrap items-center gap-2 text-body" data-test="limits-rate-policy">
@@ -34,29 +35,29 @@
         <span v-else class="text-fg-muted">{{ t('limits.unlimited') }}</span>
       </p>
 
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div class="gx-form-item grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
         <GxInput id="limits-concurrency" v-model="form.concurrency" inputmode="numeric" :label="t('limits.concurrency')" :placeholder="base.concurrency > 0 ? undefined : t('limits.unlimited')" :hint="base.concurrency > 0 ? undefined : t('limits.concurrencyUnlimitedHint')" :error="errors.concurrency" autocomplete="off" />
         <GxInput id="limits-rpm" v-model="form.rpm" inputmode="numeric" :label="t('limits.rpm')" :hint="t('limits.rpmHint')" :error="errors.rpm" autocomplete="off" />
       </div>
 
       <section class="space-y-3" data-test="limits-quotas">
-        <h4 class="text-body font-medium text-fg">{{ t('limits.quotas') }}</h4>
+        <h4 class="gx-card-title">{{ t('limits.quotas') }}</h4>
         <p v-if="rows.length === 0" class="text-body text-fg-muted" data-test="limits-no-quota">{{ t('limits.noQuota') }}</p>
 
         <div v-for="row in rows" :key="row.platform" class="rounded border border-border p-3" :class="row.removed && 'bg-canvas'" :data-test="`quota-${row.platform}`">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium text-fg">{{ platformLabel(row.platform) }}</span>
-            <GxButton v-if="!row.removed" size="sm" variant="link" data-test="quota-remove" @click="row.removed = true">{{ t('limits.removePlatform') }}</GxButton>
-            <GxButton v-else-if="supported(row.platform)" size="sm" variant="link" data-test="quota-restore" @click="row.removed = false">{{ t('limits.restorePlatform') }}</GxButton>
+            <GxButton v-if="!row.removed" size="sm" danger data-test="quota-remove" @click="row.removed = true">{{ t('limits.removePlatform') }}</GxButton>
+            <GxButton v-else-if="supported(row.platform)" size="sm" data-test="quota-restore" @click="row.removed = false">{{ t('limits.restorePlatform') }}</GxButton>
           </div>
 
           <!-- Removing a platform's quota also throws its usage counters away: said before it is saved. -->
-          <p v-if="row.removed" class="mt-2 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="quota-remove-warning">
+          <GxAlert v-if="row.removed" type="warning" class="mt-2" data-test="quota-remove-warning">
             {{ row.loaded ? t('limits.removeWarning', { platform: platformLabel(row.platform), usage: usageText(row.loaded) }) : t('limits.removeNew', { platform: platformLabel(row.platform) }) }}
-          </p>
+          </GxAlert>
           <!-- A platform the server no longer accepts in a quota: the save would be refused as a whole while it is in the set. -->
           <div v-else-if="!supported(row.platform)" class="mt-2 space-y-1" data-test="quota-unsupported">
-            <p class="text-body text-danger-500">{{ t('limits.unsupported') }}</p>
+            <p class="gx-form-error">{{ t('limits.unsupported') }}</p>
             <p v-if="row.loaded" class="text-body text-fg-muted tabular-nums">{{ limitsText(row.loaded) }}</p>
           </div>
           <div v-else class="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -65,11 +66,11 @@
               <!-- What the member has used in the running window, next to the limit it is measured against. -->
               <p v-if="row.loaded" class="mt-1 flex flex-wrap items-center gap-x-2 text-caption text-fg-muted" :data-test="`quota-usage-${row.platform}-${w}`">
                 <span class="tabular-nums">{{ t('limits.used', { amount: formatMoney(row.loaded[`${w}_usage_usd`], 4) }) }}</span>
-                <button type="button" class="text-brand-500 hover:text-brand-600 disabled:cursor-not-allowed disabled:text-fg-muted" :disabled="resetting !== '' || dirty" :data-test="`quota-reset-${row.platform}-${w}`" @click="askReset = { platform: row.platform, window: w }">{{ t('limits.reset') }}</button>
+                <button type="button" class="gx-link disabled:cursor-not-allowed disabled:text-fg-muted" :disabled="resetting !== '' || dirty" :data-test="`quota-reset-${row.platform}-${w}`" @click="askReset = { platform: row.platform, window: w }">{{ t('limits.reset') }}</button>
               </p>
             </div>
           </div>
-          <p v-if="!row.removed && errors[row.platform]" class="mt-2 text-caption text-danger-500" data-test="quota-row-error">{{ errors[row.platform] }}</p>
+          <p v-if="!row.removed && errors[row.platform]" class="gx-form-error mt-2" data-test="quota-row-error">{{ errors[row.platform] }}</p>
         </div>
 
         <!-- A reset answers with the member's limits as they are now and the dialog is rebuilt from that, so it is only offered while nothing is typed that would be lost. -->
@@ -77,14 +78,14 @@
 
         <div v-if="addable.length > 0" class="flex flex-wrap items-end gap-2">
           <div class="w-56 max-w-full">
-            <label for="limits-add-platform" class="mb-1 block text-body text-fg">{{ t('limits.addPlatform') }}</label>
+            <label for="limits-add-platform" class="gx-form-label">{{ t('limits.addPlatform') }}</label>
             <GxSelect id="limits-add-platform" v-model="adding" :options="addable" :placeholder="t('limits.pickPlatform')" :aria-label="t('limits.addPlatform')" />
           </div>
           <GxButton :disabled="!adding" data-test="quota-add" @click="addPlatform">{{ t('limits.add') }}</GxButton>
         </div>
       </section>
 
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="limits-form-error">{{ errors.form }}</p>
+      <p v-if="errors.form" class="gx-form-error" data-test="limits-form-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <!-- Why saving is not possible right now, as text next to the button. -->
@@ -123,7 +124,7 @@ import {
   type PlatformQuotaInput,
   type QuotaWindow
 } from '@/api/limits'
-import { GxButton, GxConfirmDialog, GxInput, GxModal, GxSelect, GxSkeleton, GxTag, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxConfirmDialog, GxInput, GxModal, GxSelect, GxSkeleton, GxTag, useToast } from '@/components/base'
 import { formatMoney } from '@/components/house'
 
 /**

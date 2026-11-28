@@ -3,14 +3,14 @@
     <form id="sub-reset-form" class="space-y-3" novalidate @submit.prevent="submit">
       <fieldset class="space-y-2" data-test="reset-windows">
         <legend class="mb-1 text-body text-fg">{{ t('billing.subs.resetWindows') }}</legend>
-        <label v-for="w in WINDOWS" :key="w" class="flex items-center gap-2 text-body text-fg">
-          <input v-model="picked[w]" type="checkbox" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :data-test="`reset-${w}`" />
+        <label v-for="w in WINDOWS" :key="w" class="gx-check-label">
+          <input v-model="picked[w]" type="checkbox" class="gx-checkbox" :data-test="`reset-${w}`" />
           {{ t(`billing.window.${w}`) }}
           <span class="tabular-nums text-caption text-fg-muted">{{ usedText(w) }}</span>
         </label>
       </fieldset>
       <p class="text-caption text-fg-muted">{{ t('billing.subs.resetWarn') }}</p>
-      <p v-if="error" class="text-caption text-danger-500" data-test="reset-error">{{ error }}</p>
+      <p v-if="error" class="gx-form-error" data-test="reset-error">{{ error }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>

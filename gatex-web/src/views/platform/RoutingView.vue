@@ -5,7 +5,9 @@
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('routing.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('routing.keywordPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('routing.keywordPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('routing.platform')">
@@ -46,9 +48,14 @@
         </template>
         <template #cell-accounts="{ row }"><span class="tabular-nums">{{ row.account_count ?? 0 }}</span></template>
         <template #cell-actions="{ row }">
-          <div class="flex justify-end gap-1">
-            <GxButton size="sm" data-test="edit-routing" @click="routingFor = row.id">{{ t('routing.editRouting') }}</GxButton>
-            <GxButton size="sm" data-test="edit-accounts" @click="accountsFor = { id: row.id, name: row.name }">{{ t('routing.accounts') }}</GxButton>
+          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <GxButton variant="text" size="sm" :aria-label="t('routing.editRouting')" :title="t('routing.editRouting')" data-test="edit-routing" @click="routingFor = row.id">
+              <template #icon><GxIcon name="branch" /></template>
+            </GxButton>
+            <GxButton variant="text" size="sm" :aria-label="t('routing.accounts')" :title="t('routing.accounts')" data-test="edit-accounts" @click="accountsFor = { id: row.id, name: row.name }">
+              <template #icon><GxIcon name="human" /></template>
+            </GxButton>
           </div>
         </template>
         <template #empty>
@@ -72,6 +79,7 @@ import { errorMessage } from '@/api/errors'
 import { platformLabel, QUOTA_PLATFORMS } from '@/api/limits'
 import { listRoutingGroups, MAX_PAGE_SIZE, type RoutingGroup } from '@/api/routing'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { Page, PageHeader, QueryField, QueryFilter, TableEmpty } from '@/components/house'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -105,7 +113,7 @@ const columns = computed<Column[]>(() => [
   { key: 'routing', label: t('routing.col.routing') },
   { key: 'fallback', label: t('routing.col.fallback') },
   { key: 'accounts', label: t('routing.col.accounts'), class: 'text-right' },
-  { key: 'actions', label: t('routing.col.actions'), class: 'text-right' }
+  { key: 'actions', label: t('routing.col.actions') }
 ])
 
 const platformOptions = computed(() => [{ value: '', label: t('keys.filter.all') }, ...QUOTA_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))])

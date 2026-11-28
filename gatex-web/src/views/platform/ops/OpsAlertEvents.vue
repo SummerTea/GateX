@@ -1,7 +1,7 @@
 <template>
   <section class="min-w-0 overflow-hidden rounded-lg border border-border bg-surface" data-test="ops-alerts">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-      <h3 class="text-body font-medium text-fg">{{ t('ops.alerts') }}</h3>
+      <h3 class="gx-card-title">{{ t('ops.alerts') }}</h3>
       <div class="flex flex-wrap items-center gap-2" data-test="ops-alert-filters">
         <GxSelect class="w-[110px]" :model-value="range" :options="rangeOptions" :aria-label="t('ops.window')" :searchable="false" data-test="ops-alert-range" @update:model-value="(v) => ((range = String(v)), first())" />
         <GxSelect class="w-[120px]" :model-value="severity" :options="severityOptions" :aria-label="t('ops.alertSeverity')" :searchable="false" data-test="ops-alert-severity" @update:model-value="(v) => ((severity = String(v ?? '')), first())" />
@@ -12,7 +12,7 @@
     <p v-if="stale" class="border-b border-border px-4 py-2 text-caption text-warning-700" data-test="ops-stale-alerts">{{ stale }}</p>
     <PanelError v-if="error && !loaded" class="m-4" :message="error" data-test="ops-alerts-error" @retry="first" />
     <GxSkeleton v-else-if="!loaded" class="m-4" height="80px" />
-    <p v-else-if="events.length === 0" class="px-4 py-8 text-center text-body text-fg-muted" data-test="ops-alerts-empty">{{ filtered ? t('house.list.noResults') : t('ops.noAlerts') }}</p>
+    <GxEmpty v-else-if="events.length === 0" class="px-4 py-8" data-test="ops-alerts-empty">{{ filtered ? t('house.list.noResults') : t('ops.noAlerts') }}</GxEmpty>
     <template v-else>
       <ul class="divide-y divide-border">
         <li v-for="a in events" :key="a.id" :data-id="a.id" data-test="ops-alert">
@@ -25,24 +25,24 @@
         </li>
       </ul>
       <div v-if="hasMore" class="flex flex-col items-center gap-1 border-t border-border p-3">
-        <p v-if="moreError" class="text-caption text-danger-500" data-test="ops-alerts-more-error">{{ moreError }}</p>
+        <p v-if="moreError" class="gx-form-error" data-test="ops-alerts-more-error">{{ moreError }}</p>
         <GxButton size="sm" :loading="loadingMore" data-test="ops-alerts-more" @click="more">{{ moreError ? t('house.list.retry') : t('ops.alertMore') }}</GxButton>
       </div>
     </template>
 
     <GxDrawer :show="!!selected" :title="selected?.title || t('ops.alerts')" size="lg" @close="selected = null">
-      <div v-if="selected" class="space-y-4 p-4" data-test="ops-alert-detail">
+      <div v-if="selected" class="space-y-4" data-test="ops-alert-detail">
         <GxSkeleton v-if="detailLoading" height="120px" />
         <KeyValue v-else :items="detailItems" label-width="110px">
           <template #value-severity><GxTag :tone="severityTone(selected.severity)">{{ severityText(selected.severity) }}</GxTag></template>
           <template #value-status><span :class="selected.status === 'firing' ? 'text-danger-500' : 'text-fg'">{{ statusText(selected.status) }}</span></template>
         </KeyValue>
-        <p v-if="detailError" class="text-body text-danger-500" data-test="ops-alert-detail-error">{{ detailError }}</p>
+        <p v-if="detailError" class="gx-form-error" data-test="ops-alert-detail-error">{{ detailError }}</p>
         <p v-if="selected.description" class="break-words text-body text-fg">{{ selected.description }}</p>
 
         <section data-test="ops-alert-history">
           <div class="mb-2 flex items-center justify-between gap-2">
-            <h4 class="text-body font-medium text-fg">{{ t('ops.alertHistory') }}</h4>
+            <h4 class="gx-card-title">{{ t('ops.alertHistory') }}</h4>
             <GxSelect class="w-[110px]" :model-value="historyRange" :options="historyOptions" :aria-label="t('ops.window')" :searchable="false" data-test="ops-alert-history-range" @update:model-value="(v) => ((historyRange = String(v)), loadHistory())" />
           </div>
           <GxSkeleton v-if="historyLoading" height="48px" />
@@ -67,7 +67,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsAlertEvent, listOpsAlertEventsQuery, type OpsAlertEvent } from '@/api/ops'
-import { GxButton, GxDrawer, GxSelect, GxSkeleton, GxTag } from '@/components/base'
+import { GxButton, GxDrawer, GxSelect, GxSkeleton, GxTag, GxEmpty } from '@/components/base'
 import { formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { lifeSeconds, sameSource, severityText, severityTone, spanText } from './alerts'

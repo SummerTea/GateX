@@ -45,8 +45,11 @@
           <template #cell-team="{ row }">{{ row.team_name }}</template>
           <template #cell-updated_at="{ row }"><span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span></template>
           <template #cell-actions="{ row }">
-            <div class="flex justify-end">
-              <GxButton variant="link" size="sm" class="px-1" data-test="rate-unbind" @click="asking = row as RateBinding">{{ t('rate.unbind') }}</GxButton>
+            <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+            <div class="flex items-center justify-start gap-1">
+              <GxButton variant="text" size="sm" danger :aria-label="t('rate.unbind')" :title="t('rate.unbind')" data-test="rate-unbind" @click="asking = row as RateBinding">
+                <template #icon><GxIcon name="chainOff" /></template>
+              </GxButton>
             </div>
           </template>
           <template #empty>
@@ -110,7 +113,7 @@ const columns = computed<Column[]>(() => [
   { key: 'target', label: t('rate.col.target') },
   { key: 'team', label: t('rate.col.team') },
   { key: 'updated_at', label: t('rate.col.updated') },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[80px] min-w-[80px] text-right' }
+  { key: 'actions', label: t('team.col.actions'), width: 80 }
 ])
 
 /** A member: its e-mail under the name. A key: its owner. */

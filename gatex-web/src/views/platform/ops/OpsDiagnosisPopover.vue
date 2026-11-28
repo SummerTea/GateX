@@ -2,7 +2,7 @@
   <button
     ref="triggerRef"
     type="button"
-    class="inline-flex h-6 w-6 items-center justify-center rounded text-icon hover:text-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+    class="gx-btn gx-btn-text h-6 w-6 min-w-0 p-0 text-icon hover:text-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
     :aria-label="t('ops.health.diagnosis')"
     aria-haspopup="dialog"
     :aria-expanded="open"
@@ -22,11 +22,11 @@
       role="dialog"
       tabindex="-1"
       :aria-label="t('ops.health.diagnosis')"
-      class="fixed z-[99999] overflow-y-auto rounded-lg border border-border bg-surface p-3 text-body text-fg shadow-modal outline-none"
+      class="gx-popover fixed z-[99999] overflow-y-auto p-3 text-body text-fg outline-none"
       :style="style"
       data-test="ops-diagnosis-popup"
     >
-      <button type="button" class="absolute right-1.5 top-1.5 rounded p-0.5 text-icon hover:bg-canvas-hover" :aria-label="t('common.close')" data-test="ops-diagnosis-close" @click="close(true)">
+      <button type="button" class="overlay-close absolute right-1.5 top-1.5" :aria-label="t('common.close')" data-test="ops-diagnosis-close" @click="close(true)">
         <GxIcon name="close" size="14px" />
       </button>
       <ul class="space-y-3 pr-5" data-test="ops-diagnosis">

@@ -1,10 +1,11 @@
 <template>
-  <GxEmptyState
+  <ErrorPage
+    icon="lock"
     :title="t('errors.forbiddenTitle')"
     :description="fromConsole ? t('errors.forbiddenFromConsole') : t('errors.forbiddenDesc')"
     :action-text="t('errors.backHome')"
     :action-to="home"
-    :action-icon="false"
+    test-id="forbidden"
   />
 </template>
 
@@ -12,9 +13,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { GxEmptyState } from '@/components/base'
 import { dashboardHome } from '@/navigation/home'
 import { useSessionStore } from '@/stores/session'
+import ErrorPage from './ErrorPage.vue'
 
 const { t } = useI18n()
 const route = useRoute()

@@ -33,7 +33,8 @@ async function open(email: string, index = 0, path = '/dashboard', setup?: () =>
 }
 
 const labels = () => $$('nav a').map((a) => a.textContent!.trim())
-const sections = () => $$('nav > div > div').map((d) => d.textContent!.trim())
+// The group titles: the fold buttons of the collapsible groups (AIStack SidebarSection).
+const sections = () => $$('nav [data-test=sidebar-section-title]').map((d) => d.textContent!.trim())
 const settled = async () => {
   await flushPromises()
   await flushPromises()
@@ -200,56 +201,56 @@ describe('AppSidebar highlight', () => {
   it('调用明细 is highlighted on its team and platform lists too', async () => {
     await open('admin@gatex.dev', 0, '/usage/all')
     const link = () => $$('nav a').find((a) => a.textContent!.trim() === '调用明细')!
-    expect(link().className).toContain('text-brand-600')
+    expect(link().className).toContain('nav-link-active')
     cleanup()
     await open('alice@gatex.dev', 0, '/usage/team')
-    expect(link().className).toContain('text-brand-600')
+    expect(link().className).toContain('nav-link-active')
     cleanup()
     await open('alice@gatex.dev', 0, '/keys')
-    expect(link().className).not.toContain('text-brand-600')
+    expect(link().className).not.toContain('nav-link-active')
   })
 
   it('账单 & 充值 is one entry for every role and highlighted on its team and platform views; the console subscriptions link is not in the menu', async () => {
     const link = () => $$('nav a').filter((a) => a.textContent!.trim() === '账单 & 充值')
     await open('admin@gatex.dev', 0, '/billing/all')
     expect(link()).toHaveLength(1)
-    expect(link()[0].className).toContain('text-brand-600')
+    expect(link()[0].className).toContain('nav-link-active')
     expect(link()[0].getAttribute('href')).toBe('/billing')
     expect($$('nav a').some((a) => a.getAttribute('href') === '/console/admin/subscriptions')).toBe(false)
     cleanup()
     await open('alice@gatex.dev', 0, '/billing/team')
-    expect(link()[0].className).toContain('text-brand-600')
+    expect(link()[0].className).toContain('nav-link-active')
     cleanup()
     await open('bob@gatex.dev', 0, '/billing')
     expect(link()).toHaveLength(1)
-    expect(link()[0].className).toContain('text-brand-600')
+    expect(link()[0].className).toContain('nav-link-active')
     cleanup()
     await open('alice@gatex.dev', 0, '/keys')
-    expect(link()[0].className).not.toContain('text-brand-600')
+    expect(link()[0].className).not.toContain('nav-link-active')
   })
 
   it('仪表盘 is one entry that stays highlighted on every view and on the drill-downs', async () => {
     const link = () => $$('nav a').find((a) => a.textContent!.trim() === '仪表盘')!
     await open('admin@gatex.dev', 0, '/team/dashboard')
-    expect(link().className).toContain('text-brand-600')
+    expect(link().className).toContain('nav-link-active')
     expect($$('nav a').filter((a) => a.textContent!.trim() === '仪表盘')).toHaveLength(1)
     // it opens on the widest view of the role
     expect(link().getAttribute('href')).toBe('/platform/dashboard')
     for (const path of ['/platform/dashboard', '/dashboard', '/platform/dashboard/models', '/platform/dashboard/users/3', '/platform/dashboard/users/3/models']) {
       cleanup()
       await open('admin@gatex.dev', 0, path)
-      expect(link().className, path).toContain('text-brand-600')
+      expect(link().className, path).toContain('nav-link-active')
     }
     cleanup()
     await open('alice@gatex.dev', 0, '/dashboard')
-    expect(link().className).toContain('text-brand-600')
+    expect(link().className).toContain('nav-link-active')
     expect(link().getAttribute('href')).toBe('/team/dashboard')
   })
 
   it('团队管理 is highlighted on both of its pages', async () => {
     await open('alice@gatex.dev', 0, '/team/members')
     const link = $$('nav a').find((a) => a.textContent!.trim() === '团队管理')!
-    expect(link.className).toContain('text-brand-600')
+    expect(link.className).toContain('nav-link-active')
     expect($('nav a[href="/team/teams"]')).not.toBeNull()
   })
 })

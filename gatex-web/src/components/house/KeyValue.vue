@@ -1,15 +1,15 @@
 <template>
-  <dl
-    class="grid gap-x-4 gap-y-2 text-body"
-    :style="{ gridTemplateColumns: `repeat(${columns}, ${labelWidth} minmax(0, 1fr))` }"
-    data-test="key-value"
-  >
-    <template v-for="item in items" :key="item.key">
-      <dt class="text-fg-muted">{{ item.label }}</dt>
-      <dd class="min-w-0 break-words text-fg">
+  <dl class="gx-desc" :style="{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }" data-test="key-value">
+    <!--
+      antd Descriptions (size small, not bordered), as AIStack's detail cards: each item a row of "label:" and the value
+      right after it; `columns` items per row; `labelWidth` gives the labels one fixed width (antd labelStyle).
+    -->
+    <div v-for="item in items" :key="item.key" class="gx-desc-item">
+      <dt class="gx-desc-label" :style="labelWidth ? { width: labelWidth } : undefined">{{ item.label }}</dt>
+      <dd class="gx-desc-value">
         <slot :name="`value-${item.key}`" :item="item">{{ item.value ?? '-' }}</slot>
       </dd>
-    </template>
+    </div>
   </dl>
 </template>
 
@@ -23,11 +23,11 @@ export interface KeyValueItem {
 withDefaults(
   defineProps<{
     items: KeyValueItem[]
-    /** Label column width, any CSS length. */
+    /** One width for every label, any CSS length (antd labelStyle); by default each label is as wide as its text. */
     labelWidth?: string
     /** Label/value pairs per row. */
     columns?: number
   }>(),
-  { labelWidth: '96px', columns: 1 }
+  { labelWidth: undefined, columns: 1 }
 )
 </script>

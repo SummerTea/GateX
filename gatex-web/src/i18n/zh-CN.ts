@@ -19,7 +19,14 @@ export default {
     closeDialog: '关闭对话框',
     closeNotification: '关闭通知',
     closeDrawer: '关闭抽屉',
-    more: '更多'
+    // the default title of a notification card (AIStack notify / notifyError)
+    noticeError: '操作失败',
+    noticeWarning: '请注意',
+    noticeSuccess: '操作成功',
+    noticeInfo: '提示',
+    more: '更多',
+    actions: '操作',
+    columnSettings: '列设置'
   },
   empty: {
     noData: '暂无数据'
@@ -38,7 +45,9 @@ export default {
     goToPage: '跳转到第 {page} 页',
     jumpTo: '跳转页',
     jumpPlaceholder: '页码',
-    jumpAction: '跳转'
+    jumpAction: '跳转',
+    total: '共 {total} 条',
+    sizeOption: '{size} 条/页'
   },
   dates: {
     today: '今天',
@@ -83,6 +92,30 @@ export default {
     auditLog: '审计日志',
     profile: '个人资料',
     compliance: '合规确认'
+  },
+  // The one-line descriptions of the pages, behind the ⓘ of the top bar (as AIStack's TopBar subtitles).
+  navDesc: {
+    dashboard: '网关全局请求与 Token 指标',
+    teamDashboard: '网关全局请求与 Token 指标',
+    keys: '调用凭证管理',
+    usage: '查看用量明细与错误请求',
+    billing: '余额、充值与消费流水',
+    teamMembers: '成员、配额与角色',
+    teamTeams: '团队层级、成员与限额',
+    teamLimits: '成员的请求与 Token 限额总览',
+    modelGrants: '为成员授权可调用的模型',
+    platformOps: '实时请求、错误、延迟与系统资源',
+    modelCatalog: '浏览已发布模型的能力、价格与服务状态',
+    modelCatalogAdmin: '统一管理用户可调用的模型、来源和按量价格。模型发布成功后才会进入模型广场。',
+    routing: '维护模型请求的调度策略',
+    limits: '配置成员与 API Key 的请求和 Token 限流规则',
+    platformAccounts: '接入上游模型，配置调用凭证并查看健康状态',
+    platformSettings: '平台配置与系统开关',
+    platformPeople: '管理平台用户、状态与所属团队',
+    platformSystem: '服务运行状态与版本信息',
+    announcements: '发布与管理面向成员的公告',
+    auditLog: '全局安全与管理操作追溯',
+    profile: '账号与安全'
   },
   chart: { noData: '暂无数据', line: '折线图', bar: '柱状图', donut: '环形图' },
   models: {
@@ -153,8 +186,8 @@ export default {
       total: '合计',
       duration: '请求耗时'
     },
-    models: { title: '模型分布', totalTokens: '总 Token' },
-    trend: { ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
+    models: { title: '模型分布', subtitle: '模型 Token 占比', totalTokens: '总 Token' },
+    trend: { ttftSubtitle: 'Token 用量与首 Token 延迟', tokensSubtitle: '输入、输出与缓存用量', ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
     my: {
       group: '套餐',
       groups: '套餐分布',
@@ -244,7 +277,7 @@ export default {
       chains: '模型映射',
       requestsErrors: '请求与上游错误'
     },
-    users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
+    users: { title: '近期用量（Top 10）', subtitle: '用户调用排行', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
   },
   ops: {
     window: '时间窗口',
@@ -765,7 +798,10 @@ export default {
     nameRequired: '请输入姓名',
     nameSaved: '姓名已保存',
     memberships: '我的团队',
-    current: '当前'
+    current: '当前',
+    accountSubtitle: '登录邮箱与在平台中显示的姓名',
+    passwordSubtitle: '新密码长度为 8 至 72 位，且不能与当前密码相同',
+    membershipsSubtitle: '你所在的团队、角色与成员状态'
   },
   duration: { s: '{s} 秒', m: '{m} 分钟', h: '{h} 小时', hm: '{h} 小时 {m} 分钟', d: '{d} 天', dh: '{d} 天 {h} 小时' },
   compliance: {
@@ -1020,12 +1056,20 @@ export default {
         ops_monitoring_enabled: '运维监控',
         allow_user_view_error_requests: '成员查看错误请求'
       },
+      title: '功能开关',
+      subtitle: '切换后立即保存，对全平台生效',
+      desc: {
+        model_plaza_enabled: '开启后，成员可在模型目录中查看各分组的模型与价格',
+        ops_monitoring_enabled: '开启后，运维监控显示吞吐、错误与延迟',
+        allow_user_view_error_requests: '开启后，成员可在调用明细中查看自己的错误请求'
+      },
       lockedByConfig: '已被服务器配置关闭',
       saved: '已保存',
       saveFailed: '保存失败'
     },
     system: {
       pending: '待同步队列',
+      pendingSubtitle: '等待写入上游的变更，失败的会自动重试',
       refresh: '刷新',
       drain: '立即处理',
       queueCount: '待处理',
@@ -1041,11 +1085,20 @@ export default {
         ops_monitoring: '运维监控',
         payment: '支付',
         backend_mode: '后端模式',
-        openSettings: '前往系统设置'
+        openSettings: '前往系统设置',
+        subtitle: '只读，模型广场与运维监控在系统设置中修改',
+        desc: {
+          model_plaza: '开启后，成员可在模型目录中查看各分组的模型与价格',
+          ops_monitoring: '开启后，运维监控显示吞吐、错误与延迟',
+          payment: '上游控制台的在线支付，GateX 没有对应的页面与开关',
+          backend_mode: '开启后会拦截所有非管理员用户，须保持关闭'
+        }
       },
       preflight: '启动自检',
+      preflightSubtitle: '服务启动时检查的配置风险，出现时请按提示处理',
       preflightOk: '全部检查通过',
       reconcile: '对账',
+      reconcileSubtitle: '逐行比对 GateX 与上游，修复不一致的状态和分组',
       containTampered: '同时隔离被篡改的管理员行',
       warn: {
         ACCESS_TOKEN_LIFETIME: '访问令牌有效期超过 15 分钟：退出登录、移除成员和停用团队无法立即收回已签发的令牌。请把 jwt.access_token_expire_minutes 设为 15 或更小。',

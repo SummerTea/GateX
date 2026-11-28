@@ -17,34 +17,32 @@
         <GxButton variant="primary" data-test="compliance-continue" @click="goBack">{{ t('compliance.continue') }}</GxButton>
       </section>
       <template v-else>
-        <p class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="compliance-notice">{{ t('compliance.notice') }}</p>
-        <section
-          v-if="versionMismatch"
-          class="space-y-2 rounded-lg border border-danger-500 bg-surface p-4 text-body"
-          data-test="compliance-version-mismatch"
-        >
-          <p class="text-fg">{{ t('compliance.versionMismatch', { bundled: bundledVersion || t('compliance.unknownVersion'), required: status.data.value.version }) }}</p>
-          <a
-            v-if="status.data.value.document_url_zh"
-            :href="status.data.value.document_url_zh"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-brand-500 underline"
-            data-test="compliance-document-link"
-          >{{ t('compliance.openDocument', { required: status.data.value.version }) }}</a>
-          <div class="flex justify-end"><GxButton data-test="compliance-logout" @click="logout">{{ t('auth.logout') }}</GxButton></div>
-        </section>
+        <GxAlert type="warning" data-test="compliance-notice">{{ t('compliance.notice') }}</GxAlert>
+        <GxAlert v-if="versionMismatch" type="error" data-test="compliance-version-mismatch">
+          <div class="space-y-2">
+            <p class="text-fg">{{ t('compliance.versionMismatch', { bundled: bundledVersion || t('compliance.unknownVersion'), required: status.data.value.version }) }}</p>
+            <a
+              v-if="status.data.value.document_url_zh"
+              :href="status.data.value.document_url_zh"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="gx-link"
+              data-test="compliance-document-link"
+            >{{ t('compliance.openDocument', { required: status.data.value.version }) }}</a>
+            <div class="flex justify-end"><GxButton data-test="compliance-logout" @click="logout">{{ t('auth.logout') }}</GxButton></div>
+          </div>
+        </GxAlert>
         <template v-else>
           <section class="max-h-[46vh] min-h-[240px] overflow-y-auto rounded-lg border border-border bg-surface p-5" data-test="compliance-statement" tabindex="0" :aria-label="t('compliance.statement')">
             <LegalText :source="statement" />
           </section>
         <form class="space-y-3" novalidate @submit.prevent="submit">
           <div>
-            <label for="compliance-phrase" class="mb-1 block text-body font-medium text-fg">{{ t('compliance.phraseLabel') }}</label>
+            <label for="compliance-phrase" class="gx-form-label">{{ t('compliance.phraseLabel') }}</label>
             <p class="mb-2 rounded bg-canvas px-3 py-2 font-mono text-body text-fg" data-test="compliance-phrase">{{ expected }}</p>
             <GxInput id="compliance-phrase" v-model="typed" autocomplete="off" :disabled="submitting" :error="mismatch" />
           </div>
-          <p v-if="error" class="text-caption text-danger-500" data-test="compliance-submit-error">{{ error }}</p>
+          <p v-if="error" class="gx-form-error" data-test="compliance-submit-error">{{ error }}</p>
           <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <GxButton :disabled="submitting" data-test="compliance-logout" @click="logout">{{ t('auth.logout') }}</GxButton>
             <GxButton type="submit" variant="primary" :loading="submitting" :disabled="!matches" data-test="compliance-accept">{{ t('compliance.accept') }}</GxButton>
@@ -62,7 +60,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { acceptCompliance, getComplianceStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxInput, GxSkeleton, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxSkeleton, useToast } from '@/components/base'
 import { LegalText, Page, TableEmpty } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { goToRedirect } from '@/session/enter'

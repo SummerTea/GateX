@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
 const emails = () => rows().map((r) => r.querySelector('td')!.textContent)
 const more = (email: string) => rowOf(email).querySelector('[data-test=row-more]')!
@@ -309,7 +309,7 @@ describe('MembersView member actions', () => {
   it('查看密钥: read-only drawer with masked keys and paging; the full key never reaches the DOM', async () => {
     await mount('admin@gatex.dev', 0, '/team/members?team=3')
     click(inline('bob@gatex.dev'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     expect($('.drawer-panel')!.textContent).toContain('bob@gatex.dev')
     const masked = $$('.drawer-panel code').map((c) => c.textContent!)
     expect(masked.length).toBe(20)
@@ -437,7 +437,7 @@ describe('MembersView balance', () => {
       await api.transferBalance(10, { amount: 2, direction: 'grant', notes: '二' }, 'h2')
     })
     click(await menuItem(more('bob@gatex.dev'), '调拨记录'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     const memberRows = () => $$('.drawer-panel tbody tr').filter((r) => r.querySelector('td'))
     expect(memberRows()).toHaveLength(1)
     expect(memberRows()[0].textContent).toContain('调拨')

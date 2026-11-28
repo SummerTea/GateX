@@ -17,7 +17,9 @@
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.providers.filter.search')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.providers.filter.searchPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.providers.filter.searchPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('platform.providers.filter.platform')">
@@ -95,7 +97,7 @@
           <template #cell-priority="{ row }"><span class="tabular-nums">{{ row.priority }}</span></template>
           <template #cell-concurrency="{ row }"><span class="whitespace-nowrap tabular-nums">{{ row.current_concurrency ?? 0 }} / {{ row.concurrency }}</span></template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'edit', label: t('platform.providers.edit') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'edit', label: t('platform.providers.edit'), icon: 'pencil' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('platform.providers.empty')" @retry="list.reload" @reset="list.reset()" />
@@ -174,7 +176,7 @@ const columns = computed<Column[]>(() => [
   { key: 'groups', label: t('platform.providers.col.groups') },
   { key: 'priority', label: t('platform.providers.col.priority'), sortable: true, class: 'text-right' },
   { key: 'concurrency', label: t('platform.providers.col.concurrency'), class: 'text-right' },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 const all = computed(() => ({ value: '', label: t('keys.filter.all') }))
@@ -221,14 +223,15 @@ function menuItems(row: ProviderItem): RowMenuItem[] {
   const recoverable = row.provider.needs_recovery && !disabled
   const n = row.groups?.length ?? 0
   const items: RowMenuItem[] = [
-    { key: 'test', label: t('platform.providers.test.action'), confirm: false },
-    { key: 'recover', label: t('platform.providers.recover'), confirm: false, disabled: !recoverable, title: recoverable ? undefined : t(disabled ? 'platform.providers.recoverDisabled' : 'platform.providers.nothingToClear') }
+    { key: 'test', label: t('platform.providers.test.action'), icon: 'lightning', confirm: false },
+    { key: 'recover', label: t('platform.providers.recover'), icon: 'refresh', confirm: false, disabled: !recoverable, title: recoverable ? undefined : t(disabled ? 'platform.providers.recoverDisabled' : 'platform.providers.nothingToClear') }
   ]
   items.push(
     { key: 'sep', label: '', divider: true },
     {
       key: 'delete',
       label: t('platform.providers.delete'),
+      icon: 'trash',
       danger: true,
       confirm: {
         title: t('platform.providers.delete'),

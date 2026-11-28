@@ -4,7 +4,7 @@
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-switch-trend">{{ stale }}</span></template>
     <GxSkeleton v-if="loading && !trend" :height="`${height}px`" />
     <PanelError v-else-if="error && !trend" :message="error" data-test="ops-switch-error" @retry="emit('retry')" />
-    <p v-else-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="ops-switch-empty">{{ t('ops.chart.emptyRequests') }}</p>
+    <GxEmpty v-else-if="empty" :style="{ height: `${height}px` }" data-test="ops-switch-empty">{{ t('ops.chart.emptyRequests') }}</GxEmpty>
     <LineChart v-else :series="series" area :height="height" :aria-label="t('ops.chart.switchTrend')" :format-value="(n) => n.toFixed(3)" />
   </OpsCard>
 </template>
@@ -13,7 +13,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsThroughputTrend } from '@/api/ops'
-import { GxSkeleton } from '@/components/base'
+import { GxSkeleton, GxEmpty } from '@/components/base'
 import { LineChart, type ChartSeries } from '@/components/charts'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { num } from './loaded'

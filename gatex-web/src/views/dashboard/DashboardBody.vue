@@ -2,10 +2,10 @@
   <Page>
     <DashboardTabs />
 
-    <div class="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-4" data-test="my-filters">
-      <div class="flex flex-col gap-1">
-        <span class="text-caption text-fg-muted">{{ t('team.usage.range') }}</span>
-        <GxDateRangePicker :start-date="range.from" :end-date="range.to" @change="onRange" />
+    <!-- AIStack dashboard filter row: no card, no captions -->
+    <div class="flex flex-wrap items-center gap-2" data-test="my-filters">
+      <div class="w-[240px] max-w-full">
+        <GxDateRangePicker :start-date="range.from" :end-date="range.to" :aria-label="t('team.usage.range')" @change="onRange" />
       </div>
       <div class="w-[160px] max-w-full">
         <GxSelect id="my-group" :model-value="filters.group" :options="groupOptions" :aria-label="t('dash.my.group')" data-test="my-group" @update:model-value="(v) => pick('group', Number(v) || 0)" />
@@ -16,7 +16,7 @@
       <div class="w-[200px] max-w-full">
         <GxSelect id="my-model" :model-value="filters.model" :options="modelOptions" :aria-label="t('team.dashboard.model')" data-test="my-model" @update:model-value="(v) => pick('model', typeof v === 'string' ? v : '')" />
       </div>
-      <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="my-granularity" @update:model-value="(g) => (granularity = g)" />
+      <Segmented :model-value="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" size="md" data-test="my-granularity" @update:model-value="(g) => (granularity = g)" />
       <GxButton :loading="busy" class="ml-auto" data-test="my-refresh" @click="refresh">
         <template #icon><GxIcon name="refresh" /></template>
         {{ t('ops.refresh') }}
@@ -27,7 +27,7 @@
     <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5" data-test="my-cards">
       <PanelError v-if="stats.error" class="sm:col-span-2 xl:col-span-5" :message="stats.error" data-test="my-stats-error" @retry="loadStats" />
       <template v-else-if="!stats.data">
-        <div v-for="i in 5" :key="i" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+        <div v-for="i in 5" :key="i" class="gx-card flex h-[108px] flex-col justify-center gap-3 px-4 py-3"><GxSkeleton height="16px" width="40%" /><GxSkeleton height="20px" width="55%" /></div>
       </template>
       <template v-else>
         <GxStatCard v-for="c in cards" :key="c.key" :title="c.title" :value="c.value" :hint="c.hint" :icon="iconOf(c.icon)" :icon-variant="c.variant" :data-test="`my-card-${c.key}`" />
@@ -239,10 +239,10 @@ const cards = computed<Array<{ key: string; title: string; value: string; hint?:
   if (!s) return []
   const c = totalsOf({ requests: s.total_requests, input: s.total_input_tokens, cacheCreation: s.total_cache_creation_tokens, cacheRead: s.total_cache_read_tokens, output: s.total_output_tokens })
   return [
-    { key: 'requests', title: t('dash.my.requests'), value: formatNumber(s.total_requests), icon: 'chartBar', variant: 'success' },
-    { key: 'tokens', title: 'Token', value: formatCompact(s.total_tokens), hint: t('dash.my.tokensDetail', { input: formatCompact(s.total_input_tokens), output: formatCompact(s.total_output_tokens) }), icon: 'grid', variant: 'warning' },
-    { key: 'cache', title: t('dash.my.cache'), value: `${c.cacheHitRate.toFixed(1)}%`, hint: t('dash.my.cacheDetail', { read: formatCompact(s.total_cache_read_tokens), write: formatCompact(s.total_cache_creation_tokens) }), icon: 'inbox', variant: 'brand' },
-    { key: 'cost', title: t('dash.my.cost'), value: formatMoney(s.total_actual_cost), hint: t('dash.my.costStandard', { cost: formatMoney(s.total_cost) }), icon: 'link', variant: 'brand' },
+    { key: 'requests', title: t('dash.my.requests'), value: formatNumber(s.total_requests), icon: 'lightning', variant: 'success' },
+    { key: 'tokens', title: 'Token', value: formatCompact(s.total_tokens), hint: t('dash.my.tokensDetail', { input: formatCompact(s.total_input_tokens), output: formatCompact(s.total_output_tokens) }), icon: 'databaseSeal', variant: 'warning' },
+    { key: 'cache', title: t('dash.my.cache'), value: `${c.cacheHitRate.toFixed(1)}%`, hint: t('dash.my.cacheDetail', { read: formatCompact(s.total_cache_read_tokens), write: formatCompact(s.total_cache_creation_tokens) }), icon: 'databaseSeal', variant: 'success' },
+    { key: 'cost', title: t('dash.my.cost'), value: formatMoney(s.total_actual_cost), hint: t('dash.my.costStandard', { cost: formatMoney(s.total_cost) }), icon: 'wallet', variant: 'brand' },
     { key: 'duration', title: t('dash.my.duration'), value: msText(s.average_duration_ms), icon: 'clock', variant: 'danger' }
   ]
 })

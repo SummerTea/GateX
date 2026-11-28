@@ -14,7 +14,9 @@
       </QueryField>
       <QueryField :label="t('audit.actor')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.actor" :placeholder="t('audit.actorHint')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.actor" :placeholder="t('audit.actorHint')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('audit.result')">
@@ -25,7 +27,9 @@
       <template #more>
         <QueryField :label="t('platform.users.keyword')" :active="list.filters.q !== ''">
           <template #default="{ id }">
-            <GxInput :id="id" v-model="list.filters.q" :placeholder="t('audit.keywordHint')" autocomplete="off" />
+            <GxInput :id="id" v-model="list.filters.q" :placeholder="t('audit.keywordHint')" autocomplete="off">
+              <template #prefix><GxIcon name="magnifier" /></template>
+            </GxInput>
           </template>
         </QueryField>
         <QueryField :label="t('audit.method')" :active="list.filters.method !== ''">
@@ -55,7 +59,7 @@
         <template #cell-path="{ row }"><span class="break-all font-mono text-caption text-fg-muted">{{ row.method }} {{ row.path }}</span></template>
         <template #cell-status="{ row }"><GxTag :tone="row.status_code < 400 ? 'success' : row.status_code >= 500 ? 'danger' : 'warning'" data-test="audit-status">{{ row.status_code }}</GxTag></template>
         <template #cell-actions="{ row }">
-          <GxButton size="sm" variant="link" data-test="audit-detail" @click="openDetail(row.id)">{{ t('usage.detail') }}</GxButton>
+          <RowDetailButton data-test="audit-detail" @click="openDetail(row.id)" />
         </template>
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('audit.empty')" @retry="list.reload" @reset="list.reset()" /></template>
       </GxDataTable>
@@ -65,19 +69,19 @@
     <GxDrawer :show="drawer.open" :title="t('audit.detailTitle')" size="lg" @close="drawer.open = false">
       <div class="space-y-4" data-test="audit-detail-body">
         <GxSkeleton v-if="drawer.loading" height="200px" />
-        <p v-else-if="drawer.error" class="text-body text-danger-500" data-test="audit-detail-error">{{ drawer.error }}</p>
+        <p v-else-if="drawer.error" class="gx-form-error" data-test="audit-detail-error">{{ drawer.error }}</p>
         <template v-else-if="drawer.data">
           <KeyValue label-width="112px" :items="detailItems" />
           <section v-if="drawer.data.extraText" class="space-y-1">
             <div class="flex items-center justify-between gap-2">
-              <h4 class="text-body font-medium text-fg">{{ t('audit.extra') }}</h4>
+              <h4 class="gx-card-title">{{ t('audit.extra') }}</h4>
               <!-- The copy is what the server sent, not the indented view. -->
               <CopyButton :value="drawer.data.extraText" />
             </div>
             <pre class="max-h-[360px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="audit-extra">{{ formatJson(drawer.data.extraText) ?? drawer.data.extraText }}</pre>
           </section>
           <section v-if="drawer.data.request_body" class="space-y-1">
-            <h4 class="text-body font-medium text-fg">{{ t('audit.requestBody') }}</h4>
+            <h4 class="gx-card-title">{{ t('audit.requestBody') }}</h4>
             <pre class="max-h-[360px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="audit-request-body">{{ formatJson(drawer.data.request_body) ?? drawer.data.request_body }}</pre>
           </section>
         </template>
@@ -91,8 +95,9 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAuditLog, listAuditLogs, type AuditLogDetail } from '@/api/audit'
 import { errorMessage } from '@/api/errors'
-import { GxButton, GxDataTable, GxDateRangePicker, GxDrawer, GxInput, GxPagination, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, TableEmpty, type KeyValueItem } from '@/components/house'
+import { GxDataTable, GxDateRangePicker, GxDrawer, GxInput, GxPagination, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
+import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { dateRangeField, enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import { formatJson } from '@/views/usage/sse'
@@ -173,7 +178,7 @@ const columns = computed<Column[]>(() => [
   { key: 'action', label: t('audit.action') },
   { key: 'path', label: t('audit.path') },
   { key: 'status', label: t('audit.result') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 
 /* ---- detail (GET /admin/audit-logs/:id) ---- */

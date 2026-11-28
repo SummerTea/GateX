@@ -430,7 +430,7 @@ describe('运维监控: what is old, off or failed is told as that', () => {
     setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', delayMs: 400, times: 1 })
     await pick('[data-test=ops-platform]', 'OpenAI')
     await waitFor(() => !$('[data-test=ops-snapshot-error]'))
-    expect($('[data-test=ops-throughput-trend] .animate-pulse')).not.toBeNull()
+    expect($('[data-test=ops-throughput-trend] .gx-skeleton')).not.toBeNull()
     await waitFor(() => !!$('[data-test=ops-sla]'))
     // and a realtime read of the new scope that fails is an error, not the old scope's rates "from 11:42"
     setMockFault({ method: 'GET', path: '/admin/ops/realtime-traffic', status: 500, body: { code: 500, message: 'x' } })

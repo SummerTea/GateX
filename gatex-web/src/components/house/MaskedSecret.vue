@@ -4,7 +4,7 @@
     <button
       v-if="revealable"
       type="button"
-      class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover hover:text-fg"
+      class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only text-icon hover:text-fg"
       :aria-label="revealed ? t('house.secret.hide') : t('house.secret.show')"
       :title="revealed ? t('house.secret.hide') : t('house.secret.show')"
       data-test="secret-toggle"

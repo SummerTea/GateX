@@ -949,6 +949,8 @@ type MemberTruth struct {
 	// design §4 M0: every member can bind keys to it; which of its models a
 	// member may call is the member-grant hook's business, slice S3).
 	Grants []int64
+	// PublicGroup is the non-deleted public gateway group id (0 until published).
+	PublicGroup int64
 }
 
 // ReadMemberTruth reads the member that owns an upstream user row, its person,
@@ -997,6 +999,16 @@ ORDER BY 1`, d.Team.ID)
 	}
 	if out.Grants == nil {
 		out.Grants = []int64{}
+	}
+	pub, err := queryAll(ctx, ex, func(r scanner) (int64, error) {
+		var id int64
+		return id, r.Scan(&id)
+	}, `SELECT pg.group_id FROM gatex_public_gateway pg JOIN groups g ON g.id = pg.group_id AND g.deleted_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	if len(pub) > 0 {
+		out.PublicGroup = pub[0]
 	}
 	return out, nil
 }

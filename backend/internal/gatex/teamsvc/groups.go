@@ -132,12 +132,12 @@ func (s *Service) projectTeam(ctx context.Context, teamID int64, o projOpts, res
 	_ = s.st.IterLiveMembersByTeam(ctx, teamID, 200, func(batch []domain.Member) error {
 		for _, m := range batch {
 			p, err := s.projectRow(ctx, m.NativeUserID, o)
-			if p.Skipped {
-				continue
-			}
 			if err != nil {
 				res.Failed = append(res.Failed, RowFailure{MemberID: m.ID, NativeUserID: m.NativeUserID, Reason: err.Error(),
 					Disabled: p.Contained, Exposed: p.Exposed})
+				continue
+			}
+			if p.Skipped {
 				continue
 			}
 			res.MembersSynced++

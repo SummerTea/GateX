@@ -72,10 +72,17 @@ import (
 //   - Admin rows. A row whose upstream role is admin is never written on behalf
 //     of a non-platform actor (Skipped, no error). A PROTECTED row, i.e. a
 //     root-team membership whose upstream email is not that membership's synthetic
-//     address (protectedAdminRow), is never written by anyone, whatever the auth
-//     slice's classification says: it is the platform admin's own row, and email
-//     drift must not make it demotable. On behalf of the PLATFORM (opts.platform)
-//     any other admin row (a business-team row, or a root-team row at its synthetic
+//     address (protectedAdminRow), is never demoted, disabled or otherwise written
+//     by anyone, whatever the auth slice's classification says: it is the platform
+//     admin's own row, and email drift must not make it demotable. The one
+//     exception is its GROUP fields (projectAdminGroups): once the public gateway
+//     group exists and the row is a genuine platform-admin row (no
+//     adminRowAnomaly), AllowedGroups becomes the UNION of what it holds and the
+//     truth grants (groups are only added) and RestrictPublicGroups = true, so the
+//     admin no longer sees upstream's default public group. No status, role or
+//     password is written, never fail-closed; the result stays Skipped with
+//     GroupsChanged set; forceDisable and group overrides do not apply.
+//     On behalf of the PLATFORM (opts.platform) any other admin row (a business-team row, or a root-team row at its synthetic
 //     address) is a promoted member row: it is first DEMOTED with
 //     UpdateUser{Role: user} (a separate call: upstream refuses to disable an
 //     admin in the same call; its last-admin guard, ensureNotLastAdmin in
@@ -294,7 +301,7 @@ func (s *Service) readTruth(ctx context.Context, lk *rowLock, nativeID int64) (*
 	if err != nil {
 		return nil, err
 	}
-	return &truth{md: &t.Detail, chain: t.ChainActive, grants: t.Grants}, nil
+	return &truth{md: &t.Detail, chain: t.ChainActive, grants: t.Grants, publicGroup: t.PublicGroup}, nil
 }
 
 // truth is the GateX side of one row, read under the row lock.
@@ -302,6 +309,8 @@ type truth struct {
 	md     *domain.MemberDetail
 	chain  bool
 	grants []int64
+	// publicGroup is the live public gateway group id, 0 until it is published.
+	publicGroup int64
 }
 
 func intersectSets(a, b []int64) []int64 {
@@ -431,8 +440,7 @@ func (s *Service) projectCore(ctx context.Context, lk *rowLock, nativeID int64, 
 		}
 		if up.Role == service.RoleAdmin {
 			if protectedAdminRow(tr, up) {
-				res.Skipped, res.SkipReason = true, skipAdminRow
-				return res, nil
+				return s.projectAdminGroups(ctx, res, nativeID, tr, up)
 			}
 			if !o.platform {
 				res.Skipped, res.SkipReason, res.Tampered = true, skipAdminRow, true
@@ -473,6 +481,69 @@ func (s *Service) projectCore(ctx context.Context, lk *rowLock, nativeID int64, 
 	}
 	res.Unsettled = true
 	return s.failClosed(ctx, res, nativeID, errors.New("row did not settle"))
+}
+
+// projectAdminGroups is the ONLY write GateX ever makes on a protected platform
+// admin row: AllowedGroups = UNION(held, truth grants) (only ever adds) and
+// RestrictPublicGroups = true. Nothing is written until the public gateway group
+// exists and is among the grants (restricting the admin to nothing before the
+// first publish would lock it out of every group), nor when the row is not a
+// genuine platform-admin row (adminRowAnomaly). It is a no-op when restrict is
+// already true and the grants are all held. The input carries no Status, Role or
+// Password, so upstream leaves those columns alone (UserUpdateFields mask).
+// Accepted consequence: existing admin keys bound to a public group that is not
+// granted get GROUP_NOT_ALLOWED once restrict is on. The result stays
+// Skipped/skipAdminRow so callers that count protected rows are unchanged;
+// GroupsChanged reports the write. A failed write (or a failed read-back) returns
+// ErrProjectionIncomplete and deliberately does NOT call failClosed: an admin row
+// is never disabled or emptied, the row stays queued.
+func (s *Service) projectAdminGroups(ctx context.Context, res RowProjection, nativeID int64, tr *truth, up *service.User) (RowProjection, error) {
+	res.Skipped, res.SkipReason = true, skipAdminRow
+	res.From, res.To = up.Status, up.Status
+	if tr.publicGroup == 0 || !containsID(tr.grants, tr.publicGroup) {
+		return res, nil
+	}
+	if up.RestrictPublicGroups && subsetOf(tr.grants, up.AllowedGroups) {
+		return res, nil
+	}
+	if s.adminRowAnomaly(ctx, tr, up) != "" {
+		return res, nil
+	}
+	ids := sortedUnique(append(append([]int64{}, up.AllowedGroups...), tr.grants...))
+	restrict := true
+	if _, err := s.d.Admin.UpdateUser(ctx, nativeID, &service.UpdateUserInput{
+		AllowedGroups: &ids, RestrictPublicGroups: &restrict,
+	}); err != nil {
+		return res, fmt.Errorf("%w: write admin row groups: %w", ErrProjectionIncomplete, err)
+	}
+	got, err := s.d.Users.GetByID(ctx, nativeID)
+	if err != nil {
+		return res, fmt.Errorf("%w: re-read admin row: %w", ErrProjectionIncomplete, err)
+	}
+	if !got.RestrictPublicGroups || !subsetOf(tr.grants, got.AllowedGroups) {
+		return res, fmt.Errorf("%w: admin row groups not applied", ErrProjectionIncomplete)
+	}
+	res.GroupsChanged = true
+	return res, nil
+}
+
+func containsID(ids []int64, id int64) bool {
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// subsetOf reports whether every id of sub is in all.
+func subsetOf(sub, all []int64) bool {
+	for _, v := range sub {
+		if !containsID(all, v) {
+			return false
+		}
+	}
+	return true
 }
 
 // failClosed leaves the row disabled with no allowed groups. It runs detached

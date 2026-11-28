@@ -629,7 +629,11 @@ func TestRaceStressInvariants(t *testing.T) {
 	rep, err := e.svc.Reconcile(bg, e.rootAdm, e.root.Path)
 	require.NoError(t, err)
 	require.Empty(t, rep.StatusFixed, "no operation left a row diverged (Reconcile fixed nothing)")
-	require.Empty(t, rep.GroupsFixed)
+	// The platform admin's own row is outside every stress operation: it may be
+	// reported as fixed, but no other row may.
+	if len(rep.GroupsFixed) > 0 {
+		require.Equal(t, []int64{e.mustMemberOf(e.adminNID)}, rep.GroupsFixed)
+	}
 	require.Empty(t, rep.Failed)
 	require.Zero(t, e.pendingCount(), "still empty after Reconcile")
 	t.Logf("reconcile done after %v", time.Since(phase))

@@ -15,20 +15,20 @@
     <div class="relative" :style="{ height: `${height + X_AXIS}px` }">
       <!-- the value ticks -->
       <span
-        v-for="tk in ticks"
-        :key="`l${tk.f}`"
+        v-for="(tk, i) in leftTicks"
+        :key="`l${i}`"
         class="pointer-events-none absolute left-0 -translate-y-1/2 pr-2 text-right text-caption tabular-nums text-ink-500"
         :style="{ top: `${tk.y}px`, width: `${GUTTER_L}px` }"
-        :data-test="tk.f === 1 ? 'chart-axis-left' : undefined"
-      >{{ format(leftMax * tk.f) }}</span>
+        :data-test="i === leftTicks.length - 1 ? 'chart-axis-left' : 'chart-tick-left'"
+      >{{ format(tk.v) }}</span>
       <template v-if="hasRight">
         <span
-          v-for="tk in ticks"
-          :key="`r${tk.f}`"
+          v-for="(tk, i) in rightTicks"
+          :key="`r${i}`"
           :class="['pointer-events-none absolute right-0 -translate-y-1/2 pl-2 text-left text-caption tabular-nums', rightText]"
           :style="{ top: `${tk.y}px`, width: `${GUTTER_R}px` }"
-          :data-test="tk.f === 1 ? 'chart-axis-right' : undefined"
-        >{{ format(rightMax * tk.f, 'right') }}</span>
+          :data-test="i === rightTicks.length - 1 ? 'chart-axis-right' : 'chart-tick-right'"
+        >{{ format(tk.v, 'right') }}</span>
       </template>
       <!-- the plot -->
       <div ref="plot" class="absolute top-0" :style="{ left: `${GUTTER_L}px`, right: `${hasRight ? GUTTER_R : 8}px`, height: `${height}px` }" @mouseleave="active = null">
@@ -39,7 +39,7 @@
           role="img"
           :aria-label="ariaLabel || t('chart.line')"
         >
-          <line v-for="tk in ticks" :key="tk.f" x1="0" :x2="W" :y1="tk.y" :y2="tk.y" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <line v-for="(tk, i) in leftTicks" :key="i" x1="0" :x2="W" :y1="tk.y" :y2="tk.y" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" data-test="chart-grid" />
           <template v-for="(s, i) in drawn" :key="s.key">
             <path v-if="area && s.cs.length > 1 && i === 0" :d="s.shape.area" :class="['opacity-10', colour(s, i).fill]" />
             <path
@@ -133,7 +133,7 @@ import GxEmpty from '../base/GxEmpty.vue'
 import { computed, ref } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { axisMax, coords, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
+import { axisMax, coords, niceTicks, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -165,8 +165,8 @@ const grid = computed(() => [6, props.height / 2, props.height - 6])
 const GUTTER_L = 56
 const GUTTER_R = 60
 const X_AXIS = 24
-/** Five value ticks (0, ¼, ½, ¾ and the top), at the heights `coords` draws those values at. */
-const ticks = computed(() => [1, 0.75, 0.5, 0.25, 0].map((f) => ({ f, y: 6 + (props.height - 12) * (1 - f) })))
+/** The height `coords` draws a value `v` of an axis ending at `top` at. */
+const yOf = (v: number, top: number): number => 6 + (props.height - 12) * (1 - v / top)
 /** A value that is not a number (a gap in the series) reads `-`, never `NaN`. */
 const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
   if (!Number.isFinite(n)) return '-'
@@ -177,9 +177,14 @@ const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
 /* ---- several series ---- */
 const series = computed(() => props.series ?? [])
 const labels = computed(() => (series.value[0]?.points ?? []).map((p) => p.label))
-const leftMax = computed(() => axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value))))
+/** Each axis has round ticks of its own (scale.ts niceTicks) and ends on the last of them; the right one follows the left one's count where it can. */
+const leftAxis = computed(() => niceTicks(axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value)))))
 const hasRight = computed(() => series.value.some((s) => s.axis === 'right'))
-const rightMax = computed(() => series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))))
+const rightAxis = computed(() => niceTicks(series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))), leftAxis.value.ticks.length - 1))
+const leftMax = computed(() => leftAxis.value.max)
+const rightMax = computed(() => rightAxis.value.max)
+const leftTicks = computed(() => leftAxis.value.ticks.map((v) => ({ v, y: yOf(v, leftAxis.value.max) })))
+const rightTicks = computed(() => rightAxis.value.ticks.map((v) => ({ v, y: yOf(v, rightAxis.value.max) })))
 /** The left axis is formatted by the chart's formatter, else by the first left series' own (a chart whose series each know their unit). */
 const leftFormat = computed(() => props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
 const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatValue)

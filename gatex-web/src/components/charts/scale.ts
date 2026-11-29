@@ -39,6 +39,44 @@ export function axisMax(values: number[]): number {
   return max > 0 ? max : 1
 }
 
+export interface NiceAxis {
+  /** The top of the axis: the last tick, never below the largest value. */
+  max: number
+  step: number
+  /** 0, step, 2 step ... max. */
+  ticks: number[]
+}
+
+const STEP_MULTIPLES = [1, 2, 2.5, 5]
+const round12 = (n: number): number => Number(n.toPrecision(12))
+
+/**
+ * Round ticks for a value axis from 0 to at least `top`: a step of 1, 2, 2.5 or 5 times a power of ten, as few as
+ * 3 and as many as 5 intervals (so 4 to 6 ticks with the zero), the axis ending on a tick. Of the steps that fit,
+ * the one with the lowest top wins (the least empty room above the data); of those, the one nearest `want`
+ * intervals (4 unless the other axis of a chart asks for its own count, so the grid lines serve both).
+ * Nothing positive (0, NaN, negative) is an axis of 0..1.
+ */
+export function niceTicks(top: number, want = 4): NiceAxis {
+  const max = Number.isFinite(top) && top > 0 ? top : 1
+  const e0 = Math.floor(Math.log10(max))
+  const eps = 1e-9 * max
+  let best: { step: number; n: number } | null = null
+  for (let e = e0 - 2; e <= e0 + 1; e++) {
+    for (const m of STEP_MULTIPLES) {
+      const step = m * 10 ** e
+      const n = Math.ceil(max / step - 1e-9)
+      if (n < 3 || n > 5) continue
+      const lower = best === null || n * step < best.n * best.step - eps
+      const same = best !== null && Math.abs(n * step - best.n * best.step) <= eps
+      if (lower || (same && best !== null && Math.abs(n - want) < Math.abs(best.n - want))) best = { step, n }
+    }
+  }
+  // Unreachable for a finite positive value (the steps cover a factor of 10 and each decade holds a fit); a guard for the extremes.
+  const { step, n } = best ?? { step: max / 4, n: 4 }
+  return { max: round12(n * step), step: round12(step), ticks: Array.from({ length: n + 1 }, (_, i) => round12(i * step)) }
+}
+
 /**
  * Screen coordinates of an evenly spaced series inside a `w` x `h` box with `pad` on every side.
  * One point sits in the middle so it can still be drawn.

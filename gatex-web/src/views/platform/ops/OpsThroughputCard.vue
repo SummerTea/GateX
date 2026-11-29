@@ -1,5 +1,5 @@
 <template>
-  <!-- 吞吐趋势: requests per second on the left, thousands of tokens per second on the right -->
+  <!-- 吞吐趋势: requests per second on the left, tokens per second on the right -->
   <OpsCard :title="title ?? t('ops.chart.throughput')" :heading="heading" data-test="ops-throughput-trend">
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-throughput-trend">{{ stale }}</span></template>
     <!-- Click a group (or, without groups, a platform) to make it the page's filter. -->
@@ -38,7 +38,7 @@ import { bucketLabel } from './opsFilters'
 import OpsCard from './OpsCard.vue'
 
 /**
- * 吞吐趋势 (QPS against TPS in thousands, two axes). On the ops page a chip names a group or platform of the
+ * 吞吐趋势 (QPS against TPS, two axes, both as AIStack shows them). On the ops page a chip names a group or platform of the
  * window and makes it the page's filter; a page without that filter (the dashboard) sets `pickable` off.
  */
 const props = withDefaults(
@@ -71,7 +71,7 @@ const series = computed<ChartSeries[]>(() => {
   const label = (p: { bucket_start: string }) => props.label(p.bucket_start, props.longWindow)
   return [
     { key: 'qps', label: t('ops.qps'), points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
-    { key: 'tps', label: t('ops.tpsK'), axis: 'right', colour: 1, formatValue: (n) => n.toFixed(1), points: pts.map((p) => ({ label: label(p), value: num(p.tps) / 1000 })) }
+    { key: 'tps', label: t('ops.tps'), axis: 'right', colour: 1, formatValue: rate, points: pts.map((p) => ({ label: label(p), value: num(p.tps) })) }
   ]
 })
 

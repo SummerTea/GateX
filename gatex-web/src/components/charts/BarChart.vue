@@ -2,18 +2,33 @@
   <GxEmpty v-if="items.length === 0" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
   <div v-else ref="root" class="flex flex-col" :style="{ height: `${height}px` }" role="img" :aria-label="ariaLabel || t('chart.bar')" data-test="chart-bar">
     <!-- The bars have the track to themselves: 100% of it is the largest value, whatever the labels below need. -->
-    <div class="flex min-h-0 flex-1" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-track">
-      <div v-for="(it, i) in items" :key="i" class="relative h-full min-w-0 flex-1">
-        <div
-          v-if="share(it.value) > 0"
-          class="absolute bottom-0 left-1/2 w-full max-w-[48px] -translate-x-1/2 rounded-t bg-brand-500 hover:bg-brand-400"
-          :style="{ height: `${share(it.value) * 100}%` }"
-          :title="`${it.label} · ${format(it.value)}`"
-          data-test="chart-bar-item"
-        ></div>
+    <div class="flex min-h-0 flex-1" aria-hidden="true">
+      <!-- the value ticks (round ones, scale.ts niceTicks) -->
+      <div class="relative shrink-0" :style="{ width: `${GUTTER}px` }" data-test="chart-bar-axis">
+        <span
+          v-for="(tk, i) in ticks"
+          :key="i"
+          class="absolute right-0 translate-y-1/2 pr-2 text-right text-caption leading-none tabular-nums text-ink-500"
+          :style="{ bottom: `${tk.f * 100}%` }"
+          data-test="chart-bar-tick"
+        >{{ format(tk.v) }}</span>
+      </div>
+      <div class="relative min-w-0 flex-1">
+        <div v-for="(tk, i) in ticks" :key="i" class="absolute inset-x-0 border-t border-dashed border-border" :style="{ bottom: `${tk.f * 100}%` }" data-test="chart-grid"></div>
+        <div class="absolute inset-0 flex" :style="{ gap: `${gap}px` }" data-test="chart-bar-track">
+          <div v-for="(it, i) in items" :key="i" class="relative h-full min-w-0 flex-1">
+            <div
+              v-if="share(it.value) > 0"
+              class="absolute bottom-0 left-1/2 w-full max-w-[48px] -translate-x-1/2 rounded-t bg-brand-500 hover:bg-brand-400"
+              :style="{ height: `${share(it.value) * 100}%` }"
+              :title="`${it.label} · ${format(it.value)}`"
+              data-test="chart-bar-item"
+            ></div>
+          </div>
+        </div>
       </div>
     </div>
-    <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-ink-500" :style="{ gap: `${gap}px` }" aria-hidden="true" data-test="chart-bar-labels">
+    <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-ink-500" :style="{ gap: `${gap}px`, paddingLeft: `${GUTTER}px` }" aria-hidden="true" data-test="chart-bar-labels">
       <!-- Every bar keeps its slot so a label stays under its bar; a thinned row lets the label run over the empty slots after it. -->
       <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'break-words text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
     </div>
@@ -24,7 +39,7 @@
 import GxEmpty from '../base/GxEmpty.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { axisMax, type ChartPoint } from './scale'
+import { axisMax, niceTicks, type ChartPoint } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -39,7 +54,11 @@ const props = withDefaults(
 )
 
 const { t } = useI18n()
-const max = computed(() => axisMax(props.items.map((i) => i.value)))
+/** The bars share an axis of round ticks; 100% of the track is its last tick, not the largest bar. */
+const axis = computed(() => niceTicks(axisMax(props.items.map((i) => i.value))))
+const max = computed(() => axis.value.max)
+const ticks = computed(() => axis.value.ticks.map((v) => ({ v, f: v / axis.value.max })))
+const GUTTER = 48
 /** 0..1 of the track; a negative or non-finite value draws nothing. */
 const share = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.min(n / max.value, 1) : 0)
 const format = (n: number): string => (!Number.isFinite(n) ? '-' : props.formatValue ? props.formatValue(n) : String(n))
@@ -72,7 +91,7 @@ watch(
 onBeforeUnmount(() => observer?.disconnect())
 
 /** Width one bar has, gap included. */
-const slot = computed(() => (width.value > 0 ? width.value : FALLBACK_WIDTH) / Math.max(props.items.length, 1))
+const slot = computed(() => ((width.value > 0 ? width.value : FALLBACK_WIDTH) - GUTTER) / Math.max(props.items.length, 1))
 const gap = computed(() => (slot.value >= 36 ? 12 : slot.value >= 14 ? 4 : slot.value >= 6 ? 2 : 1))
 const labelEvery = computed(() => (props.wrapLabels ? 1 : Math.max(1, Math.ceil(LABEL_WIDTH / slot.value))))
 </script>

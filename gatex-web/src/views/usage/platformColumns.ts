@@ -21,7 +21,7 @@ export const PLATFORM_COLUMNS = [
   { key: 'ttft', width: 64, hidden: true, align: 'right' },
   { key: 'duration', width: 60, align: 'right' },
   { key: 'ip', width: 136, hidden: true },
-  { key: 'actions', width: 32, fixed: true, align: 'right' }
+  { key: 'actions', width: 32, fixed: true }
 ] as const satisfies ReadonlyArray<{ key: string; width: number; fixed?: boolean; hidden?: boolean; align?: 'right' }>
 
 /**

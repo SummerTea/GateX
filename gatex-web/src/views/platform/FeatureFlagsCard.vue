@@ -1,25 +1,31 @@
 <template>
-  <section class="space-y-3 rounded-lg border border-border bg-surface p-4" data-test="flags-card">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-emphasis font-medium text-fg">{{ t('platform.system.flags.title') }}</h2>
-      <div class="flex items-center gap-2">
-        <GxButton :loading="flags.loading.value" data-test="flags-refresh" @click="flags.reload">{{ t('platform.system.refresh') }}</GxButton>
-        <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body text-brand-500 hover:text-brand-600" data-test="flags-settings-link">
-          {{ t('platform.system.flags.openSettings') }}
-        </RouterLink>
-      </div>
-    </div>
-    <div v-if="flags.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="flags-error">
+  <section class="gx-card p-4" data-test="flags-card">
+    <!-- AIStack settings card: a title and subtitle (actions on the right), each flag a labelled item in a grid with its
+         state and a description under it. Read-only, so the state is a tag, not a switch, and there is no 保存 footer. -->
+    <CardHeader :title="t('platform.system.flags.title')" :subtitle="t('platform.system.flags.subtitle')">
+      <template #action>
+        <div class="flex items-center gap-2">
+          <GxButton :loading="flags.loading.value" data-test="flags-refresh" @click="flags.reload">{{ t('platform.system.refresh') }}</GxButton>
+          <RouterLink to="/platform/settings" class="inline-flex h-ctl items-center gap-1 rounded px-2 text-body gx-link" data-test="flags-settings-link">
+            {{ t('platform.system.flags.openSettings') }}
+          </RouterLink>
+        </div>
+      </template>
+    </CardHeader>
+    <GxAlert v-if="flags.error.value" type="warning" data-test="flags-error">
       <span>{{ flags.error.value }}</span>
-      <GxButton size="sm" @click="flags.reload">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" @click="flags.reload">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
     <GxSkeleton v-else-if="!flags.data.value" height="120px" />
-    <ul v-else class="divide-y divide-border rounded border border-border" data-test="flags-list">
-      <li v-for="row in rows" :key="row.key" class="flex items-center justify-between gap-3 px-3 py-2 text-body" :data-test="`flag-${row.key}`">
-        <span class="text-fg">{{ t(`platform.system.flags.${row.key}`) }}</span>
-        <GxTag :tone="row.tone">{{ row.on ? t('platform.system.flags.on') : t('platform.system.flags.off') }}</GxTag>
-      </li>
-    </ul>
+    <dl v-else class="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3" data-test="flags-list">
+      <div v-for="row in rows" :key="row.key" :data-test="`flag-${row.key}`">
+        <dt class="gx-form-label">{{ t(`platform.system.flags.${row.key}`) }}</dt>
+        <dd class="flex min-h-ctl items-center">
+          <GxTag :tone="row.tone">{{ row.on ? t('platform.system.flags.on') : t('platform.system.flags.off') }}</GxTag>
+        </dd>
+        <dd class="gx-form-help">{{ t(`platform.system.flags.desc.${row.key}`) }}</dd>
+      </div>
+    </dl>
   </section>
 </template>
 
@@ -28,7 +34,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { getAdminSettings } from '@/api/settings'
-import { GxButton, GxSkeleton, GxTag } from '@/components/base'
+import { GxAlert, GxButton, GxSkeleton, GxTag } from '@/components/base'
+import { CardHeader } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 
 /**

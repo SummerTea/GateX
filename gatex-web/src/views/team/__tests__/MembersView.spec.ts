@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
 const emails = () => rows().map((r) => r.querySelector('td')!.textContent)
 const more = (email: string) => rowOf(email).querySelector('[data-test=row-more]')!
@@ -69,10 +69,12 @@ describe('MembersView list', () => {
     const self = await items('admin@gatex.dev')
     expect(self.find((i) => i.label === '移除')).toMatchObject({ disabled: true, title: '平台管理员账号不能通过团队管理修改' })
     const other = await items('totp@gatex.dev')
-    expect(other.map((i) => i.label)).toContain('发放额度')
+    // 扣减余额 right after 发放额度 (both platform only)
+    expect(other.map((i) => i.label)).toEqual(['调整角色', '额度调拨', '限额', '调拨记录', '发放额度', '扣减余额', '停用', '强制下线', '移除'])
     cleanup()
     await mount('alice@gatex.dev', 0)
     expect((await items('dave@gatex.dev')).map((i) => i.label)).not.toContain('发放额度')
+    expect((await items('dave@gatex.dev')).map((i) => i.label)).not.toContain('扣减余额')
   })
 
   it('the team picker lists the scope and changes ?team= (the default team is omitted from the URL)', async () => {
@@ -309,7 +311,7 @@ describe('MembersView member actions', () => {
   it('查看密钥: read-only drawer with masked keys and paging; the full key never reaches the DOM', async () => {
     await mount('admin@gatex.dev', 0, '/team/members?team=3')
     click(inline('bob@gatex.dev'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     expect($('.drawer-panel')!.textContent).toContain('bob@gatex.dev')
     const masked = $$('.drawer-panel code').map((c) => c.textContent!)
     expect(masked.length).toBe(20)
@@ -431,13 +433,47 @@ describe('MembersView balance', () => {
     expect(call.headers['Idempotency-Key']).toBeTruthy()
   })
 
+  it('deduct (platform only): the member\'s balance and the preview, 全部, the danger confirm, a POST to /deduct', async () => {
+    await mount('admin@gatex.dev', 0, '/team/members?team=3')
+    await open('bob@gatex.dev', '扣减余额')
+    expect($('.modal-content .modal-title')!.textContent!.trim()).toBe('扣减余额：bob@gatex.dev')
+    expect($('[data-test=own-balance]')).toBeNull()
+    expect($('[data-test=direction]')).toBeNull()
+    expect($('#balance-account')).toBeNull() // one member row: nothing to pick
+    expect($('[data-test=balance-current]')!.textContent).toContain('$50.0000')
+    expect($('[data-test=balance-save]')!.className).toContain('gx-btn-danger')
+    setInput($<HTMLInputElement>('#balance-amount'), '20')
+    await flushPromises()
+    expect($('[data-test=balance-after]')!.textContent).toContain('$30.0000')
+    submit()
+    await waitFor(() => !$('.modal-content'))
+    const call = cap.where('POST', '/deduct')[0]
+    expect(call.url).toContain('/gatex/admin/members/4/deduct')
+    expect(call.body).toEqual({ amount: 20 })
+    expect(call.headers['Idempotency-Key']).toBeTruthy()
+    expect(useToast().toasts.value.some((x) => x.message === '已扣减余额')).toBe(true)
+    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=member-balance]')!.textContent === '$30.0000')
+  })
+
+  it('mint shows the balance before and after, with 发放额度 wording', async () => {
+    await mount('admin@gatex.dev', 0, '/team/members?team=3')
+    await open('bob@gatex.dev', '发放额度')
+    expect($('.modal-content .modal-title')!.textContent!.trim()).toBe('发放额度：bob@gatex.dev')
+    expect($('[data-test=balance-all]')).toBeNull() // 全部 is a deduct thing
+    setInput($<HTMLInputElement>('#balance-amount'), '12.5')
+    await flushPromises()
+    expect($('[data-test=balance-current]')!.textContent).toContain('$50.0000')
+    expect($('[data-test=balance-after]')!.textContent).toContain('$62.5000')
+    expect($('[data-test=balance-save]')!.className).toContain('gx-btn-primary')
+  })
+
   it('history: the member tab and the team tab, newest first, with member e-mails', async () => {
     await mount('alice@gatex.dev', 1, '/team/members', async () => {
       await api.transferBalance(4, { amount: 3, direction: 'grant', notes: '一' }, 'h1')
       await api.transferBalance(10, { amount: 2, direction: 'grant', notes: '二' }, 'h2')
     })
     click(await menuItem(more('bob@gatex.dev'), '调拨记录'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     const memberRows = () => $$('.drawer-panel tbody tr').filter((r) => r.querySelector('td'))
     expect(memberRows()).toHaveLength(1)
     expect(memberRows()[0].textContent).toContain('调拨')

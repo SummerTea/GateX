@@ -14,7 +14,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 const toasts = () => useToast().toasts.value.map((x) => x.message)
-const memberRows = () => $$('[data-test=members-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const memberRows = () => $$('[data-test=members-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const memberRow = (email: string) => memberRows().find((r) => r.querySelector('td')!.textContent === email)!
 const teamRow = (name: string) => $$('[data-test=tree-row]').find((r) => r.querySelector('[data-test=team-name]')?.textContent === name)!
 const topDialog = () => $$('[role=dialog]').pop()!

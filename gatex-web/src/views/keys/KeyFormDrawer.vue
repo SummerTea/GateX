@@ -1,8 +1,9 @@
 <template>
   <GxDrawer :show="show" :title="editing ? t('keys.form.editTitle') : t('keys.form.createTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
-    <form id="key-form" class="space-y-4 p-4" novalidate @submit.prevent="submit">
+    <form id="key-form" novalidate @submit.prevent="submit">
       <GxInput
         id="key-name"
+        class="gx-form-item"
         v-model="form.name"
         :label="t('keys.form.name')"
         :placeholder="t('keys.form.namePlaceholder')"
@@ -12,11 +13,8 @@
         autocomplete="off"
       />
 
-      <div>
-        <label for="key-group" class="mb-1 block text-body text-fg">
-          {{ t('keys.form.group') }}
-          <span class="text-danger-500">*</span>
-        </label>
+      <div class="gx-form-item">
+        <label for="key-group" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('keys.form.group') }}</label>
         <GxSelect
           id="key-group"
           :model-value="form.group_id"
@@ -27,11 +25,12 @@
           aria-describedby="err-group"
           @update:model-value="(v) => (form.group_id = v as number | null)"
         />
-        <p v-if="errors.group_id" id="err-group" class="mt-1 text-caption text-danger-500" data-test="err-group">{{ errors.group_id }}</p>
+        <p v-if="errors.group_id" id="err-group" class="gx-form-error" data-test="err-group">{{ errors.group_id }}</p>
       </div>
 
       <GxInput
         id="key-quota"
+        class="gx-form-item"
         v-model="form.quota"
         type="number"
         :label="t('keys.form.quota')"
@@ -42,6 +41,7 @@
 
       <GxInput
         id="key-expires"
+        class="gx-form-item"
         v-model="form.expires"
         type="date"
         :label="t('keys.form.expires')"
@@ -60,15 +60,17 @@
           <GxIcon name="chevronRight" :class="['transition-transform', advancedOpen && 'rotate-90']" />
           {{ t('keys.form.advanced') }}
         </button>
-        <div v-if="advancedOpen" class="mt-3 space-y-4" data-test="advanced-fields">
-          <GxTextArea id="key-ip-white" v-model="form.ip_whitelist" :label="t('keys.form.ipWhitelist')" :hint="t('keys.form.ipHint')" rows="3" />
-          <GxTextArea id="key-ip-black" v-model="form.ip_blacklist" :label="t('keys.form.ipBlacklist')" :hint="t('keys.form.ipHint')" rows="3" />
-          <div class="grid grid-cols-3 gap-3">
-            <GxInput id="key-rl5h" v-model="form.rate_limit_5h" type="number" :label="t('keys.form.rate5h')" :error="errors.rate_limit_5h" placeholder="0" />
-            <GxInput id="key-rl1d" v-model="form.rate_limit_1d" type="number" :label="t('keys.form.rate1d')" :error="errors.rate_limit_1d" placeholder="0" />
-            <GxInput id="key-rl7d" v-model="form.rate_limit_7d" type="number" :label="t('keys.form.rate7d')" :error="errors.rate_limit_7d" placeholder="0" />
+        <div v-if="advancedOpen" class="mt-3" data-test="advanced-fields">
+          <GxTextArea id="key-ip-white" v-model="form.ip_whitelist" class="gx-form-item" :label="t('keys.form.ipWhitelist')" :hint="t('keys.form.ipHint')" rows="3" />
+          <GxTextArea id="key-ip-black" v-model="form.ip_blacklist" class="gx-form-item" :label="t('keys.form.ipBlacklist')" :hint="t('keys.form.ipHint')" rows="3" />
+          <div class="gx-form-item">
+            <div class="grid grid-cols-3 gap-3">
+              <GxInput id="key-rl5h" v-model="form.rate_limit_5h" type="number" :label="t('keys.form.rate5h')" :error="errors.rate_limit_5h" placeholder="0" />
+              <GxInput id="key-rl1d" v-model="form.rate_limit_1d" type="number" :label="t('keys.form.rate1d')" :error="errors.rate_limit_1d" placeholder="0" />
+              <GxInput id="key-rl7d" v-model="form.rate_limit_7d" type="number" :label="t('keys.form.rate7d')" :error="errors.rate_limit_7d" placeholder="0" />
+            </div>
+            <p class="mt-1 text-caption text-fg-muted">{{ t('keys.form.rateHint') }}</p>
           </div>
-          <p class="-mt-2 text-caption text-fg-muted">{{ t('keys.form.rateHint') }}</p>
         </div>
       </div>
     </form>

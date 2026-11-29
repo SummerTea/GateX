@@ -1,0 +1,68 @@
+# gatex-web 前端样式规范（对齐 AIStack）
+
+gatex-web 的界面按 AIStack 前端（Next.js + antd 5 + Tailwind）还原。GateX 不引入 antd 与 React，
+外观由同一套 design tokens 驱动。本文说明令牌从哪来、页面怎么用、怎么防止跑偏。
+
+## 1. 令牌：单一来源
+
+| 文件 | 内容 | 能否手改 |
+|---|---|---|
+| `gatex-web/src/theme/tokens.ts` | AIStack `frontend/src/theme/tokens.ts` 逐字副本：palette、fontScale、borderTokens、antdThemeTokens、antdComponentTokens | 否，与 AIStack 同步时整文件覆盖 |
+| `gatex-web/src/theme/blueprint-colors.ts` | AIStack 同名文件副本（Blueprint 官方色板，参考用） | 否 |
+| `gatex-web/src/theme/antdDerived.ts` | antd 用默认算法从 antdThemeTokens 算出的全局 token（hover / active / disabled / fill / 投影等 AIStack 实际渲染值） | 否，用脚本生成 |
+| `gatex-web/src/theme/cssVariables.ts` | 把上面三者（加 AIStack `globals.css` 的 `:root`）映射成 CSS 变量 | 是，新增变量在这里加 |
+
+`tailwind.config.ts` 用 `tailwindColors` 生成色阶类（brand / info / ink / success / warning / danger），
+并把 `cssVariables` 注入 `:root`。组件样式只读 `var(--…)`：
+
+- 全局：`--bg` `--surface` `--border` `--text` `--text-muted` `--icon` …（AIStack globals.css）
+- antd 全局：`--color-primary(-hover/-active/-bg)` `--color-error-hover` `--color-text-secondary/-tertiary/-disabled`
+  `--color-bg-mask` `--control-height(-sm/-lg)` `--border-radius(-sm/-lg)` `--font-size(-sm/-lg)` `--box-shadow-secondary` …
+- antd 组件：`--btn-*` `--input-*` `--select-*` `--picker-*` `--switch-*` `--tabs-*` `--table-*` `--pagination-*`
+  `--segmented-*` `--modal-*` `--drawer-*` `--menu-*` `--tag-*`
+
+同步 AIStack 的令牌：
+
+```bash
+cp ../AIStack/frontend/src/theme/tokens.ts gatex-web/src/theme/tokens.ts   # 再补回文件头三行注释
+node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
+```
+
+图标同理（modo-icon Duotone，MIT）：`node gatex-web/scripts/extract-modo-icons.mjs ../AIStack/frontend gatex-web/src/components/icons/modoDuotone.ts <名称…>`。
+
+## 2. 页面怎么画（共享件与角色类）
+
+先用 `components/base`、`components/house` 现有组件；需要直接写标记时用 `styles/components.css` 的角色类：
+
+| 场景 | 用法 |
+|---|---|
+| 按钮 | `GxButton`（default / primary / danger / text / link / filled）；红边危险默认钮 `<GxButton danger>`；图标按钮 `gx-btn gx-btn-text gx-btn-icon-only`。两个汉字的标签像 antd 一样中间留一个空格宽（不改文本）；非彩色按钮里的图标是 `--icon` 色（AIStack globals.css 同名规则） |
+| 提示气泡 | 图标按钮（含 CopyButton）悬停 / 键盘聚焦时自动出 antd 深色 Tooltip，文字取 `data-gx-tooltip` → `title` → `aria-label`；`data-gx-tooltip=""` 关闭 |
+| 表格行操作 | AIStack DataTableActions：每个操作带图标（编辑 pencil、删除 trash、停用/启用 stop/play …）；1–2 个操作全部行内，3 个及以上时第一个行内、其余进 ⋮（`RowActions`）。行内操作是 24px 图标文字钮（标签作提示），⋮ 菜单项图标在前、危险项红色；详情用 `RowDetailButton`；不能执行的操作是禁用按钮，`title` 说原因 |
+| 表格 | `GxDataTable`：表头最后一格自动带「列设置」齿轮（`:column-settings="false"` 关闭，`Column.hideable: false` 不进列表）；操作列标题「操作」、默认 120px、固定在右、左对齐 |
+| 输入 | `GxInput` / `GxSelect` / `GxDateRangePicker`；裸 input 用 `gx-input`，组合框用 `gx-field` + `gx-field-input`。`GxInput type="number"` 带 antd InputNumber 的上下把手，`type="date"` 空值显示占位色 |
+| 表单 | 每个字段块用 `gx-form-item`（antd Form.Item：下距 24px，最后一项 0）；标签 `gx-form-label`（必填 `*` 在前），帮助 `gx-form-help`，错误 `gx-form-error` |
+| 复选 / 单选 | `gx-checkbox` / `gx-radio`，文字标签 `gx-check-label` |
+| 卡片 | `gx-card` + `CardHeader`（`gx-card-title` 13px 半粗 + `gx-card-subtitle`，操作放右侧）；设置类页面按 AIStack 设置页模板：每节一张卡，字段网格排布，本节按钮在分隔线下右侧 |
+| 抽屉 / 弹窗 | `GxDrawer` size sm 384 / md 448 / lg 672 / xl 1152 或 `width`（表格多的抽屉用 920）；`GxModal` sm 384 / md 512 / lg 672 / xl 896；内容直接放进去，不再套 `p-4`（抽屉自带 20px 24px 28px） |
+| 反馈 | `useToast()`：成功 / 信息是顶部居中的 message 小条；错误 / 警告是右上角通知卡片（标题 + 说明，可传 `title`） |
+| 小表 | `<table class="gx-table">`，外框 `gx-table-frame` |
+| 提示框 | `GxAlert`（type info / success / warning / error，带 antd 实心类型图标；可选 `title`、`banner`，重试等按钮放 `#action`） |
+| 链接 | `gx-link` 或 `GxButton variant="link"`（不加下划线） |
+| 页签 | `PageHeader` 的 tabs（`gx-tabs` / `gx-tab`）；我的 / 团队 / 全平台 用 `ScopeTabs` |
+| 空态 | 表格走 `GxDataTable` 默认；卡片和图表用 `GxEmpty` |
+| 加载 | `GxSkeleton` / `gx-skeleton`（AIStack shimmer） |
+| 筛选行 | `QueryFilter` + `QueryField`（无字段标题，名称进占位；关键词框用 `GxSearchInput`，带放大镜）；抽屉里的筛选也用它，放不下的字段进「更多」 |
+| 403 / 404 | `views/errors/ErrorPage.vue`（AIStack `/forbidden`：不带外壳、灰底居中，路由 `layout: 'blank'`） |
+
+## 3. 闸门
+
+`src/theme/__tests__/styleGate.spec.ts` 随 `pnpm test` 运行，以下任一出现即失败：
+
+- 模板、`<style>`、样式表里的色值字面量（`#…`、`rgb()`）；AIStack AuthShell 原样装饰除外
+- 任意字号 `text-[Npx]`、任意颜色值 `bg-[#…]`
+- Tailwind 默认色板（gray / blue / rose …）
+- 没有 `gx-table` 的裸 `<table>`、没有 `gx-checkbox` 的复选框、`animate-pulse`
+- 手写的语义色提示框、用状态色画的边框（状态放进图标或标签）、caption 字号的表单标签
+- 带下划线的链接（虚线下划线的提示触发器除外）
+- 读了未定义的 `var(--…)`

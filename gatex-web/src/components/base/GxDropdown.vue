@@ -226,15 +226,6 @@ defineExpose({ open, close, toggle })
 </script>
 
 <style>
-.gx-dropdown-menu {
-  padding: 4px 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgb(17 20 24 / 0.08);
-  outline: none;
-}
-
 .gx-dropdown-enter-active,
 .gx-dropdown-leave-active {
   transition: opacity 120ms ease;

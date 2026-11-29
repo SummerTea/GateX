@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
 const emails = () => rows().map((r) => r.querySelector('td')!.textContent)
 const users = () => cap.where('GET', '/gatex/admin/users')
@@ -45,7 +45,7 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     expect(users()[0].params).toMatchObject({ page: 1, page_size: 20 })
     expect(users()[0].params).not.toHaveProperty('search')
     expect(emails()).toEqual(expect.arrayContaining(['admin@gatex.dev', 'alice@gatex.dev', 'bob@gatex.dev']))
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['邮箱', '姓名', '状态', '成员关系数', '最近登录', '操作'])
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['邮箱', '姓名', '状态', '成员关系数', '余额', '最近登录', '操作'])
   })
 
   it('shows how many memberships each person has (membership_count from the server)', async () => {
@@ -127,7 +127,9 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     click(rowOf('admin@gatex.dev').querySelector('[data-test=row-more]'))
     await waitFor(() => $$('[role=menuitem]').length > 0)
     const item = (label: string) => $$('[role=menuitem]').find((e) => e.textContent!.trim().startsWith(label))!
-    expect($$('[role=menuitem]')).toHaveLength(4)
+    expect($$('[role=menuitem]')).toHaveLength(7)
+    expect($$('[role=menuitem]').map((e) => (e.querySelector('.truncate')?.textContent ?? e.textContent)!.trim())).toEqual(['充值', '扣减余额', '余额记录', '重置密码', '强制下线', '停用', '删除用户'])
+    expect(item('充值').hasAttribute('disabled')).toBe(false)
     expect(item('停用').hasAttribute('disabled')).toBe(true)
     expect(item('停用').textContent).toContain('平台管理员账号不能停用或删除')
     expect(item('删除用户').hasAttribute('disabled')).toBe(true)
@@ -195,7 +197,7 @@ describe('person memberships drawer', () => {
   it('loads the person\'s memberships from the per-person endpoint (no team-list search, no paging)', async () => {
     await mount()
     click(rowOf('alice@gatex.dev').querySelector('[data-test=row-inline]'))
-    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .animate-pulse'))
+    await waitFor(() => $$('.drawer-panel tbody tr td').length > 3 && !$('.drawer-panel .gx-skeleton'))
     expect(cap.where('GET', '/gatex/admin/users/').filter((r) => r.url.endsWith('/memberships'))).toHaveLength(1)
     expect(cap.where('GET', '/gatex/team/teams/1/members')).toHaveLength(0)
     const teams = $$('.drawer-panel tbody tr').filter((r) => r.querySelector('td')).map((r) => r.querySelector('td')!.textContent!.replace(/\s+/g, ' ').trim())
@@ -206,12 +208,13 @@ describe('person memberships drawer', () => {
   it('強制下线 asks first, then ends that membership\'s credentials', async () => {
     await mount()
     click(rowOf('bob@gatex.dev').querySelector('[data-test=row-inline]'))
-    await waitFor(() => !!$('[data-test=force-logout]'))
-    click($('[data-test=force-logout]'))
-    const confirmBtn = () => $$('button').filter((b) => b.textContent!.trim() === '强制下线').pop()!
-    await waitFor(() => $$('button').filter((b) => b.textContent!.trim() === '强制下线').length === 2)
+    await waitFor(() => !!$('.drawer-panel [data-test=row-more]'))
+    // 充值 inline, 扣减余额 and 强制下线 behind ⋮ (AIStack: three actions, the first inline)
+    click(await menuItem($('.drawer-panel [data-test=row-more]')!, '强制下线'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('[data-test=confirm-message]')!.textContent).toBe('「bob@gatex.dev」在「平台组」的登录状态将立即失效。确定继续吗？')
     expect(cap.where('POST', '/force-logout')).toHaveLength(0)
-    click(confirmBtn())
+    click($('[data-test=confirm-ok]'))
     await waitFor(() => cap.where('POST', '/force-logout').length === 1)
     expect(cap.where('POST', '/force-logout')[0].url).toContain('/gatex/team/members/4/force-logout')
     await waitFor(() => useToast().toasts.value.some((x) => x.message === '已强制该成员下线'))
@@ -220,8 +223,12 @@ describe('person memberships drawer', () => {
   it('the administrator\'s own membership cannot be forced out, with the reason visible', async () => {
     await mount()
     click(rowOf('admin@gatex.dev').querySelector('[data-test=row-inline]'))
-    await waitFor(() => !!$('[data-test=force-logout]'))
-    expect(($('[data-test=force-logout]') as HTMLButtonElement).disabled).toBe(true)
-    expect($('[data-test=logout-reason]')!.textContent).toBe('平台管理员账号不能通过团队管理修改')
+    await waitFor(() => !!$('.drawer-panel [data-test=row-more]'))
+    const item = await menuItem($('.drawer-panel [data-test=row-more]')!, '强制下线')
+    expect(item.hasAttribute('disabled')).toBe(true)
+    expect(item.textContent).toContain('平台管理员账号不能通过团队管理修改') // visible, not only a tooltip
+    item.click()
+    await flushPromises()
+    expect($('[data-test=confirm-ok]')).toBeNull()
   })
 })

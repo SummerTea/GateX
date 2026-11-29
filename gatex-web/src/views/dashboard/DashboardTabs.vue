@@ -1,22 +1,14 @@
 
 <template>
-  <nav v-if="tabs.length > 1" class="inline-flex self-start overflow-hidden rounded border border-border-strong" :aria-label="t('nav.dashboard')" data-test="dashboard-tabs">
-    <RouterLink
-      v-for="tab in tabs"
-      :key="tab.to"
-      :to="tab.to"
-      :aria-current="route.path === tab.to ? 'page' : undefined"
-      :class="['flex h-ctl items-center px-3 text-body transition-colors', route.path === tab.to ? 'bg-brand-50 font-medium text-brand-600' : 'bg-surface text-fg hover:bg-canvas-hover']"
-    >
-      {{ tab.label }}
-    </RouterLink>
-  </nav>
+  <ScopeTabs v-if="tabs.length > 1" :scopes="tabs" :current="current" :label="t('nav.dashboard')" data-test="dashboard-tabs" />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
+import { ScopeTabs } from '@/components/house'
+import type { ScopeKey } from '@/components/house/ScopeTabs.vue'
 import { MY_DASHBOARD } from '@/navigation/home'
 import { useSessionStore } from '@/stores/session'
 
@@ -28,9 +20,10 @@ import { useSessionStore } from '@/stores/session'
 const { t } = useI18n()
 const route = useRoute()
 const session = useSessionStore()
-const tabs = computed(() => [
-  ...(session.isPlatformAdmin ? [{ to: '/platform/dashboard', label: t('usage.scope.all') }] : []),
-  ...(session.isPlatformAdmin || session.roles.includes('team_admin') ? [{ to: '/team/dashboard', label: t('usage.scope.team') }] : []),
-  { to: MY_DASHBOARD, label: t('usage.scope.mine') }
+const tabs = computed<Array<{ key: ScopeKey; to: string; label: string }>>(() => [
+  ...(session.isPlatformAdmin ? [{ key: 'all' as const, to: '/platform/dashboard', label: t('usage.scope.all') }] : []),
+  ...(session.isPlatformAdmin || session.roles.includes('team_admin') ? [{ key: 'team' as const, to: '/team/dashboard', label: t('usage.scope.team') }] : []),
+  { key: 'mine', to: MY_DASHBOARD, label: t('usage.scope.mine') }
 ])
+const current = computed(() => tabs.value.find((x) => x.to === route.path)?.key ?? '')
 </script>

@@ -29,7 +29,7 @@
             {{ hiddenActive }}
           </span>
         </span>
-        <GxButton type="submit" variant="primary" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
+        <GxButton type="submit" variant="primary" :auto-insert-space="false" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
       </div>
     </div>
     <!-- In the flow, under the row: it pushes the table down instead of covering its header. -->

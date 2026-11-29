@@ -4,11 +4,11 @@
       <div v-for="i in 5" :key="i" class="rounded-lg border border-border bg-surface p-4">
         <div class="space-y-3">
           <div v-for="column in dataColumns" :key="column.key" class="flex justify-between">
-            <div class="h-4 w-20 animate-pulse rounded bg-surface-2"></div>
-            <div class="h-4 w-32 animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton h-4 w-20"></div>
+            <div class="gx-skeleton h-4 w-32"></div>
           </div>
           <div v-if="hasActionsColumn" class="border-t border-border pt-3">
-            <div class="h-8 w-full animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton h-8 w-full"></div>
           </div>
         </div>
       </div>
@@ -17,11 +17,9 @@
     <template v-else-if="!data || data.length === 0">
       <div class="rounded-lg border border-border bg-surface p-12 text-center">
         <slot name="empty">
-          <div class="flex flex-col items-center">
-            <GxIcon name="inbox" size="40px" class="mb-3 text-icon" />
-            <p class="text-emphasis font-medium text-fg">
-              {{ t('empty.noData') }}
-            </p>
+          <div class="flex flex-col items-center gap-2 text-body text-description">
+            <GxEmptyImage />
+            <p>{{ t('empty.noData') }}</p>
           </div>
         </slot>
       </div>
@@ -32,7 +30,7 @@
         <label class="flex items-center gap-2 text-body text-fg-muted">
           <input
             type="checkbox"
-            class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+            class="gx-checkbox"
             :checked="allVisibleSelected"
             :indeterminate="someVisibleSelected"
             data-test="select-all-mobile"
@@ -47,7 +45,7 @@
         class="rounded-lg border border-border bg-surface p-4"
         :class="{
           'cursor-pointer': clickableRows,
-          'border-brand-300 bg-brand-50': selectable && isRowSelected(row, index)
+          'border-brand-300 bg-[var(--table-row-selected-bg)]': selectable && isRowSelected(row, index)
         }"
         @click="clickableRows && emit('rowClick', row)"
       >
@@ -55,7 +53,7 @@
           <div v-if="selectable" class="flex justify-end">
             <input
               type="checkbox"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :checked="isRowSelected(row, index)"
               :aria-label="getRowSelectionLabel(row, index)"
               data-test="select-row"
@@ -89,7 +87,7 @@
   <div
     v-else
     ref="tableWrapperRef"
-    class="table-wrapper"
+    class="table-wrapper gx-table-root"
     :style="{ '--select-col-width': `${SELECT_COL_WIDTH}px` }"
     :class="{
       'actions-expanded': actionsExpanded,
@@ -97,17 +95,17 @@
     }"
   >
     <table class="w-full min-w-max divide-y divide-border">
-      <thead class="table-header bg-canvas">
+      <thead class="table-header">
         <tr>
           <th
             v-if="selectable"
             scope="col"
-            :class="['sticky-header-cell h-th px-3 text-center', selectStickyClass]"
+            :class="['sticky-header-cell gx-th px-4 text-center', selectStickyClass]"
             :style="selectColStyle"
           >
             <input
               type="checkbox"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :checked="allVisibleSelected"
               :indeterminate="someVisibleSelected"
               :aria-label="t('common.selectAll')"
@@ -116,20 +114,24 @@
             />
           </th>
           <th
-            v-for="(column, index) in columns"
+            v-for="(column, index) in visibleColumns"
             :key="column.key"
             scope="col"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
-              'sticky-header-cell h-th text-left text-caption font-medium text-fg-muted',
+              // antd Table header (AIStack: 36px, ink-50 fill, 13px semibold ink-500, a short divider between cells)
+              'sticky-header-cell gx-th text-left',
               getAdaptivePaddingClass(),
-              { 'cursor-pointer hover:bg-canvas-hover': column.sortable },
+              { 'gx-th-sortable cursor-pointer': column.sortable },
               getStickyColumnClass(column, index),
               column.class
             ]"
+            :style="columnStyle(column, index)"
             @click="column.sortable && handleSort(column.key)"
           >
-            <div :class="['flex items-center space-x-1', getHeaderContentAlignmentClass(column)]">
+            <!-- AIStack DataTable: the 列设置 gear sits in the last header cell, after its title -->
+            <div :class="settingsAt(index) ? 'flex min-w-0 items-center gap-1' : 'contents'">
+            <div :class="['flex items-center space-x-1', settingsAt(index) && 'min-w-0 flex-1', getHeaderContentAlignmentClass(column)]">
               <slot
                 :name="`header-${column.key}`"
                 :column="column"
@@ -161,20 +163,61 @@
                 </svg>
               </span>
             </div>
+            <span v-if="settingsAt(index)" :ref="setSettingsAnchor" class="inline-flex shrink-0" @click.stop>
+              <GxButton
+                variant="text"
+                size="sm"
+                class="h-8 min-w-8 text-ink-500"
+                :aria-label="t('common.columnSettings')"
+                :title="t('common.columnSettings')"
+                aria-haspopup="dialog"
+                :aria-expanded="settingsOpen"
+                data-test="column-settings"
+                @click="settingsOpen = !settingsOpen"
+              >
+                <template #icon><GxIcon name="gear" /></template>
+              </GxButton>
+              <Teleport :to="settingsPortal">
+                <div
+                  v-if="settingsOpen"
+                  :ref="setSettingsPanel"
+                  role="dialog"
+                  :aria-label="t('common.columnSettings')"
+                  class="gx-popover gx-column-settings"
+                  :style="settingsStyle"
+                  data-test="column-settings-panel"
+                >
+                  <span class="gx-column-settings-arrow" :style="{ right: `${settingsArrowRight}px` }" aria-hidden="true"></span>
+                  <div class="grid max-w-64 gap-2">
+                    <label v-for="option in settingOptions" :key="option.key" class="gx-check-label">
+                      <input
+                        type="checkbox"
+                        class="gx-checkbox"
+                        :value="option.key"
+                        :checked="!hiddenKeys.has(option.key)"
+                        :disabled="!hiddenKeys.has(option.key) && shownOptionCount <= 1"
+                        :data-test="`column-setting-${option.key}`"
+                        @change="setColumnShown(option.key, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span>{{ option.label }}</span>
+                    </label>
+                  </div>
+                </div>
+              </Teleport>
+            </span>
+            </div>
           </th>
         </tr>
       </thead>
-      <tbody class="table-body divide-y divide-border bg-surface">
+      <tbody class="table-body divide-y divide-border">
         <!-- Loading skeleton -->
         <tr v-if="loading" v-for="i in 5" :key="i">
           <td v-if="selectable" :class="['h-tr px-3', selectStickyClass]"
             :style="selectColStyle">
-            <div class="mx-auto h-4 w-4 animate-pulse rounded bg-surface-2"></div>
+            <div class="gx-skeleton mx-auto h-4 w-4"></div>
           </td>
-          <td v-for="column in columns" :key="column.key" :class="['h-tr whitespace-nowrap', getAdaptivePaddingClass()]">
-            <div class="animate-pulse">
-              <div class="h-4 w-3/4 rounded bg-surface-2"></div>
-            </div>
+          <td v-for="(column, colIndex) in visibleColumns" :key="column.key" :class="['h-tr whitespace-nowrap', getAdaptivePaddingClass()]" :style="columnStyle(column, colIndex)">
+            <div class="gx-skeleton h-4 w-3/4"></div>
           </td>
         </tr>
 
@@ -182,14 +225,12 @@
         <tr v-else-if="!data || data.length === 0">
           <td
             :colspan="tableColumnCount"
-            :class="['py-12 text-center text-fg-muted', getAdaptivePaddingClass()]"
+            :class="['h-[180px] text-center align-middle text-description', getAdaptivePaddingClass()]"
           >
             <slot name="empty">
-              <div class="flex flex-col items-center">
-                <GxIcon name="inbox" size="40px" class="mb-3 text-icon" />
-                <p class="text-emphasis font-medium text-fg">
-                  {{ t('empty.noData') }}
-                </p>
+              <div class="flex flex-col items-center gap-3 text-body text-description">
+                <GxEmptyImage />
+                <p>{{ t('empty.noData') }}</p>
               </div>
             </slot>
           </td>
@@ -208,10 +249,10 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-canvas-hover"
+            class="gx-tr"
             :class="{
               'cursor-pointer': clickableRows,
-              'bg-brand-50': selectable && isRowSelected(item.row, item.index)
+              'is-selected': selectable && isRowSelected(item.row, item.index)
             }"
             @click="clickableRows && emit('rowClick', item.row)"
           >
@@ -219,7 +260,7 @@
               :style="selectColStyle">
               <input
                 type="checkbox"
-                class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+                class="gx-checkbox"
                 :checked="isRowSelected(item.row, item.index)"
                 :aria-label="getRowSelectionLabel(item.row, item.index)"
                 data-test="select-row"
@@ -228,14 +269,15 @@
               />
             </td>
             <td
-              v-for="(column, colIndex) in columns"
+              v-for="(column, colIndex) in visibleColumns"
               :key="column.key"
               :class="[
-                'h-tr whitespace-nowrap text-body text-fg',
+                'gx-td whitespace-nowrap',
                 getAdaptivePaddingClass(),
                 getStickyColumnClass(column, colIndex),
                 column.class
               ]"
+              :style="columnStyle(column, colIndex)"
             >
               <slot :name="`cell-${column.key}`"
                     :row="item.row"
@@ -259,12 +301,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch, nextTick, type ComponentPublicInstance } from 'vue'
 import { useVirtualizer, observeElementRect as observeElementRectDefault } from '@tanstack/vue-virtual'
 import { useI18n } from 'vue-i18n'
-import type { Column } from './types'
 import { GxIcon } from '@/components/icons'
+import type { Column } from './types'
 import { SELECT_COL_WIDTH } from './internal/tableLayout'
+import { useOverlayLayer } from './internal/overlayStack'
+import { useModalPortal } from './internal/modalPortal'
+import GxButton from './GxButton.vue'
+import GxEmptyImage from './GxEmptyImage.vue'
 
 const { t } = useI18n()
 
@@ -478,6 +524,11 @@ interface Props {
   selectionLabel?: string | ((row: any) => string)
   /** The tighter cell padding (12px) whatever the column count, for a wide table that must fit its box. */
   dense?: boolean
+  /**
+   * AIStack DataTable column settings: a 列设置 gear in the last header cell opens a checkbox list that shows / hides
+   * the titled columns (kept per table instance). `false` for a table with its own column menu.
+   */
+  columnSettings?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -488,7 +539,8 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   serverSideSort: false,
   selectable: false,
-  selectedKeys: () => []
+  selectedKeys: () => [],
+  columnSettings: true
 })
 
 const sortKey = ref<string>('')
@@ -641,7 +693,102 @@ const resolveStableRowKey = (row: any): string | number | undefined => {
 
 const resolveRowKey = (row: any, index: number) => resolveStableRowKey(row) ?? index
 
-const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'))
+// --- 列设置（AIStack DataTableColumnSettingsControl）---
+const hiddenKeys = ref<Set<string>>(new Set())
+/** The titled columns the settings list; the actions column (操作) always stays. */
+const settingOptions = computed(() =>
+  props.columns.filter((column) => column.key !== 'actions' && column.key !== 'select' && !!column.label && column.hideable !== false)
+)
+const shownOptionCount = computed(() => settingOptions.value.filter((column) => !hiddenKeys.value.has(column.key)).length)
+const visibleColumns = computed(() => props.columns.filter((column) => !hiddenKeys.value.has(column.key)))
+const showColumnSettings = computed(() => props.columnSettings && settingOptions.value.length > 0)
+const settingsAt = (index: number) => showColumnSettings.value && index === visibleColumns.value.length - 1
+
+function setColumnShown(key: string, shown: boolean) {
+  const next = new Set(hiddenKeys.value)
+  if (shown) next.delete(key)
+  else next.add(key)
+  hiddenKeys.value = next
+}
+
+const settingsOpen = ref(false)
+const settingsAnchor = ref<HTMLElement | null>(null)
+const settingsPanel = ref<HTMLElement | null>(null)
+const settingsRect = ref<DOMRect | null>(null)
+const setSettingsAnchor = (el: Element | ComponentPublicInstance | null) => {
+  settingsAnchor.value = el instanceof HTMLElement ? el : null
+}
+const setSettingsPanel = (el: Element | ComponentPublicInstance | null) => {
+  settingsPanel.value = el instanceof HTMLElement ? el : null
+}
+const settingsPortal = useModalPortal(settingsAnchor, settingsOpen)
+
+function closeSettings(refocus = false) {
+  if (!settingsOpen.value) return
+  settingsOpen.value = false
+  if (refocus) settingsAnchor.value?.querySelector<HTMLElement>('button')?.focus()
+}
+
+const { zIndex: settingsZ } = useOverlayLayer(settingsOpen, {
+  close: () => closeSettings(true),
+  closeOnOutside: true,
+  contains: (target) => !!(settingsAnchor.value?.contains(target) || settingsPanel.value?.contains(target))
+})
+
+const measureSettings = () => {
+  if (settingsAnchor.value) settingsRect.value = settingsAnchor.value.getBoundingClientRect()
+}
+
+// antd Popover placement bottomRight: the panel's right edge on the trigger's, below it with the arrow in between,
+// the arrow pointing at the trigger's centre.
+const SETTINGS_GAP = 12
+const settingsStyle = computed(() => {
+  const r = settingsRect.value
+  if (!r) return { position: 'fixed' as const, visibility: 'hidden' as const }
+  return {
+    position: 'fixed' as const,
+    top: `${r.bottom + SETTINGS_GAP}px`,
+    right: `${Math.max(8, window.innerWidth - r.right)}px`,
+    zIndex: String(settingsZ.value)
+  }
+})
+/** The arrow's distance from the panel's right edge: under the trigger's centre. */
+const settingsArrowRight = computed(() => {
+  const r = settingsRect.value
+  if (!r) return 0
+  const panelRight = window.innerWidth - Math.max(8, window.innerWidth - r.right)
+  return panelRight - (r.left + r.width / 2)
+})
+
+watch(settingsOpen, async (open) => {
+  if (open) {
+    measureSettings()
+    window.addEventListener('scroll', measureSettings, { capture: true, passive: true })
+    window.addEventListener('resize', measureSettings)
+    await nextTick()
+    measureSettings()
+    settingsPanel.value?.querySelector<HTMLElement>('input:not(:disabled)')?.focus()
+  } else {
+    window.removeEventListener('scroll', measureSettings, { capture: true })
+    window.removeEventListener('resize', measureSettings)
+  }
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', measureSettings, { capture: true })
+  window.removeEventListener('resize', measureSettings)
+})
+
+// 列宽：操作列默认 120（AIStack withRowActionsColumn）；末列带齿轮时至少容下「标题 + 齿轮」（标题宽 + 72）
+const ACTIONS_COLUMN_WIDTH = 120
+const SETTINGS_HEADER_EXTRA = 72
+const columnStyle = (column: Column, index: number) => {
+  let width = column.width === undefined ? (column.key === 'actions' ? ACTIONS_COLUMN_WIDTH : null) : column.width
+  if (width === null) return undefined
+  if (settingsAt(index)) width = Math.max(width, column.label.length * 12 + SETTINGS_HEADER_EXTRA)
+  return { width: `${width}px`, minWidth: `${width}px` }
+}
+
+const dataColumns = computed(() => visibleColumns.value.filter((column) => column.key !== 'actions'))
 const columnsSignature = computed(() =>
   props.columns.map((column) => `${column.key}:${column.sortable ? '1' : '0'}`).join('|')
 )
@@ -711,7 +858,7 @@ const sortedData = computed(() => {
     .map(item => item.row)
 })
 
-const tableColumnCount = computed(() => props.columns.length + (props.selectable ? 1 : 0))
+const tableColumnCount = computed(() => visibleColumns.value.length + (props.selectable ? 1 : 0))
 const selectedKeySet = computed(() => new Set(props.selectedKeys))
 const visibleRowKeys = computed(() =>
   (sortedData.value ?? []).map((row, index) => resolveRowKey(row, index))
@@ -856,7 +1003,7 @@ const hasActionsColumn = computed(() => {
 })
 
 const hasSelectColumn = computed(() => {
-  return props.columns.length > 0 && props.columns[0].key === 'select'
+  return visibleColumns.value.length > 0 && visibleColumns.value[0].key === 'select'
 })
 
 // 生成固定列的 CSS 类
@@ -892,7 +1039,7 @@ const getStickyColumnClass = (column: Column, index: number) => {
 
 // 根据列数自适应调整内边距
 const getAdaptivePaddingClass = () => {
-  const columnCount = props.columns.length
+  const columnCount = visibleColumns.value.length
 
   // 列数越多，内边距越小
   // 单元格内边距默认 16px，仅在列数很多时收紧
@@ -969,7 +1116,7 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 200;
-  background-color: var(--bg);
+  background-color: var(--table-header-bg);
 }
 
 /* 表体保持在表头下方 */
@@ -983,7 +1130,7 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 210; /* 必须高于所有表体内容 */
-  background-color: var(--bg);
+  background-color: var(--table-header-bg);
 }
 
 /* Sticky 列基础样式 */
@@ -1022,9 +1169,65 @@ tbody .sticky-col {
   background-color: var(--surface);
 }
 
-/* hover 状态保持 */
-tbody tr:hover .sticky-col {
-  background-color: var(--bg-hover);
+/* antd Table 单元格（antdComponentTokens.Table）：表头 36px、--table-header-* 色与字重；单元格 --table-cell-padding-block */
+.gx-th {
+  height: 36px;
+  font-size: var(--font-size);
+  font-weight: var(--table-header-weight);
+  color: var(--table-header-color);
+  background-color: var(--table-header-bg);
+}
+.gx-th-sortable:hover {
+  background-color: var(--table-row-hover-bg);
+}
+.gx-td {
+  height: 48px;
+  padding-top: var(--table-cell-padding-block);
+  padding-bottom: var(--table-cell-padding-block);
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-tr {
+  background-color: var(--surface);
+}
+.gx-tr:hover,
+.gx-tr:hover .sticky-col {
+  background-color: var(--table-row-hover-bg);
+}
+.gx-tr.is-selected,
+.gx-tr.is-selected .sticky-col {
+  background-color: var(--table-row-selected-bg);
+}
+
+/* 列设置弹层（antd Popover bottomRight：12px 内边距，上沿一个 16×8 的箭头指向齿轮） */
+.gx-column-settings {
+  padding: 12px;
+}
+.gx-column-settings-arrow {
+  position: absolute;
+  top: -5.65px;
+  width: 11.3px;
+  height: 11.3px;
+  border-top-left-radius: 2px;
+  background: var(--color-bg-elevated);
+  transform: translateX(50%) rotate(45deg);
+  pointer-events: none;
+}
+
+/* antd 表头单元格分隔线：1.6em 高的竖线，末列与勾选列除外 */
+.gx-th {
+  position: sticky;
+}
+.gx-th:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 1.6em;
+  transform: translateY(-50%);
+  background-color: var(--table-header-split);
 }
 
 /* 阴影只在可滚动时显示 */
@@ -1037,7 +1240,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(100%);
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to right, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1050,7 +1253,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(100%);
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to right, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1063,7 +1266,7 @@ tbody tr:hover .sticky-col {
   bottom: 0;
   width: 10px;
   transform: translateX(-100%);
-  background: linear-gradient(to left, rgba(0, 0, 0, 0.08), transparent);
+  background: linear-gradient(to left, var(--table-fixed-shadow), transparent);
   pointer-events: none;
 }
 
@@ -1072,7 +1275,7 @@ tbody tr:hover .sticky-col {
 <style>
 .table-wrapper {
   scrollbar-width: thin;
-  scrollbar-color: rgba(17, 20, 24, 0.25) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .table-wrapper::-webkit-scrollbar {
@@ -1081,13 +1284,13 @@ tbody tr:hover .sticky-col {
 }
 
 .table-wrapper::-webkit-scrollbar-thumb {
-  background-color: rgba(17, 20, 24, 0.25);
+  background-color: var(--scrollbar-thumb);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 .table-wrapper::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(17, 20, 24, 0.4);
+  background-color: var(--scrollbar-thumb-hover);
 }
 </style>

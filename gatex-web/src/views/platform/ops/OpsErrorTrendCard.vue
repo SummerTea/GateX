@@ -4,7 +4,7 @@
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-error-trend">{{ stale }}</span></template>
     <GxSkeleton v-if="!snapshot && !error" :height="`${height}px`" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-error-trend-error" @retry="emit('retry')" />
-    <p v-else-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="ops-error-trend-empty">{{ t('ops.chart.emptyErrors') }}</p>
+    <GxEmpty v-else-if="empty" :style="{ height: `${height}px` }" data-test="ops-error-trend-empty">{{ t('ops.chart.emptyErrors') }}</GxEmpty>
     <LineChart v-else :series="series" :height="height" :aria-label="t('ops.chart.errors')" :format-value="formatNumber" />
   </OpsCard>
 </template>
@@ -13,7 +13,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsSnapshot } from '@/api/ops'
-import { GxSkeleton } from '@/components/base'
+import { GxSkeleton, GxEmpty } from '@/components/base'
 import { LineChart, type ChartSeries } from '@/components/charts'
 import { formatNumber } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'

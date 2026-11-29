@@ -21,7 +21,7 @@
         </div>
       </template>
       <template v-else>
-        <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+        <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4"><GxSkeleton height="20px" width="60%" /></div>
       </template>
     </section>
 
@@ -37,10 +37,10 @@
         </GxButton>
       </div>
       <p v-if="exportNote" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="export-note">{{ exportNote }}</p>
-      <div v-if="partial" class="flex flex-wrap items-center justify-between gap-3 border-b border-warning-500 bg-warning-50 px-4 py-2 text-body" data-test="export-partial">
+      <GxAlert v-if="partial" type="warning" banner class="px-4" data-test="export-partial">
         <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
-        <GxButton size="sm" data-test="export-partial-download" @click="downloadPartial">{{ t('usage.export.partialDownload') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" data-test="export-partial-download" @click="downloadPartial">{{ t('usage.export.partialDownload') }}</GxButton></template>
+      </GxAlert>
       <!-- The platform list could not read who its upstream users are: said, so the addresses are not taken for the whole truth. -->
       <p v-if="list.items.value.some((r) => r.whoFailed)" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-who-failed">{{ t('usage.resolveFailed') }}</p>
       <!-- A list may bring its own table (slot `table`); the empty state stays the panel's. -->
@@ -81,7 +81,7 @@ import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch } from '
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import type { UsageRecord } from '@/api/usageRecords'
-import { GxButton, GxPagination, GxSkeleton, GxStatCard, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxPagination, GxSkeleton, GxStatCard, useToast } from '@/components/base'
 import { formatNumber, TableEmpty } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import type { FieldMap, FilterValues } from '@/composables/listFields'

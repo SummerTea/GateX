@@ -19,7 +19,14 @@ export default {
     closeDialog: '关闭对话框',
     closeNotification: '关闭通知',
     closeDrawer: '关闭抽屉',
-    more: '更多'
+    // the default title of a notification card (AIStack notify / notifyError)
+    noticeError: '操作失败',
+    noticeWarning: '请注意',
+    noticeSuccess: '操作成功',
+    noticeInfo: '提示',
+    more: '更多',
+    actions: '操作',
+    columnSettings: '列设置'
   },
   empty: {
     noData: '暂无数据'
@@ -38,7 +45,9 @@ export default {
     goToPage: '跳转到第 {page} 页',
     jumpTo: '跳转页',
     jumpPlaceholder: '页码',
-    jumpAction: '跳转'
+    jumpAction: '跳转',
+    total: '共 {total} 条',
+    sizeOption: '{size} 条/页'
   },
   dates: {
     today: '今天',
@@ -83,6 +92,30 @@ export default {
     auditLog: '审计日志',
     profile: '个人资料',
     compliance: '合规确认'
+  },
+  // The one-line descriptions of the pages, behind the ⓘ of the top bar (as AIStack's TopBar subtitles).
+  navDesc: {
+    dashboard: '网关全局请求与 Token 指标',
+    teamDashboard: '网关全局请求与 Token 指标',
+    keys: '调用凭证管理',
+    usage: '查看用量明细与错误请求',
+    billing: '余额、充值与消费流水',
+    teamMembers: '成员、配额与角色',
+    teamTeams: '团队层级、成员与限额',
+    teamLimits: '成员的请求与 Token 限额总览',
+    modelGrants: '为成员授权可调用的模型',
+    platformOps: '实时请求、错误、延迟与系统资源',
+    modelCatalog: '浏览已发布模型的能力、价格与服务状态',
+    modelCatalogAdmin: '统一管理用户可调用的模型、来源和按量价格。模型发布成功后才会进入模型广场。',
+    routing: '维护模型请求的调度策略',
+    limits: '配置成员与 API Key 的请求和 Token 限流规则',
+    platformAccounts: '接入上游模型，配置调用凭证并查看健康状态',
+    platformSettings: '平台配置与系统开关',
+    platformPeople: '管理平台用户、状态与所属团队',
+    platformSystem: '服务运行状态与版本信息',
+    announcements: '发布与管理面向成员的公告',
+    auditLog: '全局安全与管理操作追溯',
+    profile: '账号与安全'
   },
   chart: { noData: '暂无数据', line: '折线图', bar: '柱状图', donut: '环形图' },
   models: {
@@ -153,8 +186,8 @@ export default {
       total: '合计',
       duration: '请求耗时'
     },
-    models: { title: '模型分布', totalTokens: '总 Token' },
-    trend: { ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
+    models: { title: '模型分布', subtitle: '模型 Token 占比', totalTokens: '总 Token' },
+    trend: { ttftSubtitle: 'Token 用量与首 Token 延迟', tokensSubtitle: '输入、输出与缓存用量', ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
     my: {
       group: '套餐',
       groups: '套餐分布',
@@ -244,7 +277,7 @@ export default {
       chains: '模型映射',
       requestsErrors: '请求与上游错误'
     },
-    users: { title: '最近使用 (Top 10)', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
+    users: { title: '近期用量（Top 10）', subtitle: '用户调用排行', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
   },
   ops: {
     window: '时间窗口',
@@ -765,7 +798,10 @@ export default {
     nameRequired: '请输入姓名',
     nameSaved: '姓名已保存',
     memberships: '我的团队',
-    current: '当前'
+    current: '当前',
+    accountSubtitle: '登录邮箱与在平台中显示的姓名',
+    passwordSubtitle: '新密码长度为 8 至 72 位，且不能与当前密码相同',
+    membershipsSubtitle: '你所在的团队、角色与成员状态'
   },
   duration: { s: '{s} 秒', m: '{m} 分钟', h: '{h} 小时', hm: '{h} 小时 {m} 分钟', d: '{d} 天', dh: '{d} 天 {h} 小时' },
   compliance: {
@@ -1012,7 +1048,15 @@ export default {
       deleteFailed: '用户未删除',
       enabled: '账号已启用',
       disabled: '账号已停用',
-      empty: '暂无账号'
+      empty: '暂无账号',
+      balance: '余额',
+      topUp: '充值',
+      deduct: '扣减余额',
+      balanceHistory: '余额记录',
+      balanceHistoryTitle: '{name} 的余额记录',
+      noTeamBalance: '该用户未加入团队，没有可操作的账号',
+      membershipInactive: '该成员关系已停用，不能充值或扣减',
+      membershipRemoved: '该成员关系已移除'
     },
     settings: {
       switch: {
@@ -1020,12 +1064,20 @@ export default {
         ops_monitoring_enabled: '运维监控',
         allow_user_view_error_requests: '成员查看错误请求'
       },
+      title: '功能开关',
+      subtitle: '切换后立即保存，对全平台生效',
+      desc: {
+        model_plaza_enabled: '开启后，成员可在模型目录中查看各分组的模型与价格',
+        ops_monitoring_enabled: '开启后，运维监控显示吞吐、错误与延迟',
+        allow_user_view_error_requests: '开启后，成员可在调用明细中查看自己的错误请求'
+      },
       lockedByConfig: '已被服务器配置关闭',
       saved: '已保存',
       saveFailed: '保存失败'
     },
     system: {
       pending: '待同步队列',
+      pendingSubtitle: '等待写入上游的变更，失败的会自动重试',
       refresh: '刷新',
       drain: '立即处理',
       queueCount: '待处理',
@@ -1041,11 +1093,20 @@ export default {
         ops_monitoring: '运维监控',
         payment: '支付',
         backend_mode: '后端模式',
-        openSettings: '前往系统设置'
+        openSettings: '前往系统设置',
+        subtitle: '只读，模型广场与运维监控在系统设置中修改',
+        desc: {
+          model_plaza: '开启后，成员可在模型目录中查看各分组的模型与价格',
+          ops_monitoring: '开启后，运维监控显示吞吐、错误与延迟',
+          payment: '上游控制台的在线支付，GateX 没有对应的页面与开关',
+          backend_mode: '开启后会拦截所有非管理员用户，须保持关闭'
+        }
       },
       preflight: '启动自检',
+      preflightSubtitle: '服务启动时检查的配置风险，出现时请按提示处理',
       preflightOk: '全部检查通过',
       reconcile: '对账',
+      reconcileSubtitle: '逐行比对 GateX 与上游，修复不一致的状态和分组',
       containTampered: '同时隔离被篡改的管理员行',
       warn: {
         ACCESS_TOKEN_LIFETIME: '访问令牌有效期超过 15 分钟：退出登录、移除成员和停用团队无法立即收回已签发的令牌。请把 jwt.access_token_expire_minutes 设为 15 或更小。',
@@ -1210,6 +1271,7 @@ export default {
     ADMIN_COMPLIANCE_INVALID_PHRASE: '确认语句与要求的不一致',
     GATEX_TAMPERED_ADMIN_ROW: '该成员的上游账号带有管理员角色，请先在上游处理',
     GATEX_INSUFFICIENT_BALANCE: '余额不足',
+    GATEX_MEMBER_BALANCE_INSUFFICIENT: '扣减金额超过该账号的余额',
     GATEX_RECIPIENT_BALANCE_NEGATIVE: '对方余额为负，调入金额需至少补足欠额',
     GATEX_KEY_ADMIN_LOCKED: '此密钥已被管理员停用，请联系团队管理员',
     GATEX_LIMITS_CHANGED: '其他管理员已修改此成员的限额，请载入最新限额后重试',
@@ -1655,7 +1717,9 @@ export default {
       roleChanged: '角色已调整',
       granted: '已调拨额度',
       reclaimed: '已收回额度',
-      minted: '已发放额度'
+      minted: '已发放额度',
+      toppedUp: '已充值',
+      deducted: '已扣减余额'
     },
     members: {
       team: '团队',
@@ -1680,6 +1744,7 @@ export default {
       balance: '额度调拨',
       transfers: '调拨记录',
       mint: '发放额度',
+      deduct: '扣减余额',
       disable: '停用',
       enable: '启用',
       disableMessage: '停用「{name}」后，该成员的密钥将立即失效。确定停用吗？',
@@ -1704,6 +1769,21 @@ export default {
     balance: {
       title: '额度调拨：{name}',
       mintTitle: '发放额度：{name}',
+      topUpTitle: '充值：{name}',
+      deductTitle: '扣减余额：{name}',
+      account: '团队账号',
+      accountPlaceholder: '选择要操作的团队账号',
+      accountRequired: '请选择团队账号',
+      accountHelp: '每个团队身份是一个独立的账号，余额分别计算',
+      noLiveAccount: '该用户没有可操作的团队账号：成员关系均已停用或已移除。',
+      current: '当前余额',
+      after: '操作后余额',
+      all: '全部',
+      deductNote: '扣减的余额直接从该账号扣除，不转入任何账号。',
+      noBalance: '该账号没有可扣减的余额',
+      exceedsBalance: '超过该账号当前余额',
+      unknownMint: '没有收到结果，充值可能已经生效。请先到余额记录确认；确认未生效再点击确认重试，重试沿用同一个操作编号，不会重复充值。',
+      unknownDeduct: '没有收到结果，扣减可能已经生效。请先到余额记录确认；确认未生效再点击确认重试，重试沿用同一个操作编号，不会重复扣减。',
       own: '我的可用余额',
       member: '成员余额',
       exceedsMember: '超过成员当前余额',
@@ -1726,7 +1806,7 @@ export default {
       empty: '暂无记录',
       external: '团队外账号',
       unknownAccount: '账号 #{id}',
-      kind: { transfer: '调拨', reclaim: '收回', mint: '发放' },
+      kind: { transfer: '调拨', reclaim: '收回', mint: '发放', deduct: '扣减' },
       note: { removedMember: '移除成员时回收', settle: '结清' },
       col: { time: '时间', kind: '类型', amount: '金额', from: '转出', to: '转入', notes: '备注' }
     },

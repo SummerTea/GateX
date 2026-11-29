@@ -4,19 +4,10 @@
     role="switch"
     :aria-checked="modelValue"
     :disabled="disabled"
-    :class="[
-      'relative inline-flex h-4 w-8 shrink-0 cursor-pointer items-center rounded-full transition-colors',
-      'disabled:cursor-not-allowed disabled:opacity-50',
-      modelValue ? 'bg-brand-500' : 'bg-ink-300'
-    ]"
+    class="gx-switch"
     @click="toggle"
   >
-    <span
-      :class="[
-        'pointer-events-none inline-block h-3 w-3 rounded-full bg-white transition-transform',
-        modelValue ? 'translate-x-[18px]' : 'translate-x-0.5'
-      ]"
-    />
+    <span class="gx-switch-handle" />
   </button>
 </template>
 

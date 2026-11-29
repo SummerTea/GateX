@@ -7,8 +7,7 @@
       type="text"
       inputmode="numeric"
       autocomplete="off"
-      class="h-ctl-sm w-20 rounded border bg-surface px-2 text-right text-body tabular-nums text-fg outline-none focus:border-brand-500"
-      :class="problem ? 'border-danger-500' : 'border-border-strong'"
+      class="gx-input h-ctl-sm w-20 px-[7px] text-right tabular-nums"
       :aria-label="t('routing.accountsDrawer.edit', { field: label })"
       :aria-invalid="!!problem"
       data-test="cell-input"
@@ -19,7 +18,7 @@
     <button
       v-else
       type="button"
-      class="h-ctl-sm min-w-[3rem] rounded px-2 text-right text-body tabular-nums hover:bg-canvas-hover disabled:cursor-wait"
+      class="gx-btn gx-btn-text gx-btn-sm min-w-[3rem] justify-end tabular-nums disabled:cursor-wait"
       :class="value === null ? 'text-fg-muted' : 'text-fg'"
       :disabled="saving"
       :title="hint"
@@ -29,7 +28,7 @@
     >
       {{ value === null ? emptyText : value }}
     </button>
-    <span v-if="problem" class="text-caption text-danger-500" role="alert" data-test="cell-problem">{{ problem }}</span>
+    <span v-if="problem" class="gx-form-error" role="alert" data-test="cell-problem">{{ problem }}</span>
   </div>
 </template>
 

@@ -12,7 +12,9 @@
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.users.keywordPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('platform.users.keywordPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('platform.users.status')">
@@ -39,12 +41,16 @@
             </div>
           </template>
           <template #cell-membership_count="{ row }"><span class="tabular-nums" data-test="membership-count">{{ (row as PersonListItem).membership_count }}</span></template>
+          <!-- The sum over the person's live memberships (each is its own upstream account); four decimals, as every balance column. -->
+          <template #cell-balance="{ row }">
+            <span class="tabular-nums" data-test="user-balance">{{ typeof (row as PersonListItem).balance === 'number' ? formatMoney((row as PersonListItem).balance, 4) : '-' }}</span>
+          </template>
           <template #cell-last_login_at="{ row }">
             <span v-if="row.last_login_at" class="tabular-nums">{{ formatDateTime(row.last_login_at) }}</span>
             <span v-else class="text-fg-muted">{{ t('team.members.neverLoggedIn') }}</span>
           </template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'memberships', label: t('platform.users.memberships') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'memberships', label: t('platform.users.memberships'), icon: 'group' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('platform.users.empty')" @retry="list.reload" @reset="list.reset()" />
@@ -55,7 +61,27 @@
     </RowActionsProvider>
 
     <OutcomeDialog :state="outcome.state.value" @close="outcome.close" />
-    <PersonMembershipsDrawer :show="drawer.open" :person="drawer.row" @close="drawer.open = false" />
+    <PersonMembershipsDrawer :show="drawer.open" :person="drawer.row" @close="drawer.open = false" @changed="list.reload" />
+    <BalanceDialog
+      :show="balance.open"
+      :mode="balance.mode"
+      :member-id="null"
+      :label="balance.person?.email ?? ''"
+      :memberships="balance.memberships"
+      top-up
+      @close="balance.open = false"
+      @done="onBalanceDone"
+    />
+    <TransfersDrawer
+      :show="history.open"
+      :member-id="null"
+      :team-id="null"
+      team-name=""
+      :title="t('platform.users.balanceHistoryTitle', { name: history.person?.email ?? '' })"
+      :memberships="history.memberships"
+      :native-label="historyLabel"
+      @close="history.open = false"
+    />
     <UserCreateDialog :show="createOpen" @close="createOpen = false" @created="onCreated" />
 
     <OneTimeSecretDialog
@@ -73,18 +99,20 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { deleteUser, forceLogoutPerson, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
+import { deleteUser, forceLogoutPerson, listPersonMemberships, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
-import type { PersonInfo, PersonListItem } from '@/api/types'
+import type { MemberView, PersonInfo, PersonListItem } from '@/api/types'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
+  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
 import { useSessionStore } from '@/stores/session'
+import BalanceDialog from '@/views/team/BalanceDialog.vue'
+import TransfersDrawer from '@/views/team/TransfersDrawer.vue'
 import PersonMembershipsDrawer from './PersonMembershipsDrawer.vue'
 import { heldLabels, settleHeld } from './settle'
 import UserCreateDialog from './UserCreateDialog.vue'
@@ -114,8 +142,9 @@ const columns = computed<Column[]>(() => [
   { key: 'name', label: t('team.members.name') },
   { key: 'status', label: t('team.members.status') },
   { key: 'membership_count', label: t('platform.users.membershipCount'), class: 'text-right' },
+  { key: 'balance', label: t('platform.users.balance'), class: 'text-right' },
   { key: 'last_login_at', label: t('team.members.lastLogin') },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 const statusOptions = computed(() => [{ value: '', label: t('keys.filter.all') }, ...STATUSES.map((s) => ({ value: s, label: t(`platform.users.state.${s}`) }))])
@@ -127,27 +156,37 @@ const reasonText = (r: string): string => (te(`platform.users.reason.${r}`) ? t(
  */
 const isSelf = (row: PersonInfo) => row.id === session.gatex?.user.id
 
-function menuItems(row: PersonInfo): RowMenuItem[] {
+function menuItems(row: PersonListItem): RowMenuItem[] {
   const self = isSelf(row)
   const active = row.status === 'active'
   const reason = self ? t('platform.users.selfLocked') : undefined
   // A person without a team is "disabled" only because there is nothing to sign in to: enabling is not the
   // way out (the server keeps the reason), joining a team is.
   const noTeam = !active && row.disabled_reason === 'no_team'
+  // Money goes to / comes from one membership (its own upstream account): none left, nothing to pick.
+  const noAccount = row.membership_count === 0 ? t('platform.users.noTeamBalance') : undefined
   return [
+    { key: 'topUp', label: t('platform.users.topUp'), icon: 'addCircle', disabled: !!noAccount, title: noAccount },
+    { key: 'deduct', label: t('platform.users.deduct'), icon: 'subtractCircle', disabled: !!noAccount, title: noAccount },
+    // Removed memberships keep their ledger: the history is always there to read.
+    { key: 'balanceHistory', label: t('platform.users.balanceHistory'), icon: 'history' },
+    { key: 'sep0', label: '', divider: true },
     {
       key: 'reset',
       label: t('platform.users.resetPassword'),
+      icon: 'key',
       confirm: { title: t('platform.users.resetPassword'), message: t('platform.users.resetMessage', { name: row.email }) }
     },
     {
       key: 'logout',
       label: t('team.members.forceLogout'),
+      icon: 'logoutRight',
       confirm: { title: t('team.members.forceLogout'), message: t('platform.users.logoutMessage', { name: row.email }) }
     },
     {
       key: 'status',
       label: active ? t('team.members.disable') : t('team.members.enable'),
+      icon: active ? 'stop' : 'play',
       disabled: self || noTeam,
       title: noTeam ? t('platform.users.noTeamEnable') : reason,
       confirm: {
@@ -160,6 +199,7 @@ function menuItems(row: PersonInfo): RowMenuItem[] {
       // The server decides whether it can be done (memberships left, balance held, a platform-admin holder).
       key: 'delete',
       label: t('platform.users.delete'),
+      icon: 'trash',
       danger: true,
       disabled: self,
       title: reason,
@@ -178,14 +218,45 @@ function onCreated(res: { person: PersonInfo; temp_password: string }): void {
 }
 
 const drawer = reactive<{ open: boolean; row: PersonInfo | null }>({ open: false, row: null })
+
+/* ---- 充值 / 扣减余额 / 余额记录: on one of the person's memberships (GET /gatex/admin/users/:id/memberships) ---- */
+const balance = reactive<{ open: boolean; mode: 'mint' | 'deduct'; person: PersonInfo | null; memberships: MemberView[] }>({ open: false, mode: 'mint', person: null, memberships: [] })
+const history = reactive<{ open: boolean; person: PersonInfo | null; memberships: MemberView[] }>({ open: false, person: null, memberships: [] })
+let membershipsSeq = 0
+
+/** The person's memberships, or null when another row was clicked meanwhile (its answer wins). */
+async function membershipsOf(row: PersonInfo): Promise<MemberView[] | null> {
+  const seq = ++membershipsSeq
+  const ms = await listPersonMemberships(row.id)
+  return seq === membershipsSeq ? ms : null
+}
+
+/** A party of the history that is one of the person's own accounts: the e-mail and the team. */
+const historyLabel = (nativeId: number): string | null => {
+  const m = history.memberships.find((x) => x.native_user_id === nativeId)
+  return m ? `${history.person?.email ?? ''}（${m.team.name}）` : null
+}
+
+async function onBalanceDone() {
+  balance.open = false
+  await list.reload()
+}
 /** The one-time temporary password; dropped when the administrator confirms. */
 const secret = ref<{ value: string; items: KeyValueItem[] } | null>(null)
 
-async function onAction(key: string, row: PersonInfo): Promise<void> {
+async function onAction(key: string, row: PersonListItem): Promise<void> {
   try {
     if (key === 'memberships') {
       drawer.row = row
       drawer.open = true
+    } else if (key === 'topUp' || key === 'deduct') {
+      const ms = await membershipsOf(row)
+      if (!ms) return
+      Object.assign(balance, { mode: key === 'topUp' ? 'mint' : 'deduct', person: row, memberships: ms, open: true })
+    } else if (key === 'balanceHistory') {
+      const ms = await membershipsOf(row)
+      if (!ms) return
+      Object.assign(history, { person: row, memberships: ms, open: true })
     } else if (key === 'reset') {
       const res = await resetUserPassword(row.id)
       secret.value = { value: res.temp_password, items: [{ key: 'email', label: t('team.members.email'), value: row.email }] }

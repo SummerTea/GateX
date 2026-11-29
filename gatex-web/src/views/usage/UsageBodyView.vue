@@ -2,20 +2,22 @@
   <div class="space-y-4" :data-test="`body-${part}`">
     <GxSkeleton v-if="state.status === 'loading' || state.status === 'idle'" height="200px" />
 
-    <div v-else-if="state.status === 'error'" class="space-y-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="body-error" :data-reason="state.reason">
-      <p class="text-fg">{{ errorText }}</p>
-      <div v-if="retryable" class="flex flex-wrap items-center gap-3">
-        <GxButton size="sm" :disabled="wait > 0" data-test="body-retry" @click="emit('retry')">{{ t('house.list.retry') }}</GxButton>
-        <!-- The server said when it may be asked again: the button stays off until then, and says so. -->
-        <span v-if="wait > 0" class="text-body text-fg-muted tabular-nums" role="status" data-test="body-retry-wait">{{ t('usage.body.retryAfter', { seconds: wait }) }}</span>
+    <GxAlert v-else-if="state.status === 'error'" type="error" data-test="body-error" :data-reason="state.reason">
+      <div class="space-y-3">
+        <p class="text-fg">{{ errorText }}</p>
+        <div v-if="retryable" class="flex flex-wrap items-center gap-3">
+          <GxButton size="sm" :disabled="wait > 0" data-test="body-retry" @click="emit('retry')">{{ t('house.list.retry') }}</GxButton>
+          <!-- The server said when it may be asked again: the button stays off until then, and says so. -->
+          <span v-if="wait > 0" class="text-fg-muted tabular-nums" role="status" data-test="body-retry-wait">{{ t('usage.body.retryAfter', { seconds: wait }) }}</span>
+        </div>
       </div>
-    </div>
+    </GxAlert>
 
     <template v-else-if="d">
       <KeyValue label-width="112px" :items="meta" />
 
       <section class="space-y-1">
-        <h4 class="text-body font-medium text-fg">{{ t(`usage.body.${part}Headers`) }}</h4>
+        <h4 class="gx-card-title">{{ t(`usage.body.${part}Headers`) }}</h4>
         <p v-if="headers.length === 0" class="text-body text-fg-muted">{{ t('usage.body.noHeaders') }}</p>
         <dl v-else class="divide-y divide-border rounded border border-border text-caption" data-test="body-headers">
           <div v-for="[k, v] in headers" :key="k" class="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 px-3 py-1.5">
@@ -27,7 +29,7 @@
 
       <section class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4 class="text-body font-medium text-fg">
+          <h4 class="gx-card-title">
             {{ t(`usage.body.${part}Body`) }}
             <span class="ml-2 font-normal text-fg-muted tabular-nums" data-test="body-size">{{ bytesLabel(bytes) }}</span>
           </h4>
@@ -42,7 +44,7 @@
           </div>
         </div>
 
-        <p v-if="truncated" class="rounded border border-warning-500 bg-warning-50 px-3 py-1.5 text-body" data-test="body-truncated">{{ t('usage.body.truncated', { size: bytesLabel(bytes) }) }}</p>
+        <GxAlert v-if="truncated" type="warning" data-test="body-truncated">{{ t('usage.body.truncated', { size: bytesLabel(bytes) }) }}</GxAlert>
         <p v-if="omitted" class="text-body text-fg-muted" data-test="body-omitted">{{ omitted }}</p>
         <p v-if="kind === 'stream-unknown'" class="text-body text-fg-muted" data-test="sse-fallback">{{ t('usage.body.sseFallback') }}</p>
 
@@ -59,7 +61,7 @@
 
       <!-- The end of a cut-off stream is its own block: what lies between it and the part above was not stored. -->
       <section v-if="part === 'response' && d.resp_tail" class="space-y-2">
-        <h4 class="text-body font-medium text-fg">{{ t('usage.body.tail') }}</h4>
+        <h4 class="gx-card-title">{{ t('usage.body.tail') }}</h4>
         <pre class="max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="body-tail">{{ d.resp_tail }}</pre>
       </section>
     </template>
@@ -70,7 +72,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RequestBody } from '@/api/usageRecords'
-import { GxButton, GxSkeleton } from '@/components/base'
+import { GxAlert, GxButton, GxSkeleton } from '@/components/base'
 import { CopyButton, formatDateTime, KeyValue, Segmented, type KeyValueItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { assembleSse, formatJson } from './sse'

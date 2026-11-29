@@ -1,43 +1,44 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-models">
-    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h3 class="text-body font-medium text-fg">{{ t('dash.models.title') }}</h3>
-      <div v-if="options" class="w-[200px] max-w-full">
-        <GxSelect id="dash-model" :model-value="selected" :options="modelOptions" :placeholder="t('team.dashboard.model')" :aria-label="t('team.dashboard.model')" clearable data-test="dash-model-filter" @update:model-value="(v) => emit('update:selected', typeof v === 'string' ? v : '')" />
-      </div>
-    </div>
-    <GxSkeleton v-if="state.loading && !state.data" height="200px" />
-    <PanelError v-else-if="state.error" :message="state.error" data-test="dash-models-error" @retry="emit('retry')" />
-    <p v-else-if="rows.length === 0" class="flex h-[200px] items-center justify-center text-body text-fg-muted" data-test="dash-models-empty">{{ t('chart.noData') }}</p>
-    <div v-else class="flex flex-wrap items-center gap-4">
-      <div class="relative shrink-0">
-        <DonutChart :slices="slices" :size="170" :legend="false" :aria-label="t('dash.models.title')" />
-        <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center" data-test="dash-models-total">
-          <span class="text-[18px] font-semibold text-fg">{{ formatCompact(total) }}</span>
-          <span class="text-caption text-fg-muted">{{ t('dash.models.totalTokens') }}</span>
+  <section class="gx-card min-w-0 p-4" data-test="dash-models">
+    <CardHeader :title="t('dash.models.title')" :subtitle="t('dash.models.subtitle')">
+      <template v-if="options" #action>
+        <div class="w-52 max-w-full">
+          <GxSelect id="dash-model" :model-value="selected" :options="modelOptions" :placeholder="t('team.dashboard.model')" :aria-label="t('team.dashboard.model')" clearable data-test="dash-model-filter" @update:model-value="(v) => emit('update:selected', typeof v === 'string' ? v : '')" />
         </div>
+      </template>
+    </CardHeader>
+    <GxSkeleton v-if="state.loading && !state.data" height="260px" />
+    <PanelError v-else-if="state.error" :message="state.error" data-test="dash-models-error" @retry="emit('retry')" />
+    <GxEmpty v-else-if="rows.length === 0" class="min-h-[260px]" data-test="dash-models-empty">{{ t('chart.noData') }}</GxEmpty>
+    <!-- AIStack: a 220px ring and the table beside it -->
+    <!-- side by side when the card is wide (one column, or the widest screens); stacked in a narrow third -->
+    <div v-else class="grid min-h-[260px] items-center gap-4 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-1 2xl:grid-cols-[220px_minmax(0,1fr)]">
+      <div class="justify-self-center lg:justify-self-start xl:justify-self-center 2xl:justify-self-start">
+        <DonutChart :slices="slices" :size="220" :legend="false" :aria-label="t('dash.models.title')" />
       </div>
-      <table class="min-w-0 flex-1 text-caption" data-test="dash-models-table">
-        <thead class="text-fg-muted">
+      <div class="max-h-[240px] min-w-0 overflow-y-auto overflow-x-hidden">
+      <table class="w-full table-fixed text-xs" data-test="dash-models-table">
+        <thead class="text-ink-500">
           <tr>
             <th class="pb-2 text-left font-medium">{{ t('team.dashboard.model') }}</th>
-            <th class="pb-2 text-right font-medium">{{ t('team.usage.requests') }}</th>
-            <th class="pb-2 text-right font-medium">Token</th>
+            <th class="w-16 whitespace-nowrap pb-2 text-right font-medium">{{ t('team.usage.requests') }}</th>
+            <th class="w-16 whitespace-nowrap pb-2 text-right font-medium">Token</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(r, i) in rows" :key="r.model" class="border-t border-border">
-            <td class="max-w-[220px] py-1.5">
+            <td class="py-2">
               <span class="flex min-w-0 items-center gap-2">
                 <span :class="['h-2.5 w-2.5 shrink-0 rounded-full', SERIES_CLASSES[i % SERIES_CLASSES.length].bg]" aria-hidden="true"></span>
-                <button type="button" class="min-w-0 truncate text-left font-medium text-brand-600 hover:underline" :title="r.model" data-test="dash-model-link" @click="emit('open', r.model)">{{ r.model }}</button>
+                <button type="button" class="min-w-0 truncate text-left font-medium gx-link" :title="r.model" data-test="dash-model-link" @click="emit('open', r.model)">{{ r.model }}</button>
               </span>
             </td>
-            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatNumber(r.requests) }}</td>
-            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatCompact(r.total_tokens) }}</td>
+            <td class="py-2 text-right tabular-nums text-ink-500">{{ formatNumber(r.requests) }}</td>
+            <td class="py-2 text-right tabular-nums text-ink-500">{{ formatCompact(r.total_tokens) }}</td>
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   </section>
 </template>
@@ -46,10 +47,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PlatformModelStat } from '@/api/adminDashboard'
-import { GxSelect, GxSkeleton } from '@/components/base'
+import { GxEmpty, GxSelect, GxSkeleton } from '@/components/base'
 import { DonutChart } from '@/components/charts'
 import { SERIES_CLASSES } from '@/components/charts/scale'
-import { formatCompact, formatNumber } from '@/components/house'
+import { CardHeader, formatCompact, formatNumber } from '@/components/house'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
@@ -69,7 +70,6 @@ const rows = computed(() =>
     .slice(0, TOP)
 )
 const slices = computed(() => rows.value.map((m) => ({ label: m.model, value: m.total_tokens })))
-const total = computed(() => rows.value.reduce((s, m) => s + m.total_tokens, 0))
 // The chosen model stays an option even when the window has none of it (an address can carry any).
 const modelOptions = computed(() => [...new Set([...(props.options ?? []), ...(props.selected ? [props.selected] : [])])].sort().map((m) => ({ value: m, label: m })))
 </script>

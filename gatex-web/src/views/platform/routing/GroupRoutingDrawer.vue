@@ -8,16 +8,16 @@
 
     <form v-else-if="group" id="routing-form" class="space-y-6" novalidate @submit.prevent="submit">
       <section class="space-y-3" data-test="routing-section">
-        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.modelRouting') }}</h4>
+        <h4 class="gx-card-title">{{ t('routing.drawer.modelRouting') }}</h4>
         <p v-if="!supportsRouting(group.platform)" class="text-body text-fg-muted" data-test="routing-unsupported">
           {{ group.platform === COMPOSITE_PLATFORM ? t('routing.drawer.compositeNote') : t('routing.drawer.routingUnsupported', { platform: platformLabel(group.platform) }) }}
         </p>
         <template v-else>
-          <div v-if="conflict" class="flex flex-wrap items-center justify-between gap-2 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="routing-conflict">
+          <GxAlert v-if="conflict" type="warning" data-test="routing-conflict">
             <span>{{ t('routing.drawer.conflict') }}</span>
-            <GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton>
-          </div>
-          <label class="flex items-center gap-2 text-body text-fg">
+            <template #action><GxButton size="sm" data-test="routing-reload" @click="load">{{ t('routing.drawer.reload') }}</GxButton></template>
+          </GxAlert>
+          <label class="gx-check-label">
             <GxToggle v-model="enabled" :aria-label="t('routing.drawer.routingEnabled')" data-test="routing-enabled" />
             {{ t('routing.drawer.routingEnabled') }}
           </label>
@@ -37,14 +37,14 @@
               <p v-if="(choices.get(rule.key) ?? []).length === 0" class="text-body text-fg-muted" data-test="rule-no-accounts">{{ t('routing.drawer.noAccounts') }}</p>
               <div v-else class="max-h-44 space-y-0.5 overflow-y-auto rounded border border-border p-1">
                 <label v-for="c in choices.get(rule.key)" :key="c.id" class="flex min-h-ctl cursor-pointer items-center gap-2 rounded px-2 text-body text-fg hover:bg-canvas-hover">
-                  <input type="checkbox" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
+                  <input type="checkbox" class="gx-checkbox" :checked="rule.accountIds.includes(c.id)" data-test="rule-account" @change="toggleAccount(rule, c.id, ($event.target as HTMLInputElement).checked)" />
                   <span class="min-w-0 truncate" :class="c.stale && 'text-warning-700'">{{ c.label }}</span>
                   <span v-if="!c.stale" class="text-caption text-fg-muted tabular-nums">#{{ c.id }}</span>
                 </label>
               </div>
             </fieldset>
             <p v-if="allStale(rule)" class="text-caption text-warning-700" data-test="rule-stale">{{ t('routing.drawer.staleRule') }}</p>
-            <p v-if="problems.get(rule.key)" class="text-caption text-danger-500" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
+            <p v-if="problems.get(rule.key)" class="gx-form-error" role="alert" data-test="rule-problem">{{ t(`routing.drawer.problem.${problems.get(rule.key)}`) }}</p>
           </div>
           <GxButton size="sm" data-test="rule-add" @click="rules.push(newRule())">
             <template #icon><GxIcon name="plus" /></template>
@@ -53,28 +53,28 @@
         </template>
       </section>
 
-      <section class="space-y-3" data-test="fallback-section">
-        <h4 class="text-body font-medium text-fg">{{ t('routing.drawer.fallbackSection') }}</h4>
+      <section data-test="fallback-section">
+        <h4 class="gx-card-title mb-3">{{ t('routing.drawer.fallbackSection') }}</h4>
 
-        <div class="space-y-1">
-          <label for="fallback-group" class="block text-body text-fg">{{ t('routing.drawer.fallbackLabel') }}</label>
+        <div class="gx-form-item">
+          <label for="fallback-group" class="gx-form-label">{{ t('routing.drawer.fallbackLabel') }}</label>
           <GxSelect id="fallback-group" v-model="fallback" :options="fallbackOptions" :disabled="!fallbackEditable" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.fallbackLabel')" />
-          <p v-if="!supportsFallback(group.platform)" class="text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
-          <p v-else-if="!fallbackEditable" class="text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
-          <p v-else-if="fallbackLocked" class="text-caption text-fg-muted" data-test="fallback-locked">{{ t('routing.drawer.fallbackLocked') }}</p>
+          <p v-if="!supportsFallback(group.platform)" class="mt-1 text-caption text-fg-muted" data-test="fallback-unsupported">{{ t('routing.drawer.fallbackUnsupported') }}</p>
+          <p v-else-if="!fallbackEditable" class="mt-1 text-caption text-fg-muted" data-test="fallback-inactive">{{ t('routing.drawer.fallbackInactive') }}</p>
+          <p v-else-if="fallbackLocked" class="mt-1 text-caption text-fg-muted" data-test="fallback-locked">{{ t('routing.drawer.fallbackLocked') }}</p>
         </div>
 
-        <div class="space-y-1">
-          <label for="invalid-fallback-group" class="block text-body text-fg">{{ t('routing.drawer.invalidLabel') }}</label>
+        <div class="gx-form-item">
+          <label for="invalid-fallback-group" class="gx-form-label">{{ t('routing.drawer.invalidLabel') }}</label>
           <GxSelect id="invalid-fallback-group" v-model="invalidFallback" :options="invalidOptions" :disabled="!invalidSupported" clearable :placeholder="t('routing.drawer.none')" :aria-label="t('routing.drawer.invalidLabel')" />
-          <p v-if="!invalidSupported" class="text-caption text-fg-muted" data-test="invalid-unsupported">
+          <p v-if="!invalidSupported" class="mt-1 text-caption text-fg-muted" data-test="invalid-unsupported">
             {{ group.subscription_type === 'subscription' && supportsInvalidPlatform ? t('routing.drawer.invalidUnsupportedSubscription') : t('routing.drawer.invalidUnsupportedPlatform') }}
           </p>
-          <p v-else-if="invalidUsers.length > 0" class="text-caption text-fg-muted" data-test="invalid-target-of">{{ t('routing.drawer.invalidTargetOf', { names: invalidUsers.map((g) => g.name).join('、') }) }}</p>
+          <p v-else-if="invalidUsers.length > 0" class="mt-1 text-caption text-fg-muted" data-test="invalid-target-of">{{ t('routing.drawer.invalidTargetOf', { names: invalidUsers.map((g) => g.name).join('、') }) }}</p>
         </div>
       </section>
 
-      <p v-if="formError" class="text-caption text-danger-500" role="alert" data-test="routing-form-error">{{ formError }}</p>
+      <p v-if="formError" class="gx-form-error" role="alert" data-test="routing-form-error">{{ formError }}</p>
     </form>
 
     <template #footer>
@@ -91,7 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
 import { getRoutingGroup, listGroupAccounts, updateRoutingGroup, type GroupRoutingPatch, type RoutingGroup, type SchedulingAccount } from '@/api/routing'
-import { GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxDrawer, GxInput, GxSelect, GxSkeleton, GxToggle, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import {

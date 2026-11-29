@@ -1,4 +1,9 @@
-/* 模态框 / 抽屉：GxModal、GxDrawer 依赖的全局规则 */
+/*
+ * Shared component styles with AIStack's look (antd 5 + AIStack tokens, globals.css). Every value is a design token:
+ * read it with var(--…) (src/theme/cssVariables.ts); no colour, size or shadow is written here.
+ */
+
+/* ===== 弹窗（AIStack .app-dialog + antdComponentTokens.Modal） ===== */
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -6,59 +11,135 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
-  background: rgb(17 20 24 / 0.45);
+  padding: 12px;
+  background: var(--color-bg-mask);
 }
-
 @media (min-width: 640px) {
   .modal-overlay {
-    padding: 16px;
+    padding: 24px;
   }
 }
-
 .modal-content {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(var(--modal-width, 520px), 92vw);
-  max-height: 90vh;
+  width: min(var(--modal-width, 520px), calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgb(17 20 24 / 0.08);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--modal-radius);
+  box-shadow: var(--modal-shadow);
 }
-
+/* globals.css .app-dialog .ant-modal-header: 22 / 64 (room for the close mark) / 18 / 24 → 63px with its border */
 .modal-header {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 22px 64px 18px 24px;
+  border-bottom: var(--modal-header-border);
+  background: var(--modal-header-bg);
 }
-
 .modal-title {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--text);
+  min-width: 0;
+  font-size: var(--font-size-heading-5);
+  line-height: 22px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+  overflow-wrap: anywhere;
 }
-
+/* .app-dialog .ant-modal-close: 30×30 at top 16 / right 20 */
+.modal-content .modal-close {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  width: 30px;
+  height: 30px;
+}
 .modal-body {
   flex: 1 1 auto;
+  max-height: min(68vh, 720px);
   overflow-y: auto;
-  padding: 16px;
+  padding: var(--modal-body-padding);
 }
-
 .modal-footer {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 12px 16px;
+  padding: var(--modal-footer-padding);
+  border-top: var(--modal-footer-border);
+  background: var(--modal-footer-bg);
+}
+@media (max-width: 640px) {
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding-inline: 16px;
+  }
+}
+
+/* 弹层关闭按钮（antd：--color-icon，hover --color-icon-hover + --color-bg-text-hover） */
+.overlay-close {
+  display: flex;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--border-radius-sm);
+  color: var(--color-icon);
+}
+.overlay-close:hover {
+  color: var(--color-icon-hover);
+  background: var(--color-bg-text-hover);
+}
+
+/* ===== 抽屉（AIStack .app-drawer） ===== */
+.drawer-mask {
+  background: var(--color-bg-mask);
+}
+.drawer-panel {
+  background: var(--surface);
+  box-shadow: var(--box-shadow-drawer);
+}
+/* 48px including the bottom border (antd centres the 22px title row in it), the close mark at the end, 8px apart */
+.drawer-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 13px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-title {
+  font-size: var(--font-size-heading-5);
+  line-height: 22px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+}
+.drawer-body {
+  padding: 20px 24px 28px;
+}
+.drawer-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: var(--drawer-footer-padding);
   border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+@media (max-width: 640px) {
+  .drawer-header,
+  .drawer-body,
+  .drawer-footer {
+    padding-inline: 16px;
+  }
 }
 
 body.overlay-open {
@@ -77,14 +158,15 @@ body.overlay-open {
 }
 .modal-enter-active .modal-content,
 .modal-leave-active .modal-content {
-  transition: transform 200ms ease-out, opacity 200ms ease-out;
+  transition:
+    transform 200ms ease-out,
+    opacity 200ms ease-out;
 }
 .modal-enter-from .modal-content,
 .modal-leave-to .modal-content {
   transform: translateY(-8px);
   opacity: 0;
 }
-
 .drawer-enter-active,
 .drawer-leave-active {
   transition: opacity 200ms ease;
@@ -101,7 +183,6 @@ body.overlay-open {
 .drawer-leave-to .drawer-panel {
   transform: translateX(100%);
 }
-
 @media (prefers-reduced-motion: reduce) {
   .modal-enter-active,
   .modal-leave-active,
@@ -113,4 +194,1080 @@ body.overlay-open {
   .drawer-leave-active .drawer-panel {
     transition-duration: 1ms;
   }
+}
+
+/* ===== 通知卡片（AIStack Feedback notify / notifyError → antd notification，placement topRight） =====
+ * Measured on AIStack: 384 wide, 24px from the top right corner, 16px apart; padding 20/24, radius 8; a 24px filled
+ * type icon, the title 16/24 and the description 14/22 36px in; the close mark 22×22 at top 20 / right 24.
+ * Colours are --notification-* (antd's default theme: AIStack renders these cards outside its ConfigProvider). */
+.gx-notification-stack {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 100000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 16px;
+}
+.gx-notification {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: min(var(--notification-width), calc(100vw - 48px));
+  padding: 20px 24px;
+  border-radius: var(--notification-radius);
+  background: var(--notification-bg);
+  box-shadow: var(--notification-shadow);
+  color: var(--notification-text);
+}
+.gx-notification-icon {
+  flex-shrink: 0;
+}
+.gx-notification-success .gx-notification-icon {
+  color: var(--notification-icon-success);
+}
+.gx-notification-info .gx-notification-icon {
+  color: var(--notification-icon-info);
+}
+.gx-notification-warning .gx-notification-icon {
+  color: var(--notification-icon-warning);
+}
+.gx-notification-error .gx-notification-icon {
+  color: var(--notification-icon-error);
+}
+.gx-notification-title {
+  padding-right: 24px;
+  margin-bottom: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.gx-notification-desc {
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.gx-notification-close {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  display: flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--border-radius);
+  color: var(--notification-close);
+  transition:
+    color 0.2s,
+    background-color 0.2s;
+}
+.gx-notification-close:hover {
+  color: var(--notification-close-hover);
+  background: var(--notification-close-hover-bg);
+}
+
+/* ===== 侧栏（AIStack globals.css .nav-link / SidebarSection） ===== */
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--border-radius);
+  font-size: var(--font-size);
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--text);
+  background: transparent;
+}
+.nav-link:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.nav-link:active {
+  font-weight: 600;
+}
+.nav-link > .nav-link-icon {
+  color: var(--text-muted);
+}
+.nav-link-active,
+.nav-link-active:hover {
+  font-weight: 500;
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.sidebar-section-toggle {
+  color: var(--text-muted);
+}
+.sidebar-section-toggle:hover {
+  color: var(--text);
+}
+.sidebar-section-toggle:focus-visible {
+  outline: none;
+}
+.sidebar-section-toggle:focus-visible .sidebar-section-toggle-content {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.sidebar-section-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+.sidebar-section-body[data-state='closed'] {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+.sidebar-section-body[data-motion] {
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s;
+}
+.sidebar-section-body[data-motion][data-state='closed'] {
+  transition:
+    grid-template-rows 0.18s cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 0.18s;
+}
+.sidebar-section-inner {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  opacity: 1;
+}
+.sidebar-section-body[data-motion] .sidebar-section-inner {
+  transition: opacity 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sidebar-section-body[data-state='closed'] .sidebar-section-inner {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-section-body,
+  .sidebar-section-body .sidebar-section-inner {
+    transition: none;
+  }
+}
+
+/* 顶栏毛玻璃（AIStack .glass） */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: saturate(160%) blur(8px);
+}
+
+/* ===== 按钮（antd Button + antdComponentTokens.Button） ===== */
+.gx-btn {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: var(--btn-radius);
+  font-size: var(--font-size);
+  line-height: 20px;
+  font-weight: 400;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+/* AIStack sets Button.paddingInline* itself (12 / 8 / 16); antd draws it as is, the 1px border comes on top */
+.gx-btn-sm {
+  height: var(--btn-height-sm);
+  padding: 0 var(--btn-padding-inline-sm);
+}
+.gx-btn-md {
+  height: var(--btn-height);
+  padding: 0 var(--btn-padding-inline);
+}
+.gx-btn-lg {
+  height: var(--btn-height-lg);
+  padding: 0 var(--btn-padding-inline-lg);
+}
+/* antd autoInsertSpace: a two-CJK-character label (取消 / 确定 / 保存) on a bordered button reads "取 消". GxButton
+   splits the label into two spans and draws the space after the first: the space glyph of the button's own font,
+   while the DOM text stays "取消". */
+.gx-btn-cjk2-first::after {
+  content: ' ';
+  white-space: pre;
+}
+.gx-btn-icon-only.gx-btn-sm {
+  width: var(--btn-height-sm);
+  padding: 0;
+}
+.gx-btn-icon-only.gx-btn-md {
+  width: var(--btn-height);
+  padding: 0;
+}
+.gx-btn-icon-only.gx-btn-lg {
+  width: var(--btn-height-lg);
+  padding: 0;
+}
+.gx-btn-default {
+  background: var(--btn-default-bg);
+  color: var(--btn-default-color);
+  border-color: var(--btn-default-border);
+  box-shadow: var(--btn-default-shadow);
+}
+.gx-btn-default:not(:disabled):hover {
+  background: var(--btn-default-hover-bg);
+  color: var(--btn-default-hover-color);
+  border-color: var(--btn-default-hover-border);
+}
+.gx-btn-default:not(:disabled):active {
+  background: var(--btn-default-active-bg);
+  color: var(--btn-default-active-color);
+  border-color: var(--btn-default-active-border);
+}
+/* AIStack globals.css: the modo icon of a plain button (default / text / filled, icon-only too: row-action icons, ⋮, the
+   column gear) is --icon; a coloured button (primary / danger / link / antd danger, or a Tailwind semantic text colour
+   text-danger|success|warning|info|brand-*) lets it follow the button's text colour. The button's own text colour stays
+   antd's. The icon sits in GxButton's icon slot, or straight in a hand-written .gx-btn. */
+.gx-btn:not(.gx-btn-primary):not(.gx-btn-danger):not(.gx-btn-dangerous):not(.gx-btn-link):not([class*='text-danger-']):not([class*='text-success-']):not([class*='text-warning-']):not([class*='text-info-']):not([class*='text-brand-']) > .gx-btn-icon > svg.modo-icon,
+.gx-btn:not(.gx-btn-primary):not(.gx-btn-danger):not(.gx-btn-dangerous):not(.gx-btn-link):not([class*='text-danger-']):not([class*='text-success-']):not([class*='text-warning-']):not([class*='text-info-']):not([class*='text-brand-']) > svg.modo-icon {
+  color: var(--icon);
+}
+.gx-btn-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--btn-primary-color);
+  box-shadow: var(--btn-primary-shadow);
+}
+.gx-btn-primary:not(:disabled):hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+.gx-btn-primary:not(:disabled):active {
+  background: var(--color-primary-active);
+  border-color: var(--color-primary-active);
+}
+.gx-btn-danger {
+  background: var(--color-error);
+  border-color: var(--color-error);
+  color: var(--color-text-light-solid);
+  box-shadow: var(--btn-danger-shadow);
+}
+.gx-btn-danger:not(:disabled):hover {
+  background: var(--color-error-hover);
+  border-color: var(--color-error-hover);
+}
+.gx-btn-danger:not(:disabled):active {
+  background: var(--color-error-active);
+  border-color: var(--color-error-active);
+}
+/* antd <Button danger>（默认按钮 + danger，AIStack 行内的危险操作）：白底红边红字，hover 变浅 */
+.gx-btn-default.gx-btn-dangerous {
+  color: var(--color-error);
+  border-color: var(--color-error);
+  box-shadow: var(--btn-danger-shadow);
+}
+.gx-btn-default.gx-btn-dangerous:not(:disabled):hover {
+  background: var(--btn-default-bg);
+  color: var(--color-error-hover);
+  border-color: var(--color-error-border-hover);
+}
+.gx-btn-default.gx-btn-dangerous:not(:disabled):active {
+  background: var(--btn-default-bg);
+  color: var(--color-error-active);
+  border-color: var(--color-error-active);
+}
+.gx-btn-default.gx-btn-dangerous:disabled {
+  color: var(--btn-disabled-color);
+  border-color: var(--btn-disabled-border);
+  box-shadow: none;
+}
+.gx-btn-text {
+  background: transparent;
+  color: var(--color-text);
+}
+.gx-btn-text:not(:disabled):hover {
+  background: var(--btn-text-hover-bg);
+}
+.gx-btn-text:not(:disabled):active {
+  background: var(--btn-text-active-bg);
+}
+/* antd filled 默认按钮（color="default" variant="filled"）：QueryFilter 的重置 / 折叠钮 */
+.gx-btn-filled {
+  background: var(--color-fill-tertiary);
+  color: var(--color-text);
+}
+.gx-btn-filled:not(:disabled):hover {
+  background: var(--color-fill-secondary);
+}
+.gx-btn-filled:not(:disabled):active {
+  background: var(--color-fill);
+}
+.gx-btn-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-link);
+}
+.gx-btn-link:not(:disabled):hover {
+  color: var(--color-link-hover);
+}
+.gx-btn-link:not(:disabled):active {
+  color: var(--color-link-active);
+}
+.gx-btn:disabled {
+  cursor: not-allowed;
+  color: var(--btn-disabled-color);
+  box-shadow: none;
+}
+.gx-btn-default:disabled,
+.gx-btn-primary:disabled,
+.gx-btn-danger:disabled,
+.gx-btn-filled:disabled {
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+}
+.gx-btn[aria-busy='true'] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+/* ===== 文本输入（antdComponentTokens.Input：--input-border、hover 加深、聚焦边框变蓝无阴影） ===== */
+.gx-input {
+  width: 100%;
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  outline: none;
+}
+.gx-input::placeholder {
+  color: var(--color-text-placeholder);
+}
+.gx-input:hover:not(:disabled):not(:focus) {
+  border-color: var(--input-hover-border);
+}
+.gx-input:focus {
+  border-color: var(--input-active-border);
+}
+.gx-input[aria-invalid='true'] {
+  border-color: var(--color-error);
+}
+.gx-input[aria-invalid='true']:hover:not(:disabled) {
+  border-color: var(--color-error-hover);
+}
+.gx-input:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+  background: var(--color-bg-container-disabled);
+  border-color: var(--input-border);
+}
+/* 外框类控件（选择器、日期区间、带前后缀的输入）：外框承担描边，内部 input 透明无边 */
+.gx-field {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  border: 1px solid var(--picker-border);
+  border-radius: var(--picker-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+}
+.gx-field:hover {
+  border-color: var(--picker-hover-border);
+}
+.gx-field:focus-within,
+.gx-field.is-open {
+  border-color: var(--picker-active-border);
+}
+.gx-field.is-disabled {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+  background: var(--color-bg-container-disabled);
+  border-color: var(--picker-border);
+}
+.gx-field.is-invalid {
+  border-color: var(--color-error);
+}
+.gx-field-input {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  outline: none;
+}
+.gx-field-input::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+/* ===== 复选框 / 单选（antdComponentTokens.Checkbox / Radio：16px、选中主色） ===== */
+input[type='checkbox'].gx-checkbox,
+input[type='radio'].gx-radio {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--checkbox-color);
+  cursor: pointer;
+}
+input[type='checkbox'].gx-checkbox:disabled,
+input[type='radio'].gx-radio:disabled {
+  cursor: not-allowed;
+}
+.gx-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+/* ===== 标签（antd Tag：12px 字、lineHeightSM 1.8 → 21.6px 行高 + 1px 描边 = 23.6px、--tag-radius） ===== */
+.gx-tag {
+  display: inline-flex;
+  height: calc(var(--font-size-sm) * var(--line-height-sm) + 2px);
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--tag-radius);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+.gx-tag-neutral {
+  background: var(--tag-default-bg);
+  color: var(--tag-default-color);
+  border-color: var(--color-border);
+}
+.gx-tag-brand {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  border-color: var(--color-info-border);
+}
+.gx-tag-success {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
+}
+.gx-tag-warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border-color: var(--color-warning-border);
+}
+.gx-tag-danger {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  border-color: var(--color-error-border);
+}
+
+/* ===== 分段控制器（antd Segmented：--segmented-track-bg 轨道、选中白底 + 三级投影） ===== */
+.gx-segmented {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 2px;
+  border-radius: var(--border-radius);
+  background: var(--segmented-track-bg);
+  color: var(--segmented-item-color);
+}
+.gx-segmented-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: calc(var(--control-height) - 4px);
+  padding: 0 11px;
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size);
+  /* antd Segmented label: line-height = item height (26px; small 20px) */
+  line-height: calc(var(--control-height) - 4px);
+  color: var(--segmented-item-color);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gx-segmented-sm .gx-segmented-item {
+  min-height: calc(var(--control-height-sm) - 4px);
+  line-height: calc(var(--control-height-sm) - 4px);
+  padding: 0 7px;
+}
+.gx-segmented-item:hover:not(.is-selected):not(:disabled):not([aria-disabled='true']) {
+  color: var(--color-text);
+  background: var(--segmented-item-hover-bg);
+}
+.gx-segmented-item.is-selected {
+  color: var(--color-text);
+  background: var(--segmented-item-selected-bg);
+  box-shadow: var(--box-shadow-tertiary);
+}
+.gx-segmented-item:disabled,
+.gx-segmented-item[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+}
+
+/* ===== 页签（antdComponentTokens.Tabs） ===== */
+.gx-tabs {
+  display: flex;
+  gap: 32px;
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+.gx-tab {
+  margin-bottom: -1px;
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+  font-size: var(--font-size);
+  line-height: 20px;
+  color: var(--color-text);
+}
+.gx-tab:hover {
+  color: var(--tabs-item-hover);
+}
+.gx-tab.is-selected {
+  color: var(--tabs-item-selected);
+  border-bottom-color: var(--tabs-ink-bar);
+  text-shadow: 0 0 0.25px currentcolor;
+}
+
+/* ===== 卡片（AIStack .card + CardHeader） ===== */
+.gx-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.gx-card-title {
+  font-size: var(--font-size);
+  line-height: 20px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+}
+.gx-card-subtitle {
+  margin-top: 2px;
+  font-size: var(--font-size-sm);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+/* 表单 / 抽屉内分区标题（AIStack .form-section-title：14px 半粗） */
+.gx-section-title {
+  font-size: var(--font-size-heading-5);
+  line-height: 22px;
+  font-weight: var(--font-weight-strong);
+  color: var(--color-text-heading);
+}
+
+/* ===== 表单（antd 垂直表单：标签 8px 下距、必填 * 在前、帮助与错误 13px） ===== */
+/* antd Form.Item：每个字段块（标签 + 控件 + 帮助/错误）下距 24px；抽屉、弹窗里最后一项为 0（AIStack .app-drawer） */
+.gx-form-item {
+  margin-bottom: 24px;
+}
+.gx-form-item:last-child {
+  margin-bottom: 0;
+}
+.gx-form-label {
+  display: block;
+  padding-bottom: 8px;
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text);
+}
+.gx-form-label-required::before {
+  content: '*';
+  display: inline-block;
+  margin-inline-end: 4px;
+  color: var(--color-error);
+  font-family: SimSun, sans-serif;
+  line-height: 1;
+}
+/* antd .ant-form-item-extra：紧贴控件（无上距），最小高度 controlHeightSM 24px */
+.gx-form-help {
+  min-height: var(--control-height-sm);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text-description);
+}
+/* antd .ant-form-item-explain：同样紧贴控件 */
+.gx-form-error {
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-error);
+}
+
+/* ===== 提示框（antd Alert showIcon，GxAlert）：8px 12px、--border-radius-lg、语义色底与描边，类型图标在前 ===== */
+/* 仅正文：一行 13/21，13px 实心图标 + 8px，居中；带标题（description 形态）：20px 24px，22px 图标 + 12px，顶对齐，
+   标题 14px 下距 8px。操作区（action）在末尾，左距 8px。 */
+.gx-alert {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: var(--border-radius-lg);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text);
+  overflow-wrap: break-word;
+}
+/* the svg itself (1em: 13px, 22px with a title) */
+.gx-alert-icon {
+  flex-shrink: 0;
+  margin-inline-end: 8px;
+}
+.gx-alert-content {
+  flex: 1;
+  min-width: 0;
+}
+.gx-alert-message {
+  color: var(--color-text-heading);
+}
+.gx-alert-action {
+  flex-shrink: 0;
+  margin-inline-start: 8px;
+}
+.gx-alert-with-description {
+  align-items: flex-start;
+  padding: 20px 24px;
+}
+.gx-alert-with-description .gx-alert-icon {
+  margin-inline-end: 12px;
+  font-size: var(--font-size-heading-3);
+}
+.gx-alert-with-description .gx-alert-message {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--font-size-lg);
+}
+.gx-alert-description {
+  color: var(--color-text);
+}
+/* antd Alert banner：贴边横幅，无圆角、只留下边线 */
+.gx-alert-banner {
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.gx-alert-info {
+  background: var(--color-info-bg);
+  border-color: var(--color-info-border);
+}
+.gx-alert-info .gx-alert-icon {
+  color: var(--color-info);
+}
+.gx-alert-success {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+}
+.gx-alert-success .gx-alert-icon {
+  color: var(--color-success);
+}
+.gx-alert-warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+.gx-alert-warning .gx-alert-icon {
+  color: var(--color-warning);
+}
+.gx-alert-error {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-border);
+}
+.gx-alert-error .gx-alert-icon {
+  color: var(--color-error);
+}
+
+/* ===== 浏览器自带的数字 / 日期输入，画成 antd InputNumber / DatePicker ===== */
+/* 数字：去掉原生微调钮，GxInput 画 antd 的上下把手（22px 一列，左侧发丝线，悬停或聚焦时出现） */
+.gx-input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.gx-input[type='number']::-webkit-inner-spin-button,
+.gx-input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.gx-input-number-handler {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  display: flex;
+  width: 22px;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border);
+  border-radius: 0 var(--border-radius) var(--border-radius) 0;
+  background: var(--color-bg-container);
+  opacity: 0;
+  transition: opacity 0.2s linear;
+}
+.gx-input-wrap:hover .gx-input-number-handler,
+.gx-input-wrap:focus-within .gx-input-number-handler {
+  opacity: 1;
+}
+.gx-input-number-handler > button {
+  display: flex;
+  flex: 1 1 50%;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-description);
+  transition: flex-basis 0.2s, color 0.2s;
+}
+.gx-input-number-handler > button + button {
+  border-top: 1px solid var(--color-border);
+}
+.gx-input-number-handler > button:hover {
+  flex-basis: 60%;
+  color: var(--color-primary);
+}
+.gx-input-number-handler > button:active {
+  background: var(--color-fill-alter);
+}
+/* 日期：日历钮是 antd 后缀的灰（colorTextQuaternary 透明度），空值的年月日用占位色 */
+.gx-input[type='date']::-webkit-calendar-picker-indicator,
+.gx-input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.25;
+}
+.gx-input[type='date']:hover::-webkit-calendar-picker-indicator,
+.gx-input[type='datetime-local']:hover::-webkit-calendar-picker-indicator {
+  opacity: 0.45;
+}
+.gx-input[data-empty='true']::-webkit-datetime-edit {
+  color: var(--color-text-placeholder);
+}
+
+/* ===== 链接（antd Typography.Link / link 按钮：无下划线，hover 变浅） ===== */
+.gx-link {
+  color: var(--color-link);
+  cursor: pointer;
+}
+.gx-link:hover {
+  color: var(--color-link-hover);
+}
+.gx-link:active {
+  color: var(--color-link-active);
+}
+
+/* ===== 表格（antd Table + antdComponentTokens.Table，GxDataTable 之外的小表也用它） ===== */
+.gx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text);
+}
+.gx-table > thead > tr > th {
+  position: relative;
+  height: 36px;
+  padding: 0 var(--table-cell-padding-inline);
+  background: var(--table-header-bg);
+  color: var(--table-header-color);
+  font-weight: var(--table-header-weight);
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--table-border);
+}
+.gx-table > thead > tr > th:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 1.6em;
+  transform: translateY(-50%);
+  background: var(--table-header-split);
+}
+.gx-table > tbody > tr > td {
+  padding: var(--table-cell-padding-block) var(--table-cell-padding-inline);
+  border-bottom: 1px solid var(--table-border);
+}
+.gx-table > tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+.gx-table > tbody > tr:hover > td {
+  background: var(--table-row-hover-bg);
+}
+/* 当前列（如选中的分位）：选中项底色 */
+.gx-table > thead > tr > th.is-current,
+.gx-table > tbody > tr > td.is-current {
+  background: var(--control-item-bg-active);
+}
+.gx-table-frame {
+  overflow: hidden;
+  border: 1px solid var(--table-border);
+  border-radius: var(--border-radius-lg);
+}
+/* GxDataTable 的表头与单元格同 antd Table：13/21（选择器比组件自带的 scoped 规则多一个元素名，确保胜出） */
+.gx-table-root th.gx-th,
+.gx-table-root td.gx-td {
+  line-height: var(--line-height);
+}
+
+/* ===== 描述列表（antd Descriptions small、无边框，AIStack 详情卡片；KeyValue） ===== */
+/* 每项一行：标签 colorTextTertiary + 「:」（左 2px 右 8px）、值 colorText，13/21；行距 = 单元格 1px 上内距 + 8px 下距；
+   多列时项与项之间 16px（itemPaddingEnd） */
+.gx-desc {
+  display: grid;
+  row-gap: 8px;
+  column-gap: 16px;
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+}
+.gx-desc-item {
+  display: flex;
+  min-width: 0;
+  padding: 1px 0 0 1px;
+}
+.gx-desc-label {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  color: var(--color-text-tertiary);
+}
+.gx-desc-label::after {
+  content: ':';
+  position: relative;
+  top: -0.5px;
+  margin-inline: 2px 8px;
+}
+.gx-desc-value {
+  flex: 1;
+  min-width: 1em;
+  color: var(--color-text);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* ===== 浮层面板（antd 弹出层：无描边、--dropdown-radius、二级投影） ===== */
+.gx-popover {
+  border-radius: var(--dropdown-radius);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--box-shadow-secondary);
+}
+.gx-dropdown-menu {
+  padding: 4px;
+  background: var(--color-bg-elevated);
+  border-radius: var(--dropdown-radius);
+  box-shadow: var(--box-shadow-secondary);
+  outline: none;
+}
+.gx-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: var(--control-height);
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  /* antd: (controlHeight 30 - 21) / 2 */
+  padding: 4.5px 12px;
+  border-radius: var(--menu-item-radius);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  text-align: start;
+  color: var(--menu-item-color);
+  outline: none;
+}
+.gx-menu-item:not(:disabled):hover,
+.gx-menu-item:focus {
+  background: var(--control-item-bg-hover);
+}
+.gx-menu-item:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+}
+.gx-menu-item-danger {
+  color: var(--color-error);
+}
+.gx-menu-item-danger:not(:disabled):hover,
+.gx-menu-item-danger:focus {
+  color: var(--color-text-light-solid);
+  background: var(--color-error);
+}
+
+/* ===== 提示气泡（antd Tooltip：--color-bg-spotlight 底、白字 13/21、6px 8px、4px 圆角、二级投影、16×8 圆头箭头） ===== */
+.gx-tooltip {
+  box-sizing: border-box;
+  min-width: 24px;
+  min-height: var(--control-height);
+  padding: 6px 8px;
+  border-radius: var(--border-radius);
+  background: var(--color-bg-spotlight);
+  color: var(--color-text-light-solid);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  text-align: start;
+  overflow-wrap: break-word;
+  box-shadow: var(--box-shadow-secondary);
+}
+/* antd 的箭头：16 x 8、尖端 1px 圆角，贴在气泡下沿正中（--gx-tooltip-arrow-x 由图标提示按触发器中心给出） */
+.gx-tooltip-arrow {
+  position: absolute;
+  top: 100%;
+  left: var(--gx-tooltip-arrow-x, 50%);
+  width: 16px;
+  height: 8px;
+  margin-left: -8px;
+  background: var(--color-bg-spotlight);
+  clip-path: path('M 0 0 A 4 4 0 0 1 2.82843 1.17157 L 7.29289 5.63604 A 1 1 0 0 0 8.70711 5.63604 L 13.1716 1.17157 A 4 4 0 0 1 16 0 Z');
+}
+.gx-tooltip[data-placement='bottom'] .gx-tooltip-arrow {
+  top: auto;
+  bottom: 100%;
+  clip-path: path('M 0 8 A 4 4 0 0 0 2.82843 6.82843 L 7.29289 2.36396 A 1 1 0 0 1 8.70711 2.36396 L 13.1716 6.82843 A 4 4 0 0 0 16 8 Z');
+}
+/* 图标按钮的提示（components/base/internal/iconTooltip.ts）：antd 最宽 250px，盖在浮层之上，不挡指针；zoom-big-fast 0.1s 出现 */
+.gx-icon-tooltip {
+  position: fixed;
+  z-index: 99999;
+  max-width: 250px;
+  pointer-events: none;
+  transform-origin: var(--gx-tooltip-arrow-x, 50%) bottom;
+  animation: gx-tooltip-in 0.1s cubic-bezier(0.08, 0.82, 0.17, 1);
+}
+.gx-icon-tooltip[data-placement='bottom'] {
+  transform-origin: var(--gx-tooltip-arrow-x, 50%) top;
+}
+.gx-icon-tooltip[hidden] {
+  display: none;
+}
+@keyframes gx-tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gx-icon-tooltip {
+    animation: none;
+  }
+}
+
+/* ===== 开关（antd Switch：轨道高 = fontSize × lineHeight = 21、最小宽 42、17px 滑块、2px 内距） ===== */
+.gx-switch {
+  position: relative;
+  display: inline-flex;
+  width: var(--switch-track-min-width);
+  min-width: var(--switch-track-min-width);
+  height: var(--switch-track-height);
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 100px;
+  background: var(--switch-off-bg);
+  cursor: pointer;
+}
+.gx-switch:not(:disabled):hover {
+  background: var(--switch-off-hover-bg);
+}
+.gx-switch[aria-checked='true'] {
+  background: var(--switch-on-bg);
+}
+.gx-switch[aria-checked='true']:not(:disabled):hover {
+  background: var(--switch-on-hover-bg);
+}
+.gx-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.gx-switch-handle {
+  pointer-events: none;
+  width: var(--switch-handle-size);
+  height: var(--switch-handle-size);
+  border-radius: 50%;
+  background: var(--color-bg-container);
+  box-shadow: var(--switch-handle-shadow);
+  transform: translateX(var(--switch-track-padding));
+  transition: transform 0.2s ease-in-out;
+}
+/* 开：滑块到 100% - 滑块 - 内距（42 - 17 - 2 = 23） */
+.gx-switch[aria-checked='true'] .gx-switch-handle {
+  transform: translateX(calc(var(--switch-track-min-width) - var(--switch-handle-size) - var(--switch-track-padding)));
+}
+
+/* ===== 分页（antdComponentTokens.Pagination） ===== */
+.gx-page-item {
+  display: inline-flex;
+  min-width: var(--pagination-item-size);
+  height: var(--pagination-item-size);
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--pagination-radius);
+  background: var(--pagination-item-bg);
+  font-size: var(--pagination-font-size);
+  color: var(--pagination-item-color);
+}
+.gx-page-item:not(:disabled):hover {
+  background: var(--pagination-item-hover-bg);
+  color: var(--pagination-item-hover-color);
+}
+.gx-page-item.is-active,
+.gx-page-item.is-active:hover {
+  border-color: var(--color-primary);
+  background: var(--pagination-item-active-bg);
+  color: var(--pagination-item-active-color);
+  font-weight: var(--font-weight-strong);
+}
+.gx-page-item:disabled {
+  cursor: not-allowed;
+  color: var(--pagination-item-color-disabled);
+}
+.gx-page-item.is-ellipsis,
+.gx-page-item.is-ellipsis:hover {
+  cursor: default;
+  background: transparent;
+  color: var(--pagination-item-color-disabled);
+}
+
+/* ===== 骨架屏（AIStack globals.css .skeleton） ===== */
+.gx-skeleton {
+  background: linear-gradient(90deg, var(--skeleton-from) 25%, var(--skeleton-to) 50%, var(--skeleton-from) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: var(--border-radius);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gx-skeleton {
+    animation: none;
+  }
+}
+
+/* ===== 空态插图（antd Empty.PRESENTED_IMAGE_SIMPLE，AIStack 用 ink 色阶着色） ===== */
+/* antd Empty 的说明文字：13/21、colorTextDescription */
+.gx-empty-description {
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--color-text-description);
+}
+.gx-empty-image ellipse {
+  fill: var(--skeleton-to);
+}
+.gx-empty-image g[stroke] {
+  stroke: var(--color-text-quaternary);
+}
+.gx-empty-image path[fill] {
+  fill: var(--surface-2);
+}
+
+/* ===== 表格行操作（AIStack DataTableActions；GxDataTable / RowActions 专用块） ===== */
+/* antd <Button type="text" danger>：行内的危险图标操作（移除 / 解绑 / 删除）红色图标，hover 浅红底 */
+.gx-btn-text.gx-btn-dangerous {
+  color: var(--color-error);
+}
+.gx-btn-text.gx-btn-dangerous:not(:disabled):hover {
+  color: var(--color-error-hover);
+  background: var(--color-error-bg);
+}
+.gx-btn-text.gx-btn-dangerous:not(:disabled):active {
+  color: var(--color-error-active);
+  background: var(--color-error-bg);
+}
+.gx-btn-text.gx-btn-dangerous .gx-btn-icon {
+  color: inherit;
+}
+.gx-btn-text.gx-btn-dangerous:disabled {
+  color: var(--btn-disabled-color);
 }

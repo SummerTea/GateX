@@ -106,7 +106,7 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
     await waitFor(() => !!$('[data-test=drill-card-requests]'))
     expect(gx('models')[0].params).toMatchObject({ timezone: SERVER, start_time: '2026-11-20T09:00' })
     expect(up('trend')[0].params).toMatchObject({ timezone: SERVER, start_date: '2026-11-20' })
-    expect(text('[data-test=drill-card-requests] .font-semibold')).toBe('2')
+    expect(text('[data-test=drill-card-requests] [data-test=stat-value]')).toBe('2')
     click($('[data-test=dash-refresh]'))
     await flushPromises()
   })

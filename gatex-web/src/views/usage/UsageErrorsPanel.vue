@@ -12,21 +12,21 @@
         <template #cell-category="{ row }">{{ categoryText(row.category) }}</template>
         <template #cell-message="{ row }"><span class="block max-w-[320px] truncate text-fg-muted" :title="row.message">{{ row.message }}</span></template>
         <template #cell-actions="{ row }">
-          <GxButton size="sm" variant="link" data-test="error-detail" @click="openDetail(row.id)">{{ t('usage.detail') }}</GxButton>
+          <RowDetailButton data-test="error-detail" @click="openDetail(row.id)" />
         </template>
         <template #empty><TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('usage.errorsEmpty')" @retry="list.reload" @reset="list.reset()" /></template>
       </GxDataTable>
       <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />
     </div>
 
-    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="md" @close="drawer.open = false">
-      <div class="space-y-4 p-4" data-test="error-detail-body">
+    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="lg" @close="drawer.open = false">
+      <div class="space-y-4" data-test="error-detail-body">
         <GxSkeleton v-if="drawer.loading" height="160px" />
-        <p v-else-if="drawer.error" class="text-body text-danger-500" data-test="error-detail-failed">{{ drawer.error }}</p>
+        <p v-else-if="drawer.error" class="gx-form-error" data-test="error-detail-failed">{{ drawer.error }}</p>
         <template v-else-if="drawer.data">
           <KeyValue label-width="112px" :items="detailItems" />
           <section v-if="drawer.data.error_body" class="space-y-1">
-            <h4 class="text-body font-medium text-fg">{{ t('usage.field.errorBody') }}</h4>
+            <h4 class="gx-card-title">{{ t('usage.field.errorBody') }}</h4>
             <pre class="max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="error-body">{{ drawer.data.error_body }}</pre>
           </section>
         </template>
@@ -40,8 +40,8 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { getUsageError, isErrorViewDisabled, listUsageErrors, type UsageErrorDetail } from '@/api/usageRecords'
-import { GxButton, GxDataTable, GxDrawer, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
-import { decodeEntities, formatDateTime, KeyValue, TableEmpty, type KeyValueItem } from '@/components/house'
+import { GxDataTable, GxDrawer, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { decodeEntities, formatDateTime, KeyValue, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { useListPage } from '@/composables/useListPage'
 import UsageFilterBar from './UsageFilterBar.vue'
 import { errorFields, toErrorParams } from './usageFilters'
@@ -83,7 +83,7 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('usage.col.status') },
   { key: 'category', label: t('usage.col.category') },
   { key: 'message', label: t('usage.col.message') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'w-[72px] min-w-[72px] text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 const categoryText = (c: string): string => (te(`usage.category.${c}`) ? t(`usage.category.${c}`) : c)
 /** Key names are stored html-escaped (entities.ts). */

@@ -229,6 +229,7 @@
 - 已移除成员仍可被回收余额（`POST /team/members/:id/balance`，`direction: reclaim`），不能再发放。
 - 平台结算 `POST /api/v1/gatex/admin/members/:id/settle`（仅平台管理员，仅已移除的成员，团队已删除或清除中断的也可以）：正余额回收到平台管理员在根团队的行；**负余额由一笔增发补平，等于核销欠款，系统里的钱会多出这一笔**。两种都记流水，备注 `gatex:settle`。冻结余额不为 0 时拒绝。
 - 清除中断（已标记、上游行还在）的成员不会丢：重复删除操作或对账会接着做完；期间这个成员不能被重新加入，余额只能用平台结算处理。
+- 平台充值与扣减（用户管理）：充值即发放 `POST /api/v1/gatex/admin/members/:id/mint`；扣减 `POST /api/v1/gatex/admin/members/:id/deduct {amount, notes}`（迁移 `gatex_0014_ledger_deduct.sql`），都仅平台管理员、仅在册成员、支持 `Idempotency-Key`。扣减是发放的反向：钱离开系统（对应上游控制台的"退款"），流水 `kind=deduct`、`from` 是该成员、没有 `to`；扣到 0 为止，超过余额 409 `GATEX_MEMBER_BALANCE_INSUFFICIENT`，什么都不动。两者都给上游写一条余额调整记录（扣减记负数），上游控制台的余额历史里也能看到。一个人有几个团队成员身份就有几个上游账户，充值和扣减都针对其中一个成员身份；`GET /admin/users` 每行的 `balance` 是这个人所有在册成员身份的余额合计。
 
 ### 部署清单（追加）
 
@@ -245,7 +246,7 @@
 - `GET /api/v1/gatex/team/teams/:id/balances?subtree&page&page_size`（B14）：余额总览，范围内每个团队一行（本团队成员的人数、余额合计、冻结合计、负余额人数、已移除但仍有余额的人数），外加整个范围的 `totals`。按团队分页，`totals` 不随分页变。已移除成员不进合计。
 - `GET /api/v1/gatex/admin/transfers?start&end&kind&team_id&page&page_size`（B14）：全平台划拨流水，仅平台管理员，不做遮蔽。
 - `GET /api/v1/gatex/admin/leftovers?page&page_size`（B15）：平台管理员的待处理清单。列出已移除或清除中断的成员（任何团队，含已删除的团队），条件是上游行还在，并且有余额或冻结余额、或清除没做完。有余额的用平台结算处理，清除没做完的重复删除操作或跑对账。清单非空时 `/admin/preflight` 多一条告警，代码 `leftovers_pending`，带 `count`。
-- 三个流水列表（`/team/teams/:id/transfers`、`/team/members/:id/transfers`、`/team/me/transfers`）都支持 `kind=transfer|reclaim|mint`（B15）。
+- 三个流水列表（`/team/teams/:id/transfers`、`/team/members/:id/transfers`、`/team/me/transfers`）都支持 `kind=transfer|reclaim|mint|deduct`（B15；`deduct` 是平台扣减）。
 - `GET /api/v1/gatex/admin/native-users/resolve?ids=1,2,3`：平台管理员把上游用户 id 换成真实的人和团队，逗号分隔，一次最多 200 个。是读接口，不写审计。
 
 ### 已知缺口

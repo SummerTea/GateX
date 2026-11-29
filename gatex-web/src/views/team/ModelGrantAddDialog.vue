@@ -5,10 +5,10 @@
       <div v-if="loading && options.length === 0" class="space-y-2" data-test="grant-loading">
         <GxSkeleton v-for="i in 3" :key="i" height="28px" />
       </div>
-      <div v-else-if="loadError" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="grant-load-error">
+      <GxAlert v-else-if="loadError" type="warning" data-test="grant-load-error">
         <span>{{ loadError }}</span>
-        <GxButton size="sm" @click="search(query)">{{ t('house.list.retry') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" @click="search(query)">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <p v-else-if="options.length === 0" class="py-6 text-center text-body text-fg-muted" data-test="grant-none">{{ t('modelGrants.noMatch') }}</p>
       <ul v-else class="max-h-80 divide-y divide-border overflow-y-auto rounded border border-border" :class="loading && 'opacity-60'" data-test="grant-options">
         <li v-for="m in options" :key="m.id">
@@ -17,7 +17,7 @@
               type="checkbox"
               :checked="held.has(m.id) || selected.has(m.id)"
               :disabled="held.has(m.id)"
-              class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500"
+              class="gx-checkbox"
               :data-member="m.id"
               @change="toggle(m.id)"
             />
@@ -30,7 +30,7 @@
           </label>
         </li>
       </ul>
-      <p v-if="error" class="text-caption text-danger-500" role="alert" data-test="grant-error">{{ error }}</p>
+      <p v-if="error" class="gx-form-error" role="alert" data-test="grant-error">{{ error }}</p>
     </div>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>
@@ -46,7 +46,7 @@ import { errorKey, errorMessage } from '@/api/errors'
 import { grantModelMembers, MAX_GRANT_MEMBERS, type GrantableModel } from '@/api/modelGrants'
 import { listMembers } from '@/api/team'
 import type { MemberView } from '@/api/types'
-import { GxButton, GxModal, GxSearchInput, GxSkeleton, GxTag } from '@/components/base'
+import { GxAlert, GxButton, GxModal, GxSearchInput, GxSkeleton, GxTag } from '@/components/base'
 import { showEmailUnder } from '@/components/house'
 
 const props = defineProps<{

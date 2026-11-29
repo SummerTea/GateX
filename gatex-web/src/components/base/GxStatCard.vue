@@ -1,36 +1,41 @@
 <template>
-  <div class="flex items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card">
-    <div v-if="icon" :class="['flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', iconClass]">
-      <component :is="icon" class="h-5 w-5" aria-hidden="true" />
-    </div>
-    <div class="min-w-0 flex-1">
-      <div class="flex min-w-0 items-center text-caption text-fg-muted">
-        <span class="truncate">{{ title }}</span>
-        <!-- How the figure is defined: a button, so it opens by click, touch or Enter (and shows as a title on hover). -->
-        <GxTooltip v-if="help" trigger="click" :content="help" data-test="stat-help">
-          <template #trigger>
-            <button type="button" :title="help" :aria-label="title" class="inline-flex rounded text-icon hover:text-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="stat-help-trigger">
-              <GxIcon name="info" />
-            </button>
-          </template>
-        </GxTooltip>
+  <!-- AIStack StatCard (compact): label, a large bold figure and a hint on the left; the icon in a white tile on the
+       right; a soft glow of the tone in the top-right corner. -->
+  <div class="gx-card relative cursor-default overflow-hidden p-4">
+    <div :class="['pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-gradient-to-br opacity-70 ring-1 blur-2xl', glowClass]" aria-hidden="true"></div>
+    <div class="relative flex items-start justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="flex min-w-0 items-center gap-1 text-xs font-medium text-ink-500" data-test="stat-title">
+          <span class="truncate">{{ title }}</span>
+          <!-- How the figure is defined: a button, so it opens by click, touch or Enter (and shows as a title on hover). -->
+          <GxTooltip v-if="help" trigger="click" :content="help" data-test="stat-help">
+            <template #trigger>
+              <button type="button" :title="help" :aria-label="title" class="gx-btn gx-btn-text h-5 w-5 min-w-0 p-0 text-caption text-tertiary hover:text-brand-500" data-test="stat-help-trigger">
+                <GxIcon name="info" />
+              </button>
+            </template>
+          </GxTooltip>
+        </div>
+        <!-- The figure; a card with more than one (a total and a count side by side) draws them in the `value` slot, at the same size. -->
+        <div v-if="$slots.value" class="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0 text-2xl font-bold tracking-tight text-ink-900" data-test="stat-value">
+          <slot name="value" />
+        </div>
+        <div v-else class="mt-1.5 flex items-baseline gap-2">
+          <p class="truncate text-2xl font-bold tracking-tight text-ink-900" :title="String(formattedValue)" data-test="stat-value">
+            {{ formattedValue }}
+          </p>
+          <span v-if="change !== undefined" :class="['inline-flex items-center gap-1 text-xs font-semibold', trendClass]">
+            <GxIcon v-if="changeType !== 'neutral'" name="arrowUp" :class="changeType === 'down' && 'rotate-180'" />
+            {{ formattedChange }}
+          </span>
+        </div>
+        <!-- Detail under the figure: a plain line, or whatever the card needs (a small table of percentiles). -->
+        <div v-if="hint || $slots.hint" class="mt-1 text-caption text-ink-500" data-test="stat-hint">
+          <slot name="hint">{{ hint }}</slot>
+        </div>
       </div>
-      <!-- The figure; a card with more than one (a total and a count side by side) draws them in the `value` slot, at the same size. -->
-      <div v-if="$slots.value" class="mt-0.5 flex flex-wrap items-baseline gap-x-4 gap-y-0 text-[20px] font-semibold leading-7 text-fg">
-        <slot name="value" />
-      </div>
-      <div v-else class="mt-0.5 flex items-baseline gap-2">
-        <p class="truncate text-[20px] font-semibold leading-7 text-fg" :title="String(formattedValue)">
-          {{ formattedValue }}
-        </p>
-        <span v-if="change !== undefined" :class="['inline-flex items-center gap-0.5 text-caption', trendClass]">
-          <GxIcon v-if="changeType !== 'neutral'" name="arrowUp" :class="changeType === 'down' && 'rotate-180'" />
-          {{ formattedChange }}
-        </span>
-      </div>
-      <!-- Detail under the figure: a plain line, or whatever the card needs (a small table of percentiles). -->
-      <div v-if="hint || $slots.hint" class="mt-1 text-caption text-fg-muted" data-test="stat-hint">
-        <slot name="hint">{{ hint }}</slot>
+      <div v-if="icon" :class="['flex h-10 w-10 shrink-0 items-center justify-center rounded bg-white/70 text-lg ring-1 ring-ink-200/60', iconClass]">
+        <component :is="icon" aria-hidden="true" />
       </div>
     </div>
   </div>
@@ -75,10 +80,20 @@ const formattedChange = computed(() => (props.change === undefined ? '' : `${Mat
 const iconClass = computed(
   () =>
     ({
-      brand: 'bg-brand-50 text-brand-500',
-      success: 'bg-success-50 text-success-500',
-      warning: 'bg-warning-50 text-warning-500',
-      danger: 'bg-danger-50 text-danger-500'
+      brand: 'text-brand-500',
+      success: 'text-success-500',
+      warning: 'text-warning-500',
+      danger: 'text-danger-500'
+    })[props.iconVariant]
+)
+
+const glowClass = computed(
+  () =>
+    ({
+      brand: 'from-brand-500/15 to-brand-500/0 ring-brand-500/20',
+      success: 'from-success-500/15 to-success-500/0 ring-success-500/20',
+      warning: 'from-warning-500/15 to-warning-500/0 ring-warning-500/20',
+      danger: 'from-danger-500/15 to-danger-500/0 ring-danger-500/20'
     })[props.iconVariant]
 )
 
@@ -87,7 +102,7 @@ const trendClass = computed(
     ({
       up: 'text-success-500',
       down: 'text-danger-500',
-      neutral: 'text-fg-muted'
+      neutral: 'text-ink-400'
     })[props.changeType]
 )
 </script>

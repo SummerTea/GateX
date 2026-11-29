@@ -17,7 +17,7 @@ let con: ReturnType<typeof spyConsole>
 /** The provider accounts of the mock; the other upstream accounts it holds (OAuth and the like) are no providers. */
 const SEEDED = ['anthropic-broken', 'anthropic-pool', 'Kimi Coding 套餐', 'openai-main', 'Qwen3-32B 内部']
 
-const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 const rowOf = (name: string) => rows().find((r) => r.querySelector('td')!.textContent!.trim() === name)!
 const names = () => rows().map((r) => r.querySelector('td')!.textContent!.trim())
 const lists = () => cap.calls.filter((c) => c.method === 'GET' && /\/gatex\/admin\/providers$/.test(c.url))
@@ -515,7 +515,7 @@ describe('私有化部署', () => {
     setInput(input('#sh-priority'), '0')
     setInput(input('#sh-load-factor'), '10001')
     click($('[data-test=sh-save]'))
-    await waitFor(() => $$('.text-danger-500').length > 0)
+    await waitFor(() => $$('.gx-form-error, .text-danger-500').length > 0)
     const text = $('#self-hosted-form')!.textContent!
     for (const m of ['请输入名称', '请输入上游模型 ID', '请输入对外编码', '地址需以 http:// 或 https:// 开头', '请输入 API Key', '并发需为 1 到 10000 的整数', '优先级需为 1 到 10000 的整数', '权重需为 1 到 10000 的整数，或留空']) expect(text).toContain(m)
     setInput(input('#sh-priority'), '1')

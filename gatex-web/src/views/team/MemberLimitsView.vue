@@ -8,8 +8,8 @@
           <div class="w-[260px] max-w-full">
             <TeamPicker id="limits-team" :model-value="teamId" :teams="scope.teams.value" :aria-label="t('team.members.team')" @update:model-value="onTeam" />
           </div>
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+          <label class="gx-check-label h-ctl">
+            <input type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </div>
@@ -53,9 +53,12 @@
           <span v-else class="text-fg-muted">{{ t('limits.unlimited') }}</span>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex items-center justify-end gap-2">
-            <span v-if="blocked(row as MemberLimits)" class="max-w-[200px] text-right text-caption text-fg-muted" data-test="limit-blocked">{{ blocked(row as MemberLimits) }}</span>
-            <GxButton v-else size="sm" data-test="limit-edit" @click="openEdit(row as MemberLimits)">{{ t('limits.edit') }}</GxButton>
+          <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <span v-if="blocked(row as MemberLimits)" class="max-w-[200px] text-caption text-fg-muted" data-test="limit-blocked">{{ blocked(row as MemberLimits) }}</span>
+            <GxButton v-else variant="text" size="sm" :aria-label="t('limits.edit')" :title="t('limits.edit')" data-test="limit-edit" @click="openEdit(row as MemberLimits)">
+              <template #icon><GxIcon name="pencil" /></template>
+            </GxButton>
           </div>
         </template>
         <template #empty>
@@ -74,6 +77,7 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listTeamLimits, platformLabel, QUOTA_WINDOWS, type MemberLimits, type PlatformQuota } from '@/api/limits'
 import { GxButton, GxDataTable, GxPagination, GxTag, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { displayStatus, formatMoney, formatNumber, Page, PageHeader, TableEmpty, TeamPicker } from '@/components/house'
 import { boolField, idField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -113,7 +117,7 @@ const columns = computed<Column[]>(() => [
   { key: 'rpm', label: t('limits.rpm'), class: 'text-right' },
   { key: 'rate', label: t('limits.ratePolicy') },
   { key: 'quotas', label: t('limits.quotas') },
-  { key: 'actions', label: t('team.col.actions'), class: 'min-w-[96px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 /** A usage below one cent keeps four decimals, so a little use does not read as none. */

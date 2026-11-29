@@ -13,7 +13,7 @@
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-south-error" @retry="load" />
     <!-- Without a model there is nothing to say here: when the split failed it says so itself. -->
     <template v-else-if="!model || !state.data || state.data.providers.length === 0">
-      <p v-if="model || models" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-empty">{{ t('dash.south.empty') }}</p>
+      <GxEmpty v-if="model || models" class="h-[160px]" data-test="dash-south-empty">{{ t('dash.south.empty') }}</GxEmpty>
     </template>
     <template v-else>
       <p class="mb-3 flex flex-wrap items-center gap-x-3 text-body text-fg-muted tabular-nums" data-test="dash-south-availability">
@@ -21,18 +21,18 @@
         <span class="font-semibold text-fg" :title="why" data-test="dash-south-availability-rate">{{ pctText(state.data.model_availability.rate, 2) }}</span>
         <span :title="why">{{ t('dash.south.recovered') }} <span class="font-medium text-fg" data-test="dash-south-recovered">{{ state.data.model_availability.recovered === null ? DASH : formatNumber(state.data.model_availability.recovered) }}</span></span>
       </p>
-      <div class="overflow-x-auto rounded border border-border">
-        <table class="w-full min-w-[1360px] text-caption" data-test="dash-south-table">
-          <thead class="bg-surface-2 text-fg-muted">
+      <div class="gx-table-frame overflow-x-auto">
+        <table class="gx-table min-w-[1360px]" data-test="dash-south-table">
+          <thead>
             <tr>
-              <th class="px-3 py-2 text-left font-medium">{{ t('dash.south.provider') }}</th>
-              <th class="w-40 px-3 py-2 text-left font-medium">{{ t('dash.south.timeBar') }}</th>
-              <th v-for="c in numeric" :key="c.key" class="whitespace-nowrap px-3 py-2 text-right font-medium">{{ c.label }}</th>
+              <th class="text-left">{{ t('dash.south.provider') }}</th>
+              <th class="w-40 text-left">{{ t('dash.south.timeBar') }}</th>
+              <th v-for="c in numeric" :key="c.key" class="whitespace-nowrap text-right">{{ c.label }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border">
-            <tr v-for="p in state.data.providers" :key="p.account_id" tabindex="0" role="button" :aria-label="providerName(p)" class="cursor-pointer hover:bg-canvas-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="south-row" @click="openRow(p, $event)" @keydown.enter.prevent="openRow(p, $event)" @keydown.space.prevent="openRow(p, $event)">
-              <td class="max-w-[240px] px-3 py-2">
+          <tbody>
+            <tr v-for="p in state.data.providers" :key="p.account_id" tabindex="0" role="button" :aria-label="providerName(p)" class="cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="south-row" @click="openRow(p, $event)" @keydown.enter.prevent="openRow(p, $event)" @keydown.space.prevent="openRow(p, $event)">
+              <td class="max-w-[240px]">
                 <div class="flex min-w-0 items-center gap-1.5">
                   <span class="truncate font-medium text-fg" :title="providerName(p)" data-test="south-name">{{ providerName(p) }}</span>
                   <span class="shrink-0 text-fg-muted">{{ platformLabel(p.platform) }}</span>
@@ -41,8 +41,8 @@
                 <div v-if="p.upstream_model && p.upstream_model !== model" class="truncate text-fg-muted" :title="p.upstream_model" data-test="south-upstream">→ {{ p.upstream_model }}<span v-if="p.other_upstream_models > 0"> +{{ p.other_upstream_models }}</span></div>
                 <div v-else-if="p.other_upstream_models > 0" class="text-fg-muted" data-test="south-upstream">+{{ p.other_upstream_models }}</div>
               </td>
-              <td class="w-40 px-3 py-2"><TimeBar :buckets="p.bar" /></td>
-              <td v-for="c in numeric" :key="c.key" class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-fg" :data-test="`south-${c.key}`">
+              <td class="w-40"><TimeBar :buckets="p.bar" /></td>
+              <td v-for="c in numeric" :key="c.key" class="whitespace-nowrap text-right tabular-nums text-fg" :data-test="`south-${c.key}`">
                 <template v-if="c.key === 'share'">
                   <span class="inline-flex items-center justify-end gap-2">
                     <span>{{ pctText(p.token_share) }}</span>
@@ -67,7 +67,7 @@ import { useI18n } from 'vue-i18n'
 import { getModelProviders, type ModelProviders, type PercentileKey, type ProviderStat } from '@/api/dashboardAdmin'
 import { errorKey } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
-import { GxSelect, GxSkeleton, GxTag } from '@/components/base'
+import { GxSelect, GxSkeleton, GxTag, GxEmpty } from '@/components/base'
 import { formatCompact, formatMoney, formatNumber, Segmented } from '@/components/house'
 import { loaded } from '@/views/platform/ops/loaded'
 import { DASH } from '../dashboardMetrics'

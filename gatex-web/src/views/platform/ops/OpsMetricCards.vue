@@ -16,7 +16,7 @@
       <template #action><slot name="sla" /></template>
       <GxSkeleton v-if="!overview" height="96px" />
       <template v-else>
-        <p :class="['text-[32px] font-semibold leading-10 tabular-nums', toneClass(slaState)]" :data-level="slaState" data-test="ops-sla">{{ slaPercent === null ? '-' : `${slaPercent.toFixed(3)}%` }}</p>
+        <p :class="['text-3xl font-bold leading-10 tracking-tight tabular-nums', toneClass(slaState)]" :data-level="slaState" data-test="ops-sla">{{ slaPercent === null ? '-' : `${slaPercent.toFixed(3)}%` }}</p>
         <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
           <div :class="['h-full', barClass(slaState)]" :style="{ width: `${Math.min(100, Math.max((slaPercent ?? 0) - 90, 0) * 10)}%` }"></div>
         </div>
@@ -28,7 +28,7 @@
       <template #action><slot name="errors" /></template>
       <GxSkeleton v-if="!overview" height="96px" />
       <template v-else>
-        <p :class="['text-[32px] font-semibold leading-10 tabular-nums', toneClass(errorState)]" :data-level="errorState" data-test="ops-error-rate">{{ errorRate === null ? '-' : `${errorRate.toFixed(2)}%` }}</p>
+        <p :class="['text-3xl font-bold leading-10 tracking-tight tabular-nums', toneClass(errorState)]" :data-level="errorState" data-test="ops-error-rate">{{ errorRate === null ? '-' : `${errorRate.toFixed(2)}%` }}</p>
         <dl class="mt-3 space-y-1.5 text-body">
           <Row :label="t('ops.card.errorCount')" :value="formatNumber(num(o.error_count_sla))" test="error-count" />
           <Row :label="t('ops.card.businessLimited')" :value="formatNumber(num(o.business_limited_count))" test="business-limited" />
@@ -66,7 +66,7 @@
       <template #action><slot name="upstream" /></template>
       <GxSkeleton v-if="!overview" height="96px" />
       <template v-else>
-        <p :class="['text-[32px] font-semibold leading-10 tabular-nums', toneClass(upstreamState)]" :data-level="upstreamState" data-test="ops-upstream-rate">{{ upstreamRate === null ? '-' : `${upstreamRate.toFixed(2)}%` }}</p>
+        <p :class="['text-3xl font-bold leading-10 tracking-tight tabular-nums', toneClass(upstreamState)]" :data-level="upstreamState" data-test="ops-upstream-rate">{{ upstreamRate === null ? '-' : `${upstreamRate.toFixed(2)}%` }}</p>
         <dl class="mt-3 space-y-1.5 text-body">
           <Row :label="t('ops.card.errorCountExcl')" :value="formatNumber(num(o.upstream_error_count_excl_429_529))" test="upstream-count" />
           <Row :label="t('ops.card.limited')" :value="formatNumber(num(o.upstream_429_count) + num(o.upstream_529_count))" test="limited-count" />
@@ -146,7 +146,7 @@ const Percentiles = defineComponent({
         h('span', { class: 'text-caption text-fg-muted' }, 'ms')
       ])
     return h('div', [
-      h('p', { class: ['text-[32px] font-semibold leading-10 tabular-nums', tone(p.p?.p99_ms)] }, [h('span', { 'data-test': `ops-${p.test}-p99` }, orDash(p.p?.p99_ms)), h('span', { class: 'ml-1 text-caption font-normal text-fg-muted' }, 'ms · P99')]),
+      h('p', { class: ['text-3xl font-bold leading-10 tracking-tight tabular-nums', tone(p.p?.p99_ms)] }, [h('span', { 'data-test': `ops-${p.test}-p99` }, orDash(p.p?.p99_ms)), h('span', { class: 'ml-1 text-caption font-normal text-fg-muted' }, 'ms · P99')]),
       h('div', { class: 'mt-2 grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-x-3 gap-y-1 text-body' }, [cell('p95_ms', 'P95'), cell('p90_ms', 'P90'), cell('p50_ms', 'P50'), cell('avg_ms', 'Avg'), cell('max_ms', 'Max')])
     ])
   }

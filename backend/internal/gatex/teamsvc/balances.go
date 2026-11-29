@@ -50,7 +50,7 @@ func (s *Service) TeamBalances(ctx context.Context, a Actor, teamID int64, subtr
 // kinds) or one of the ledger kinds.
 func validLedgerKind(kind string) error {
 	if kind != "" && !domain.ValidTransferKind(kind) {
-		return fmt.Errorf("%w: kind must be transfer, reclaim or mint", ErrInvalidInput)
+		return fmt.Errorf("%w: kind must be transfer, reclaim, mint or deduct", ErrInvalidInput)
 	}
 	return nil
 }

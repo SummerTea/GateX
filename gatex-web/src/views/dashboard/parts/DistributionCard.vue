@@ -1,13 +1,13 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" :data-test="testId">
-    <h3 class="mb-3 text-body font-medium text-fg">{{ title }}</h3>
+  <section class="gx-card min-w-0 p-4" :data-test="testId">
+    <CardHeader :title="title" />
     <GxSkeleton v-if="state.loading && !state.data" height="180px" />
     <PanelError v-else-if="state.error" :message="state.error" :data-test="`${testId}-error`" @retry="emit('retry')" />
-    <p v-else-if="rows.length === 0" class="flex h-[160px] items-center justify-center text-body text-fg-muted" :data-test="`${testId}-empty`">{{ t('chart.noData') }}</p>
+    <GxEmpty v-else-if="rows.length === 0" class="h-[180px]" :data-test="`${testId}-empty`">{{ t('chart.noData') }}</GxEmpty>
     <div v-else class="flex flex-wrap items-center gap-4">
-      <DonutChart :slices="slices" :size="150" :legend="false" :aria-label="title" class="shrink-0" />
-      <table class="min-w-0 flex-1 text-caption" :data-test="`${testId}-table`">
-        <thead class="text-fg-muted">
+      <DonutChart :slices="slices" :size="170" :legend="false" :aria-label="title" class="shrink-0" />
+      <table class="min-w-0 flex-1 text-xs" :data-test="`${testId}-table`">
+        <thead class="text-ink-500">
           <tr>
             <th class="pb-2 text-left font-medium">{{ nameHeader }}</th>
             <th class="pb-2 text-right font-medium">{{ t('team.usage.requests') }}</th>
@@ -16,14 +16,14 @@
         </thead>
         <tbody>
           <tr v-for="(r, i) in rows" :key="r.key" class="border-t border-border" data-test="dist-row">
-            <td class="max-w-[200px] py-1.5">
+            <td class="max-w-[200px] py-2">
               <span class="flex min-w-0 items-center gap-2">
                 <span :class="['h-2.5 w-2.5 shrink-0 rounded-full', SERIES_CLASSES[i % SERIES_CLASSES.length].bg]" aria-hidden="true"></span>
                 <span class="truncate text-fg" :title="r.name">{{ r.name }}</span>
               </span>
             </td>
-            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatNumber(r.requests) }}</td>
-            <td class="py-1.5 text-right tabular-nums text-fg-muted">{{ formatCompact(r.tokens) }}</td>
+            <td class="py-2 text-right tabular-nums text-ink-500">{{ formatNumber(r.requests) }}</td>
+            <td class="py-2 text-right tabular-nums text-ink-500">{{ formatCompact(r.tokens) }}</td>
           </tr>
         </tbody>
       </table>
@@ -35,10 +35,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxSkeleton } from '@/components/base'
+import { GxEmpty, GxSkeleton } from '@/components/base'
 import { DonutChart } from '@/components/charts'
 import { SERIES_CLASSES } from '@/components/charts/scale'
-import { formatCompact, formatNumber } from '@/components/house'
+import { CardHeader, formatCompact, formatNumber } from '@/components/house'
 import type { DistRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'

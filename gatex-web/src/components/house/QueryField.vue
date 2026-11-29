@@ -1,14 +1,17 @@
 <template>
-  <div class="flex min-w-0 flex-col gap-1">
-    <label v-if="!labelHidden" :for="id" class="text-caption text-fg-muted">{{ label }}</label>
-    <!-- keeps the control level with its neighbours when there is no caption -->
-    <span v-else class="h-4" aria-hidden="true"></span>
-    <slot :id="id" />
+  <!-- AIStack QueryFilter cell: no caption (the control names itself; the label stays for assistive technology),
+       200-240px wide, a faint brand ring while the filter deviates from its default. -->
+  <div class="w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:max-w-[240px] sm:flex-1" data-test="query-field">
+    <label v-if="!labelHidden" :for="id" class="sr-only">{{ label }}</label>
+    <div :class="['min-w-0 rounded ring-1 transition-shadow duration-200', active ? 'ring-brand-500/40 focus-within:ring-transparent' : 'ring-transparent']">
+      <slot :id="id" />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { inject, onBeforeUnmount, toRef, useId } from 'vue'
+import { computed, inject, onBeforeUnmount, provide, toRef, useId } from 'vue'
+import { fieldLabelKey } from '@/components/base/internal/fieldLabel'
 import { queryFilterKey, queryFilterMoreKey } from './queryFilterContext'
 
 const props = defineProps<{
@@ -23,6 +26,11 @@ defineSlots<{ default(props: { id: string }): unknown }>()
 
 /** Bind this to the control: `<GxInput :id="id">`. */
 const id = `qf-${useId()}`
+
+provide(
+  fieldLabelKey,
+  computed(() => (props.labelHidden ? undefined : props.label))
+)
 
 const filter = inject(queryFilterKey, null)
 const inMore = inject(queryFilterMoreKey, false)

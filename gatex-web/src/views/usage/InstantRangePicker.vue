@@ -3,28 +3,28 @@
     <template #trigger="{ toggle, open }">
       <button
         type="button"
-        class="fit-control flex h-ctl w-full min-w-0 items-center gap-2 rounded border border-border-strong bg-surface px-2.5 text-left text-body outline-none transition-colors hover:border-brand-500 focus-visible:border-brand-500"
+        class="fit-control gx-field h-ctl min-w-0 gap-2 px-[11px] text-left outline-none focus-visible:border-brand-600"
         :aria-label="t('usageAll.filter.time')"
         :aria-expanded="open"
         data-test="time-filter"
         @click="toggle"
       >
-        <GxIcon name="calendar" class="shrink-0 text-icon" />
         <span class="min-w-0 flex-1 truncate tabular-nums" :class="isOpen ? 'text-fg-muted' : 'text-fg'">{{ summary }}</span>
+        <GxIcon name="calendar" class="shrink-0 text-ink-300" />
       </button>
     </template>
     <div class="flex flex-col gap-3 p-3 sm:flex-row" data-test="time-panel">
       <ul class="flex flex-row flex-wrap gap-1 sm:w-28 sm:flex-col" :aria-label="t('usageAll.filter.time')">
         <li v-for="p in PRESETS" :key="p">
-          <button type="button" class="w-full rounded px-2 py-1 text-left text-body text-fg hover:bg-canvas-hover" :data-test="`time-preset-${p}`" @click="pick(p)">
+          <button type="button" class="gx-menu-item text-link" :data-test="`time-preset-${p}`" @click="pick(p)">
             {{ t(`usageAll.filter.preset.${p}`) }}
           </button>
         </li>
       </ul>
       <div class="flex flex-col gap-2 sm:w-60">
-        <input v-model="from" type="datetime-local" step="1" class="h-ctl w-full rounded border border-border-strong bg-surface px-2 text-body text-fg outline-none focus:border-brand-500" :aria-label="t('usageAll.filter.from')" data-test="time-from" />
-        <input v-model="to" type="datetime-local" step="1" class="h-ctl w-full rounded border border-border-strong bg-surface px-2 text-body text-fg outline-none focus:border-brand-500" :aria-label="t('usageAll.filter.to')" data-test="time-to" />
-        <p v-if="problem" class="text-caption text-danger-500" role="alert">{{ problem }}</p>
+        <input v-model="from" type="datetime-local" step="1" class="gx-input h-ctl w-full px-[11px]" :aria-label="t('usageAll.filter.from')" data-test="time-from" />
+        <input v-model="to" type="datetime-local" step="1" class="gx-input h-ctl w-full px-[11px]" :aria-label="t('usageAll.filter.to')" data-test="time-to" />
+        <p v-if="problem" class="gx-form-error" role="alert">{{ problem }}</p>
         <div class="flex justify-end">
           <GxButton size="sm" variant="primary" data-test="time-apply" @click="confirm">{{ t('usageAll.filter.apply') }}</GxButton>
         </div>

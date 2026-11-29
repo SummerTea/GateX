@@ -2,11 +2,11 @@
   <GxModal :show="show" :title="t('team.role.title', { name: label })" size="sm" @close="requestClose">
     <form id="member-role-form" class="space-y-3" @submit.prevent="submit">
       <fieldset class="space-y-2" data-test="role-options">
-        <label v-for="r in roles" :key="r" class="flex items-center gap-2 text-body text-fg">
-          <input v-model="role" type="radio" :value="r" class="accent-brand-500" />{{ t(`role.${r}`) }}
+        <label v-for="r in roles" :key="r" class="gx-check-label">
+          <input v-model="role" type="radio" :value="r" class="gx-radio" />{{ t(`role.${r}`) }}
         </label>
       </fieldset>
-      <p v-if="error" class="text-caption text-danger-500" data-test="role-error">{{ error }}</p>
+      <p v-if="error" class="gx-form-error" data-test="role-error">{{ error }}</p>
     </form>
     <template #footer>
       <GxButton :disabled="submitting" @click="requestClose">{{ t('common.cancel') }}</GxButton>

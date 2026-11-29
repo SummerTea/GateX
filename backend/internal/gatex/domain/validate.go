@@ -99,7 +99,7 @@ func ValidateDisplayName(name string) error {
 
 // ValidTransferKind reports whether k is a known ledger kind.
 func ValidTransferKind(k string) bool {
-	return k == TransferKindTransfer || k == TransferKindReclaim || k == TransferKindMint
+	return k == TransferKindTransfer || k == TransferKindReclaim || k == TransferKindMint || k == TransferKindDeduct
 }
 
 // ValidateTransfer checks kind and amount (> 0, finite, <= MaxTransferAmount,

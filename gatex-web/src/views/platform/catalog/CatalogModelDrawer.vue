@@ -1,30 +1,30 @@
 <template>
-  <GxDrawer :show="show" :title="editingId ? t('catalogAdmin.form.editTitle', { code: detail?.code ?? '' }) : t('catalogAdmin.form.createTitle')" size="md" :close-on-click-outside="false" @close="requestClose">
-    <div v-if="loading" class="space-y-3 p-4" data-test="catalog-form-loading">
+  <GxDrawer :show="show" :title="editingId ? t('catalogAdmin.form.editTitle', { code: detail?.code ?? '' }) : t('catalogAdmin.form.createTitle')" :width="600" :close-on-click-outside="false" @close="requestClose">
+    <div v-if="loading" class="space-y-3" data-test="catalog-form-loading">
       <GxSkeleton v-for="i in 6" :key="i" height="32px" />
     </div>
-    <div v-else-if="loadError" class="m-4 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="catalog-form-load-error">
+    <GxAlert v-else-if="loadError" type="warning" data-test="catalog-form-load-error">
       <span>{{ loadError }}</span>
-      <GxButton size="sm" @click="loadDetail">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" @click="loadDetail">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
 
-    <form v-else id="catalog-form" class="space-y-5 p-4" novalidate autocomplete="off" @submit.prevent="submit">
-      <div v-if="conflict" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" role="alert" data-test="cf-conflict">
+    <form v-else id="catalog-form" class="space-y-5" novalidate autocomplete="off" @submit.prevent="submit">
+      <GxAlert v-if="conflict" type="warning" role="alert" data-test="cf-conflict">
         <span>{{ t('catalogAdmin.conflict.message') }}</span>
-        <GxButton size="sm" data-test="cf-use-latest" @click="useLatest">{{ t('catalogAdmin.conflict.useLatest') }}</GxButton>
-      </div>
+        <template #action><GxButton size="sm" data-test="cf-use-latest" @click="useLatest">{{ t('catalogAdmin.conflict.useLatest') }}</GxButton></template>
+      </GxAlert>
 
-      <section class="space-y-4">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section>
+        <div class="gx-form-item grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2">
           <GxInput id="cf-code" v-model="form.code" :label="t('catalogAdmin.form.code')" :placeholder="t('catalogAdmin.form.codePlaceholder')" :error="msg('code')" :disabled="locked" required maxlength="128" autocomplete="off" data-test="cf-code" />
           <div>
-            <label for="cf-platform" class="mb-1 block text-body text-fg">{{ t('catalogAdmin.form.platform') }} <span class="text-danger-500">*</span></label>
+            <label for="cf-platform" class="gx-form-label"><span class="mr-1 text-danger-500" aria-hidden="true">*</span>{{ t('catalogAdmin.form.platform') }}</label>
             <GxSelect id="cf-platform" :model-value="form.platform" :options="platformOptions" :disabled="locked" searchable @update:model-value="(v) => onPlatform(String(v))" />
           </div>
           <GxInput id="cf-name" v-model="form.display_name" :label="t('catalogAdmin.form.displayName')" :error="msg('display_name')" maxlength="100" autocomplete="off" />
           <GxInput id="cf-vendor" v-model="form.vendor" :label="t('catalogAdmin.form.vendor')" :error="msg('vendor')" maxlength="64" autocomplete="off" />
           <div>
-            <label for="cf-type" class="mb-1 block text-body text-fg">{{ t('catalogAdmin.form.modelType') }}</label>
+            <label for="cf-type" class="gx-form-label">{{ t('catalogAdmin.form.modelType') }}</label>
             <GxSelect id="cf-type" :model-value="form.model_type" :options="typeOptions" :searchable="false" @update:model-value="(v) => (form.model_type = v as ModelType)" />
           </div>
           <GxInput id="cf-context" v-model="form.context_window" :label="t('catalogAdmin.form.contextWindow')" :error="msg('context_window')" inputmode="numeric" placeholder="128000" autocomplete="off" />
@@ -37,7 +37,7 @@
           <span class="text-body font-medium text-fg" data-test="cf-prices-title">{{ t(form.billing_mode === 'token' ? 'catalogAdmin.form.prices.token' : 'catalogAdmin.form.prices.request') }}</span>
           <Segmented v-model="form.billing_mode" :label="t('catalogAdmin.form.billing')" :options="billingOptions" />
         </div>
-        <div v-if="form.billing_mode === 'token'" class="grid grid-cols-2 gap-3">
+        <div v-if="form.billing_mode === 'token'" class="grid grid-cols-2 gap-x-3 gap-y-6">
           <GxInput v-for="k in TOKEN_PRICE_KEYS" :id="`cf-${k}`" :key="k" v-model="form.token[k]" :label="t(`catalogAdmin.form.${k}`)" :error="msg(k)" required inputmode="decimal" placeholder="0" autocomplete="off" :data-test="`cf-${k}`" />
         </div>
         <GxInput v-else id="cf-per-request" v-model="form.per_request" :label="t('catalogAdmin.form.per_request_price')" :error="msg('per_request_price')" required inputmode="decimal" placeholder="0" autocomplete="off" data-test="cf-per-request" />
@@ -45,10 +45,10 @@
 
       <section class="space-y-3 border-t border-border pt-4" data-test="cf-sources">
         <span class="block text-body font-medium text-fg">{{ t('catalogAdmin.form.sources') }}</span>
-        <div v-if="candidates.error.value" class="flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="cf-candidates-error">
+        <GxAlert v-if="candidates.error.value" type="warning" data-test="cf-candidates-error">
           <span>{{ t('catalogAdmin.form.candidatesFailed') }}</span>
-          <GxButton size="sm" @click="candidates.reload">{{ t('house.list.retry') }}</GxButton>
-        </div>
+          <template #action><GxButton size="sm" @click="candidates.reload">{{ t('house.list.retry') }}</GxButton></template>
+        </GxAlert>
         <ul v-if="form.sources.length" class="divide-y divide-border rounded border border-border" data-test="cf-source-list">
           <li v-for="(s, i) in form.sources" :key="s.account_id" class="flex items-start gap-3 px-3 py-2" :data-account="s.account_id">
             <div class="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -65,10 +65,10 @@
                 creatable
                 @update:model-value="(v) => (s.upstream_model = String(v ?? ''))"
               />
-              <p v-if="msg(`source.${i}`)" class="text-caption text-danger-500" data-test="cf-source-error">{{ msg(`source.${i}`) }}</p>
+              <p v-if="msg(`source.${i}`)" class="gx-form-error" data-test="cf-source-error">{{ msg(`source.${i}`) }}</p>
             </div>
             <GxToggle v-model="s.enabled" class="mt-0.5" :aria-label="t('catalogAdmin.form.enabled')" />
-            <button type="button" class="px-1 text-fg-muted hover:text-fg" :aria-label="t('catalogAdmin.form.removeSource', { name: accountLabel(s.account_id) })" data-test="cf-source-remove" @click="form.sources.splice(i, 1)">×</button>
+            <button type="button" class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only text-tertiary hover:text-fg" :aria-label="t('catalogAdmin.form.removeSource', { name: accountLabel(s.account_id) })" data-test="cf-source-remove" @click="form.sources.splice(i, 1)">×</button>
           </li>
         </ul>
         <p v-else class="text-body text-fg-muted" data-test="cf-no-sources">{{ t('catalogAdmin.form.noSources') }}</p>
@@ -110,7 +110,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BILLING_MODES, createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
-import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { PLATFORMS, platformName } from '../providers/labels'
 import { blankForm, createBody, defaultUpstream, editedVersion, formFromDetail, isDirty, TOKEN_PRICE_KEYS, updateBody, upstreamOptions, validateForm, type CatalogForm, type FormErrors } from './catalogForm'

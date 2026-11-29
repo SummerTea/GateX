@@ -1,26 +1,26 @@
 <template>
   <div class="overflow-x-auto" data-test="tree-table">
-    <table class="w-full min-w-max divide-y divide-border" :aria-busy="loading || undefined">
-      <thead class="bg-canvas">
+    <table class="gx-table min-w-max" :aria-busy="loading || undefined">
+      <thead>
         <tr>
           <th
             v-for="col in columns"
             :key="col.key"
             scope="col"
-            :class="['h-th px-4 text-left text-caption font-medium text-fg-muted', col.class]"
+            :class="col.class"
           >
             {{ col.label }}
           </th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-border bg-surface">
+      <tbody>
         <template v-if="loading && flat.length === 0">
           <tr v-for="i in 4" :key="i">
-            <td v-for="col in columns" :key="col.key" class="h-tr px-4"><div class="h-4 w-3/4 animate-pulse rounded bg-surface-2"></div></td>
+            <td v-for="col in columns" :key="col.key"><div class="gx-skeleton h-4 w-3/4"></div></td>
           </tr>
         </template>
         <tr v-else-if="flat.length === 0">
-          <td :colspan="columns.length" class="px-4 py-12 text-center text-fg-muted">
+          <td :colspan="columns.length" class="h-[180px] text-center align-middle text-description">
             <slot name="empty">{{ t('empty.noData') }}</slot>
           </td>
         </tr>
@@ -28,20 +28,19 @@
           v-for="item in flat"
           :key="item.row.id"
           :data-level="item.depth + 1"
-          class="hover:bg-canvas-hover"
           data-test="tree-row"
           :data-id="item.row.id"
         >
           <td
             v-for="(col, ci) in columns"
             :key="col.key"
-            :class="['h-tr whitespace-nowrap px-4 text-body text-fg', col.class]"
+            :class="['whitespace-nowrap', col.class]"
           >
             <div v-if="ci === 0" class="flex items-center" :style="{ paddingLeft: `${item.depth * 20}px` }">
               <button
                 v-if="item.hasChildren"
                 type="button"
-                class="mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-icon hover:bg-canvas-hover"
+                class="gx-btn gx-btn-text mr-1 h-5 w-5 min-w-0 p-0 text-icon"
                 :aria-label="item.open ? t('house.tree.collapse') : t('house.tree.expand')"
                 :aria-expanded="item.open"
                 data-test="tree-toggle"

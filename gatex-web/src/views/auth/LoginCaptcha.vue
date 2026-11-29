@@ -5,9 +5,9 @@
       <p v-if="state === 'loading'" role="status" class="text-caption text-fg-muted">{{ t('auth.captchaLoading') }}</p>
     </template>
     <div v-else-if="provider === 'tencent' && challenge.site_key" ref="tencentEl" class="flex w-full justify-center"></div>
-    <p v-else-if="provider === 'none'" role="alert" class="text-caption text-danger-500">{{ t('auth.lockedOut') }}</p>
-    <p v-else role="alert" class="text-caption text-danger-500">{{ t('auth.captchaUnsupported', { provider }) }}</p>
-    <p v-if="state === 'failed'" role="alert" class="text-caption text-danger-500">{{ t('auth.captchaLoadFailed') }}</p>
+    <p v-else-if="provider === 'none'" role="alert" class="gx-form-error">{{ t('auth.lockedOut') }}</p>
+    <p v-else role="alert" class="gx-form-error">{{ t('auth.captchaUnsupported', { provider }) }}</p>
+    <p v-if="state === 'failed'" role="alert" class="gx-form-error">{{ t('auth.captchaLoadFailed') }}</p>
   </div>
 </template>
 

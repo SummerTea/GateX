@@ -83,7 +83,7 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(before(`${card} [data-test=dash-requests]`, `${card} [data-test=dash-token-parts]`)).toBe(true)
     // the two figures are the same size (one wrapper sets it)
     expect($(`${card} [data-test=dash-total]`)!.parentElement).toBe($(`${card} [data-test=dash-requests]`)!.parentElement)
-    expect($(`${card} [data-test=dash-total]`)!.parentElement!.className).toContain('text-[20px]')
+    expect($(`${card} [data-test=dash-total]`)!.parentElement!.className).toContain('text-2xl')
     // the parts: input without the cache, the cache, the output; and no 合计
     const parts = text(`${card} [data-test=dash-token-parts]`)
     expect($$('[data-test=dash-token-parts] span').map((e) => e.textContent)).toEqual([`输入 ${compact(s('input_tokens'))}`, `缓存 ${compact(s('cache_read_tokens') + s('cache_creation_tokens'))}`, `输出 ${compact(s('output_tokens'))}`])
@@ -91,7 +91,7 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(text(card)).not.toContain('合计')
     expect(text(card)).not.toContain('含缓存')
     expect(s('input_tokens') + s('cache_read_tokens') + s('cache_creation_tokens') + s('output_tokens')).toBe(s('total_tokens'))
-    expect(text(`${card} .text-caption`)).toContain('区间 Token / 请求')
+    expect(text(`${card} [data-test=stat-title]`)).toContain('区间 Token / 请求')
   })
 
   it('the ISL / OSL card: ISL / OSL and the average rate at the same size, no percentile table; the rate is 1000 / the average TPOT of the TTFT / TPOT card', async () => {
@@ -104,9 +104,9 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(summary.tpot.avg_ms).toBeGreaterThan(0)
     expect(text(`${card} [data-test=dash-rate-avg]`)).toBe(`${rateText(rateOfTpot(summary.tpot.avg_ms))}Token/s`)
     // the TTFT / TPOT card shows that same average TPOT, rounded the same way, as its second figure
-    expect(text('[data-test=dash-card-latency] .font-semibold')).toContain(tpotText(summary.tpot.avg_ms))
+    expect(text('[data-test=dash-card-latency] [data-test=stat-value]')).toContain(tpotText(summary.tpot.avg_ms))
     // and the pair reads back: the rate shown is 1000 / the TPOT shown
-    const shown = Number(/\/ ([\d.]+)ms$/.exec(text('[data-test=dash-card-latency] .font-semibold'))![1])
+    const shown = Number(/\/ ([\d.]+)ms$/.exec(text('[data-test=dash-card-latency] [data-test=stat-value]'))![1])
     expect(rateText(1000 / shown)).toBe(rateText(rateOfTpot(summary.tpot.avg_ms)))
   })
 

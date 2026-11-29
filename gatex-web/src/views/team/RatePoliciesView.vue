@@ -33,7 +33,7 @@
           </template>
           <template #cell-updated_at="{ row }"><span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span></template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'edit', label: t('rate.edit') }" :items="policyMenu(row as RatePolicy)" :handler="(k) => onPolicy(k, row as RatePolicy)" />
+            <RowActions :inline="{ key: 'edit', label: t('rate.edit'), icon: 'pencil' }" :items="policyMenu(row as RatePolicy)" :handler="(k) => onPolicy(k, row as RatePolicy)" />
           </template>
           <template #empty>
             <TableEmpty :error="policies.error.value" :title="t('rate.emptyPolicies')" @retry="policies.reload" />
@@ -81,17 +81,17 @@ const policyColumns = computed<Column[]>(() => [
   { key: 'token', label: t('rate.col.token') },
   { key: 'bound', label: t('rate.col.bound') },
   { key: 'updated_at', label: t('rate.col.updated') },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 const policyMenu = (p: RatePolicy): RowMenuItem[] => {
   const bound = p.member_count + p.key_count > 0
   return [
-    { key: 'detail', label: t('rate.detail') },
-    { key: 'bind-member', label: t('rate.bindMember') },
-    { key: 'bind-key', label: t('rate.bindKey') },
+    { key: 'detail', label: t('rate.detail'), icon: 'eye' },
+    { key: 'bind-member', label: t('rate.bindMember'), icon: 'humanAdd' },
+    { key: 'bind-key', label: t('rate.bindKey'), icon: 'chain' },
     { key: 'sep', label: '', divider: true },
-    { key: 'delete', label: t('rate.delete'), danger: true, disabled: bound, title: bound ? t('rate.deleteBlocked') : undefined, confirm: { title: t('rate.deleteTitle'), message: t('rate.deleteMessage', { name: p.name }) } }
+    { key: 'delete', label: t('rate.delete'), icon: 'trash', danger: true, disabled: bound, title: bound ? t('rate.deleteBlocked') : undefined, confirm: { title: t('rate.deleteTitle'), message: t('rate.deleteMessage', { name: p.name }) } }
   ]
 }
 

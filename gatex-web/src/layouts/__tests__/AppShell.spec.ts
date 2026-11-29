@@ -31,20 +31,22 @@ const sidebar = () => $('aside')!
 const toggle = () => $('[data-test=sidebar-toggle]') as HTMLButtonElement
 const links = () => $$('aside nav a')
 
-describe('the top bar and the logo row are one height', () => {
-  it('both take the same Tailwind token (one setting, not two numbers), and there is no second one for the logo', async () => {
+describe('the top bar and the logo row (AIStack: a 48px bar over the content, a 54px logo row on the grey rail)', () => {
+  it('the bar takes the top bar token, the logo row its own; both are Tailwind tokens, not numbers in the markup', async () => {
     await shell('alice@gatex.dev', 0)
     expect($('header')!.classList.contains('h-topbar')).toBe(true)
-    expect($('[data-test=sidebar-logo]')!.classList.contains('h-topbar')).toBe(true)
+    expect($('[data-test=sidebar-logo]')!.classList.contains('h-sidebar-logo')).toBe(true)
     const spacing = (tailwind.theme?.extend as { spacing: Record<string, string> }).spacing
-    expect(spacing.topbar).toMatch(/^\d+px$/)
-    expect(Object.keys(spacing).filter((k) => /logo/.test(k))).toEqual([])
+    expect(spacing.topbar).toBe('48px')
+    expect(spacing['sidebar-logo']).toBe('54px')
   })
 
-  it('both have a bottom border, so the two lines are one', async () => {
+  it('the bar has its hairline bottom border; the sidebar has none (its grey sets it apart)', async () => {
     await shell('alice@gatex.dev', 0)
     expect($('header')!.classList.contains('border-b')).toBe(true)
-    expect($('[data-test=sidebar-logo]')!.classList.contains('border-b')).toBe(true)
+    expect($('[data-test=sidebar-logo]')!.classList.contains('border-b')).toBe(false)
+    expect($('aside')!.classList.contains('border-r')).toBe(false)
+    expect($('aside')!.classList.contains('bg-canvas')).toBe(true)
   })
 })
 
@@ -56,7 +58,9 @@ describe('the top right is one menu: the person, with the teams in it', () => {
     expect($('aside [data-test=user-menu]')).toBeNull()
     const bell = $('header [data-test=bell]')!
     const user = $('header [data-test=user-menu]')!
-    expect(user.textContent).toContain('Alice')
+    // the avatar shows the initial; the name is its accessible name
+    expect(user.textContent!.trim()).toBe('A')
+    expect(user.getAttribute('aria-label')).toBe('Alice')
     const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(before(bell, user)).toBe(true)
     // exactly one dropdown trigger in the bar (the menu button of a phone aside)
@@ -67,7 +71,7 @@ describe('the top right is one menu: the person, with the teams in it', () => {
     await shell('alice@gatex.dev', 0)
     const trigger = $('header [data-test=user-menu]') as HTMLButtonElement
     expect(trigger.textContent).not.toContain('研发中心')
-    expect(trigger.querySelector('svg')).not.toBeNull()
+    expect(trigger.textContent!.trim()).toBe('A')
     click(trigger)
     await waitFor(() => $$('[role=menuitem]').length > 0)
     const labels = $$('[role=menuitem]').map((m) => m.textContent!.trim())
@@ -107,7 +111,7 @@ describe('the sidebar collapses to an icon rail', () => {
     expect(sidebar().classList.contains('w-sidebar')).toBe(true)
     expect(toggle().getAttribute('aria-label')).toBe('展开侧栏')
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
-    expect($$('aside nav > div > div').every((d) => d.classList.contains('md:hidden'))).toBe(true)
+    expect($$('aside nav [data-test=sidebar-section-title]').every((d) => d.classList.contains('md:hidden'))).toBe(true)
     expect($$('aside nav a span.truncate').every((s) => s.classList.contains('md:hidden'))).toBe(true)
     const logo = $('[data-test=sidebar-logo]')!
     expect(logo.querySelector('img')).not.toBeNull()

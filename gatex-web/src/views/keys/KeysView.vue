@@ -10,19 +10,17 @@
       </template>
     </PageHeader>
 
-    <div
-      v-if="groups.error.value"
-      class="flex items-center justify-between gap-3 rounded-lg border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg"
-      data-test="groups-error"
-    >
+    <GxAlert v-if="groups.error.value" type="warning" data-test="groups-error">
       <span>{{ t('keys.groupsFailed', { message: groups.error.value }) }}</span>
-      <GxButton size="sm" @click="groups.reload">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" @click="groups.reload">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
 
     <QueryFilter @search="list.search" @reset="list.reset">
       <QueryField :label="t('keys.filter.search')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('keys.filter.searchPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('keys.filter.searchPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('keys.filter.status')">
@@ -86,7 +84,7 @@
           </template>
           <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDay(row.created_at) }}</span></template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'edit', label: t('keys.action.edit') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'edit', label: t('keys.action.edit'), icon: 'pencil' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty
@@ -114,7 +112,7 @@
 
     <GxModal :show="!!created" :title="t('keys.created.title')" size="md" :close-on-escape="false" :show-close-button="false" @close="closeCreated">
       <div v-if="created" class="space-y-3">
-        <p class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body text-fg" data-test="store-now">{{ t('keys.created.warning') }}</p>
+        <GxAlert type="warning" data-test="store-now">{{ t('keys.created.warning') }}</GxAlert>
         <KeyValue :items="createdItems">
           <template #value-key>
             <code class="block break-all rounded bg-canvas px-2 py-1.5 font-mono text-body text-fg" data-test="created-key">{{ created.key }}</code>
@@ -139,7 +137,7 @@ import { errorMessage } from '@/api/errors'
 import { deleteKey, listKeys, toggleKeyStatus } from '@/api/keys'
 import { getAvailableGroups } from '@/api/groups'
 import type { ApiKey, ApiKeyStatus } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxModal, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxInput, GxModal, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import {
   copyText, decodeEntities, formatDateTime, formatDay, formatMoney, KeyValue, MaskedSecret, Page, PageHeader, QueryField, QueryFilter, RowActions,
   RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
@@ -207,7 +205,7 @@ const columns = computed<Column[]>(() => [
   { key: 'expires_at', label: t('keys.col.expiresAt'), sortable: true },
   { key: 'last_used_at', label: t('keys.col.lastUsedAt'), sortable: true },
   { key: 'created_at', label: t('keys.col.createdAt'), sortable: true },
-  { key: 'actions', label: t('keys.col.actions'), class: 'w-[112px] min-w-[112px] text-right' }
+  { key: 'actions', label: t('keys.col.actions') }
 ])
 
 const statusOptions = computed(() => [
@@ -229,11 +227,12 @@ const busy = reactive(new Set<number>())
 function menuItems(row: ApiKey): RowMenuItem[] {
   const toggleable = (row.status === 'active' || row.status === 'inactive') && !busy.has(row.id)
   return [
-    { key: 'toggle', label: row.status === 'active' ? t('keys.action.disable') : t('keys.action.enable'), disabled: !toggleable },
-    { key: 'copy', label: t('keys.action.copy') },
+    { key: 'toggle', label: row.status === 'active' ? t('keys.action.disable') : t('keys.action.enable'), icon: row.status === 'active' ? 'stop' : 'play', disabled: !toggleable },
+    { key: 'copy', label: t('keys.action.copy'), icon: 'copy' },
     {
       key: 'delete',
       label: t('keys.action.delete'),
+      icon: 'trash',
       danger: true,
       confirm: { title: t('keys.deleteTitle'), message: t('keys.deleteMessage', { name: decodeEntities(row.name) }) }
     }

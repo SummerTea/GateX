@@ -1,63 +1,100 @@
 <template>
-  <p v-if="empty" class="flex items-center justify-center text-body text-fg-muted" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</p>
+  <GxEmpty v-if="empty" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
 
-  <!-- Several series: a legend, an optional second axis on the right, one tooltip per x position. -->
+  <!-- Several series (recharts look of AIStack's dashboard): a centred dot legend, value ticks on both sides, dashed
+       grid, smooth lines, a tooltip card at the pointer. -->
   <figure v-else-if="multi" class="m-0" data-test="chart-multi">
-    <ul class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-fg-muted" data-test="chart-legend">
-      <li v-for="(s, i) in series" :key="s.key" class="flex items-center gap-1.5" :data-test="`chart-legend-${s.key}`">
-        <span :class="['h-0.5 w-4 shrink-0', colour(s, i).bg, s.dashed && 'opacity-60']" aria-hidden="true"></span>
+    <ul class="mb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-caption" data-test="chart-legend">
+      <li v-for="(s, i) in series" :key="s.key" :class="['flex items-center gap-1', colour(s, i).text]" :data-test="`chart-legend-${s.key}`">
+        <span :class="['h-2.5 w-2.5 shrink-0 rounded-full', s.dashed ? 'border-2 border-current' : colour(s, i).bg]" aria-hidden="true"></span>
         <span>{{ s.label }}</span>
       </li>
     </ul>
-    <!-- What is under the finger or the pointer, in words: a touch screen has no hover tooltip. -->
-    <p class="mb-1 min-h-[1rem] text-caption tabular-nums text-fg" data-test="chart-readout">{{ active === null ? '' : hoverText(active) }}</p>
-    <!-- The axis maxima sit above the plot, out of the way of the peaks. -->
-    <div class="relative pt-4">
-      <svg
-        :viewBox="`0 0 ${W} ${height}`"
-        preserveAspectRatio="none"
-        class="block w-full overflow-visible"
-        :style="{ height: `${height}px` }"
-        role="img"
-        :aria-label="ariaLabel || t('chart.line')"
-      >
-        <line v-for="g in grid" :key="g" x1="0" :x2="W" :y1="g" :y2="g" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke" />
-        <template v-for="(s, i) in drawn" :key="s.key">
-          <path v-if="area && s.cs.length > 1 && i === 0" :d="s.shape.area" :class="['opacity-10', colour(s, i).fill]" />
-          <path
-            v-if="s.cs.length > 1"
-            :d="s.shape.line"
-            fill="none"
-            :class="colour(s, i).stroke"
-            stroke-width="2"
-            stroke-linejoin="round"
-            :stroke-linecap="s.dashed ? undefined : 'round'"
-            :stroke-dasharray="s.dashed ? '6 4' : undefined"
-            vector-effect="non-scaling-stroke"
-            :data-test="`chart-path-${s.key}`"
-          />
-        </template>
-      </svg>
-      <span class="pointer-events-none absolute left-0 top-0 text-caption tabular-nums text-fg-muted" data-test="chart-axis-left">{{ format(leftMax) }}</span>
-      <span v-if="hasRight" class="pointer-events-none absolute right-0 top-0 text-caption tabular-nums text-fg-muted" data-test="chart-axis-right">{{ format(rightMax, 'right') }}</span>
-      <!-- A column per x position, centred on its point: hovering or touching it names the time and every series' value there. -->
-      <div class="absolute inset-x-0 bottom-0" :style="{ height: `${height}px` }" aria-hidden="true">
+    <!-- What is under the finger or the pointer, in words (the card below is visual only). -->
+    <p class="sr-only" aria-live="polite" data-test="chart-readout">{{ active === null ? '' : hoverText(active) }}</p>
+    <div class="relative" :style="{ height: `${height + X_AXIS}px` }">
+      <!-- the value ticks -->
+      <span
+        v-for="tk in ticks"
+        :key="`l${tk.f}`"
+        class="pointer-events-none absolute left-0 -translate-y-1/2 pr-2 text-right text-caption tabular-nums text-ink-500"
+        :style="{ top: `${tk.y}px`, width: `${GUTTER_L}px` }"
+        :data-test="tk.f === 1 ? 'chart-axis-left' : undefined"
+      >{{ format(leftMax * tk.f) }}</span>
+      <template v-if="hasRight">
         <span
-          v-for="(_label, i) in labels"
-          :key="i"
-          class="absolute top-0 h-full hover:bg-canvas-hover hover:opacity-50"
-          :style="column(i)"
-          :title="hoverText(i)"
-          data-test="chart-hover"
-          @mouseenter="active = i"
-          @click="active = i"
-        ></span>
+          v-for="tk in ticks"
+          :key="`r${tk.f}`"
+          :class="['pointer-events-none absolute right-0 -translate-y-1/2 pl-2 text-left text-caption tabular-nums', rightText]"
+          :style="{ top: `${tk.y}px`, width: `${GUTTER_R}px` }"
+          :data-test="tk.f === 1 ? 'chart-axis-right' : undefined"
+        >{{ format(rightMax * tk.f, 'right') }}</span>
+      </template>
+      <!-- the plot -->
+      <div ref="plot" class="absolute top-0" :style="{ left: `${GUTTER_L}px`, right: `${hasRight ? GUTTER_R : 8}px`, height: `${height}px` }" @mouseleave="active = null">
+        <svg
+          :viewBox="`0 0 ${W} ${height}`"
+          preserveAspectRatio="none"
+          class="block h-full w-full overflow-visible"
+          role="img"
+          :aria-label="ariaLabel || t('chart.line')"
+        >
+          <line v-for="tk in ticks" :key="tk.f" x1="0" :x2="W" :y1="tk.y" :y2="tk.y" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+          <template v-for="(s, i) in drawn" :key="s.key">
+            <path v-if="area && s.cs.length > 1 && i === 0" :d="s.shape.area" :class="['opacity-10', colour(s, i).fill]" />
+            <path
+              v-if="s.cs.length > 1"
+              :d="s.shape.line"
+              fill="none"
+              :class="colour(s, i).stroke"
+              stroke-width="2"
+              stroke-linejoin="round"
+              :stroke-linecap="s.dashed ? undefined : 'round'"
+              :stroke-dasharray="s.dashed ? '6 4' : undefined"
+              vector-effect="non-scaling-stroke"
+              :data-test="`chart-path-${s.key}`"
+            />
+          </template>
+        </svg>
+        <!-- the cursor at the active position -->
+        <span v-if="active !== null" class="pointer-events-none absolute inset-y-0 w-px bg-ink-200" :style="{ left: `${xPct(active)}%` }" aria-hidden="true"></span>
+        <!-- A column per x position, centred on its point: hovering or touching it names the time and every series' value there. -->
+        <div class="absolute inset-0" aria-hidden="true">
+          <span
+            v-for="(_label, i) in labels"
+            :key="i"
+            class="absolute top-0 h-full"
+            :style="column(i)"
+            :title="hoverText(i)"
+            data-test="chart-hover"
+            @mouseenter="active = i"
+            @click="active = i"
+          ></span>
+        </div>
+        <div
+          v-if="active !== null"
+          class="pointer-events-none absolute top-2 z-10 min-w-[140px] rounded-md border border-border bg-white p-3 text-caption shadow-card"
+          :style="tipStyle(active)"
+          aria-hidden="true"
+          data-test="chart-tooltip"
+        >
+          <p class="font-medium text-ink-900">{{ labels[active] }}</p>
+          <p v-for="(s, i) in series" :key="s.key" class="mt-1 flex items-center gap-1.5 whitespace-nowrap text-ink-500">
+            <span :class="['h-2 w-2 shrink-0 rounded-full', colour(s, i).bg]"></span>
+            {{ s.label }}：<span class="tabular-nums text-ink-900">{{ valueOf(s, active) }}</span>
+          </p>
+        </div>
+      </div>
+      <!-- the time ticks -->
+      <div class="pointer-events-none absolute bottom-0 h-5" :style="{ left: `${GUTTER_L}px`, right: `${hasRight ? GUTTER_R : 8}px` }" aria-hidden="true" data-test="chart-x-ticks">
+        <span
+          v-for="x in xTicks"
+          :key="x.i"
+          class="absolute top-0 whitespace-nowrap text-caption tabular-nums text-ink-500"
+          :style="x.style"
+        >{{ labels[x.i] }}</span>
       </div>
     </div>
-    <figcaption class="mt-1 flex justify-between text-caption text-fg-muted">
-      <span class="truncate">{{ labels[0] }}</span>
-      <span v-if="labels.length > 1" class="truncate">{{ labels[labels.length - 1] }}</span>
-    </figcaption>
   </figure>
 
   <figure v-else class="m-0" data-test="chart-line">
@@ -69,22 +106,22 @@
       role="img"
       :aria-label="ariaLabel || t('chart.line')"
     >
-      <line v-for="g in grid" :key="g" x1="0" :x2="W" :y1="g" :y2="g" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke" />
+      <line v-for="g in grid" :key="g" x1="0" :x2="W" :y1="g" :y2="g" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
       <path v-if="area && cs.length > 1" :d="shape.area" class="fill-brand-500 opacity-10" data-test="chart-area" />
       <path v-if="cs.length > 1" :d="shape.line" fill="none" class="stroke-brand-500" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" data-test="chart-line-path" />
     </svg>
-    <!-- Dots are HTML so they stay round while the SVG stretches. -->
+    <!-- Dots are HTML so they stay round while the SVG stretches; shown on hover (recharts activeDot). -->
     <div class="pointer-events-none relative -mt-[var(--h)]" :style="{ '--h': `${height}px`, height: `${height}px` }" aria-hidden="true">
       <span
         v-for="(c, i) in cs"
         :key="i"
-        class="pointer-events-auto absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface bg-brand-500"
+        :class="['pointer-events-auto absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface bg-brand-500 transition-opacity', cs.length > 1 ? 'opacity-0 hover:opacity-100' : '']"
         :style="{ left: `${(c.x / W) * 100}%`, top: `${c.y}px` }"
         :title="`${c.label} · ${format(c.value)}`"
         data-test="chart-point"
       ></span>
     </div>
-    <figcaption class="mt-1 flex justify-between text-caption text-fg-muted">
+    <figcaption class="mt-1 flex justify-between text-caption text-ink-500">
       <span class="truncate">{{ points[0].label }}</span>
       <span v-if="points.length > 1" class="truncate">{{ points[points.length - 1].label }}</span>
     </figcaption>
@@ -92,9 +129,11 @@
 </template>
 
 <script setup lang="ts">
+import GxEmpty from '../base/GxEmpty.vue'
 import { computed, ref } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { axisMax, coords, paths, SERIES_CLASSES, type ChartPoint, type ChartSeries } from './scale'
+import { axisMax, coords, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -119,8 +158,15 @@ const empty = computed(() => (multi.value ? (props.series ?? []).every((s) => s.
 
 /* ---- one series ---- */
 const cs = computed(() => coords(props.points, W, props.height))
-const shape = computed(() => paths(cs.value, props.height))
+const shape = computed(() => smoothPaths(cs.value, props.height))
 const grid = computed(() => [6, props.height / 2, props.height - 6])
+
+/* ---- the frame of a multi-series chart ---- */
+const GUTTER_L = 56
+const GUTTER_R = 60
+const X_AXIS = 24
+/** Five value ticks (0, ¼, ½, ¾ and the top), at the heights `coords` draws those values at. */
+const ticks = computed(() => [1, 0.75, 0.5, 0.25, 0].map((f) => ({ f, y: 6 + (props.height - 12) * (1 - f) })))
 /** A value that is not a number (a gap in the series) reads `-`, never `NaN`. */
 const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
   if (!Number.isFinite(n)) return '-'
@@ -140,7 +186,7 @@ const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?
 const drawn = computed(() =>
   series.value.map((s) => {
     const list = coords(s.points, W, props.height, 6, s.axis === 'right' ? rightMax.value : leftMax.value)
-    return { ...s, cs: list, shape: paths(list, props.height) }
+    return { ...s, cs: list, shape: smoothPaths(list, props.height) }
   })
 )
 const colour = (s: ChartSeries, i: number) => SERIES_CLASSES[(s.colour ?? i) % SERIES_CLASSES.length]
@@ -162,5 +208,41 @@ function column(i: number): { left: string; width: string } {
   const right = Math.min(100, x + step / 2)
   return { left: `${left.toFixed(3)}%`, width: `${(right - left).toFixed(3)}%` }
 }
+/** The x of position `i` in percent of the plot (as `coords` places it). */
+function xPct(i: number): number {
+  const n = labels.value.length
+  if (n <= 1) return 50
+  return ((6 + ((W - 12) * i) / (n - 1)) / W) * 100
+}
+/** The tooltip card sits right of the cursor, or left of it past the middle. */
+function tipStyle(i: number): Record<string, string> {
+  const x = xPct(i)
+  return x > 55 ? { right: `calc(${(100 - x).toFixed(3)}% + 12px)` } : { left: `calc(${x.toFixed(3)}% + 12px)` }
+}
+/** The plot's width, so the time ticks keep their distance (recharts minTickGap) on a narrow card. */
+const plot = ref<HTMLElement | null>(null)
+const plotWidth = ref(0)
+useResizeObserver(plot, (entries) => {
+  plotWidth.value = entries[0]?.contentRect.width ?? 0
+})
+/** Up to five time ticks, evenly spread and at least ~100px apart; the first starts at the left edge, the last ends at the right one. */
+const xTicks = computed(() => {
+  const n = labels.value.length
+  if (n === 0) return []
+  const room = plotWidth.value > 0 ? Math.max(2, Math.floor(plotWidth.value / 100)) : 5
+  const count = Math.min(n, 5, room)
+  const idx = count === 1 ? [0] : Array.from({ length: count }, (_, k) => Math.round(((n - 1) * k) / (count - 1)))
+  return [...new Set(idx)].map((i, k, all) => {
+    const x = xPct(i)
+    const style: Record<string, string> =
+      k === 0 && all.length > 1 ? { left: '0' } : k === all.length - 1 && all.length > 1 ? { right: '0' } : { left: `${x.toFixed(3)}%`, transform: 'translateX(-50%)' }
+    return { i, style }
+  })
+})
+/** The right axis is written in the colour of its series (AIStack: the TTFT ticks in the TTFT colour). */
+const rightText = computed(() => {
+  const i = series.value.findIndex((s) => s.axis === 'right')
+  return i < 0 ? 'text-ink-500' : colour(series.value[i], i).text
+})
 const hoverText = (i: number): string => `${labels.value[i] ?? ''} · ${series.value.map((s) => `${s.label} ${valueOf(s, i)}`).join(' · ')}`
 </script>

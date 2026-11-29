@@ -21,11 +21,12 @@
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="platform-transfers-table">
       <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">
         <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
-        <template #cell-kind="{ row }">{{ t(`team.transfers.kind.${row.kind}`) }}</template>
+        <template #cell-kind="{ row }">{{ transferKindLabel(row.kind, t, te) }}</template>
         <template #cell-amount="{ row }"><span class="tabular-nums">{{ formatMoney(row.amount, 4) }}</span></template>
         <template #cell-from="{ row }">
           <PartyCell :id="(row as TransferRow).from" :who="who" />
         </template>
+        <!-- A mint has no sender and a deduct no receiver (the money leaves the system): that side is "-". -->
         <template #cell-to="{ row }">
           <PartyCell :id="(row as TransferRow).to" :who="who" />
         </template>
@@ -51,18 +52,18 @@ import { dateRangeField, enumField, idField } from '@/composables/listFields'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
-import { transferNote } from '@/views/team/transferNotes'
+import { TRANSFER_KINDS, transferKindLabel, transferNote } from '@/views/team/transferNotes'
 import PartyCell from './PartyCell.vue'
 
 /**
  * 全平台流水: the ledger of the whole platform, newest first, nothing masked. The two sides are upstream user
  * ids; the native-user resolver names them (one request per page, never one per row).
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const scope = useTeamScope()
 const resolver = createNativeResolver()
 
-const KINDS = ['transfer', 'reclaim', 'mint'] as const
+const KINDS = TRANSFER_KINDS
 type KindFilter = (typeof KINDS)[number] | ''
 
 /** Native id -> who it is; an id the lookup could not name is left out (the cell then says "账号 #id"). */
@@ -89,7 +90,7 @@ const list = useListPage({
 })
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
-const kindOptions = computed(() => [{ value: '', label: t('billing.allKinds') }, ...KINDS.map((k) => ({ value: k, label: t(`team.transfers.kind.${k}`) }))])
+const kindOptions = computed(() => [{ value: '', label: t('billing.allKinds') }, ...KINDS.map((k) => ({ value: k, label: transferKindLabel(k, t, te) }))])
 
 const columns = computed<Column[]>(() => [
   { key: 'created_at', label: t('billing.col.time') },

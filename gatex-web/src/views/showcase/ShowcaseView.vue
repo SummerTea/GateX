@@ -117,11 +117,7 @@
             <GxTag :tone="value === '管理员' ? 'brand' : 'neutral'">{{ value }}</GxTag>
           </template>
           <template #cell-actions="{ row }">
-            <GxDropdown align="right" :items="rowMenu" @select="(k) => toast.info(`${row.name}：${k}`)">
-              <template #trigger>
-                <GxButton size="sm" variant="text" aria-label="更多"><GxIcon name="moreHorizontal" /></GxButton>
-              </template>
-            </GxDropdown>
+            <RowActions :inline="{ key: 'edit', label: '编辑', icon: 'pencil' }" :items="rowItems" :handler="(k) => void toast.info(`${row.name}：${k}`)" />
           </template>
         </GxDataTable>
         <GxPagination v-model:page="page" v-model:page-size="pageSize" :total="allRows.length" />
@@ -142,13 +138,15 @@
     <section class="space-y-3">
       <h2 class="text-emphasis font-semibold text-fg">浮层</h2>
       <div class="flex flex-wrap items-center gap-2">
-        <GxButton @click="modal = 'sm'">小型对话框 400</GxButton>
-        <GxButton @click="modal = 'md'">标准对话框 520</GxButton>
-        <GxButton @click="modal = 'lg'">大型对话框 720</GxButton>
+        <GxButton @click="modal = 'sm'">小型对话框 384</GxButton>
+        <GxButton @click="modal = 'md'">标准对话框 512</GxButton>
+        <GxButton @click="modal = 'lg'">大型对话框 672</GxButton>
+        <GxButton @click="modal = 'xl'">超大对话框 896</GxButton>
         <GxButton variant="danger" @click="confirmOpen = true">确认对话框</GxButton>
-        <GxButton @click="drawer = 'sm'">抽屉 400</GxButton>
-        <GxButton @click="drawer = 'md'">抽屉 600</GxButton>
-        <GxButton @click="drawer = 'lg'">抽屉 960</GxButton>
+        <GxButton @click="drawer = 'sm'">抽屉 384</GxButton>
+        <GxButton @click="drawer = 'md'">抽屉 448</GxButton>
+        <GxButton @click="drawer = 'lg'">抽屉 672</GxButton>
+        <GxButton @click="drawer = 'xl'">抽屉 1152</GxButton>
         <GxDropdown :items="menuItems" @select="(k) => toast.info(`选择了 ${k}`)">
           <template #trigger="{ open }">
             <GxButton>
@@ -184,8 +182,8 @@
 
     <GxModal :show="modal !== null" title="对话框标题" :size="modal ?? 'md'" @close="modal = null">
       <p class="text-body text-fg-muted">对话框内容区域，宽度由 size 决定。</p>
-      <div class="mt-3 space-y-3">
-        <GxInput v-model="form.name" label="名称" />
+      <div class="mt-4">
+        <GxInput v-model="form.name" class="gx-form-item" label="名称" />
         <GxDateRangePicker v-model:start-date="form.start" v-model:end-date="form.end" />
       </div>
       <template #footer>
@@ -204,17 +202,17 @@
     />
 
     <GxDrawer :show="drawer !== null" title="抽屉标题" :size="drawer ?? 'md'" @close="drawer = null">
-      <div class="space-y-3">
-        <GxInput v-model="form.name" label="名称" />
-        <GxTextArea v-model="form.note" label="备注" />
-        <div class="flex items-center gap-2">
+      <div>
+        <GxInput v-model="form.name" class="gx-form-item" label="名称" />
+        <GxTextArea v-model="form.note" class="gx-form-item" label="备注" />
+        <div class="gx-form-item flex items-center gap-2">
           <GxSelect v-model="form.role" :options="roleOptions" class="w-40" />
           <GxDropdown :items="menuItems" @select="(k) => toast.info(`选择了 ${k}`)">
             <template #trigger><GxButton>菜单</GxButton></template>
           </GxDropdown>
           <GxButton @click="modal = 'md'">打开对话框</GxButton>
         </div>
-        <p v-for="n in 20" :key="n" class="text-body text-fg-muted">滚动内容 {{ n }}</p>
+        <p v-for="n in 20" :key="n" class="mt-3 text-body text-fg-muted">滚动内容 {{ n }}</p>
       </div>
       <template #footer>
         <GxButton @click="drawer = null">取消</GxButton>
@@ -254,6 +252,7 @@ import {
   useToast
 } from '@/components/base'
 import type { Column, DropdownItem } from '@/components/base'
+import { RowActions, type RowMenuItem } from '@/components/house'
 
 const toast = useToast()
 
@@ -298,7 +297,11 @@ const menuItems: DropdownItem[] = [
   { key: 'div', divider: true },
   { key: 'delete', label: '删除', danger: true }
 ]
-const rowMenu = menuItems
+const rowItems: RowMenuItem[] = [
+  { key: 'copy', label: '复制', icon: 'copy' },
+  { key: 'div', label: '', divider: true },
+  { key: 'delete', label: '删除', icon: 'trash', danger: true }
+]
 
 const columns: Column[] = [
   { key: 'name', label: '名称', sortable: true, class: 'min-w-[140px]' },
@@ -307,7 +310,7 @@ const columns: Column[] = [
   { key: 'role', label: '角色', class: 'min-w-[120px]' },
   { key: 'status', label: '状态', class: 'min-w-[120px]' },
   { key: 'usage', label: '本月用量', sortable: true, class: 'min-w-[120px]' },
-  { key: 'actions', label: '操作', class: 'w-16' }
+  { key: 'actions', label: '操作' }
 ]
 
 const allRows = Array.from({ length: 30 }, (_, i) => ({
@@ -325,8 +328,8 @@ const pageSize = ref(20)
 const selected = ref<Array<string | number>>([])
 const pagedRows = computed(() => allRows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
-const modal = ref<'sm' | 'md' | 'lg' | null>(null)
-const drawer = ref<'sm' | 'md' | 'lg' | null>(null)
+const modal = ref<'sm' | 'md' | 'lg' | 'xl' | null>(null)
+const drawer = ref<'sm' | 'md' | 'lg' | 'xl' | null>(null)
 const confirmOpen = ref(false)
 
 function onConfirm() {

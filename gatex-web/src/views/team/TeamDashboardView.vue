@@ -11,13 +11,13 @@
       <QueryField :label="t('team.usage.range')">
         <template #default>
           <GxDateRangePicker :start-date="range.from" :end-date="range.to" @change="onRange" />
-          <p v-if="rangeError" class="text-caption text-danger-500" data-test="range-error">{{ rangeError }}</p>
+          <p v-if="rangeError" class="gx-form-error" data-test="range-error">{{ rangeError }}</p>
         </template>
       </QueryField>
       <QueryField label-hidden>
         <template #default="{ id }">
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+          <label class="gx-check-label h-ctl">
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>
@@ -30,7 +30,7 @@
     <template v-else>
       <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="usage-stats">
         <template v-if="!result">
-          <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+          <div v-for="i in 4" :key="i" class="flex h-[74px] items-center gap-3 rounded-lg border border-border bg-surface p-4"><GxSkeleton height="20px" width="60%" /></div>
         </template>
         <template v-else>
           <GxStatCard :title="t('team.usage.requests')" :value="formatNumber(result.requests)" :icon="icon('chartBar')" />
@@ -45,27 +45,27 @@
       <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="trend-panel">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-body font-medium text-fg">{{ t('team.dashboard.trend') }}</h3>
+            <h3 class="gx-card-title">{{ t('team.dashboard.trend') }}</h3>
             <div class="flex flex-wrap items-center gap-2">
               <Segmented v-model="metric" :options="metricOptions" :label="t('team.dashboard.metric')" data-test="trend-metric" />
               <Segmented v-model="granularity" :options="granularityOptions" :label="t('team.dashboard.granularity')" data-test="trend-granularity" />
             </div>
           </div>
           <GxSkeleton v-if="trend.loading" height="180px" />
-          <div v-else-if="trend.error" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="trend-error">
+          <GxAlert v-else-if="trend.error" type="error" data-test="trend-error">
             <span class="text-fg">{{ trend.error }}</span>
-            <GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton>
-          </div>
+            <template #action><GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton></template>
+          </GxAlert>
           <LineChart v-else :points="trendPoints" area :aria-label="t('team.dashboard.trend')" :format-value="metricFormat" />
         </section>
 
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="models-panel">
-          <h3 class="mb-3 text-body font-medium text-fg">{{ t('team.dashboard.models') }}</h3>
+          <h3 class="gx-card-title mb-4">{{ t('team.dashboard.models') }}</h3>
           <GxSkeleton v-if="models.loading" height="180px" />
-          <div v-else-if="models.error" class="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-canvas px-3 py-4 text-body" data-test="models-error">
+          <GxAlert v-else-if="models.error" type="error" data-test="models-error">
             <span class="text-fg">{{ models.error }}</span>
-            <GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton>
-          </div>
+            <template #action><GxButton size="sm" @click="loadModels">{{ t('house.list.retry') }}</GxButton></template>
+          </GxAlert>
           <DonutChart v-else :slices="modelSlices" :aria-label="t('team.dashboard.models')" :format-value="modelFormat" />
         </section>
       </div>
@@ -80,7 +80,7 @@
       </section>
 
       <section v-if="topMembers.length > 1" class="rounded-lg border border-border bg-surface p-4" data-test="top-members">
-        <h3 class="mb-3 text-body font-medium text-fg">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
+        <h3 class="gx-card-title mb-4">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
         <BarChart :items="topMembers" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" />
       </section>
 
@@ -127,7 +127,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { teamUsage, teamUsageModels, teamUsageTrend, type TeamModels, type TeamTrend } from '@/api/team'
-import { GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
 import { BarChart, DonutChart, LineChart } from '@/components/charts'
 import { formatCompact, formatDate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'

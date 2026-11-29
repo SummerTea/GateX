@@ -12,7 +12,9 @@
     <QueryFilter @search="list.search" @reset="list.reset(['team'])">
       <QueryField :label="t('team.members.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('teamKeys.searchHint')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('teamKeys.searchHint')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('keys.filter.status')">
@@ -27,8 +29,8 @@
       </QueryField>
       <QueryField label-hidden>
         <template #default="{ id }">
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked, member: null })" />
+          <label class="gx-check-label h-ctl">
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked, member: null })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>
@@ -83,12 +85,23 @@
           <span v-else class="text-fg-muted">{{ t('keys.neverExpires') }}</span>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex items-center justify-end gap-2">
-            <span v-if="blocked(row as TeamKey)" class="max-w-[200px] text-right text-caption text-fg-muted" data-test="key-blocked">{{ blocked(row as TeamKey) }}</span>
+          <!-- AIStack DataTableActions: icon-only text buttons, their label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <!-- AIStack: an action that cannot run is a disabled button whose tooltip says why (and the reason is read out) -->
+            <template v-if="blocked(row as TeamKey)">
+              <GxButton variant="text" size="sm" disabled :aria-label="toggleLabel(row as TeamKey)" :title="`${toggleLabel(row as TeamKey)}（${blocked(row as TeamKey)}）`" data-test="key-toggle-blocked">
+                <template #icon><GxIcon :name="row.status === 'active' ? 'stop' : 'play'" /></template>
+              </GxButton>
+              <span class="sr-only" data-test="key-blocked">{{ blocked(row as TeamKey) }}</span>
+            </template>
             <template v-else>
               <!-- A key its owner switched off themselves is not locked: the owner could switch it on again. 锁定 makes it stick. -->
-              <GxButton v-if="lockable(row as TeamKey)" size="sm" :loading="busy.has(row.id)" data-test="key-lock" @click="ask = { key: row as TeamKey, next: 'inactive' }">{{ t('teamKeys.lock') }}</GxButton>
-              <GxButton size="sm" :loading="busy.has(row.id)" data-test="key-toggle" @click="ask = { key: row as TeamKey, next: row.status === 'active' ? 'inactive' : 'active' }">{{ row.status === 'active' ? t('keys.action.disable') : t('keys.action.enable') }}</GxButton>
+              <GxButton v-if="lockable(row as TeamKey)" variant="text" size="sm" :loading="busy.has(row.id)" :aria-label="t('teamKeys.lock')" :title="t('teamKeys.lock')" data-test="key-lock" @click="ask = { key: row as TeamKey, next: 'inactive' }">
+                <template #icon><GxIcon name="lock" /></template>
+              </GxButton>
+              <GxButton variant="text" size="sm" :loading="busy.has(row.id)" :aria-label="toggleLabel(row as TeamKey)" :title="toggleLabel(row as TeamKey)" data-test="key-toggle" @click="ask = { key: row as TeamKey, next: row.status === 'active' ? 'inactive' : 'active' }">
+                <template #icon><GxIcon :name="row.status === 'active' ? 'stop' : 'play'" /></template>
+              </GxButton>
             </template>
           </div>
         </template>
@@ -118,6 +131,7 @@ import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { listTeamKeys, setTeamKeyStatus, type TeamKey } from '@/api/teamKeys'
 import { GxButton, GxConfirmDialog, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxIcon } from '@/components/icons'
 import { decodeEntities, formatDateTime, formatDay, formatMoney, Page, PageHeader, QueryField, QueryFilter, TableEmpty, TeamPicker } from '@/components/house'
 import { boolField, enumField, idField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -183,7 +197,7 @@ const columns = computed<Column[]>(() => [
   { key: 'windows', label: t('teamKeys.windows') },
   { key: 'last_used_at', label: t('keys.col.lastUsedAt') },
   { key: 'expires_at', label: t('keys.col.expiresAt') },
-  { key: 'actions', label: t('keys.col.actions'), class: 'min-w-[96px] text-right' }
+  { key: 'actions', label: t('keys.col.actions') }
 ])
 
 const statusText = (s: string): string => (te(`keys.status.${s}`) ? t(`keys.status.${s}`) : s)
@@ -218,6 +232,9 @@ function blocked(k: TeamKey): string | undefined {
 
 /** An inactive key that carries no lock (its owner switched it off): sending `inactive` again records the lock. */
 const lockable = (k: TeamKey): boolean => k.status === 'inactive' && !k.admin_locked
+
+/** 停用 / 启用: the name of the switch button (its tooltip and accessible name). */
+const toggleLabel = (k: TeamKey): string => (k.status === 'active' ? t('keys.action.disable') : t('keys.action.enable'))
 
 /** `quota_used` is counted only for a key that has a quota; without one the cell says so instead of showing $0. */
 const keyQuotaText = (k: TeamKey): string => (k.quota > 0 ? `${formatMoney(k.quota_used)} / ${formatMoney(k.quota)}` : `${t('keys.notCounted')} / ${t('keys.unlimited')}`)

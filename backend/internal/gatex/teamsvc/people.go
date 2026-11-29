@@ -32,6 +32,8 @@ type PersonSummary struct {
 	PersonInfo
 	// MembershipCount counts the person's non-removed memberships in live teams.
 	MembershipCount int
+	// Balance sums the upstream balance of those memberships.
+	Balance float64
 }
 
 // ListPeople pages all humans, each with its membership count (one grouped
@@ -52,9 +54,13 @@ func (s *Service) ListPeople(ctx context.Context, a Actor, f store.ListUsersFilt
 	if err != nil {
 		return nil, 0, err
 	}
+	balances, err := s.st.LiveBalancesByUsers(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
 	out := make([]PersonSummary, len(rows))
 	for i, u := range rows {
-		out[i] = PersonSummary{PersonInfo: personInfo(u), MembershipCount: counts[u.ID]}
+		out[i] = PersonSummary{PersonInfo: personInfo(u), MembershipCount: counts[u.ID], Balance: balances[u.ID]}
 	}
 	return out, total, nil
 }

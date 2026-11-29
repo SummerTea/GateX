@@ -17,7 +17,7 @@ const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter
 const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
 const WIN = 'start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
-const value = (card: string) => text(`[data-test=drill-card-${card}] .font-semibold`)
+const value = (card: string) => text(`[data-test=drill-card-${card}] [data-test=stat-value]`)
 
 /** The page has started (the zone is known) and nothing is reading. */
 const ready = async () => {
@@ -376,7 +376,7 @@ describe('user x model page', () => {
     await waitFor(() => text('[data-test=dash-breadcrumbs]').includes('Alice'))
     expect($$('[data-test=dash-breadcrumbs] > *').map((e) => e.textContent!.trim())).toEqual(['仪表盘', '/', 'Alice', '/', 'claude-sonnet-4-5'])
     const back = $('[data-test=page-back]') as HTMLAnchorElement
-    expect(back.textContent).toContain('返回用户详情')
+    expect(back.getAttribute('aria-label')).toContain('返回用户详情')
     const href = decodeURIComponent(back.getAttribute('href')!)
     expect(href).toContain('/platform/dashboard/users/1002?')
     expect(href).toContain('start=2026-11-20T09:00')

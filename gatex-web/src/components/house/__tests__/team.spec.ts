@@ -86,7 +86,7 @@ describe('TreeTable', () => {
     expect($$('.c').map((e) => e.textContent)).toContain('rd!')
     cleanup()
     mountReal(TreeTable, { props: { rows: [], columns, loading: true } })
-    expect($$('.animate-pulse').length).toBeGreaterThan(0)
+    expect($$('.gx-skeleton').length).toBeGreaterThan(0)
     cleanup()
     mountReal(TreeTable, { props: { rows: [], columns }, slots: { empty: '暂无团队' } })
     expect($('tbody')!.textContent).toContain('暂无团队')
@@ -230,13 +230,13 @@ describe('OneTimeSecretDialog', () => {
 })
 
 describe('QueryField labelHidden', () => {
-  it('renders no caption (and no label element) but keeps the control level with its neighbours', () => {
+  it('renders no label element; a named field keeps its name for assistive technology only (AIStack filters have no captions)', () => {
     mountReal(QueryField, { props: { labelHidden: true }, slots: { default: '<input id="x" />' } })
     expect($('label')).toBeNull()
-    expect($('[aria-hidden=true]')!.className).toContain('h-4')
     cleanup()
     mountReal(QueryField, { props: { label: '搜索' }, slots: { default: '<input id="y" />' } })
     expect($('label')!.textContent).toBe('搜索')
+    expect($('label')!.className).toContain('sr-only')
   })
 })
 
@@ -248,7 +248,8 @@ describe('RowActions disabled reasons', () => {
         setup: () => () =>
           h(RowActions, {
             inline: { key: 'a', label: '甲', disabled: dis.value, title: '不能操作自己' },
-            items: [{ key: 'b', label: '乙', disabled: true, title: '平台管理员不可停用' }]
+            // Three actions: 甲 inline, the rest behind ⋮ (two would both be inline).
+            items: [{ key: 'b', label: '乙', disabled: true, title: '平台管理员不可停用' }, { key: 'c', label: '丙' }]
           })
       })
     )

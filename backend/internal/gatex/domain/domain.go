@@ -36,6 +36,9 @@ const (
 	TransferKindTransfer = "transfer"
 	TransferKindReclaim  = "reclaim"
 	TransferKindMint     = "mint"
+	// TransferKindDeduct is a platform administrator taking balance off a member's
+	// upstream row (money leaves the system): the counterpart of a mint.
+	TransferKindDeduct = "deduct"
 )
 
 const (

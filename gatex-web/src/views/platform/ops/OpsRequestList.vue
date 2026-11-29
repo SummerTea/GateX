@@ -1,11 +1,11 @@
 <template>
-  <GxDrawer :show="show" :title="t('ops.requests.title')" size="lg" @close="emit('close')">
-    <div class="space-y-3 p-4" data-test="ops-requests-drawer">
+  <GxDrawer :show="show" :title="t('ops.requests.title')" :width="920" @close="emit('close')">
+    <div class="space-y-3" data-test="ops-requests-drawer">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Segmented :model-value="preset" :options="presetOptions" :label="t('ops.requests.title')" data-test="ops-requests-preset" @update:model-value="(p) => ((preset = p), reload(1))" />
         <GxButton size="sm" :loading="loading" data-test="ops-requests-refresh" @click="reload(page)">{{ t('ops.refresh') }}</GxButton>
       </div>
-      <p v-if="people.failed.value" class="rounded border border-border bg-canvas px-3 py-2 text-body text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
+      <GxAlert v-if="people.failed.value" type="warning" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</GxAlert>
 
       <GxDataTable :columns="columns" :data="items" :sticky-actions-column="false" :sticky-first-column="false" :loading="loading && items.length === 0" :row-key="(r: OpsRequestRow) => `${r.request_id}-${r.created_at}`">
         <!-- The request id sits under the time, so that every column fits the drawer without a sideways scroll. -->
@@ -28,9 +28,22 @@
           <p class="text-caption tabular-nums text-fg-muted"><span class="mr-1">{{ t('ops.card.ttft') }}</span><span data-test="ops-request-ttft">{{ ms(row.first_token_ms) }}</span></p>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex flex-col items-end gap-1">
-            <GxButton v-if="row.error_id" size="sm" variant="link" data-test="ops-request-error" @click="emit('openError', row.error_id!)">{{ t('ops.requests.viewError') }}</GxButton>
-            <RouterLink v-if="row.request_id" :to="usageLinkOf(row.request_id, row.created_at)" class="text-body text-brand-500 hover:text-brand-600" data-test="ops-request-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
+          <!-- AIStack DataTableActions: actions with an icon are icon-only text buttons, their label the tooltip -->
+          <div class="flex items-center justify-start gap-1">
+            <GxButton v-if="row.error_id" variant="text" size="sm" :aria-label="t('ops.requests.viewError')" :title="t('ops.requests.viewError')" data-test="ops-request-error" @click="emit('openError', row.error_id!)">
+              <template #icon><GxIcon name="warning" /></template>
+            </GxButton>
+            <RouterLink
+              v-if="row.request_id"
+              :to="usageLinkOf(row.request_id, row.created_at)"
+              class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only"
+              :aria-label="t('ops.detail.toUsage')"
+              :title="t('ops.detail.toUsage')"
+              data-test="ops-request-usage"
+              @click="emit('close')"
+            >
+              <GxIcon name="export" />
+            </RouterLink>
           </div>
         </template>
         <template #empty><TableEmpty :error="error" :title="t('ops.requests.empty')" @retry="reload(page)" /></template>
@@ -45,10 +58,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
+import { GxIcon } from '@/components/icons'
 import { errorKey, errorMessage } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
 import { listOpsRequests, type OpsRequestRow } from '@/api/ops'
-import { GxButton, GxDataTable, GxDrawer, GxPagination, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxDrawer, GxPagination, GxTag, type Column } from '@/components/base'
 import { CopyButton, formatDateTime, Segmented, TableEmpty } from '@/components/house'
 import { num } from './loaded'
 import { queryOf, type OpsFilters } from './opsFilters'
@@ -83,7 +97,7 @@ const columns = computed<Column[]>(() => [
   { key: 'user', label: t('usage.col.user') },
   { key: 'account', label: t('usage.col.account') },
   { key: 'duration_ms', label: t('ops.requests.duration') },
-  { key: 'actions', label: t('usage.col.actions'), class: 'text-right' }
+  { key: 'actions', label: t('usage.col.actions'), width: 80 }
 ])
 const ms = (v: number | null | undefined): string => (typeof v === 'number' ? `${v} ms` : '-')
 

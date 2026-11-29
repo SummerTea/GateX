@@ -8,17 +8,12 @@
       @click="toggle"
       :class="['date-picker-trigger', isOpen && 'date-picker-trigger-open']"
     >
-      <span class="date-picker-icon">
-        <GxIcon name="calendar" />
-      </span>
       <span class="date-picker-value">
         {{ displayValue }}
       </span>
-      <span class="date-picker-chevron">
-        <GxIcon
-          name="chevronDown"
-          :class="['transition-transform duration-200', isOpen && 'rotate-180']"
-        />
+      <!-- antd RangePicker: the calendar mark at the right end -->
+      <span class="date-picker-icon">
+        <GxIcon name="calendar" />
       </span>
     </button>
 
@@ -49,12 +44,12 @@
               type="date"
               v-model="localStartDate"
               :max="localEndDate || tomorrow()"
-              class="date-picker-input"
+              class="date-picker-input gx-input"
               @change="onDateChange"
             />
           </div>
           <div class="date-picker-separator">
-            <GxIcon name="arrowRight" class="text-icon" />
+            <GxIcon name="arrowRight" />
           </div>
           <div class="date-picker-field">
             <label class="date-picker-label">{{ t('dates.endDate') }}</label>
@@ -63,7 +58,7 @@
               v-model="localEndDate"
               :min="localStartDate"
               :max="tomorrow()"
-              class="date-picker-input"
+              class="date-picker-input gx-input"
               @change="onDateChange"
             />
           </div>
@@ -71,7 +66,7 @@
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button type="button" @click="apply" class="date-picker-apply">
+          <button type="button" @click="apply" class="gx-btn gx-btn-sm gx-btn-primary">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -302,96 +297,103 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* antd RangePicker + antdComponentTokens.DatePicker (the calendar mark at the right) */
 .date-picker-trigger {
-  @apply flex h-ctl items-center gap-2;
-  @apply rounded px-2.5 text-body;
-  @apply bg-surface border border-border-strong text-fg;
-  @apply transition-colors duration-150;
-  @apply focus:border-brand-500 focus:outline-none;
-  @apply cursor-pointer;
+  @apply flex w-full cursor-pointer items-center gap-2 px-[11px];
+  height: var(--picker-height);
+  border: 1px solid var(--picker-border);
+  border-radius: var(--picker-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
+  line-height: 20px;
+  outline: none;
 }
-
-.date-picker-trigger-open {
-  @apply border-brand-500;
+.date-picker-trigger:hover {
+  border-color: var(--picker-hover-border);
 }
-
-.date-picker-icon,
-.date-picker-chevron {
-  @apply text-icon;
+.date-picker-trigger:focus-visible,
+.date-picker-trigger-open,
+.date-picker-trigger-open:hover {
+  border-color: var(--picker-active-border);
 }
-
+.date-picker-value {
+  @apply min-w-0 flex-1 truncate text-left;
+}
+.date-picker-icon {
+  @apply flex shrink-0 items-center;
+  color: var(--color-text-quaternary);
+}
 .date-picker-dropdown {
-  @apply bg-surface text-fg;
-  @apply rounded-lg;
-  @apply border border-border;
-  @apply shadow-modal;
-  @apply overflow-hidden;
-  @apply min-w-[320px];
+  @apply min-w-[320px] overflow-hidden;
+  border-radius: var(--dropdown-radius);
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--box-shadow-secondary);
 }
-
 .date-picker-presets {
   @apply grid grid-cols-2 gap-1 p-2;
 }
-
+/* antd presets: link-coloured, the chosen one on the selected-item fill */
 .date-picker-preset {
-  @apply h-ctl-sm rounded px-3 text-caption;
-  @apply text-fg;
-  @apply hover:bg-canvas-hover;
-  @apply transition-colors duration-150;
+  @apply px-3 text-left transition-colors duration-150;
+  height: var(--control-height-sm);
+  border-radius: var(--border-radius-sm);
+  font-size: var(--font-size);
+  color: var(--color-link);
 }
-
+.date-picker-preset:hover {
+  background: var(--control-item-bg-hover);
+}
 .date-picker-preset-active {
-  @apply bg-brand-50 text-brand-600;
+  background: var(--control-item-bg-active);
+  font-weight: var(--font-weight-strong);
 }
-
 .date-picker-divider {
-  @apply border-t border-border;
+  border-top: 1px solid var(--border);
 }
-
 .date-picker-custom {
   @apply flex items-end gap-2 p-3;
 }
-
 .date-picker-field {
   @apply flex-1;
 }
-
 .date-picker-label {
-  @apply mb-1 block text-caption text-fg-muted;
+  @apply mb-1 block;
+  font-size: var(--font-size);
+  color: var(--color-text);
 }
-
 .date-picker-input {
-  @apply h-ctl w-full rounded px-2 text-body;
-  @apply bg-surface;
-  @apply border border-border-strong;
-  @apply text-fg;
-  @apply focus:border-brand-500 focus:outline-none;
+  @apply w-full px-[11px] focus:outline-none;
+  height: var(--input-height);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--color-bg-container);
+  color: var(--color-text);
+  font-size: var(--font-size);
 }
-
+.date-picker-input:hover {
+  border-color: var(--input-hover-border);
+}
+.date-picker-input:focus {
+  border-color: var(--input-active-border);
+}
 .date-picker-input::-webkit-calendar-picker-indicator {
   @apply cursor-pointer opacity-60 hover:opacity-100;
 }
-
 .date-picker-separator {
-  @apply flex h-ctl items-center justify-center;
+  @apply flex items-center justify-center;
+  height: var(--input-height);
+  color: var(--color-text-quaternary);
 }
-
 .date-picker-actions {
-  @apply flex justify-end p-2 pt-0;
+  @apply flex justify-end px-3 py-2;
+  border-top: 1px solid var(--border);
 }
-
-.date-picker-apply {
-  @apply h-ctl rounded px-4 text-body;
-  @apply bg-brand-500 text-white;
-  @apply hover:bg-brand-600;
-  @apply transition-colors duration-150;
-}
-
 .date-picker-dropdown-enter-active,
 .date-picker-dropdown-leave-active {
   transition: opacity 0.15s ease;
 }
-
 .date-picker-dropdown-enter-from,
 .date-picker-dropdown-leave-to {
   opacity: 0;

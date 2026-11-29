@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as api from '../team'
+import { listUsers } from '../admin'
+import { adminTransfers, ownTransfers } from '../billing'
 import { http } from '../http'
 import { loginAs } from '@/views/keys/__tests__/helpers'
 
@@ -229,6 +231,61 @@ describe('balance', () => {
     const hist = await api.memberTransfers(4, {})
     expect(hist.items[0]).toMatchObject({ kind: 'mint', from: null, to: 1004 }) // native user ids, not member ids
     expect((await api.teamTransfers(3, {})).total).toBe(1)
+  })
+
+  it('deduct is platform only, takes the amount off the member and records a row without a receiver', async () => {
+    await alice(1)
+    await expectFail(api.deductBalance(4, { amount: 5 }, 'd0'), 403, 'GATEX_FORBIDDEN')
+    await admin()
+    const d = await api.deductBalance(4, { amount: 20, notes: ' 退款 ' }, 'd1')
+    expect(d).toMatchObject({ kind: 'deduct', amount: 20, notes: '退款', from_native_user_id: 1004, to_native_user_id: null, actor_native_user_id: 1001 })
+    expect((await http.get<Record<string, number>>('/__mock/balance')).data[1004]).toBe(30) // 50 - 20: nobody received it
+    expect((await http.get<Record<string, number>>('/__mock/balance')).data[1001]).toBe(1000)
+    expect((await api.memberTransfers(4, {})).items[0]).toMatchObject({ kind: 'deduct', from: 1004, to: null, from_external: false, to_external: false })
+    expect((await api.teamTransfers(3, {})).total).toBe(1)
+    // the kind filter of the ledgers knows it
+    expect((await adminTransfers({ kind: 'deduct' })).items.map((r) => r.kind)).toEqual(['deduct'])
+    expect((await adminTransfers({ kind: 'mint' })).total).toBe(0)
+    // the own ledger (a login resets the mock: the administrator's own row): a deduct goes out, to nobody
+    await api.deductBalance(1, { amount: 1 }, 'd2')
+    const own = await ownTransfers({ kind: 'deduct' })
+    expect(own.items).toHaveLength(1)
+    expect(own.items[0]).toMatchObject({ kind: 'deduct', direction: 'out', from: 1001, to: null })
+  })
+
+  it('deduct: more than the balance is 409 GATEX_MEMBER_BALANCE_INSUFFICIENT, a member who is not live is refused, the input is checked', async () => {
+    await admin()
+    await expectFail(api.deductBalance(4, { amount: 50.00000001 }, 'x1'), 409, 'GATEX_MEMBER_BALANCE_INSUFFICIENT')
+    await expectFail(api.deductBalance(11, { amount: 1 }, 'x2'), 409, 'GATEX_MEMBER_BALANCE_INSUFFICIENT') // dave holds 0
+    await expectFail(api.deductBalance(12, { amount: 1 }, 'x3'), 409, 'GATEX_INVALID_STATE') // erin: disabled
+    await expectFail(api.deductBalance(13, { amount: 1 }, 'x4'), 409, 'GATEX_INVALID_STATE') // frank: removed
+    await expectFail(api.mintBalance(13, { amount: 1 }, 'x5'), 409, 'GATEX_INVALID_STATE') // the same rule as mint
+    await expectFail(api.deductBalance(4, { amount: 0 }, 'x6'), 400, 'GATEX_INVALID_REQUEST')
+    await expectFail(api.deductBalance(4, { amount: 1.123456789 }, 'x7'), 400, 'GATEX_INVALID_AMOUNT')
+    await expectFail(api.deductBalance(4, { amount: 1, notes: 'x'.repeat(501) }, 'x8'), 400, 'GATEX_INVALID_REQUEST')
+    expect((await http.get<Record<string, number>>('/__mock/balance')).data[1004]).toBe(50)
+  })
+
+  it('deduct: a replay with the same key answers the first row and moves nothing; other parameters are a conflict', async () => {
+    await admin()
+    const first = await api.deductBalance(4, { amount: 5 }, 'same')
+    const again = await api.deductBalance(4, { amount: 5 }, 'same')
+    expect(again.id).toBe(first.id)
+    expect((await http.get<Record<string, number>>('/__mock/balance')).data[1004]).toBe(45)
+    await expectFail(api.deductBalance(4, { amount: 6 }, 'same'), 409, 'GATEX_IDEMPOTENCY_CONFLICT')
+  })
+
+  it('the people list carries the balance sum of the live memberships', async () => {
+    await admin()
+    const byEmail = async () => new Map((await listUsers({ page_size: 100 })).items.map((p) => [p.email, p]))
+    let people = await byEmail()
+    expect(people.get('alice@gatex.dev')).toMatchObject({ membership_count: 2, balance: 700 }) // 500 + 200
+    expect(people.get('bob@gatex.dev')).toMatchObject({ membership_count: 1, balance: 50 })
+    expect(people.get('frank@gatex.dev')).toMatchObject({ membership_count: 0, balance: 0 }) // removed: not counted
+    await api.deductBalance(3, { amount: 0.5 }, 'p1')
+    await api.mintBalance(2, { amount: 10 }, 'p2')
+    people = await byEmail()
+    expect(people.get('alice@gatex.dev')!.balance).toBe(709.5)
   })
 
   it('history is newest first, paginated and filterable by date', async () => {

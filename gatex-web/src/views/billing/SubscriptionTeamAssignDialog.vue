@@ -1,10 +1,10 @@
 <template>
   <GxModal :show="show" :title="t('billing.subs.assignTeam')" size="md" @close="requestClose">
     <div v-if="result" class="space-y-3" data-test="team-result">
-      <p v-if="result.stopped" class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-caption text-fg" data-test="team-stopped">
+      <GxAlert v-if="result.stopped" type="warning" data-test="team-stopped">
         {{ t('billing.subs.teamStopped', { done: result.stopped.done, total: result.stopped.total }) }}
         <span class="mt-1 block text-danger-500" data-test="team-stopped-reason">{{ result.stopped.message }}</span>
-      </p>
+      </GxAlert>
       <p class="text-body text-fg" data-test="team-result-counts">{{ t('billing.subs.teamResult', { created: result.created, reused: result.reused, failed: result.failures.length }) }}</p>
       <div v-if="result.failures.length" data-test="team-failures">
         <p class="mb-1 text-caption text-fg-muted">{{ t('billing.subs.teamFailures') }}</p>
@@ -14,26 +14,26 @@
       </div>
     </div>
     <form v-else id="sub-team-form" class="space-y-4" novalidate @submit.prevent="submit">
-      <div class="flex min-w-0 flex-col gap-1">
-        <label for="sub-team-team" class="text-body text-fg">{{ t('billing.subs.team') }}</label>
+      <div class="gx-form-item min-w-0">
+        <label for="sub-team-team" class="gx-form-label">{{ t('billing.subs.team') }}</label>
         <TeamPicker id="sub-team-team" v-model="team" :teams="teams" :placeholder="t('billing.subs.pickTeam')" :aria-label="t('billing.subs.team')" :error="!!errors.team" data-test="team-team" />
-        <p v-if="errors.team" class="text-caption text-danger-500">{{ errors.team }}</p>
-        <p v-if="team !== null" class="flex items-center gap-2 text-caption text-fg-muted" data-test="team-members">
+        <p v-if="errors.team" class="gx-form-error">{{ errors.team }}</p>
+        <p v-if="team !== null" class="mt-1 flex items-center gap-2 text-caption text-fg-muted" data-test="team-members">
           <span>{{ membersText }}</span>
           <GxButton v-if="membersState === 'failed'" size="sm" variant="link" data-test="team-members-retry" @click="loadMembers(team)">{{ t('billing.subs.teamMembersRetry') }}</GxButton>
         </p>
       </div>
-      <div class="flex min-w-0 flex-col gap-1">
-        <label for="sub-team-group" class="text-body text-fg">{{ t('billing.subs.group') }}</label>
+      <div class="gx-form-item min-w-0">
+        <label for="sub-team-group" class="gx-form-label">{{ t('billing.subs.group') }}</label>
         <GxSelect id="sub-team-group" v-model="group" :options="groupOptions" :searchable="false" :placeholder="t('billing.subs.pickGroup')" :aria-label="t('billing.subs.group')" :disabled="groups.length === 0" :error="!!errors.group" data-test="team-group" />
-        <p v-if="errors.group" class="text-caption text-danger-500">{{ errors.group }}</p>
+        <p v-if="errors.group" class="gx-form-error">{{ errors.group }}</p>
+        <p v-if="groups.length === 0" class="mt-1 text-caption text-fg-muted">{{ t('billing.subs.groupNone') }}</p>
+        <p v-else-if="selectedGroup" class="mt-1 text-caption tabular-nums text-fg-muted" data-test="team-group-limits">{{ t('billing.subs.groupUnits', limits) }}</p>
       </div>
-      <p v-if="groups.length === 0" class="text-caption text-fg-muted">{{ t('billing.subs.groupNone') }}</p>
-      <p v-else-if="selectedGroup" class="text-caption tabular-nums text-fg-muted" data-test="team-group-limits">{{ t('billing.subs.groupUnits', limits) }}</p>
-      <p v-if="notGranted" class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-caption text-fg" data-test="team-not-granted">{{ t('billing.subs.notGranted') }}</p>
-      <GxInput id="sub-team-days" v-model="days" type="text" inputmode="numeric" :label="t('billing.subs.validity')" :error="errors.days" required autocomplete="off" />
-      <GxInput id="sub-team-notes" v-model="notes" :label="t('billing.subs.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
-      <p v-if="errors.form" class="text-caption text-danger-500" data-test="team-error">{{ errors.form }}</p>
+      <GxAlert v-if="notGranted" type="warning" data-test="team-not-granted">{{ t('billing.subs.notGranted') }}</GxAlert>
+      <GxInput id="sub-team-days" v-model="days" class="gx-form-item" type="text" inputmode="numeric" :label="t('billing.subs.validity')" :error="errors.days" required autocomplete="off" />
+      <GxInput id="sub-team-notes" v-model="notes" class="gx-form-item" :label="t('billing.subs.notes')" :error="errors.notes" maxlength="500" autocomplete="off" />
+      <p v-if="errors.form" class="gx-form-error" data-test="team-error">{{ errors.form }}</p>
     </form>
     <template #footer>
       <template v-if="result">
@@ -54,7 +54,7 @@ import { errorMessage } from '@/api/errors'
 import { bulkAssignSubscriptions, type AdminGroup } from '@/api/subscriptions'
 import { getTeamGroups, listMembers } from '@/api/team'
 import type { MemberView, TeamListItem } from '@/api/types'
-import { GxButton, GxInput, GxModal, GxSelect } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, GxSelect } from '@/components/base'
 import { TeamPicker } from '@/components/house'
 import { groupLimitsParts } from './subscriptionHelpers'
 

@@ -18,7 +18,9 @@
     <QueryFilter @search="list.search" @reset="list.reset(['team'])">
       <QueryField :label="t('team.members.keyword')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('team.members.keywordPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('team.members.keywordPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('team.members.role')">
@@ -33,8 +35,8 @@
       </QueryField>
       <QueryField label-hidden>
         <template #default="{ id }">
-          <label class="flex h-ctl items-center gap-2 text-body text-fg">
-            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="h-3.5 w-3.5 rounded border-border-strong accent-brand-500" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
+          <label class="gx-check-label h-ctl">
+            <input :id="id" type="checkbox" :checked="list.filters.subtree" class="gx-checkbox" data-test="subtree" @change="list.apply({ subtree: ($event.target as HTMLInputElement).checked })" />
             {{ t('team.members.subtreeHint') }}
           </label>
         </template>
@@ -58,7 +60,7 @@
             <span v-else class="text-fg-muted">{{ t('team.members.neverLoggedIn') }}</span>
           </template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'keys', label: t('team.members.viewKeys') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'keys', label: t('team.members.viewKeys'), icon: 'key' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="hasFilters" :title="t('team.members.empty')" @retry="list.reload" @reset="list.reset(['team'])" />
@@ -164,7 +166,7 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('team.members.status') },
   { key: 'balance', label: t('team.members.balanceCol') },
   { key: 'last_login_at', label: t('team.members.lastLogin') },
-  { key: 'actions', label: t('team.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('team.col.actions') }
 ])
 
 const roleOptions = computed(() => [{ value: '', label: t('keys.filter.all') }, ...ROLES.map((r) => ({ value: r, label: t(`role.${r}`) }))])
@@ -187,18 +189,25 @@ function menuItems(row: MemberView): RowMenuItem[] {
   const blocked = isSelf ? (session.isPlatformAdmin ? t('team.members.platformSelf') : t('team.members.selfTarget')) : removed ? t('team.members.removedRow') : undefined
   const active = row.status === 'active'
   const items: RowMenuItem[] = [
-    { key: 'role', label: t('team.members.changeRole'), disabled: !!blocked, title: blocked },
-    { key: 'balance', label: t('team.members.balance'), disabled: isSelf || !active, title: isSelf ? t('team.members.selfTarget') : inactiveReason(row) },
+    { key: 'role', label: t('team.members.changeRole'), icon: 'pencil', disabled: !!blocked, title: blocked },
+    { key: 'balance', label: t('team.members.balance'), icon: 'wallet', disabled: isSelf || !active, title: isSelf ? t('team.members.selfTarget') : inactiveReason(row) },
     // 并发、每分钟请求数和平台费用限额; a team administrator's own limits are set by the one above them.
-    { key: 'limits', label: t('limits.menu'), disabled: (isSelf && !session.isPlatformAdmin) || removed, title: isSelf && !session.isPlatformAdmin ? t('limits.blocked.self') : removed ? t('team.members.removedRow') : undefined },
-    { key: 'transfers', label: t('team.members.transfers') }
+    { key: 'limits', label: t('limits.menu'), icon: 'clock', disabled: (isSelf && !session.isPlatformAdmin) || removed, title: isSelf && !session.isPlatformAdmin ? t('limits.blocked.self') : removed ? t('team.members.removedRow') : undefined },
+    { key: 'transfers', label: t('team.members.transfers'), icon: 'history' }
   ]
-  if (session.isPlatformAdmin) items.push({ key: 'mint', label: t('team.members.mint'), disabled: !active, title: inactiveReason(row) })
+  if (session.isPlatformAdmin) {
+    // Platform only: create balance on the row, or take it off (the money leaves the system).
+    items.push(
+      { key: 'mint', label: t('team.members.mint'), icon: 'addCircle', disabled: !active, title: inactiveReason(row) },
+      { key: 'deduct', label: t('team.members.deduct'), icon: 'subtractCircle', disabled: !active, title: inactiveReason(row) }
+    )
+  }
   items.push(
     { key: 'sep1', label: '', divider: true },
     {
       key: 'status',
       label: active ? t('team.members.disable') : t('team.members.enable'),
+      icon: active ? 'stop' : 'play',
       disabled: !!blocked,
       title: blocked,
       confirm: { title: active ? t('team.members.disable') : t('team.members.enable'), message: active ? t('team.members.disableMessage', { name: row.person.email }) : t('team.members.enableMessage', { name: row.person.email }) }
@@ -206,6 +215,7 @@ function menuItems(row: MemberView): RowMenuItem[] {
     {
       key: 'logout',
       label: t('team.members.forceLogout'),
+      icon: 'logoutRight',
       disabled: !!blocked,
       title: blocked,
       confirm: { title: t('team.members.forceLogout'), message: t('team.members.forceLogoutMessage', { name: row.person.email }) }
@@ -214,6 +224,7 @@ function menuItems(row: MemberView): RowMenuItem[] {
     {
       key: 'remove',
       label: t('team.members.remove'),
+      icon: 'humanSubtract',
       danger: true,
       disabled: !!blocked,
       title: blocked,
@@ -236,7 +247,7 @@ function menuItems(row: MemberView): RowMenuItem[] {
 const addOpen = ref(false)
 const keys = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 const role = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
-const balance = reactive<{ open: boolean; mode: 'transfer' | 'mint'; row: MemberView | null }>({ open: false, mode: 'transfer', row: null })
+const balance = reactive<{ open: boolean; mode: 'transfer' | 'mint' | 'deduct'; row: MemberView | null }>({ open: false, mode: 'transfer', row: null })
 const transfers = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 const limits = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 /** The one-time temporary password; dropped from memory when the user confirms. */
@@ -271,9 +282,9 @@ async function onAction(key: string, row: MemberView): Promise<void> {
     } else if (key === 'role') {
       role.row = row
       role.open = true
-    } else if (key === 'balance' || key === 'mint') {
+    } else if (key === 'balance' || key === 'mint' || key === 'deduct') {
       balance.row = row
-      balance.mode = key === 'mint' ? 'mint' : 'transfer'
+      balance.mode = key === 'balance' ? 'transfer' : key
       balance.open = true
     } else if (key === 'limits') {
       limits.row = row

@@ -3,11 +3,11 @@
     <!-- 区间请求 / Token -->
     <PanelError v-if="tokens.error" class="sm:col-span-2 xl:col-span-3" :message="tokens.error" data-test="dash-tokens-error" @retry="emit('retry-tokens')" />
     <template v-else-if="!tokens.data">
-      <div v-for="i in 3" :key="i" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+      <div v-for="i in 3" :key="i" class="gx-card flex h-[108px] flex-col justify-center gap-3 px-4 py-3"><GxSkeleton height="16px" width="40%" /><GxSkeleton height="20px" width="55%" /></div>
     </template>
     <template v-else>
       <!-- Total Token first, the request count beside it, the same size; the parts of the total below. -->
-      <GxStatCard :title="t('dash.range.requestsTokens')" value="" :help="t('dash.range.requestsTokensHelp')" :icon="iconOf('chartBar')" icon-variant="brand" data-test="dash-card-requests">
+      <GxStatCard :title="t('dash.range.requestsTokens')" value="" :help="t('dash.range.requestsTokensHelp')" :icon="iconOf('lightning')" icon-variant="brand" data-test="dash-card-requests">
         <template #value>
           <span class="tabular-nums" data-test="dash-total">{{ formatCompact(tokens.data.total) }}</span>
           <span class="tabular-nums" data-test="dash-requests">{{ formatNumber(tokens.data.requests) }}</span>
@@ -19,22 +19,22 @@
         </template>
       </GxStatCard>
       <!-- ISL / OSL and the average rate (1000 / the average TPOT of the TTFT / TPOT card), the same size. -->
-      <GxStatCard :title="t('dash.range.isl')" value="" :help="t('dash.range.islHelp')" :icon="iconOf('arrowUp')" icon-variant="warning" data-test="dash-card-isl">
+      <GxStatCard :title="t('dash.range.isl')" value="" :help="t('dash.range.islHelp')" :icon="iconOf('databaseSeal')" icon-variant="warning" data-test="dash-card-isl">
         <template #value>
           <span class="tabular-nums" data-test="dash-sequence">{{ sequence }}</span>
-          <span class="tabular-nums" data-test="dash-rate-avg">{{ averageRate }}<span v-if="averageRate !== DASH" class="ml-1 text-caption font-normal text-fg-muted">Token/s</span></span>
+          <span class="tabular-nums" data-test="dash-rate-avg">{{ averageRate }}<span v-if="averageRate !== DASH" class="ml-1 text-caption font-normal text-ink-500">Token/s</span></span>
         </template>
         <template #hint>
           <p v-if="latency.error" class="text-danger-500" data-test="dash-rate-error">{{ latency.error }}</p>
           <p v-else-if="latency.data && averageRate === DASH" data-test="dash-rate-none">{{ t('dash.range.noStream') }}</p>
         </template>
       </GxStatCard>
-      <GxStatCard :title="t('dash.range.cacheHit')" :value="`${tokens.data.cacheHitRate.toFixed(1)}%`" :hint="t('dash.range.cacheDetail', { read: formatCompact(tokens.data.cacheRead), input: formatCompact(tokens.data.totalInput) })" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('inbox')" icon-variant="success" data-test="dash-card-cache" />
+      <GxStatCard :title="t('dash.range.cacheHit')" :value="`${tokens.data.cacheHitRate.toFixed(1)}%`" :hint="t('dash.range.cacheDetail', { read: formatCompact(tokens.data.cacheRead), input: formatCompact(tokens.data.totalInput) })" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('databaseSeal')" icon-variant="success" data-test="dash-card-cache" />
     </template>
 
     <!-- 区间 TTFT / TPOT -->
     <PanelError v-if="latency.error" :message="latency.error" data-test="dash-latency-error" @retry="emit('retry-latency')" />
-    <div v-else-if="!latency.data" class="flex h-[96px] items-center rounded-lg border border-border bg-surface p-4 shadow-card"><GxSkeleton height="20px" width="60%" /></div>
+    <div v-else-if="!latency.data" class="gx-card flex h-[108px] flex-col justify-center gap-3 px-4 py-3"><GxSkeleton height="16px" width="40%" /><GxSkeleton height="20px" width="55%" /></div>
     <GxStatCard v-else :title="t('dash.range.latency')" :value="latencyValue" :help="t('dash.range.latencyHelp')" :icon="iconOf('clock')" icon-variant="danger" data-test="dash-card-latency">
       <template #hint>
         <p v-if="latencyRowsList.length === 0" data-test="dash-latency-none">{{ t('dash.range.noStream') }}</p>

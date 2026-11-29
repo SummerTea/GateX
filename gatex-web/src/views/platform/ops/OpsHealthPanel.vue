@@ -7,7 +7,7 @@
           <circle :cx="SIZE / 2" :cy="SIZE / 2" :r="R" :stroke-width="STROKE" fill="none" class="stroke-border" />
           <circle :cx="SIZE / 2" :cy="SIZE / 2" :r="R" :stroke-width="STROKE" fill="none" stroke-linecap="round" :class="ring" :stroke-dasharray="C" :stroke-dashoffset="offset" data-test="ops-health-ring" />
         </svg>
-        <span class="absolute text-[26px] font-semibold tabular-nums" :class="tone" data-test="ops-health-score">{{ scoreText }}</span>
+        <span class="absolute text-2xl font-bold tracking-tight tabular-nums" :class="tone" data-test="ops-health-score">{{ scoreText }}</span>
       </div>
       <!-- The diagnosis is behind the info mark: what the rules of the health card say, never a list on the page. -->
       <div class="flex items-center">

@@ -2,18 +2,7 @@
   <Page>
     <PageHeader v-if="scopes.length > 1" :tabs="tabs" :active-tab="tab" @update:active-tab="onTab">
       <template #scope>
-        <nav class="inline-flex overflow-hidden rounded border border-border-strong" :aria-label="t('usage.scope.label')" data-test="billing-scope">
-          <RouterLink
-            v-for="s in scopes"
-            :key="s.key"
-            :to="s.to"
-            :aria-current="s.key === scope ? 'page' : undefined"
-            :class="['flex h-ctl items-center px-3 text-body transition-colors', s.key === scope ? 'bg-brand-50 font-medium text-brand-600' : 'bg-surface text-fg hover:bg-canvas-hover']"
-            :data-test="`scope-${s.key}`"
-          >
-            {{ s.label }}
-          </RouterLink>
-        </nav>
+        <ScopeTabs :scopes="scopes" :current="scope" :label="t('usage.scope.label')" data-test="billing-scope" />
       </template>
     </PageHeader>
 
@@ -30,10 +19,11 @@
 </template>
 
 <script setup lang="ts">
+import type { ScopeKey } from '@/components/house/ScopeTabs.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Page, PageHeader, type PageTab } from '@/components/house'
+import { useRoute, useRouter } from 'vue-router'
+import { Page, PageHeader, type PageTab, ScopeTabs } from '@/components/house'
 import { useSessionStore } from '@/stores/session'
 import BalanceOverview from './BalanceOverview.vue'
 import LeftoversPanel from './LeftoversPanel.vue'
@@ -53,7 +43,7 @@ const router = useRouter()
 const session = useSessionStore()
 
 const scopes = computed(() => {
-  const out = [{ key: 'mine', label: t('usage.scope.mine'), to: '/billing' }]
+  const out: Array<{ key: ScopeKey; label: string; to: string }> = [{ key: 'mine', label: t('usage.scope.mine'), to: '/billing' }]
   if (session.roles.includes('team_admin') || session.isPlatformAdmin) out.push({ key: 'team', label: t('usage.scope.team'), to: '/billing/team' })
   if (session.isPlatformAdmin) out.push({ key: 'all', label: t('usage.scope.all'), to: '/billing/all' })
   return out

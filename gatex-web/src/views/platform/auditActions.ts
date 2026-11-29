@@ -48,6 +48,7 @@ const ACTIONS: Record<string, string> = {
   'gatex.admin.users.reset_password.create': '重置用户密码',
   'gatex.admin.users.force_logout.create': '强制用户下线',
   'gatex.admin.members.mint.create': '发放余额',
+  'gatex.admin.members.deduct.create': '扣减余额',
   'gatex.admin.members.contain.create': '隔离成员',
   'gatex.admin.reconcile.create': '执行对账',
   'gatex.admin.pending.drain.create': '重试待同步变更',

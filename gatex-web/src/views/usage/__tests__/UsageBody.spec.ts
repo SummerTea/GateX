@@ -39,7 +39,7 @@ async function detail(i: number) {
 async function tab(key: 'request' | 'response' | 'overview') {
   click($(`[data-test=usage-detail-body] #tab-${key}`))
   await flushPromises()
-  if (key !== 'overview') await waitFor(() => !!$(`[data-test=body-${key}]`) && !$(`[data-test=body-${key}] .animate-pulse`))
+  if (key !== 'overview') await waitFor(() => !!$(`[data-test=body-${key}]`) && !$(`[data-test=body-${key}] .gx-skeleton`))
   await flushPromises()
 }
 /** The 格式化 / 合并 / 原始 switch of the body on screen. */

@@ -29,6 +29,12 @@ const dialog = async (): Promise<HTMLElement> => {
   return $$('[role=dialog]').pop()!
 }
 const dialogGone = () => waitFor(() => $$('[role=dialog]').length === 0)
+/** 重置用量 and 撤销 sit behind the row's ⋮ (AIStack: one inline action, the rest in the menu). */
+async function rowMenu(r: HTMLElement, key: 'sub-reset' | 'sub-revoke') {
+  click(r.querySelector('[data-test=sub-more]'))
+  await waitFor(() => !!$(`[role=menu] [data-test=${key}]`))
+  click($(`[role=menu] [data-test=${key}]`))
+}
 
 async function open(url = '/billing/all?tab=subscriptions', setup?: () => void | Promise<void>) {
   page = await openBilling('admin@gatex.dev', url, 0, setup)
@@ -268,7 +274,7 @@ describe('账单 & 充值 · 订阅', () => {
 
   it('reset: the periods with usage start ticked; none ticked is a button that is off with its reason; the call names the periods', async () => {
     await open()
-    click(rowOf('Carol平台组', 'OpenAI 订阅').querySelector('[data-test=sub-reset]'))
+    await rowMenu(rowOf('Carol平台组', 'OpenAI 订阅'), 'sub-reset')
     await dialog()
     // only the month has usage on this one
     expect(($('[data-test=reset-daily]') as HTMLInputElement).checked).toBe(false)
@@ -287,7 +293,7 @@ describe('账单 & 充值 · 订阅', () => {
 
   it('revoke: a confirmation that says what follows; the row becomes 已撤销 and can be restored; a restore that clashes with a newer subscription is refused in words', async () => {
     await open()
-    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-revoke]'))
+    await rowMenu(rowOf('Alice平台组', 'Claude 订阅'), 'sub-revoke')
     const d = await dialog()
     expect(d.textContent).toContain('撤销「Alice · 平台组」的订阅「Claude 订阅」')
     expect(d.textContent).toContain('密钥会立即无法使用')
@@ -296,7 +302,7 @@ describe('账单 & 充值 · 订阅', () => {
     await dialogGone()
     await waitFor(() => cell(rowOf('Alice平台组', 'Claude 订阅'), 'sub-status') === '已撤销')
     expect(toasts()).toContain('已撤销订阅')
-    expect(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-revoke]')).toBeNull()
+    expect(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-more]')).toBeNull()
     click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-restore]'))
     const r = await dialog()
     expect(r.textContent).toContain('恢复「Alice · 平台组」的订阅「Claude 订阅」')
@@ -316,7 +322,7 @@ describe('账单 & 充值 · 订阅', () => {
   it('a write that fails leaves the list as the server has it (the other row actions wait for it)', async () => {
     await open()
     setMockFault({ method: 'POST', path: '/admin/subscriptions/:id/revoke', status: 404, body: { code: 404, message: 'x', reason: 'SUBSCRIPTION_NOT_FOUND' }, times: 1 })
-    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-revoke]'))
+    await rowMenu(rowOf('Alice平台组', 'Claude 订阅'), 'sub-revoke')
     const d = await dialog()
     click([...d.querySelectorAll('button')].find((b) => b.textContent!.trim() === '撤销'))
     await dialogGone()
@@ -614,14 +620,14 @@ describe('账单 & 充值 · 订阅', () => {
   it('while a revoke is being answered every other row action waits (and the row shows it is busy)', async () => {
     await open()
     setMockFault({ method: 'POST', path: '/admin/subscriptions/:id/revoke', delayMs: 400, times: 1 })
-    click(rowOf('Alice平台组', 'Claude 订阅').querySelector('[data-test=sub-revoke]'))
+    await rowMenu(rowOf('Alice平台组', 'Claude 订阅'), 'sub-revoke')
     const d = await dialog()
     click([...d.querySelectorAll('button')].find((b) => b.textContent!.trim() === '撤销'))
     await dialogGone()
     await waitFor(() => rows().every((r) => (r.querySelector('[data-test=sub-extend], [data-test=sub-restore]') as HTMLButtonElement | null)?.disabled !== false))
     const mine = rowOf('Alice平台组', 'Claude 订阅')
-    expect(mine.querySelector('[data-test=sub-revoke]')!.hasAttribute('aria-busy')).toBe(true)
-    for (const r of rows()) for (const b of r.querySelectorAll('[data-test^=sub-]')) if (['sub-extend', 'sub-reset', 'sub-revoke', 'sub-restore'].includes(b.getAttribute('data-test')!)) expect((b as HTMLButtonElement).disabled).toBe(true)
+    expect(mine.querySelector('[data-test=sub-more]')!.hasAttribute('aria-busy')).toBe(true)
+    for (const r of rows()) for (const b of r.querySelectorAll('[data-test^=sub-]')) if (['sub-extend', 'sub-more', 'sub-restore'].includes(b.getAttribute('data-test')!)) expect((b as HTMLButtonElement).disabled).toBe(true)
     await waitFor(() => cell(rowOf('Alice平台组', 'Claude 订阅'), 'sub-status') === '已撤销')
     await waitFor(() => rows().every((r) => [...r.querySelectorAll('[data-test=sub-extend], [data-test=sub-restore]')].every((b) => !(b as HTMLButtonElement).disabled)))
   })

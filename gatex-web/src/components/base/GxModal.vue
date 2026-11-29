@@ -19,21 +19,21 @@
           :style="{ '--modal-width': widthPx }"
           @keydown="(e) => trapTab(e, dialogRef)"
         >
-          <!-- Header -->
+          <!-- Header (AIStack .app-dialog: 22/64/18/24, the close mark pinned at top 16 / right 20) -->
           <div class="modal-header">
             <h3 :id="dialogId" class="modal-title">
               {{ title }}
             </h3>
-            <button
-              v-if="showCloseButton"
-              type="button"
-              class="-mr-1.5 flex h-6 w-6 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover"
-              :aria-label="t('common.closeDialog')"
-              @click="emit('close')"
-            >
-              <GxIcon name="close" size="16px" />
-            </button>
           </div>
+          <button
+            v-if="showCloseButton"
+            type="button"
+            class="overlay-close modal-close"
+            :aria-label="t('common.closeDialog')"
+            @click="emit('close')"
+          >
+            <AntdIcon name="close" size="14px" />
+          </button>
 
           <!-- Body -->
           <div ref="modalBodyRef" class="modal-body">
@@ -57,7 +57,7 @@ let dialogIdCounter = 0
 <script setup lang="ts">
 import { computed, watch, ref, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxIcon } from '@/components/icons'
+import AntdIcon from './internal/AntdIcon.vue'
 import { useOverlayLayer } from './internal/overlayStack'
 import { FOCUSABLE, restoreFocus, trapTab } from './internal/focusTrap'
 
@@ -71,12 +71,15 @@ const modalBodyRef = ref<HTMLElement | null>(null)
 let previousActiveElement: HTMLElement | null = null
 let downOnOverlay = false
 
-type DialogSize = 'sm' | 'md' | 'lg'
+type DialogSize = 'sm' | 'md' | 'lg' | 'xl'
+
+/** AIStack components/ui/Modal.tsx MODAL_WIDTH */
+const MODAL_WIDTH: Record<DialogSize, number> = { sm: 384, md: 512, lg: 672, xl: 896 }
 
 interface Props {
   show: boolean
   title: string
-  /** sm=400px 确认/短提示，md=520px 标准表单，lg=720px 多分区表单 */
+  /** sm=384px 确认/短提示，md=512px 标准表单，lg=672px 多分区表单，xl=896px 宽内容 */
   size?: DialogSize
   closeOnEscape?: boolean
   closeOnClickOutside?: boolean
@@ -99,7 +102,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<Emits>()
 
-const widthPx = computed(() => ({ sm: '400px', md: '520px', lg: '720px' })[props.size])
+const widthPx = computed(() => `${MODAL_WIDTH[props.size]}px`)
 
 const { zIndex: layerZ, isTop } = useOverlayLayer(() => props.show, {
   close: () => emit('close'),

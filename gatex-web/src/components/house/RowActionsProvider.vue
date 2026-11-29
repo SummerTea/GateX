@@ -1,7 +1,7 @@
 <template>
   <slot />
   <GxModal :show="!!pending" :title="pending?.title ?? ''" size="sm" :close-on-escape="!busy" @close="cancel">
-    <p class="text-body text-fg-muted" data-test="confirm-message">{{ pending?.message }}</p>
+    <p class="text-body text-ink-600" data-test="confirm-message">{{ pending?.message }}</p>
     <template #footer>
       <GxButton :disabled="busy" data-test="confirm-cancel" @click="cancel">{{ t('common.cancel') }}</GxButton>
       <GxButton :variant="pending?.danger ? 'danger' : 'primary'" :loading="busy" data-test="confirm-ok" @click="confirm">

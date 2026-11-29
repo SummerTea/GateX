@@ -1,9 +1,9 @@
 <template>
-  <GxDrawer :show="show" :title="t('usage.detailTitle')" :size="bodyTabs ? 'lg' : 'md'" @close="emit('close')">
+  <GxDrawer :show="show" :title="t('usage.detailTitle')" :width="720" @close="emit('close')">
     <div v-if="shown" class="space-y-4" data-test="usage-detail-body">
       <PageHeader v-if="bodyTabs" :tabs="tabs" :active-tab="tab" @update:active-tab="onTab" />
       <template v-if="tab === 'overview'">
-        <p v-if="failed" class="rounded border border-warning-500 bg-warning-50 px-3 py-2 text-body" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</p>
+        <GxAlert v-if="failed" type="warning" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</GxAlert>
         <KeyValue label-width="112px" :items="overview" />
         <KeyValue label-width="112px" :items="tokens" />
         <KeyValue label-width="112px" :items="costs" />
@@ -20,7 +20,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { getUsageRecordBody, type UsageRecord } from '@/api/usageRecords'
-import { GxDrawer } from '@/components/base'
+import { GxAlert, GxDrawer } from '@/components/base'
 import { formatDateTime, formatNumber, KeyValue, PageHeader, type KeyValueItem, type PageTab } from '@/components/house'
 import UsageBodyView, { type BodyState } from './UsageBodyView.vue'
 import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'

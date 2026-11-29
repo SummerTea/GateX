@@ -1,21 +1,23 @@
 <template>
   <button
     type="button"
-    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-icon transition-colors hover:bg-canvas-hover hover:text-fg"
+    :class="['gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only', done && 'text-success-500']"
     :aria-label="label ?? t('house.copy.copy')"
     :title="label ?? t('house.copy.copy')"
     data-test="copy-button"
     @click.stop="copy"
   >
-    <GxIcon :name="done ? 'check' : 'copy'" :class="done && 'text-success-500'" />
+    <!-- AIStack copy icon: a small icon-only text button, its icon --icon (the success colour while "copied"); the label is the antd tooltip -->
+    <GxIcon :name="done ? 'check' : 'copy'" />
   </button>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
+import { installIconTooltips } from '@/components/base/internal/iconTooltip'
 import { copyText } from './clipboard'
 
 const props = defineProps<{
@@ -43,5 +45,6 @@ async function copy() {
   }
 }
 
+onMounted(installIconTooltips)
 onBeforeUnmount(() => clearTimeout(timer))
 </script>

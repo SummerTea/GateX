@@ -1,5 +1,5 @@
 <template>
-  <GxDrawer :show="show" :title="t('routing.accountsDrawer.title', { name: group?.name ?? '' })" size="lg" @close="emit('close')">
+  <GxDrawer :show="show" :title="t('routing.accountsDrawer.title', { name: group?.name ?? '' })" :width="920" @close="emit('close')">
     <div class="space-y-3">
       <div class="flex justify-end">
         <GxButton size="sm" :loading="loading" :aria-label="t('routing.accountsDrawer.refresh')" :title="t('routing.accountsDrawer.refresh')" data-test="accounts-refresh" @click="load">
@@ -63,9 +63,18 @@
             />
           </template>
           <template #cell-actions="{ row }">
-            <RouterLink :to="{ path: '/platform/providers', query: { search: row.name } }" class="text-body text-brand-500 hover:text-brand-600" data-test="provider-link">
-              {{ t('routing.accountsDrawer.providers') }}
-            </RouterLink>
+            <!-- AIStack DataTableActions: an action with an icon is an icon-only text button, its label the tooltip -->
+            <div class="flex items-center justify-start gap-1">
+              <RouterLink
+                :to="{ path: '/platform/providers', query: { search: row.name } }"
+                class="gx-btn gx-btn-text gx-btn-sm gx-btn-icon-only"
+                :aria-label="t('routing.accountsDrawer.providers')"
+                :title="t('routing.accountsDrawer.providers')"
+                data-test="provider-link"
+              >
+                <GxIcon name="export" />
+              </RouterLink>
+            </div>
           </template>
           <template #empty>
             <GxEmptyState :title="t('routing.accountsDrawer.empty')" data-test="accounts-empty" />
@@ -110,7 +119,7 @@ const columns = computed<Column[]>(() => [
   { key: 'priority', label: t('routing.accountsDrawer.col.priority'), class: 'text-right' },
   { key: 'concurrency', label: t('routing.accountsDrawer.col.concurrency'), class: 'text-right' },
   { key: 'load_factor', label: t('routing.accountsDrawer.col.loadFactor'), class: 'text-right' },
-  { key: 'actions', label: t('routing.accountsDrawer.col.actions'), class: 'text-right' }
+  { key: 'actions', label: t('routing.accountsDrawer.col.actions') }
 ])
 
 const statusText = (s: string): string => (['active', 'inactive', 'error'].includes(s) ? t(`routing.accountsDrawer.status.${s}`) : s)

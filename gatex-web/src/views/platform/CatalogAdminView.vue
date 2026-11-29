@@ -9,25 +9,27 @@
       </template>
     </PageHeader>
 
-    <div v-if="gatewayError" class="mb-4 flex items-center justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-gateway-error">
+    <GxAlert v-if="gatewayError" type="warning" class="mb-4" role="alert" data-test="catalog-gateway-error">
       <p class="min-w-0 font-medium">{{ t('catalogAdmin.gateway.loadFailed') }}</p>
-      <GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton></template>
+    </GxAlert>
 
-    <div v-else-if="gatewayIssue" class="mb-4 flex items-start justify-between gap-3 rounded border border-warning-500 bg-warning-50 px-3 py-2.5 text-body text-warning-700" role="alert" data-test="catalog-drift">
+    <GxAlert v-else-if="gatewayIssue" type="warning" class="mb-4" role="alert" data-test="catalog-drift">
       <div class="min-w-0">
         <p class="font-medium" data-test="drift-title">{{ gatewayIssue }}</p>
         <ul v-if="gateway?.drift.length" class="mt-1 space-y-0.5 text-caption">
           <li v-for="(d, i) in gateway.drift.slice(0, 5)" :key="i" class="truncate" :title="d.detail" data-test="drift-item">{{ t(`catalogAdmin.gateway.kind.${d.kind}`) }} {{ d.ref }} · {{ d.detail }}</li>
         </ul>
       </div>
-      <GxButton size="sm" :loading="reconciling" data-test="catalog-reconcile" @click="onReconcile">{{ t('catalogAdmin.gateway.reconcile') }}</GxButton>
-    </div>
+      <template #action><GxButton size="sm" :loading="reconciling" data-test="catalog-reconcile" @click="onReconcile">{{ t('catalogAdmin.gateway.reconcile') }}</GxButton></template>
+    </GxAlert>
 
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('catalogAdmin.filter.search')">
         <template #default="{ id }">
-          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('catalogAdmin.filter.searchPlaceholder')" autocomplete="off" />
+          <GxInput :id="id" v-model="list.filters.search" :placeholder="t('catalogAdmin.filter.searchPlaceholder')" autocomplete="off">
+            <template #prefix><GxIcon name="magnifier" /></template>
+          </GxInput>
         </template>
       </QueryField>
       <QueryField :label="t('catalogAdmin.filter.platform')">
@@ -80,7 +82,7 @@
             <span class="whitespace-nowrap tabular-nums">{{ formatDateTime(row.updated_at) }}</span>
           </template>
           <template #cell-actions="{ row }">
-            <RowActions :inline="{ key: 'edit', label: t('catalogAdmin.edit') }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
+            <RowActions :inline="{ key: 'edit', label: t('catalogAdmin.edit'), icon: 'pencil' }" :items="menuItems(row)" :handler="(k) => onAction(k, row)" />
           </template>
           <template #empty>
             <TableEmpty :error="list.error.value" :filtered="list.filtered.value" :title="t('catalogAdmin.empty')" @retry="list.reload" @reset="list.reset()" />
@@ -113,7 +115,7 @@ import {
   type CatalogStatus
 } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
@@ -152,7 +154,7 @@ const columns = computed<Column[]>(() => [
   { key: 'sources', label: t('catalogAdmin.col.sources') },
   { key: 'status', label: t('catalogAdmin.col.status') },
   { key: 'updated', label: t('catalogAdmin.col.updated') },
-  { key: 'actions', label: t('catalogAdmin.col.actions'), class: 'w-[132px] min-w-[132px] text-right' }
+  { key: 'actions', label: t('catalogAdmin.col.actions') }
 ])
 
 const all = computed(() => ({ value: '', label: t('keys.filter.all') }))
@@ -194,24 +196,24 @@ function menuItems(row: CatalogListItem): RowMenuItem[] {
   const items: RowMenuItem[] = []
   const pk = publishKind(row)
   if (gateway.value?.available && pk) {
-    items.push({ key: 'publish', label: t(`catalogAdmin.publish.${pk}`), confirm: { title: t(`catalogAdmin.publish.${pk}`), message: t(`catalogAdmin.publishMessage.${pk}`, { code: row.code }) } })
+    items.push({ key: 'publish', label: t(`catalogAdmin.publish.${pk}`), icon: 'rocket', confirm: { title: t(`catalogAdmin.publish.${pk}`), message: t(`catalogAdmin.publishMessage.${pk}`, { code: row.code }) } })
   }
   // Back to 仅授权成员: the grants kept from before come back into force.
   const accessMessage =
     next === 'granted' && row.grant_count > 0
       ? t('catalogAdmin.accessMessage.grantedRestore', { code: row.code, n: row.grant_count })
       : t(`catalogAdmin.accessMessage.${next}`, { code: row.code })
-  items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: accessMessage } })
+  items.push({ key: `access-${next}`, label: t(`catalogAdmin.setAccess.${next}`), icon: next === 'granted' ? 'lock' : 'unlock', confirm: { title: t(`catalogAdmin.setAccess.${next}`), message: accessMessage } })
   // Who holds a 仅授权成员 model is managed on 模型授权 (团队), opened on this model.
-  if (row.access === 'granted') items.push({ key: 'grants', label: t('catalogAdmin.grantMembers') })
+  if (row.access === 'granted') items.push({ key: 'grants', label: t('catalogAdmin.grantMembers'), icon: 'shieldCheck' })
   if (gateway.value?.available && row.status === 'published') {
-    items.push({ key: 'delist', label: t('catalogAdmin.delist'), danger: true, confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
+    items.push({ key: 'delist', label: t('catalogAdmin.delist'), icon: 'stop', danger: true, confirm: { title: t('catalogAdmin.delist'), message: t('catalogAdmin.delistMessage', { code: row.code }) } })
   }
   if (gateway.value?.available && (row.status === 'draft' || row.status === 'delisted') && row.pending_action === 'publish') {
-    items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
+    items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), icon: 'closeCircle', confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
   }
   if (row.status === 'draft' && !row.code_locked && !row.pending_action) {
-    items.push({ key: 'delete', label: t('catalogAdmin.delete'), danger: true, confirm: { title: t('catalogAdmin.delete'), message: t('catalogAdmin.deleteMessage', { code: row.code }) } })
+    items.push({ key: 'delete', label: t('catalogAdmin.delete'), icon: 'trash', danger: true, confirm: { title: t('catalogAdmin.delete'), message: t('catalogAdmin.deleteMessage', { code: row.code }) } })
   }
   return items
 }

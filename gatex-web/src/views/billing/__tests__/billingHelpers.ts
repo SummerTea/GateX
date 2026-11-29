@@ -29,7 +29,7 @@ export async function openBilling(email: string, url: string, index = 0, setup?:
   return { router, session, cap, get }
 }
 
-const rowsOf = (table: string) => $$(`[data-test=${table}] tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.animate-pulse') && !r.querySelector('[data-test^=list-]'))
+const rowsOf = (table: string) => $$(`[data-test=${table}] tbody tr`).filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
 export const tableRows = rowsOf
 export const cellsOf = (r: Element) => [...r.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
 export const text = (sel: string): string => (document.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()

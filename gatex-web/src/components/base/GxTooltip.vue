@@ -120,7 +120,7 @@ onBeforeUnmount(detach)
   >
     <!-- Trigger Icon -->
     <slot name="trigger">
-      <GxIcon name="questionCircle" size="16px" class="cursor-help text-icon transition-colors hover:text-brand-500" />
+      <GxIcon name="information" size="14px" class="cursor-help text-tertiary transition-colors hover:text-brand-500" />
     </slot>
 
     <!-- Teleport to body to escape modal overflow clipping -->
@@ -131,10 +131,10 @@ onBeforeUnmount(detach)
         v-show="show"
         role="tooltip"
         :class="[
-          'fixed z-[99999] -translate-x-1/2 -translate-y-full rounded bg-ink-800 p-2.5 text-caption text-white shadow-modal selection:bg-brand-200 selection:text-ink-900 before:absolute before:inset-x-0 before:top-full before:h-3',
+          'gx-tooltip fixed z-[99999] -translate-x-1/2 -translate-y-full selection:bg-brand-200 selection:text-ink-900 before:absolute before:inset-x-0 before:top-full before:h-3',
           props.widthClass,
         ]"
-        :style="{ top: `calc(${tooltipStyle.top} - 8px)`, left: tooltipStyle.left }"
+        :style="{ top: `calc(${tooltipStyle.top} - 12px)`, left: tooltipStyle.left }"
         @mouseleave="onTooltipLeave"
       >
         <button
@@ -147,7 +147,7 @@ onBeforeUnmount(detach)
           <GxIcon name="close" size="14px" />
         </button>
         <slot>{{ content }}</slot>
-        <div class="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 bg-ink-800"></div>
+        <div class="gx-tooltip-arrow"></div>
       </div>
     </Teleport>
   </div>

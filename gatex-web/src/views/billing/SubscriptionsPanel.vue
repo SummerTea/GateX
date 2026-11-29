@@ -1,29 +1,26 @@
 <template>
   <div class="flex flex-col gap-4" data-test="subscriptions">
-    <!-- On a phone the filters take the width and the assign buttons go below them; on a wide screen they share the search button's bottom line. -->
-    <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-      <QueryFilter class="w-full min-w-0 lg:flex-1" @search="list.search" @reset="list.reset()">
-        <QueryField :label="t('billing.subs.member')">
-          <template #default="{ id }">
-            <MemberSelect :id="id" :model-value="list.filters.user" :root-id="rootId" include-removed clearable :fallback-label="filterLabel" :placeholder="t('billing.subs.allMembers')" :aria-label="t('billing.subs.member')" data-test="member-filter" @update:model-value="(v) => list.apply({ user: v })" />
-          </template>
-        </QueryField>
-        <QueryField :label="t('billing.subs.group')">
-          <template #default="{ id }">
-            <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group ?? ''" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
-          </template>
-        </QueryField>
-        <QueryField :label="t('billing.subs.col.status')">
-          <template #default="{ id }">
-            <GxSelect :id="id" :aria-label="t('billing.subs.col.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" data-test="status-filter" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
-          </template>
-        </QueryField>
-      </QueryFilter>
-      <div class="flex shrink-0 items-center gap-2">
+    <QueryFilter @search="list.search" @reset="list.reset()">
+      <QueryField :label="t('billing.subs.member')">
+        <template #default="{ id }">
+          <MemberSelect :id="id" :model-value="list.filters.user" :root-id="rootId" include-removed clearable :fallback-label="filterLabel" :placeholder="t('billing.subs.allMembers')" :aria-label="t('billing.subs.member')" data-test="member-filter" @update:model-value="(v) => list.apply({ user: v })" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('billing.subs.group')">
+        <template #default="{ id }">
+          <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group ?? ''" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('billing.subs.col.status')">
+        <template #default="{ id }">
+          <GxSelect :id="id" :aria-label="t('billing.subs.col.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" data-test="status-filter" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
+        </template>
+      </QueryField>
+      <template #extra>
         <GxButton :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-team-open" @click="teamOpen = true">{{ t('billing.subs.assignTeam') }}</GxButton>
         <GxButton variant="primary" :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-open" @click="assignOpen = true">{{ t('billing.subs.assign') }}</GxButton>
-      </div>
-    </div>
+      </template>
+    </QueryFilter>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="subscriptions-table">
       <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">

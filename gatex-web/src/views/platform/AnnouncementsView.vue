@@ -1,14 +1,5 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxButton variant="primary" data-test="ann-create" @click="openForm(null)">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('announce.admin.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
-
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
         <template #default="{ id }">
@@ -22,6 +13,12 @@
           <GxSelect :id="id" :aria-label="t('announce.admin.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" data-test="ann-create" @click="openForm(null)">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('announce.admin.create') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>
@@ -82,7 +79,7 @@ import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import { createNativeResolver, resolvedName } from '@/composables/nativeUsers'
 import { GxButton, GxDataTable, GxDrawer, GxInput, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, showEmailUnder, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, QueryField, QueryFilter, RowActions, RowActionsProvider, showEmailUnder, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'

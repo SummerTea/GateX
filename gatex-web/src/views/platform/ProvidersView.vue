@@ -1,19 +1,5 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxDropdown align="right" :items="createItems" @select="(k) => openCreate(k as OnboardKind)">
-          <template #trigger="{ open }">
-            <GxButton variant="primary" data-test="provider-create">
-              <template #icon><GxIcon name="plus" /></template>
-              {{ t('platform.providers.create') }}
-              <GxIcon name="chevronDown" :class="['ml-1', open && 'rotate-180']" />
-            </GxButton>
-          </template>
-        </GxDropdown>
-      </template>
-    </PageHeader>
-
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.providers.filter.search')">
         <template #default="{ id }">
@@ -37,6 +23,17 @@
           <GxSelect :id="id" :model-value="list.filters.group" :options="groupOptions" :searchable="false" @update:model-value="(v) => list.apply({ group: v === null ? '' : String(v) })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxDropdown align="right" :items="createItems" @select="(k) => openCreate(k as OnboardKind)">
+          <template #trigger="{ open }">
+            <GxButton variant="primary" data-test="provider-create">
+              <template #icon><GxIcon name="plus" /></template>
+              {{ t('platform.providers.create') }}
+              <GxIcon name="chevronDown" :class="['ml-1', open && 'rotate-180']" />
+            </GxButton>
+          </template>
+        </GxDropdown>
+      </template>
     </QueryFilter>
 
     <div class="mb-3" data-test="kind-filter">
@@ -122,7 +119,7 @@ import { errorMessage } from '@/api/errors'
 import { listProviders, PROVIDER_KINDS, PROVIDER_PLATFORMS, recoverProvider, type ProviderItem, type ProviderKind, type ProviderModel, type ProviderPlatform } from '@/api/providers'
 import { listAllGroups } from '@/api/team'
 import { GxButton, GxDataTable, GxDropdown, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, GxToggle, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { enumField, textField } from '@/composables/listFields'

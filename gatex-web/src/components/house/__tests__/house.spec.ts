@@ -51,6 +51,41 @@ describe('QueryFilter (AIStack QueryFilter.tsx / DataTable.tsx DataTableFilterAc
     expect($('[data-test=query-filter-actions]')!.className).toContain('shrink-0')
   })
 
+  it('the extra slot (page-level actions) sits in the same row as the fields and actions, pushed to the far right', () => {
+    mountReal(
+      defineComponent({
+        setup: () => () =>
+          h(
+            QueryFilter,
+            { onSearch: vi.fn(), onReset: vi.fn() },
+            {
+              default: () => h(QueryField, { label: '搜索' }, { default: ({ id }: { id: string }) => h(GxInput, { id, modelValue: '' }) }),
+              extra: () => h('button', { type: 'button', 'data-test': 'page-action' }, '新建')
+            }
+          )
+      })
+    )
+    const extra = $('[data-test=query-filter-extra]')!
+    expect(extra.className).toContain('ml-auto')
+    expect(extra.querySelector('[data-test=page-action]')).not.toBeNull()
+    // one row: the fields group, the actions group and the extra group are siblings in the same flex container
+    const row = extra.parentElement!
+    expect(row.className).toContain('flex')
+    const kids = Array.from(row.children)
+    expect(kids).toHaveLength(3)
+    expect(kids[1]).toBe($('[data-test=query-filter-actions]'))
+    expect(kids[2]).toBe(extra)
+    // the fields do not grow, so 重置 / 搜索 follow them instead of being pushed away
+    expect(kids[0].className).not.toContain('flex-1')
+    // the page action is not a submit button
+    expect(extra.querySelector('button')!.getAttribute('type')).toBe('button')
+  })
+
+  it('without the extra slot there is no extra group', () => {
+    host()
+    expect($('[data-test=query-filter-extra]')).toBeNull()
+  })
+
   it('has no toggle when there are no extra fields', () => {
     host()
     expect($$('[data-test=query-filter-actions] button')).toHaveLength(2)

@@ -7,12 +7,6 @@
           <TeamPicker id="members-team" :model-value="teamId" :teams="scope.teams.value" :aria-label="t('team.members.team')" @update:model-value="onTeam" />
         </div>
       </template>
-      <template #actions>
-        <GxButton variant="primary" :disabled="scope.teams.value.length === 0" data-test="add-member" @click="addOpen = true">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('team.members.add') }}
-        </GxButton>
-      </template>
     </PageHeader>
 
     <QueryFilter @search="list.search" @reset="list.reset(['team'])">
@@ -41,6 +35,12 @@
           </label>
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" :disabled="scope.teams.value.length === 0" data-test="add-member" @click="addOpen = true">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('team.members.add') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>

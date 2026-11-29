@@ -15,7 +15,7 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const rows = () => $$('[data-test=users-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
-const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
+const rowOf = (email: string) => rows().find((r) => r.querySelector('[data-test=user-email]')!.textContent === email)!
 const balanceOf = (email: string) => rowOf(email).querySelector('[data-test=user-balance]')!.textContent
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const modal = () => $('.modal-content')

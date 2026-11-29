@@ -1,14 +1,5 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxButton variant="primary" data-test="catalog-create" @click="openCreate">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('catalogAdmin.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
-
     <GxAlert v-if="gatewayError" type="warning" class="mb-4" role="alert" data-test="catalog-gateway-error">
       <p class="min-w-0 font-medium">{{ t('catalogAdmin.gateway.loadFailed') }}</p>
       <template #action><GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton></template>
@@ -42,6 +33,12 @@
           <GxSelect :id="id" :model-value="list.filters.status" :options="statusOptions" :searchable="false" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" data-test="catalog-create" @click="openCreate">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('catalogAdmin.create') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>
@@ -116,7 +113,7 @@ import {
 } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxAlert, GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'

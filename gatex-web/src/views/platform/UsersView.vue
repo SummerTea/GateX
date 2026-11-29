@@ -1,13 +1,12 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxButton variant="primary" data-test="user-create" @click="createOpen = true">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('platform.users.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
+    <!-- AIStack /admin/users: four figures above the toolbar (the list total; the balance figures of the current page). -->
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" data-test="user-stats">
+      <GxStatCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="list.total.value" :icon="statIcons.total" />
+      <GxStatCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="stats.balance" :format-value="(v) => formatMoney(Number(v), 4)" :icon="statIcons.balance" icon-variant="success" />
+      <GxStatCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="stats.funded" :icon="statIcons.funded" />
+      <GxStatCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="stats.debt" :icon="statIcons.debt" icon-variant="danger" />
+    </div>
 
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
@@ -22,13 +21,25 @@
           <GxSelect :id="id" :aria-label="t('platform.users.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" data-test="user-create" @click="createOpen = true">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('platform.users.create') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>
       <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="users-table">
         <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">
-          <template #cell-email="{ row }"><span class="font-medium text-fg">{{ row.email }}</span></template>
-          <template #cell-name="{ row }">{{ row.display_name || '-' }}</template>
+          <!-- AIStack 用户 column: a round avatar and the name (the e-mail when there is none); 联系方式 carries the e-mail. -->
+          <template #cell-user="{ row }">
+            <div class="flex min-w-0 items-center gap-3">
+              <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600" data-test="user-avatar"><GxIcon name="human" /></span>
+              <span class="min-w-0 truncate font-medium text-fg" data-test="user-name">{{ row.display_name || row.email }}</span>
+            </div>
+          </template>
+          <template #cell-email="{ row }"><span data-test="user-email">{{ row.email }}</span></template>
           <template #cell-status="{ row }">
             <div class="flex flex-wrap items-center gap-2">
               <!-- A person who is in no team yet is "disabled" on the server with the reason no_team: shown as what it is, not as 已停用. -->
@@ -97,16 +108,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, h, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { deleteUser, forceLogoutPerson, listPersonMemberships, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo, PersonListItem } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatCard, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
+  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
-import { GxIcon } from '@/components/icons'
+import { GxIcon, type GxIconName } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
@@ -116,6 +127,7 @@ import TransfersDrawer from '@/views/team/TransfersDrawer.vue'
 import PersonMembershipsDrawer from './PersonMembershipsDrawer.vue'
 import { heldLabels, settleHeld } from './settle'
 import UserCreateDialog from './UserCreateDialog.vue'
+import { pageBalanceStats } from './userStats'
 
 const { t, te } = useI18n()
 const toast = useToast()
@@ -137,9 +149,14 @@ const list = useListPage({
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
 
+const stats = computed(() => pageBalanceStats(list.items.value))
+// GxStatCard takes a component: a functional one that draws the named icon.
+const statIcon = (name: GxIconName) => () => h(GxIcon, { name })
+const statIcons = { total: statIcon('group'), balance: statIcon('wallet'), funded: statIcon('addCircle'), debt: statIcon('subtractCircle') }
+
 const columns = computed<Column[]>(() => [
-  { key: 'email', label: t('team.members.email') },
-  { key: 'name', label: t('team.members.name') },
+  { key: 'user', label: t('platform.users.col.user') },
+  { key: 'email', label: t('platform.users.col.contact') },
   { key: 'status', label: t('team.members.status') },
   { key: 'membership_count', label: t('platform.users.membershipCount'), class: 'text-right' },
   { key: 'balance', label: t('platform.users.balance'), class: 'text-right' },

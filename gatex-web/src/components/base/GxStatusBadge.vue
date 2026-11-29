@@ -1,9 +1,6 @@
 <template>
-  <!-- antd Badge status: a 6px dot, 8px before the text -->
-  <div class="flex items-center gap-2">
-    <span :class="['inline-block h-1.5 w-1.5 shrink-0 rounded-full', dotClass]"></span>
-    <span class="text-body text-fg">{{ label }}</span>
-  </div>
+  <!-- AIStack Badge (globals.css .pill): a rounded-full tag, tone/15 fill, 1px tone/20 ring, 12px medium text -->
+  <span :class="['inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1', toneClass]">{{ label }}</span>
 </template>
 
 <script setup lang="ts">
@@ -14,20 +11,20 @@ const props = defineProps<{
   label: string
 }>()
 
-const dotClass = computed(() => {
+const toneClass = computed(() => {
   switch (props.status) {
     case 'active':
     case 'success':
-      return 'bg-success-500'
+      return 'bg-success-500/15 text-success-600 ring-success-500/20'
     case 'disabled':
     case 'inactive':
     case 'warning':
-      return 'bg-warning-500'
+      return 'bg-warning-500/15 text-warning-600 ring-warning-500/20'
     case 'error':
     case 'danger':
-      return 'bg-danger-500'
+      return 'bg-danger-500/15 text-danger-600 ring-danger-500/20'
     default:
-      return 'bg-ink-300'
+      return 'bg-ink-100 text-ink-700 ring-ink-200'
   }
 })
 </script>

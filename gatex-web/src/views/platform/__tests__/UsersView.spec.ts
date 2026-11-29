@@ -210,8 +210,30 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     })
     await r
     await waitFor(() => !!$('[data-test=list-error]'))
+    // a failed load is not a zero: the stat cards show a dash
+    for (const k of ['stat-total', 'stat-balance', 'stat-funded', 'stat-debt']) expect(statValue(k)).toBe('-')
     click(btn('重试', $('[data-test=list-error]')!))
     await waitFor(() => emails().length > 0)
+    expect(statValue('stat-total')).not.toBe('-')
+  })
+
+  it('a disabled person is a red pill, 待改密 is a warning pill, an enabled one green', async () => {
+    await mount()
+    click(await menuItem(rowOf('bob@gatex.dev').querySelector('[data-test=row-more]')!, '停用'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=user-state]')!.className.includes('danger'))
+    expect(rowOf('alice@gatex.dev').querySelector('[data-test=user-state]')!.className).toContain('success')
+    const mustChange = $$('[data-test=must-change]')
+    for (const el of mustChange) expect(el.className).toMatch(/rounded-full.*warning|warning.*rounded-full/)
+  })
+
+  it('a person without a display name shows the local part of the e-mail as the name; the contact keeps the full e-mail', async () => {
+    await mount('admin@gatex.dev', '/platform/users', async () => {
+      await team.createMember(1, { email: 'noname.person@example.com', role: 'team_member' })
+    })
+    const r = rowOf('noname.person@example.com')
+    expect(r.querySelector('[data-test=user-name]')!.textContent).toBe('noname.person')
   })
 })
 

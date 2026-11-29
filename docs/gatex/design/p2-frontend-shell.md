@@ -277,7 +277,7 @@ src/main.ts App.vue
 | layout shell | AppSidebar, TeamSwitcher, TopBar, Dropdown | `GET /gatex/auth/me`; logout calls `POST /auth/logout` (`api/auth.ts:204-217`) and then `/gatex/auth/logout` |
 | `/403`, `/:pathMatch(.*)*` | EmptyState, Button | — |
 | `/dashboard` (member) | Page, PageHeader, StatCard ×4 | `getDashboardStats` → `/usage/dashboard/stats` (`api/usage.ts:260`) |
-| `/keys` (member) — reference implementation of the house pattern (top-bar title, `PageHeader`, `DataTable` + `QueryFilter`, inline action + "more") | Page, PageHeader (primary action "新建"), QueryFilter (search, status, group), DataTable, Pagination (20), RowActions (inline 编辑; more: 启用/停用, 删除), KeyFormDrawer (600), ConfirmDialog, GroupTag | `list` (`api/keys.ts:17-36`), `create` (`:60-99`), `update` (`:109`), `toggleStatus` (`:156`), `deleteKey` (`:145`), `getAvailable` → `/groups/available` (`api/groups.ts:16`) |
+| `/keys` (member) — reference implementation of the house pattern (top-bar title, `DataTable` + `QueryFilter` with the primary action 新建 in its `#extra` slot, inline action + "more") | Page, PageHeader (scope text only), QueryFilter (search, status, group; `#extra`: 新建), DataTable, Pagination (20), RowActions (inline 编辑; more: 启用/停用, 删除), KeyFormDrawer (600), ConfirmDialog, GroupTag | `list` (`api/keys.ts:17-36`), `create` (`:60-99`), `update` (`:109`), `toggleStatus` (`:156`), `deleteKey` (`:145`), `getAvailable` → `/groups/available` (`api/groups.ts:16`) |
 
 ---
 

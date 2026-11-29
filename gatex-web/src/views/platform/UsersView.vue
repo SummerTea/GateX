@@ -1,11 +1,11 @@
 <template>
   <Page>
     <!-- AIStack /admin/users: four figures above the toolbar (the list total; the balance figures of the current page). -->
-    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" data-test="user-stats">
-      <MetricCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="list.total.value.toLocaleString()" icon="group" />
-      <MetricCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="formatMoney(stats.balance, 4)" icon="wallet" />
-      <MetricCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="stats.funded.toLocaleString()" icon="addCircle" />
-      <MetricCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="stats.debt.toLocaleString()" icon="subtractCircle" />
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" :class="refreshing && 'opacity-60'" data-test="user-stats">
+      <MetricCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="statsReady ? list.total.value.toLocaleString() : '-'" icon="group" />
+      <MetricCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="statsReady ? formatMoney(stats.balance, 4) : '-'" icon="wallet" />
+      <MetricCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="statsReady ? stats.funded.toLocaleString() : '-'" icon="addCircle" />
+      <MetricCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="statsReady ? stats.debt.toLocaleString() : '-'" icon="subtractCircle" />
     </div>
 
     <QueryFilter @search="list.search" @reset="list.reset()">
@@ -36,7 +36,7 @@
           <template #cell-user="{ row }">
             <div class="flex min-w-0 items-center gap-3">
               <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600" data-test="user-avatar"><GxIcon name="human" /></span>
-              <span class="min-w-0 truncate font-medium text-fg" data-test="user-name">{{ row.display_name || row.email }}</span>
+              <span class="min-w-0 truncate font-medium text-fg" data-test="user-name">{{ row.display_name || row.email.split('@')[0] }}</span>
             </div>
           </template>
           <template #cell-email="{ row }"><span data-test="user-email">{{ row.email }}</span></template>
@@ -45,10 +45,10 @@
               <!-- A person who is in no team yet is "disabled" on the server with the reason no_team: shown as what it is, not as 已停用. -->
               <GxStatusBadge v-if="row.status !== 'active' && row.disabled_reason === 'no_team'" status="inactive" :label="t('platform.users.noTeam')" data-test="no-team" />
               <template v-else>
-                <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`platform.users.state.${row.status}`)" />
+                <GxStatusBadge :status="row.status === 'active' ? 'active' : 'error'" :label="t(`platform.users.state.${row.status}`)" data-test="user-state" />
                 <span v-if="row.disabled_reason" class="text-caption text-fg-muted" data-test="disabled-reason">{{ reasonText(row.disabled_reason) }}</span>
               </template>
-              <GxTag v-if="row.must_change_password" tone="warning" data-test="must-change">{{ t('platform.users.mustChange') }}</GxTag>
+              <GxStatusBadge v-if="row.must_change_password" status="warning" :label="t('platform.users.mustChange')" data-test="must-change" />
             </div>
           </template>
           <template #cell-membership_count="{ row }"><span class="tabular-nums" data-test="membership-count">{{ (row as PersonListItem).membership_count }}</span></template>
@@ -113,7 +113,7 @@ import { useI18n } from 'vue-i18n'
 import { deleteUser, forceLogoutPerson, listPersonMemberships, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo, PersonListItem } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import {
   formatDateTime, formatMoney, MetricCard, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
@@ -149,6 +149,8 @@ const list = useListPage({
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
 
+/** No figures before the first load and after a failed one (the list is then empty, not zero). */
+const statsReady = computed(() => !initialLoading.value && !list.error.value)
 const stats = computed(() => pageBalanceStats(list.items.value))
 const columns = computed<Column[]>(() => [
   { key: 'user', label: t('platform.users.col.user') },

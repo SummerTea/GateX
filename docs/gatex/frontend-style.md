@@ -53,6 +53,9 @@ node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
 | 空态 | 表格走 `GxDataTable` 默认；卡片和图表用 `GxEmpty` |
 | 加载 | `GxSkeleton` / `gx-skeleton`（AIStack shimmer） |
 | 筛选行 | `QueryFilter` + `QueryField`（无字段标题，名称进占位；关键词框用 `GxSearchInput`，带放大镜）；抽屉里的筛选也用它，放不下的字段进「更多」 |
+| 页面级操作（新建…） | 有筛选行的页面放进 `QueryFilter` 的 `#extra` 槽：与字段、重置 / 搜索同一行，靠最右；`PageHeader` 的 `#actions` 只用于没有筛选行的页面。窄屏重置 / 搜索换到字段下方，`#extra` 仍在右上 |
+| 状态 / 角色标签 | 表格里的状态一律用药丸式 `GxStatusBadge`（AIStack Badge：`tone/15` 底、1px `tone/20` 环；警告、危险文字深一档以达到 AA 对比度），表格里与状态并列的小标签（如待改密）同样用它；`GxTag` 是 antd 边框标签，用于分组名等非状态内容 |
+| 指标卡 | `MetricCard`（AIStack 用户页：左侧 40px 图标块、右侧标签 + 数字的紧凑横卡）用于列表页顶部的几项汇总；仪表盘里带趋势、提示的大卡用 `GxStatCard` |
 | 403 / 404 | `views/errors/ErrorPage.vue`（AIStack `/forbidden`：不带外壳、灰底居中，路由 `layout: 'blank'`） |
 
 ## 3. 闸门

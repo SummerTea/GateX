@@ -6,7 +6,7 @@
     </span>
     <div class="min-w-0">
       <div class="text-xs text-ink-500" data-test="stat-title">{{ title }}</div>
-      <div class="truncate text-xl font-semibold" data-test="stat-value">{{ value }}</div>
+      <div class="truncate text-xl font-semibold" :title="value" data-test="stat-value">{{ value }}</div>
     </div>
   </div>
 </template>

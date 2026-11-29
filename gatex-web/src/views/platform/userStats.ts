@@ -14,8 +14,13 @@ export function pageBalanceStats(rows: ReadonlyArray<{ balance?: unknown }>): Pa
     const b = row.balance
     if (typeof b !== 'number' || !Number.isFinite(b)) continue
     stats.balance += b
-    if (b > 0) stats.funded++
-    else if (b < 0) stats.debt++
+    // the sign of what the cell shows (four decimals): 0.00003 reads $0.0000 and is neither funded nor in debt
+    // (rounded on the magnitude, as the figure is, so -0.00005 reads -$0.0001)
+    const shown = Math.round(Math.abs(b) * 1e4)
+    if (shown > 0) {
+      if (b > 0) stats.funded++
+      else stats.debt++
+    }
   }
   return stats
 }

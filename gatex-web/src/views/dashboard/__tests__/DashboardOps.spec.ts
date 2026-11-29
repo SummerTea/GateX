@@ -37,7 +37,7 @@ const ready = async () => {
   await flushPromises()
 }
 
-async function mount(url = '/platform/dashboard', setup?: () => void) {
+async function mount(url = '/platform/dashboard?range=24h', setup?: () => void) {
   cap = captureRequests()
   const r = await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, url, async () => setup?.())
   await ready()
@@ -121,7 +121,7 @@ describe('仪表盘 · 运维面板', () => {
   })
 
   it('errors unavailable: a dash with the reason, never "no errors"; the other panels are as they are', async () => {
-    await mount('/platform/dashboard', () => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
+    await mount('/platform/dashboard?range=24h',() => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
     const box = $('[data-test=dash-error-days-unavailable]')!
     expect(box.textContent!.trim()).toBe('—')
     expect(box.getAttribute('title')).toContain('运维监控未开启')
@@ -130,7 +130,7 @@ describe('仪表盘 · 运维面板', () => {
   })
 
   it('the error days fail: only that panel is an error, and its retry reads it again', async () => {
-    await mount('/platform/dashboard', () => setMockFault({ method: 'GET', path: ERROR_DAYS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await mount('/platform/dashboard?range=24h',() => setMockFault({ method: 'GET', path: ERROR_DAYS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
     expect($('[data-test=dash-error-days-error]')).toBeTruthy()
     expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
     click($('[data-test=dash-error-days-error] button'))
@@ -179,7 +179,7 @@ describe('仪表盘 · 运维面板: the window', () => {
     const counts = () => OPS_READS.map((n) => ops(n).length)
     expect(counts()).toEqual([1, 1, 1, 1])
     // the granularity: the trends of the dashboard are read again, the ops panels are not
-    click($('[data-test=dash-granularity] [data-value=day]'))
+    await pickOption('dash-granularity', '按天')
     await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/latency-trend').length === 2)
     await flushPromises()
     expect(counts()).toEqual([1, 1, 1, 1])
@@ -218,7 +218,7 @@ describe('仪表盘 · 运维面板: the window', () => {
       setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', delayMs: 600, times: 1 })
     })
     await waitFor(() => ops('dashboard/snapshot-v2').length === 1)
-    await pickOption('dash-preset', '昨天')
+    click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
     await ready()
     await new Promise((r) => setTimeout(r, 700))
@@ -250,7 +250,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   const boom = (path: string) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
 
   it('the latency fails: its box says so and retries; the rest of the page is whole', async () => {
-    await mount('/platform/dashboard', () => boom('/admin/ops/dashboard/latency-histogram'))
+    await mount('/platform/dashboard?range=24h',() => boom('/admin/ops/dashboard/latency-histogram'))
     expect($('[data-test=ops-latency-error]')).toBeTruthy()
     expect($('[data-test=ops-throughput-trend] [data-test=chart-multi]')).toBeTruthy()
     expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
@@ -265,7 +265,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the alerts fail: only the alert table is an error, and its retry reads it again', async () => {
-    await mount('/platform/dashboard', () => boom('/admin/ops/alert-events'))
+    await mount('/platform/dashboard?range=24h',() => boom('/admin/ops/alert-events'))
     expect($('[data-test=dash-alerts-error]')).toBeTruthy()
     expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
     click($('[data-test=dash-alerts-error] button'))
@@ -274,7 +274,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the errors fail: the distribution is an error, the trends are not', async () => {
-    await mount('/platform/dashboard', () => boom(ERROR_DAYS))
+    await mount('/platform/dashboard?range=24h',() => boom(ERROR_DAYS))
     expect($('[data-test=dash-error-days-error]')).toBeTruthy()
     expect($('[data-test=ops-error-trend-error]')).toBeNull()
     click($('[data-test=dash-error-days-error] button'))
@@ -282,7 +282,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the snapshot fails: the two trends (one read) are errors, each with its retry; the other three are whole', async () => {
-    await mount('/platform/dashboard', () => boom('/admin/ops/dashboard/snapshot-v2'))
+    await mount('/platform/dashboard?range=24h',() => boom('/admin/ops/dashboard/snapshot-v2'))
     expect($('[data-test=ops-snapshot-error]')).toBeTruthy()
     expect($('[data-test=ops-error-trend-error]')).toBeTruthy()
     expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
@@ -292,20 +292,20 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the rule names failing to load does not fail the alert table: a row names its rule `#id`', async () => {
-    await mount('/platform/dashboard', () => boom('/admin/ops/alert-rules'))
+    await mount('/platform/dashboard?range=24h',() => boom('/admin/ops/alert-rules'))
     expect($('[data-test=dash-alerts-error]')).toBeNull()
     expect($$('[data-test=dash-alert]')[0].textContent).toContain('#1')
   })
 
   it('ops monitoring switched off: no panels and no ops read; the rest of the dashboard is there', async () => {
-    await mount('/platform/dashboard', () => setMockFlags({ ops_monitoring_enabled: false }))
+    await mount('/platform/dashboard?range=24h',() => setMockFlags({ ops_monitoring_enabled: false }))
     expect($('[data-test=dash-ops]')).toBeNull()
     for (const name of OPS_READS) expect(ops(name), name).toHaveLength(0)
     expect($('[data-test=dash-users-table]')).toBeTruthy()
   })
 
   it('the switch answers 404 OPS_DISABLED although the flags said on: the block closes', async () => {
-    await mount('/platform/dashboard', () => {
+    await mount('/platform/dashboard?range=24h',() => {
       for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
     })
     await waitFor(() => !$('[data-test=dash-ops]'))
@@ -355,7 +355,7 @@ describe('仪表盘 · 运维面板: the server\'s zone', () => {
   })
 
   it('the day columns are the days of the server', async () => {
-    await mount('/platform/dashboard', () => setMockServerTimezone(SERVER))
+    await mount('/platform/dashboard?range=24h',() => setMockServerTimezone(SERVER))
     const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title')!.split('\n')[0])
     expect(titles).toContain(dayText(Date.now() - 3 * 60_000, SERVER))
   })
@@ -370,7 +370,7 @@ describe('仪表盘 · 运维面板: the server\'s zone', () => {
 
 describe('仪表盘 · 运维面板: while the page is open', () => {
   it('the switch turned on: the block appears and reads (it does not stay a skeleton)', async () => {
-    await mount('/platform/dashboard', () => setMockFlags({ ops_monitoring_enabled: false }))
+    await mount('/platform/dashboard?range=24h',() => setMockFlags({ ops_monitoring_enabled: false }))
     expect($('[data-test=dash-ops]')).toBeNull()
     setMockFlags({ ops_monitoring_enabled: true })
     await useFeaturesStore().refreshAdmin()
@@ -379,7 +379,7 @@ describe('仪表盘 · 运维面板: while the page is open', () => {
   })
 
   it('refused by the endpoints, then turned on: the block comes back and reads', async () => {
-    await mount('/platform/dashboard', () => {
+    await mount('/platform/dashboard?range=24h',() => {
       for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
       setMockFlags({ ops_monitoring_enabled: false })
     })

@@ -16,7 +16,7 @@ import { GxSkeleton } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact, formatNumber } from '@/components/house'
-import { msText, type TrendRow } from '../dashboardMetrics'
+import { formatTokens, msText, msTick, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
@@ -35,7 +35,7 @@ const cards = computed(() => {
   const some = (f: (r: TrendRow) => boolean): boolean => rows.some(f)
   const token: ChartSeries[] = some((r) => r.totalTokens > 0)
     ? [
-        { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input) },
+        { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input), formatTick: formatTokens },
         { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
         { key: 'cacheWrite', label: t('dash.trend.cacheWrite'), points: pick((r) => r.cacheCreation) },
         { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 }
@@ -45,7 +45,7 @@ const cards = computed(() => {
   const latency: ChartSeries[] =
     lat.some((r) => r.avgTtft !== null || r.avgDuration !== null)
       ? [
-          { key: 'ttft', label: t('dash.trend.avgTtft'), points: lat.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })) },
+          { key: 'ttft', label: t('dash.trend.avgTtft'), points: lat.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatTick: msTick },
           { key: 'duration', label: t('dash.trend.avgDuration'), points: lat.map((r) => ({ label: r.label, value: r.avgDuration ?? Number.NaN })), colour: 2 }
         ]
       : []

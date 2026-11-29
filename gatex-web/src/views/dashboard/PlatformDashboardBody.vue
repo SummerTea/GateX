@@ -6,7 +6,7 @@
 
     <DashFilterBar :range="range" :granularity="granularity" :busy="busy" @update:range="onRange" @update:granularity="(g) => (granularity = g)" @refresh="refresh" />
 
-    <RangeMetrics :tokens="totals" :latency="summary" @retry-tokens="loadModels" @retry-latency="loadSummary" />
+    <RangeMetrics :tokens="totals" :latency="summary" :previous="previous" @retry-tokens="loadModels" @retry-latency="loadSummary" />
 
     <!-- AIStack: the three charts side by side on a wide screen -->
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -34,7 +34,7 @@ import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, rangeQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
@@ -92,15 +92,32 @@ const trendCache = new Map<string, PlatformTrendPoint[]>()
 const latCache = new Map<string, LatencyTrend>()
 const memoKey = (): string => `${range.value.start.getTime()}~${range.value.end.getTime()}|${model.value}|${granularity.value}`
 
+/**
+ * The window the cards are compared with, read with the very same reads (the model split, the latency summary). Those two answers
+ * are kept by window until a refresh (which keeps only the comparison window, lying in the past): going one period back (‹) then
+ * finds the window it moves to already read as the comparison. The trends are kept the same way, by window and granularity.
+ * A comparison fails on its own and shows no hint, never an error card.
+ */
+const prevModels = reactive(loaded<PlatformModelStat[]>())
+const prevSummary = reactive(loaded<LatencySummary>())
+const modelsCache = new Map<string, PlatformModelStat[]>()
+const summaryCache = new Map<string, LatencySummary>()
+const windowKey = (w: Pick<DashRange, 'start' | 'end'>): string => `${w.start.getTime()}~${w.end.getTime()}`
+const prevWindow = computed(() => previousWindow(range.value))
+
 const scope = () => (model.value ? { model: model.value } : {})
 const loadStats = () => runPanel(stats, (s) => getPlatformStats(s), failed())
 /** Yesterday and this month's active members: "now" like the cards (the window does not move them). */
 const loadActive = () => runPanel(active, (s) => getActiveMembers(s), failed())
 const loadTrend = () => runPanel(trend, (s) => readTrend(range.value, scope(), granularity.value, s), failed(), { cache: trendCache, key: memoKey() })
-const loadSummary = () => runPanel(summary, (s) => getLatencySummary({ ...gatexWindow(range.value), ...scope() }, s), failed())
+const readSummary = (w: Pick<DashRange, 'start' | 'end'>, s: AbortSignal): Promise<LatencySummary> => getLatencySummary({ ...gatexWindow(w), ...scope() }, s)
+const summaryKey = (w: Pick<DashRange, 'start' | 'end'>): string => `${windowKey(w)}|${model.value}`
+const loadSummary = () => runPanel(summary, (s) => readSummary(range.value, s), failed(), { cache: summaryCache, key: summaryKey(range.value) })
+const loadPrevSummary = () => runPanel(prevSummary, (s) => readSummary(prevWindow.value, s), failed(), { cache: summaryCache, key: summaryKey(prevWindow.value) })
 const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexWindow(range.value), ...scope(), granularity: granularity.value }, s), failed(), { cache: latCache, key: memoKey() })
 /** The split of every model: the window's figures, the distribution and the candidates of the model filter. */
-const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed())
+const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed(), { cache: modelsCache, key: windowKey(range.value) })
+const loadPrevModels = () => runPanel(prevModels, (s) => readModels(prevWindow.value, {}, s), failed(), { cache: modelsCache, key: windowKey(prevWindow.value) })
 const loadRanking = () =>
   runPanel(
     ranking,
@@ -125,6 +142,8 @@ function loadWindow(): void {
   void loadLatTrend()
   void loadModels()
   void loadRanking()
+  void loadPrevModels()
+  void loadPrevSummary()
 }
 
 void loadStats()
@@ -140,22 +159,33 @@ watch([range, granularity, model], ([r, g, m], [pr, pg, pm]) => {
   if (m !== pm) {
     void loadSummary()
     void loadRanking()
+    void loadPrevSummary()
   }
 })
 watch(sort, () => void loadRanking())
-onBeforeUnmount(() => panels().forEach((p) => p.controller?.abort()))
+onBeforeUnmount(() => [...panels(), prevModels, prevSummary].forEach((p) => (p as Loaded<unknown>).controller?.abort()))
 
 function onRange(r: DashRange): void {
   if (!hourlyAllowed(r)) granularity.value = 'day'
   range.value = r
 }
-/** A rolling window moves to now (which re-reads every block); a fixed one re-reads. 系统指标 is read either way. */
+/** Empties a cache but keeps one answer: the comparison window, which lies in the past and cannot have changed. */
+function clearExcept<T>(cache: Map<string, T>, keep: string): void {
+  const kept = cache.get(keep)
+  cache.clear()
+  if (kept !== undefined && prevWindow.value.end.getTime() <= Date.now()) cache.set(keep, kept)
+}
+/** A rolling window or a quick range moves with the clock (which re-reads every block); a fixed one re-reads. 系统指标 is read either way. */
 function refresh(): void {
   trendCache.clear()
   latCache.clear()
+  clearExcept(modelsCache, windowKey(prevWindow.value))
+  clearExcept(summaryCache, summaryKey(prevWindow.value))
   void loadStats()
   void loadActive()
-  if (range.value.rolling) range.value = rollingRange()
+  const next = refreshedRange(range.value)
+  // (through the path of any change of window: a window that grew past 7 days is read by day)
+  if (next !== range.value) onRange(next)
   else {
     loadWindow()
     opsToken.value++
@@ -166,6 +196,12 @@ function refresh(): void {
 const totals = computed<PanelView<TokenTotals>>(() => ({ loading: models.loading, error: models.error, data: models.data ? sumModels(models.data, model.value) : null }))
 const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? []) : null))
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
+/** The comparison of the range cards: what the previous window read, and how to name it. Failed or still reading: no hint. */
+const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] }>(() => ({
+  tokens: prevModels.data ? sumModels(prevModels.data, model.value) : null,
+  latency: prevSummary.data,
+  label: prevWindow.value.label
+}))
 const modelNames = computed(() => (models.data ?? []).map((m) => m.model))
 
 /** A drill-down is asked for the window the page is on: the rolling one stays rolling (`range=24h`), a fixed one is named. */

@@ -16,6 +16,8 @@
           <div class="flex flex-wrap gap-x-3 tabular-nums" data-test="dash-token-parts">
             <span v-for="r in tokenRows" :key="r.label">{{ r.label }} {{ formatCompact(r.value) }}</span>
           </div>
+          <p v-if="cmp?.tokens" class="tabular-nums" data-test="dash-cmp-tokens">{{ t('dash.cmp.tokens') }} {{ cmp.tokens }}</p>
+          <p v-if="cmp?.requests" class="tabular-nums" data-test="dash-cmp-requests">{{ t('dash.cmp.requests') }} {{ cmp.requests }}</p>
         </template>
       </GxStatCard>
       <!-- ISL / OSL and the average rate (1000 / the average TPOT of the TTFT / TPOT card), the same size. -->
@@ -27,9 +29,15 @@
         <template #hint>
           <p v-if="latency.error" class="text-danger-500" data-test="dash-rate-error">{{ latency.error }}</p>
           <p v-else-if="latency.data && averageRate === DASH" data-test="dash-rate-none">{{ t('dash.range.noStream') }}</p>
+          <p v-if="cmp?.sequence" class="tabular-nums" data-test="dash-cmp-sequence">{{ cmp.sequence }}</p>
         </template>
       </GxStatCard>
-      <GxStatCard :title="t('dash.range.cacheHit')" :value="`${tokens.data.cacheHitRate.toFixed(1)}%`" :hint="t('dash.range.cacheDetail', { read: formatCompact(tokens.data.cacheRead), input: formatCompact(tokens.data.totalInput) })" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('databaseSeal')" icon-variant="success" data-test="dash-card-cache" />
+      <GxStatCard :title="t('dash.range.cacheHit')" :value="`${tokens.data.cacheHitRate.toFixed(1)}%`" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('databaseSeal')" icon-variant="success" data-test="dash-card-cache">
+        <template #hint>
+          <p>{{ t('dash.range.cacheDetail', { read: formatCompact(tokens.data.cacheRead), input: formatCompact(tokens.data.totalInput) }) }}</p>
+          <p v-if="cmp?.cache" class="tabular-nums" data-test="dash-cmp-cache">{{ cmp.cache }}</p>
+        </template>
+      </GxStatCard>
     </template>
 
     <!-- 区间 TTFT / TPOT -->
@@ -39,6 +47,7 @@
       <template #hint>
         <p v-if="latencyRowsList.length === 0" data-test="dash-latency-none">{{ t('dash.range.noStream') }}</p>
         <PercentileGrid v-else :rows="latencyRowsList" />
+        <p v-if="cmp?.latency" class="mt-1 tabular-nums" data-test="dash-cmp-latency">{{ cmp.latency }}</p>
       </template>
     </GxStatCard>
   </section>
@@ -50,7 +59,9 @@ import { useI18n } from 'vue-i18n'
 import type { LatencySummary } from '@/api/dashboardAdmin'
 import { GxSkeleton, GxStatCard } from '@/components/base'
 import { formatCompact, formatNumber } from '@/components/house'
+import { pairChangeHint, percentChangeHint, rateChangeHint } from '../dashboardCompare'
 import { DASH, latencyRows, msText, rateOfTpot, rateText, tpotText, type TokenTotals } from '../dashboardMetrics'
+import type { PreviousWindow } from '../dashboardRange'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 import { iconOf } from './icon'
@@ -61,9 +72,36 @@ import PercentileGrid from './PercentileGrid.vue'
  * cache hit rate are computed from those sums (AIStack's definitions); the output rate, TTFT, TPOT and request
  * time with their percentiles come from GateX's latency-summary. The two sources fail on their own.
  */
-const props = defineProps<{ tokens: PanelView<TokenTotals>; latency: PanelView<LatencySummary> }>()
+const props = defineProps<{
+  tokens: PanelView<TokenTotals>
+  latency: PanelView<LatencySummary>
+  /** What the previous window read (null while it reads or when it failed: no hint). `sameTime`: today so far against yesterday up to the same time. */
+  previous?: { tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] } | null
+}>()
 const emit = defineEmits<{ (e: 'retry-tokens'): void; (e: 'retry-latency'): void }>()
 const { t } = useI18n()
+
+/**
+ * The comparison under each card, in AIStack's words (dashboardCompare.ts). Compared: the total Token and the request count
+ * (the two figures of the first card), ISL and OSL, the cache hit rate, TTFT and TPOT (the two figures of the last card).
+ * The output rate is 1000 / TPOT, so its change is the TPOT's, and has no line of its own.
+ */
+const cmp = computed(() => {
+  const p = props.previous
+  if (!p) return null
+  const label = t(`dash.cmp.${p.label}`)
+  const c = props.tokens.data
+  const l = props.latency.data
+  const per = (n: number | undefined): number => n ?? 0
+  const avg = (v: number | null | undefined): number => (typeof v === 'number' && v > 0 ? v : Number.NaN)
+  return {
+    tokens: p.tokens && c ? percentChangeHint(c.total, p.tokens.total, label, formatCompact, t) : '',
+    requests: p.tokens && c ? percentChangeHint(c.requests, p.tokens.requests, label, formatNumber, t) : '',
+    sequence: p.tokens && c ? pairChangeHint([per(c.isl), per(c.osl)], [per(p.tokens.isl), per(p.tokens.osl)], label, formatCompact, t) : '',
+    cache: p.tokens && c ? rateChangeHint(c.cacheHitRate, p.tokens.cacheHitRate, p.tokens.requests, label, t) : '',
+    latency: p.latency && l ? pairChangeHint([avg(l.ttft.avg_ms), avg(l.tpot.avg_ms)], [avg(p.latency.ttft.avg_ms), avg(p.latency.tpot.avg_ms)], label, [msText, tpotText], t) : ''
+  }
+})
 
 const tokenRows = computed(() => {
   const d = props.tokens.data

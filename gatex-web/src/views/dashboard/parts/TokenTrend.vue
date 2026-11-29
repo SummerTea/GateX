@@ -14,7 +14,7 @@ import { GxSkeleton } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { CardHeader, formatCompact } from '@/components/house'
-import type { TrendRow } from '../dashboardMetrics'
+import { formatTokens, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
@@ -31,11 +31,11 @@ const series = computed<ChartSeries[]>(() => {
   if (!rows.some((r) => r.totalTokens > 0)) return []
   const pick = (f: (r: TrendRow) => number) => rows.map((r) => ({ label: r.label, value: f(r) }))
   return [
-    { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input) },
+    { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input), formatTick: formatTokens },
     { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
     ...(props.cacheWrite ? [{ key: 'cacheWrite', label: t('dash.trend.cacheWrite'), points: pick((r) => r.cacheCreation), colour: 2 }] : []),
     { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 },
-    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%` }
+    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%`, formatTick: (v) => `${Math.round(v)}%` }
   ]
 })
 </script>

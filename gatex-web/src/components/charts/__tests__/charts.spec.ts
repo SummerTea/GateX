@@ -19,7 +19,8 @@ describe('scale helpers', () => {
     expect(axisMax([0.0017, 0.0009])).toBe(0.0017)
     mountReal(BarChart, { props: { items: [{ label: 'a', value: 0.0017 }, { label: 'b', value: 0.00085 }] } })
     const bars = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-item]')]
-    expect(bars.map((b) => b.style.height)).toEqual(['100%', '50%'])
+    // the axis ends on a tick above the largest bar (0.0017 → 0.0018): 94.4 % and 47.2 % of it
+    expect(bars.map((b) => parseFloat(b.style.height).toFixed(1))).toEqual(['94.4', '47.2'])
     cleanup()
     const top = coords([{ label: 'a', value: 0.002 }, { label: 'b', value: 0.001 }], 600, 160)
     expect(top[0].y).toBe(6) // the largest point reaches the top padding
@@ -109,9 +110,14 @@ describe('LineChart with several series', () => {
 
   it('without a chart formatter the left axis is named in the first left series\' own unit (as its tooltip is); the chart\'s formatter wins when there is one', () => {
     mountReal(LineChart, { props: { series: [mk('a', 'A', [10, 476147, 10], { formatValue: (n: number) => `${(n / 1000).toFixed(1)}K` }), mk('b', 'B', [1, 2, 1], { axis: 'right', formatValue: (n: number) => `${n}ms` })] } })
-    expect(html().querySelector('[data-test=chart-axis-left]')!.textContent).toBe('476.1K')
+    // the axis ends on a round tick above the largest value (476,147 → 500,000)
+    expect(html().querySelector('[data-test=chart-axis-left]')!.textContent).toBe('600.0K')
     expect(html().querySelector('[data-test=chart-axis-right]')!.textContent).toBe('2ms')
     expect(html().querySelectorAll('[data-test=chart-hover]')[1].getAttribute('title')).toContain('A 476.1K')
+    // the left ticks: zero and four steps of 150,000 (AIStack's axis)
+    expect([...html().querySelectorAll('[data-test=chart-tick-left], [data-test=chart-axis-left]')].map((e) => e.textContent)).toEqual(['0.0K', '150.0K', '300.0K', '450.0K', '600.0K'])
+    // a dashed grid line at each of them
+    expect(html().querySelectorAll('[data-test=chart-grid]')).toHaveLength(5)
   })
 
   it('a hover column is centred on its point; touching it (or pointing at it) writes the values under the legend', async () => {
@@ -151,7 +157,8 @@ describe('BarChart', () => {
     mountReal(BarChart, { props: { items: [{ label: 'a', value: 9 }, { label: 'b', value: 0 }] } })
     const bars = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-item]')]
     expect(bars).toHaveLength(1)
-    expect(bars[0].style.height).toBe('100%')
+    // the axis (zero and four steps of 3) ends on 12
+    expect(bars[0].style.height).toBe('75%')
     expect(html().textContent).toContain('b')
   })
 
@@ -166,9 +173,32 @@ describe('BarChart', () => {
     expect(bars.every((b) => b.parentElement!.parentElement === track)).toBe(true)
     expect(bars.every((b) => b.parentElement!.classList.contains('h-full') && b.parentElement!.children.length === 1)).toBe(true)
     expect(track.contains(labels)).toBe(false)
-    expect(track.classList.contains('flex-1')).toBe(true)
-    expect(track.nextElementSibling).toBe(labels)
+    // the plot (axis, grid and track) is one row above the labels
+    const plot = track.parentElement!.parentElement!
+    expect(plot.classList.contains('flex-1')).toBe(true)
+    expect(plot.nextElementSibling).toBe(labels)
     expect([...labels.children].map((l) => l.textContent)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a value axis of round ticks with a dashed grid line each; the tallest bar ends on the top tick or below it', () => {
+    mountReal(BarChart, { props: { items: [{ label: '0-100', value: 130 }, { label: '100-200', value: 60 }], formatValue: (n: number) => `${n}次` } })
+    // 130 → zero and four steps of 35
+    expect([...html().querySelectorAll('[data-test=chart-bar-tick]')].map((e) => e.textContent)).toEqual(['0次', '35次', '70次', '105次', '140次'])
+    expect(html().querySelectorAll('[data-test=chart-grid]')).toHaveLength(5)
+    const bars = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-item]')]
+    expect(bars.map((b) => parseFloat(b.style.height).toFixed(2))).toEqual(['92.86', '42.86'])
+  })
+
+  it('the ticks have their own formatter: a count axis shows 0.25, not a rounded 0; the gutter is as wide as the widest label', () => {
+    mountReal(BarChart, { props: { items: [{ label: 'a', value: 1 }], formatValue: (n: number) => String(Math.round(n)), formatTick: String } })
+    expect([...html().querySelectorAll('[data-test=chart-bar-tick]')].map((e) => e.textContent)).toEqual(['0', '0.25', '0.5', '0.75', '1'])
+    const narrow = parseInt(html().querySelector<HTMLElement>('[data-test=chart-bar-axis]')!.style.width)
+    cleanup()
+    mountReal(BarChart, { props: { items: [{ label: 'a', value: 1_400 }], formatValue: (n: number) => `$${n.toLocaleString()}.0000` } })
+    const wide = parseInt(html().querySelector<HTMLElement>('[data-test=chart-bar-axis]')!.style.width)
+    const longest = Math.max(...[...html().querySelectorAll('[data-test=chart-bar-tick]')].map((e) => e.textContent!.length))
+    expect(wide).toBeGreaterThan(narrow)
+    expect(wide).toBeGreaterThanOrEqual(longest * 7)
   })
 
   it('wrap-labels: every label is written whole and may wrap (at its hyphen), never cut and never thinned', () => {

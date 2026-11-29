@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setServerZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
-import { bucketKeys, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
+import { bucketKeys, dayRange, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
 import { latencyRows, rateOfTpot, rateRow, rateText, sumModels, tokensPerSecond, tpotShown, tpotText, trendRows } from '../dashboardMetrics'
 
 // The dashboards work in the server's zone whatever the browser's is: every case runs in several, whole-hour and
@@ -84,15 +84,36 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       expect(presetRange('last24h', now)).toMatchObject({ start: at(2026, 11, 22, 11, 2), end: at(2026, 11, 23, 11, 2), rolling: true })
     })
 
-    it('the address keeps a fixed window and nothing for the rolling one; an unusable one is the rolling window', () => {
+    it('the address names a quick range (range=today, 24h ...) and keeps any other window by its start and end; an unusable one is today so far', () => {
       use()
       const fixed = { start: at(2026, 11, 20, 14, 30), end: at(2026, 11, 21), rolling: false }
+      const now = at(2026, 11, 23, 11, 2)
       expect(rangeQuery(fixed)).toEqual({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })
-      expect(rangeQuery(rollingRange())).toEqual({})
+      expect(rangeQuery(rollingRange())).toEqual({ range: '24h' })
+      for (const [key, token] of [['today', 'today'], ['yesterday', 'yesterday'], ['last7d', '7d'], ['last14d', '14d'], ['last30d', '30d'], ['thisMonth', 'month'], ['lastMonth', 'lastmonth'], ['last24h', '24h']] as const) {
+        expect(rangeQuery(presetRange(key, now))).toEqual({ range: token })
+        // opening it later is that quick range computed from the clock of that moment
+        const later = at(2026, 11, 25, 9, 0)
+        expect(rangeFromQuery({ range: token }, later)).toMatchObject({ preset: key, start: presetRange(key, later).start, end: presetRange(key, later).end })
+      }
       expect(rangeFromQuery({ start: '2026-11-20T14:30', end: '2026-11-21T00:00' })).toMatchObject({ start: fixed.start, end: fixed.end, rolling: false })
-      expect(rangeFromQuery({ start: 'nonsense', end: '2026-11-21T00:00' }).rolling).toBe(true)
-      expect(rangeFromQuery({ start: '2026-11-21T00:00', end: '2026-11-20T00:00' }).rolling).toBe(true)
-      expect(rangeFromQuery({ start: '2026-02-30T00:00', end: '2026-03-02T00:00' }).rolling).toBe(true)
+      for (const q of [{}, { start: 'nonsense', end: '2026-11-21T00:00' }, { start: '2026-11-21T00:00', end: '2026-11-20T00:00' }, { start: '2026-02-30T00:00', end: '2026-03-02T00:00' }, { range: 'nonsense' }]) {
+        const r = rangeFromQuery(q as Record<string, string>, now)
+        expect(r).toMatchObject({ preset: 'today', rolling: false, open: true, start: at(2026, 11, 23), end: now })
+      }
+    })
+
+    it('the first minute of the day: today so far is that minute, never an empty window', () => {
+      use()
+      const midnight = at(2026, 11, 23)
+      const r = presetRange('today', midnight)
+      expect(r.end.getTime() - r.start.getTime()).toBe(60_000)
+      expect(rangeIssue(r)).toBe('')
+      const picked = dayRange('2026-11-23', '2026-11-23', midnight)!
+      expect(picked.end.getTime() - picked.start.getTime()).toBe(60_000)
+      expect(rangeIssue(picked)).toBe('')
+      // at half past: up to now
+      expect(presetRange('today', at(2026, 11, 23, 0, 30)).end.getTime()).toBe(at(2026, 11, 23, 0, 30).getTime())
     })
 
     it('a window picked by hand that is exactly the last 24 hours up to now is the rolling one', () => {

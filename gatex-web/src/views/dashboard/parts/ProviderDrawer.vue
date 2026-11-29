@@ -56,7 +56,7 @@
           <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div v-for="c in charts" :key="c.key" class="min-w-0 rounded-lg border border-border p-3" :data-test="`provider-chart-${c.key}`">
               <h4 class="gx-card-title mb-2">{{ c.title }}</h4>
-              <LineChart :series="c.series" :height="140" :aria-label="c.title" :format-value="c.format" />
+              <LineChart :series="c.series" :height="140" :aria-label="c.title" :format-value="c.format" :format-tick="c.tick" />
             </div>
           </div>
           <section v-if="detail.data.mapping_chains.length" class="mt-4" data-test="provider-chains">
@@ -172,7 +172,7 @@ const label = (start: string): string => start.slice(5)
 const charts = computed(() => {
   const trend = detail.data?.trend ?? []
   const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p) => ({ label: label(p.start), value: pick(p) as number })), ...extra })
-  const out: Array<{ key: string; title: string; series: ChartSeries[]; format: (n: number) => string }> = [
+  const out: Array<{ key: string; title: string; series: ChartSeries[]; format: (n: number) => string; tick?: (n: number) => string }> = [
     { key: 'ttft', title: 'TTFT', series: [line('p50', 'P50', (p) => p.ttft_p50), line('p90', 'P90', (p) => p.ttft_p90, { colour: 2 })], format: msText },
     { key: 'rate', title: t('dash.south.rate'), series: [line('p50', 'P50', (p) => p.output_rate_p50), line('p90', 'P90', (p) => p.output_rate_p90, { colour: 2 })], format: rateText },
     { key: 'duration', title: t('dash.south.duration'), series: [line('avg', t('dash.south.avg'), (p) => p.duration_avg)], format: msText },
@@ -181,7 +181,8 @@ const charts = computed(() => {
       title: t('dash.south.requestsErrors'),
       // Errors are null while they are unavailable: no line then (never a flat zero that would read as "no errors").
       series: [line('requests', t('dash.south.requests'), (p) => p.requests), ...(trend.some((p) => p.errors !== null) ? [line('errors', t('dash.south.errors'), (p) => p.errors, { colour: 3 })] : [])],
-      format: formatNumber
+      format: formatNumber,
+      tick: String
     }
   ]
   return out

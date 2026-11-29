@@ -163,7 +163,7 @@ describe('南向 Provider 分布: the block', () => {
   })
 
   it('the deleted account is there in the default last 24 hours, and the bars have a bucket per hour', async () => {
-    await mount('/platform/dashboard')
+    await mount('/platform/dashboard?range=24h')
     expect(row('anthropic-legacy').querySelector('[data-test=south-deleted]')).toBeTruthy()
     expect(row('anthropic-main').querySelectorAll('[data-test=time-bar-cell]').length).toBeGreaterThanOrEqual(24)
   })
@@ -268,7 +268,7 @@ describe('南向 Provider 分布: the model and the window', () => {
     // the chosen model stays across the refresh
     expect(providers()[2].params.model).toBe('gpt-5')
     await ready()
-    click($('[data-test=dash-granularity] [data-value=day]'))
+    await pickOption('dash-granularity', '按天')
     await flushPromises()
   })
 
@@ -325,17 +325,17 @@ describe('南向 Provider 分布: the model and the window', () => {
 
   it('a read still in flight when the window changes does not win', async () => {
     await mount()
-    // the slow one: a day of yesterday by day (one bucket); the quick one after it: by hour (24 buckets)
+    // the slow one: yesterday by hour (24 buckets; a day is read by the hour as AIStack does); the quick one after it: by day (one bucket)
     setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/model-providers', delayMs: 500, times: 1 })
-    await pickOption('dash-preset', '昨天')
+    click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => providers().length === 2)
-    expect(providers()[1].params.granularity).toBe('day')
-    click($('[data-test=dash-granularity] [data-value=hour]'))
+    expect(providers()[1].params.granularity).toBe('hour')
+    await pickOption('dash-granularity', '按天')
     await waitFor(() => providers().length === 3)
-    expect(providers()[2].params.granularity).toBe('hour')
+    expect(providers()[2].params.granularity).toBe('day')
     await new Promise((r) => setTimeout(r, 700))
     await flushPromises()
-    expect($$('[data-test=south-row]')[0].querySelectorAll('[data-test=time-bar-cell]')).toHaveLength(24)
+    expect($$('[data-test=south-row]')[0].querySelectorAll('[data-test=time-bar-cell]')).toHaveLength(1)
   })
 
   it('a window with no requests: an empty block, and nothing is asked', async () => {
@@ -364,7 +364,7 @@ describe('南向 Provider 分布: the model and the window', () => {
     cleanup()
     await mount('/platform/dashboard?start=2026-10-01T00:00&end=2026-11-22T00:00&granularity=day')
     expect(providers()).toHaveLength(0)
-    await pickOption('dash-preset', '昨天')
+    click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => providers().length === 1)
     await ready()
     expect($('[data-test=dash-south-toolong]')).toBeNull()

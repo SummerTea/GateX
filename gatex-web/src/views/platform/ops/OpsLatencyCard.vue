@@ -4,7 +4,7 @@
     <p v-if="stale" class="mb-2 text-caption text-warning-700" data-test="ops-stale-latency">{{ stale }}</p>
     <GxSkeleton v-if="loading && !latency" height="140px" />
     <PanelError v-else-if="error && !latency" :message="error" data-test="ops-latency-error" @retry="emit('retry')" />
-    <BarChart v-else :items="bars" wrap-labels :aria-label="t('ops.latency')" :format-value="formatNumber" />
+    <BarChart v-else :items="bars" wrap-labels :aria-label="t('ops.latency')" :format-value="formatNumber" :format-tick="String" />
   </section>
 </template>
 

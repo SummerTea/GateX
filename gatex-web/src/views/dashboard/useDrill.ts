@@ -5,7 +5,7 @@ import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard
 import { getLatencySummary, getLatencyTrend, type LatencySummary, type LatencyTrend } from '@/api/dashboardAdmin'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, refreshedRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import { idlePanel, runPanel, type PanelView } from './panel'
 
@@ -28,7 +28,7 @@ export type DrillTotals = TokenTotals & { rpm: number; tpm: number }
  * to the end of the window, or to now while the end is still ahead. The token and request trends follow the chosen
  * granularity and, for a user, the chosen API key (the key narrows the trends only); the latency trend is its own read,
  * with its own state. A trend asked before and not refreshed since is not asked again.
- * A window that is the rolling last 24 hours stays rolling (`range=24h` in the address; refreshing moves it).
+ * A quick range stays named in the address (`range=today`, `24h` ...; refreshing computes it again from the clock).
  */
 export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; enabled?: () => boolean; extraQuery?: () => Record<string, string> }) {
   const { t } = useI18n()
@@ -42,12 +42,8 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
 
   /** The window as every drill-down keeps it in its address. */
   const windowQuery = (): Record<string, string> => ({ ...drillRangeQuery(range.value), granularity: granularity.value }) as Record<string, string>
-  /** The window as the dashboard home reads it: nothing but the granularity while it rolls (home's own rolling window), else the fixed one. */
-  const homeQuery = (): Record<string, string> => {
-    const { range: _r, ...rest } = windowQuery()
-    void _r
-    return rest
-  }
+  /** The window as the dashboard home reads it: the same one, named the same way. */
+  const homeQuery = windowQuery
   watch(
     [range, granularity, () => JSON.stringify(o.extraQuery?.() ?? {})],
     () => void router.replace({ query: { ...(o.extraQuery?.() ?? {}), ...windowQuery() } }),
@@ -100,11 +96,12 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     if (!hourlyAllowed(r)) granularity.value = 'day'
     range.value = r
   }
-  /** A rolling window moves to now; a fixed one is read again (nothing kept from before). */
+  /** A rolling window moves to now, and so does one that runs up to now (today so far); a fixed one is read again (nothing kept from before). */
   function refresh(): void {
     trendCache.clear()
     latCache.clear()
-    if (range.value.rolling) range.value = rollingRange()
+    const next = refreshedRange(range.value)
+    if (next !== range.value) setRange(next)
     else {
       loadAll()
       readToken.value++

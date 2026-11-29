@@ -1,8 +1,12 @@
 <template>
-  <!-- AIStack QueryFilter: one row of fields (200-240px each), the actions right after them: 重置 (a brush), 更多/收起, 搜索. -->
-  <form ref="root" class="relative" data-test="query-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="expanded = false">
-    <div class="relative z-40 flex items-start gap-x-2 gap-y-2 max-sm:flex-wrap">
-      <div class="flex min-w-0 flex-wrap items-start gap-2 sm:flex-1">
+  <!-- AIStack QueryFilter: one row of fields (200-240px each), the actions right after them: 重置 (a brush), 更多/收起, 搜索;
+       the page-level actions (the `extra` slot: 新建…) sit in the same row at the far right (AIStack DataTable `extra`). -->
+  <!-- `isolate z-10`: the inner z-40 / z-30 only order the row against the 更多 panel; the whole form stays below the sidebar mask. -->
+  <form ref="root" class="relative isolate z-10" data-test="query-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="expanded = false">
+    <div class="relative z-40 flex flex-wrap items-start gap-x-2 gap-y-2">
+      <!-- fields and the reset / more / 搜索 group wrap together (AIStack): when space runs out the actions go below the fields, `extra` stays top right -->
+      <div class="flex min-w-0 flex-1 flex-wrap items-start gap-2 max-sm:basis-full">
+      <div class="flex min-w-0 flex-wrap items-start gap-2 max-sm:w-full">
         <slot />
       </div>
       <div class="flex shrink-0 items-center gap-2 max-sm:basis-full" data-test="query-filter-actions">
@@ -30,7 +34,10 @@
           </span>
         </span>
         <GxButton type="submit" variant="primary" :auto-insert-space="false" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
-        <slot name="actions" />
+      </div>
+      </div>
+      <div v-if="$slots.extra" class="ml-auto flex shrink-0 flex-wrap items-center gap-2 max-sm:ml-0 max-sm:basis-full" data-test="query-filter-extra">
+        <slot name="extra" />
       </div>
     </div>
     <div
@@ -53,7 +60,7 @@ import { queryFilterKey } from './queryFilterContext'
 import QueryFilterMore from './QueryFilterMore.vue'
 
 const emit = defineEmits<{ (e: 'search'): void; (e: 'reset'): void }>()
-const slots = defineSlots<{ default?: () => unknown; more?: () => unknown; actions?: () => unknown }>()
+const slots = defineSlots<{ default?: () => unknown; more?: () => unknown; extra?: () => unknown }>()
 const { t } = useI18n()
 
 const root = ref<HTMLElement | null>(null)

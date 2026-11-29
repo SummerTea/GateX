@@ -49,7 +49,7 @@
               <p class="truncate text-fg">{{ row.member_display_name || row.member_email }}</p>
               <p v-if="row.member_display_name" class="truncate text-caption text-fg-muted">{{ row.member_email }}</p>
             </div>
-            <GxTag v-if="row.member_status !== 'active' && te(`team.memberStatus.${row.member_status}`)" :tone="row.member_status === 'removed' ? 'danger' : 'warning'">{{ t(`team.memberStatus.${row.member_status}`) }}</GxTag>
+            <GxStatusBadge v-if="row.member_status !== 'active' && te(`team.memberStatus.${row.member_status}`)" :status="row.member_status === 'removed' ? 'error' : 'warning'" :label="t(`team.memberStatus.${row.member_status}`)" />
           </div>
         </template>
         <template #cell-team="{ row }">{{ row.team_name }}</template>
@@ -60,7 +60,7 @@
         <template #cell-status="{ row }">
           <div class="flex flex-wrap items-center gap-2">
             <GxStatusBadge :status="badge(row.status)" :label="statusText(row.status)" />
-            <GxTag v-if="row.admin_locked" tone="warning" data-test="admin-locked">{{ t('teamKeys.adminLocked') }}</GxTag>
+            <GxStatusBadge v-if="row.admin_locked" status="warning" :label="t('teamKeys.adminLocked')" data-test="admin-locked" />
           </div>
         </template>
         <template #cell-quota="{ row }">
@@ -130,7 +130,7 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
 import { listTeamKeys, setTeamKeyStatus, type TeamKey } from '@/api/teamKeys'
-import { GxButton, GxConfirmDialog, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { decodeEntities, formatDateTime, formatDay, formatMoney, Page, PageHeader, QueryField, QueryFilter, TableEmpty, TeamPicker } from '@/components/house'
 import { boolField, enumField, idField, textField } from '@/composables/listFields'

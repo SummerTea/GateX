@@ -1,29 +1,26 @@
 <template>
   <div class="flex flex-col gap-4" data-test="subscriptions">
-    <!-- On a phone the filters take the width and the assign buttons go below them; on a wide screen they share the search button's bottom line. -->
-    <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-      <QueryFilter class="w-full min-w-0 lg:flex-1" @search="list.search" @reset="list.reset()">
-        <QueryField :label="t('billing.subs.member')">
-          <template #default="{ id }">
-            <MemberSelect :id="id" :model-value="list.filters.user" :root-id="rootId" include-removed clearable :fallback-label="filterLabel" :placeholder="t('billing.subs.allMembers')" :aria-label="t('billing.subs.member')" data-test="member-filter" @update:model-value="(v) => list.apply({ user: v })" />
-          </template>
-        </QueryField>
-        <QueryField :label="t('billing.subs.group')">
-          <template #default="{ id }">
-            <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group ?? ''" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
-          </template>
-        </QueryField>
-        <QueryField :label="t('billing.subs.col.status')">
-          <template #default="{ id }">
-            <GxSelect :id="id" :aria-label="t('billing.subs.col.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" data-test="status-filter" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
-          </template>
-        </QueryField>
-      </QueryFilter>
-      <div class="flex shrink-0 items-center gap-2">
+    <QueryFilter @search="list.search" @reset="list.reset()">
+      <QueryField :label="t('billing.subs.member')">
+        <template #default="{ id }">
+          <MemberSelect :id="id" :model-value="list.filters.user" :root-id="rootId" include-removed clearable :fallback-label="filterLabel" :placeholder="t('billing.subs.allMembers')" :aria-label="t('billing.subs.member')" data-test="member-filter" @update:model-value="(v) => list.apply({ user: v })" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('billing.subs.group')">
+        <template #default="{ id }">
+          <GxSelect :id="id" :aria-label="t('billing.subs.group')" :model-value="list.filters.group ?? ''" :options="groupFilterOptions" :searchable="false" data-test="group-filter" @update:model-value="(v) => list.apply({ group: v === '' || v === null ? null : Number(v) })" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('billing.subs.col.status')">
+        <template #default="{ id }">
+          <GxSelect :id="id" :aria-label="t('billing.subs.col.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" data-test="status-filter" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
+        </template>
+      </QueryField>
+      <template #extra>
         <GxButton :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-team-open" @click="teamOpen = true">{{ t('billing.subs.assignTeam') }}</GxButton>
         <GxButton variant="primary" :disabled="!canAssign" :title="assignBlocked || undefined" data-test="assign-open" @click="assignOpen = true">{{ t('billing.subs.assign') }}</GxButton>
-      </div>
-    </div>
+      </template>
+    </QueryFilter>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="subscriptions-table">
       <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">
@@ -31,7 +28,7 @@
           <span v-if="who.get((row as AdminSubscription).user_id)" class="block min-w-0" data-test="sub-member">
             <span class="flex items-center gap-2">
               <span class="truncate text-fg">{{ resolvedName(who.get((row as AdminSubscription).user_id)!) }}</span>
-              <GxTag v-if="memberState((row as AdminSubscription).user_id)" tone="warning" data-test="sub-member-state">{{ t(`billing.subs.memberState.${memberState((row as AdminSubscription).user_id)}`) }}</GxTag>
+              <GxStatusBadge v-if="memberState((row as AdminSubscription).user_id)" status="warning" :label="t(`billing.subs.memberState.${memberState((row as AdminSubscription).user_id)}`)" data-test="sub-member-state" />
             </span>
             <span class="block truncate text-caption text-fg-muted">{{ who.get((row as AdminSubscription).user_id)!.team.name }}</span>
           </span>
@@ -42,7 +39,7 @@
           <p v-if="(row as AdminSubscription).notes" class="max-w-[200px] truncate text-caption text-fg-muted" :title="(row as AdminSubscription).notes" data-test="sub-notes">{{ (row as AdminSubscription).notes }}</p>
         </template>
         <template #cell-status="{ row }">
-          <GxTag :tone="STATUS_TONE[shownStatus(row as AdminSubscription)]" data-test="sub-status">{{ t(`billing.subs.status.${shownStatus(row as AdminSubscription)}`) }}</GxTag>
+          <GxStatusBadge :status="STATUS_TONE[shownStatus(row as AdminSubscription)]" :label="t(`billing.subs.status.${shownStatus(row as AdminSubscription)}`)" data-test="sub-status" />
         </template>
         <template v-for="w in WINDOWS" :key="w" #[`cell-${w}`]="{ row }">
           <div class="min-w-[96px]" :data-test="`sub-${w}`">
@@ -131,7 +128,7 @@ import { useI18n } from 'vue-i18n'
 import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import { listSubscriptionGroups, listSubscriptions, restoreSubscription, revokeSubscription, SUBSCRIPTION_STATUSES, type AdminGroup, type AdminSubscription } from '@/api/subscriptions'
-import { GxButton, GxConfirmDialog, GxDataTable, GxDropdown, GxDropdownItem, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxDropdown, GxDropdownItem, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { formatDateTime, formatMoney, QueryField, QueryFilter, TableEmpty } from '@/components/house'
 import { enumField, idField } from '@/composables/listFields'
@@ -159,7 +156,7 @@ const resolver = createNativeResolver()
 
 const WINDOWS = ['daily', 'weekly', 'monthly'] as const
 type StatusFilter = (typeof SUBSCRIPTION_STATUSES)[number] | ''
-const STATUS_TONE = { active: 'success', expired: 'neutral', suspended: 'warning', revoked: 'danger' } as const
+const STATUS_TONE = { active: 'success', expired: 'default', suspended: 'warning', revoked: 'danger' } as const
 
 const who = ref(new Map<number, ResolvedNativeUser>())
 async function lookUp(ids: number[]): Promise<void> {

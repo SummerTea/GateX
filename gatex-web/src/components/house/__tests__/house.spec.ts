@@ -3,7 +3,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup, flush, mountReal, $, $$ } from '@/components/base/__tests__/real'
-import { GxInput } from '@/components/base'
+import { GxButton, GxInput } from '@/components/base'
 import QueryFilter from '../QueryFilter.vue'
 import QueryField from '../QueryField.vue'
 import RowActions from '../RowActions.vue'
@@ -49,6 +49,47 @@ describe('QueryFilter (AIStack QueryFilter.tsx / DataTable.tsx DataTableFilterAc
     // AIStack: the actions follow the fields directly (no push to the far right), at their natural width
     expect($('[data-test=query-filter-actions]')!.className).not.toContain('ml-auto')
     expect($('[data-test=query-filter-actions]')!.className).toContain('shrink-0')
+  })
+
+  it('the extra slot (page-level actions) sits in the same row, pushed to the far right; fields and 重置 / 搜索 wrap together', async () => {
+    const onSearch = vi.fn()
+    mountReal(
+      defineComponent({
+        setup: () => () =>
+          h(
+            QueryFilter,
+            { onSearch, onReset: vi.fn() },
+            {
+              default: () => h(QueryField, { label: '搜索' }, { default: ({ id }: { id: string }) => h(GxInput, { id, modelValue: '' }) }),
+              extra: () => h(GxButton, { 'data-test': 'page-action' }, () => '新建')
+            }
+          )
+      })
+    )
+    const extra = $('[data-test=query-filter-extra]')!
+    expect(extra.className).toContain('ml-auto')
+    expect(extra.className).toContain('shrink-0')
+    // one row: [fields + actions (one wrapping container), extra] are siblings in the same flex container
+    const row = extra.parentElement!
+    expect(row.className).toContain('flex')
+    const kids = Array.from(row.children)
+    expect(kids).toHaveLength(2)
+    expect(kids[0].className).toContain('flex-1')
+    expect(kids[0].contains($('[data-test=query-filter-actions]'))).toBe(true)
+    expect(kids[0].querySelector('[data-test=query-field]')).not.toBeNull()
+    expect(kids[1]).toBe(extra)
+    // clicking a page action is not a search
+    ;($('[data-test=page-action]') as HTMLElement).click()
+    await nextTick()
+    expect(onSearch).not.toHaveBeenCalled()
+    ;($('[data-test=qf-search]') as HTMLElement).click()
+    await nextTick()
+    expect(onSearch).toHaveBeenCalledTimes(1)
+  })
+
+  it('without the extra slot there is no extra group', () => {
+    host()
+    expect($('[data-test=query-filter-extra]')).toBeNull()
   })
 
   it('has no toggle when there are no extra fields', () => {

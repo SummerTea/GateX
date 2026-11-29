@@ -1,14 +1,7 @@
 <template>
   <Page>
     <KeyTabs />
-    <PageHeader :scope="t('keys.scope')">
-      <template #actions>
-        <GxButton variant="primary" :disabled="!canCreate" :title="createHint" data-test="create-key" @click="openCreate">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('keys.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
+    <PageHeader :scope="t('keys.scope')" />
 
     <GxAlert v-if="groups.error.value" type="warning" data-test="groups-error">
       <span>{{ t('keys.groupsFailed', { message: groups.error.value }) }}</span>
@@ -46,6 +39,12 @@
             />
           </template>
         </QueryField>
+      </template>
+      <template #extra>
+        <GxButton variant="primary" :disabled="!canCreate" :title="createHint" data-test="create-key" @click="openCreate">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('keys.create') }}
+        </GxButton>
       </template>
     </QueryFilter>
 

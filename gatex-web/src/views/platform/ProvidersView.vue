@@ -1,19 +1,5 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxDropdown align="right" :items="createItems" @select="(k) => openCreate(k as OnboardKind)">
-          <template #trigger="{ open }">
-            <GxButton variant="primary" data-test="provider-create">
-              <template #icon><GxIcon name="plus" /></template>
-              {{ t('platform.providers.create') }}
-              <GxIcon name="chevronDown" :class="['ml-1', open && 'rotate-180']" />
-            </GxButton>
-          </template>
-        </GxDropdown>
-      </template>
-    </PageHeader>
-
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.providers.filter.search')">
         <template #default="{ id }">
@@ -37,6 +23,17 @@
           <GxSelect :id="id" :model-value="list.filters.group" :options="groupOptions" :searchable="false" @update:model-value="(v) => list.apply({ group: v === null ? '' : String(v) })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxDropdown align="right" :items="createItems" @select="(k) => openCreate(k as OnboardKind)">
+          <template #trigger="{ open }">
+            <GxButton variant="primary" data-test="provider-create">
+              <template #icon><GxIcon name="plus" /></template>
+              {{ t('platform.providers.create') }}
+              <GxIcon name="chevronDown" :class="['ml-1', open && 'rotate-180']" />
+            </GxButton>
+          </template>
+        </GxDropdown>
+      </template>
     </QueryFilter>
 
     <div class="mb-3" data-test="kind-filter">
@@ -77,10 +74,10 @@
           </template>
           <template #cell-status="{ row }">
             <div class="space-y-0.5" data-test="row-status">
-              <GxStatusBadge :status="badgeOf(runtimeOf(row).kind)" :label="t(`platform.providers.runtime.${runtimeOf(row).kind}`)" />
+              <div><GxStatusBadge :status="badgeOf(runtimeOf(row).kind)" :label="t(`platform.providers.runtime.${runtimeOf(row).kind}`)" /></div>
               <span v-if="runtimeOf(row).until" class="block text-caption tabular-nums text-fg-muted" data-test="row-until">{{ t('platform.providers.until', { time: formatDateTime(runtimeOf(row).until) }) }}</span>
               <span v-if="row.temp_unschedulable_reason && runtimeOf(row).kind === 'temp_unschedulable'" class="block max-w-[200px] truncate text-caption text-fg-muted" :title="row.temp_unschedulable_reason">{{ row.temp_unschedulable_reason }}</span>
-              <GxTag v-for="m in modelLimits(row)" :key="m.model" tone="warning" class="mr-1" data-test="model-limit" :title="t('platform.providers.until', { time: formatDateTime(m.until) })">{{ m.model }}</GxTag>
+              <GxStatusBadge v-for="m in modelLimits(row)" :key="m.model" status="warning" :label="m.model" class="mr-1" data-test="model-limit" :title="t('platform.providers.until', { time: formatDateTime(m.until) })" />
               <span v-if="row.error_message" class="block max-w-[220px] truncate text-caption text-danger-500" :title="row.error_message" data-test="row-error">{{ row.error_message }}</span>
             </div>
           </template>
@@ -122,7 +119,7 @@ import { errorMessage } from '@/api/errors'
 import { listProviders, PROVIDER_KINDS, PROVIDER_PLATFORMS, recoverProvider, type ProviderItem, type ProviderKind, type ProviderModel, type ProviderPlatform } from '@/api/providers'
 import { listAllGroups } from '@/api/team'
 import { GxButton, GxDataTable, GxDropdown, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, GxToggle, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, QueryField, QueryFilter, RowActions, RowActionsProvider, Segmented, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { enumField, textField } from '@/composables/listFields'

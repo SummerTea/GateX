@@ -1,7 +1,5 @@
 <template>
   <Page>
-    <PageHeader />
-
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('routing.keyword')">
         <template #default="{ id }">
@@ -22,7 +20,7 @@
         <template #cell-name="{ row }">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-medium text-fg">{{ row.name }}</span>
-            <GxTag v-if="row.status !== 'active'" tone="warning">{{ t('routing.inactive') }}</GxTag>
+            <GxStatusBadge v-if="row.status !== 'active'" status="warning" :label="t('routing.inactive')" />
           </div>
         </template>
         <template #cell-platform="{ row }">{{ platformLabel(row.platform) }}</template>
@@ -80,7 +78,7 @@ import { platformLabel, QUOTA_PLATFORMS } from '@/api/limits'
 import { listRoutingGroups, MAX_PAGE_SIZE, type RoutingGroup } from '@/api/routing'
 import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
-import { Page, PageHeader, QueryField, QueryFilter, TableEmpty } from '@/components/house'
+import { Page, QueryField, QueryFilter, TableEmpty } from '@/components/house'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import PanelError from '@/views/dashboard/PanelError.vue'

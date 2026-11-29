@@ -1,13 +1,12 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxButton variant="primary" data-test="user-create" @click="createOpen = true">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('platform.users.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
+    <!-- AIStack /admin/users: four figures above the toolbar (the list total; the balance figures of the current page). -->
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" :class="refreshing && 'opacity-60'" data-test="user-stats">
+      <MetricCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="statsReady ? list.total.value.toLocaleString() : '-'" icon="group" />
+      <MetricCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="statsReady ? formatMoney(stats.balance, 4) : '-'" icon="wallet" />
+      <MetricCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="statsReady ? stats.funded.toLocaleString() : '-'" icon="addCircle" />
+      <MetricCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="statsReady ? stats.debt.toLocaleString() : '-'" icon="subtractCircle" />
+    </div>
 
     <QueryFilter @search="list.search" @reset="list.reset()">
       <QueryField :label="t('platform.users.keyword')">
@@ -22,22 +21,34 @@
           <GxSelect :id="id" :aria-label="t('platform.users.status')" :model-value="list.filters.status" :options="statusOptions" :searchable="false" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" data-test="user-create" @click="createOpen = true">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('platform.users.create') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>
       <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="users-table">
         <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">
-          <template #cell-email="{ row }"><span class="font-medium text-fg">{{ row.email }}</span></template>
-          <template #cell-name="{ row }">{{ row.display_name || '-' }}</template>
+          <!-- AIStack 用户 column: a round avatar and the name (the e-mail when there is none); 联系方式 carries the e-mail. -->
+          <template #cell-user="{ row }">
+            <div class="flex min-w-0 items-center gap-3">
+              <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600" data-test="user-avatar"><GxIcon name="human" /></span>
+              <span class="min-w-0 truncate font-medium text-fg" data-test="user-name">{{ row.display_name || row.email.split('@')[0] }}</span>
+            </div>
+          </template>
+          <template #cell-email="{ row }"><span data-test="user-email">{{ row.email }}</span></template>
           <template #cell-status="{ row }">
             <div class="flex flex-wrap items-center gap-2">
               <!-- A person who is in no team yet is "disabled" on the server with the reason no_team: shown as what it is, not as 已停用. -->
               <GxStatusBadge v-if="row.status !== 'active' && row.disabled_reason === 'no_team'" status="inactive" :label="t('platform.users.noTeam')" data-test="no-team" />
               <template v-else>
-                <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`platform.users.state.${row.status}`)" />
+                <GxStatusBadge :status="row.status === 'active' ? 'active' : 'error'" :label="t(`platform.users.state.${row.status}`)" data-test="user-state" />
                 <span v-if="row.disabled_reason" class="text-caption text-fg-muted" data-test="disabled-reason">{{ reasonText(row.disabled_reason) }}</span>
               </template>
-              <GxTag v-if="row.must_change_password" tone="warning" data-test="must-change">{{ t('platform.users.mustChange') }}</GxTag>
+              <GxStatusBadge v-if="row.must_change_password" status="warning" :label="t('platform.users.mustChange')" data-test="must-change" />
             </div>
           </template>
           <template #cell-membership_count="{ row }"><span class="tabular-nums" data-test="membership-count">{{ (row as PersonListItem).membership_count }}</span></template>
@@ -102,9 +113,9 @@ import { useI18n } from 'vue-i18n'
 import { deleteUser, forceLogoutPerson, listPersonMemberships, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo, PersonListItem } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
+  formatDateTime, formatMoney, MetricCard, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
@@ -116,6 +127,7 @@ import TransfersDrawer from '@/views/team/TransfersDrawer.vue'
 import PersonMembershipsDrawer from './PersonMembershipsDrawer.vue'
 import { heldLabels, settleHeld } from './settle'
 import UserCreateDialog from './UserCreateDialog.vue'
+import { pageBalanceStats } from './userStats'
 
 const { t, te } = useI18n()
 const toast = useToast()
@@ -137,9 +149,12 @@ const list = useListPage({
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
 
+/** No figures before the first load and after a failed one (the list is then empty, not zero). */
+const statsReady = computed(() => !initialLoading.value && !list.error.value)
+const stats = computed(() => pageBalanceStats(list.items.value))
 const columns = computed<Column[]>(() => [
-  { key: 'email', label: t('team.members.email') },
-  { key: 'name', label: t('team.members.name') },
+  { key: 'user', label: t('platform.users.col.user') },
+  { key: 'email', label: t('platform.users.col.contact') },
   { key: 'status', label: t('team.members.status') },
   { key: 'membership_count', label: t('platform.users.membershipCount'), class: 'text-right' },
   { key: 'balance', label: t('platform.users.balance'), class: 'text-right' },

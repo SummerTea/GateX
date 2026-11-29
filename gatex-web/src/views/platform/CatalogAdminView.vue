@@ -1,14 +1,5 @@
 <template>
   <Page>
-    <PageHeader>
-      <template #actions>
-        <GxButton variant="primary" data-test="catalog-create" @click="openCreate">
-          <template #icon><GxIcon name="plus" /></template>
-          {{ t('catalogAdmin.create') }}
-        </GxButton>
-      </template>
-    </PageHeader>
-
     <GxAlert v-if="gatewayError" type="warning" class="mb-4" role="alert" data-test="catalog-gateway-error">
       <p class="min-w-0 font-medium">{{ t('catalogAdmin.gateway.loadFailed') }}</p>
       <template #action><GxButton size="sm" data-test="catalog-gateway-retry" @click="loadGateway">{{ t('house.list.retry') }}</GxButton></template>
@@ -42,6 +33,12 @@
           <GxSelect :id="id" :model-value="list.filters.status" :options="statusOptions" :searchable="false" @update:model-value="(v) => list.apply({ status: v as StatusFilter })" />
         </template>
       </QueryField>
+      <template #extra>
+        <GxButton variant="primary" data-test="catalog-create" @click="openCreate">
+          <template #icon><GxIcon name="plus" /></template>
+          {{ t('catalogAdmin.create') }}
+        </GxButton>
+      </template>
     </QueryFilter>
 
     <RowActionsProvider>
@@ -71,9 +68,9 @@
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5" data-test="row-status">
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
-              <GxTag v-if="row.pending_action && row.last_publish_error" tone="danger" data-test="row-failed">{{ t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed') }}</GxTag>
-              <GxTag v-else-if="row.pending_action" tone="warning" data-test="row-unreconciled">{{ t('catalogAdmin.unreconciled') }}</GxTag>
-              <GxTag v-else-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
+              <GxStatusBadge v-if="row.pending_action && row.last_publish_error" status="error" :label="t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed')" data-test="row-failed" />
+              <GxStatusBadge v-else-if="row.pending_action" status="warning" :label="t('catalogAdmin.unreconciled')" data-test="row-unreconciled" />
+              <GxStatusBadge v-else-if="row.pending_draft" status="brand" :label="t('catalogAdmin.pending')" data-test="row-pending" />
               <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>
             <span v-if="row.last_publish_error" class="mt-0.5 block max-w-[280px] truncate text-caption text-danger-700" :title="row.last_publish_error" data-test="row-error">{{ row.last_publish_error }}</span>
@@ -116,7 +113,7 @@ import {
 } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxAlert, GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
-import { formatDateTime, Page, PageHeader, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
+import { formatDateTime, Page, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'

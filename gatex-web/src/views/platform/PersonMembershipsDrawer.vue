@@ -7,7 +7,7 @@
             <span class="font-medium text-fg">{{ row.team.name }}</span>
             <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
           </template>
-          <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
+          <template #cell-role="{ row }"><GxStatusBadge :status="row.role === 'team_admin' ? 'error' : 'default'" :label="t(`role.${row.role}`)" /></template>
           <template #cell-status="{ row }"><GxStatusBadge :status="shown(row as MemberView) === 'active' ? 'active' : shown(row as MemberView) === 'removed' ? 'error' : 'inactive'" :label="t(`team.memberStatus.${shown(row as MemberView)}`)" data-test="membership-status" /></template>
           <template #cell-balance="{ row }"><span class="tabular-nums" data-test="membership-balance">{{ formatMoney(row.balance, 4) }}</span></template>
           <template #cell-actions="{ row }">
@@ -59,7 +59,7 @@ import { listPersonMemberships } from '@/api/admin'
 import { forceLogoutMember } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo } from '@/api/types'
-import { GxButton, GxConfirmDialog, GxDataTable, GxDrawer, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxDrawer, GxStatusBadge, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { displayStatus, formatMoney, RowActions, RowActionsProvider, TableEmpty, type RowMenuItem } from '@/components/house'
 import { useSessionStore } from '@/stores/session'

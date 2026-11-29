@@ -1018,6 +1018,8 @@ export default {
       state: { active: '正常', disabled: '已停用' },
       reason: { admin: '管理员停用' },
       mustChange: '待改密',
+      col: { user: '用户', contact: '联系方式' },
+      stats: { total: '用户总数', balance: '当前页余额', funded: '当前页有余额', debt: '当前页欠费' },
       memberships: '成员关系',
       membershipsTitle: '{name} 的成员关系',
       noMemberships: '该账号没有团队成员关系',

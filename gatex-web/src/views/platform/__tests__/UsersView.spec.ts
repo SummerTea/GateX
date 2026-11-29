@@ -14,8 +14,11 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const rows = () => $$('tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
-const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
-const emails = () => rows().map((r) => r.querySelector('td')!.textContent)
+const emailOf = (r: Element) => r.querySelector('[data-test=user-email]')!.textContent
+const rowOf = (email: string) => rows().find((r) => emailOf(r) === email)!
+const emails = () => rows().map(emailOf)
+const money = (s: string) => Number(s.replace(/[$,]/g, ''))
+const statValue = (key: string) => $(`[data-test=${key}] [data-test=stat-value]`)!.textContent!.trim()
 const users = () => cap.where('GET', '/gatex/admin/users')
 const labelFor = (text: string) => $$('label').find((l) => l.textContent!.trim() === text)!.getAttribute('for')!
 
@@ -45,7 +48,26 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     expect(users()[0].params).toMatchObject({ page: 1, page_size: 20 })
     expect(users()[0].params).not.toHaveProperty('search')
     expect(emails()).toEqual(expect.arrayContaining(['admin@gatex.dev', 'alice@gatex.dev', 'bob@gatex.dev']))
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['邮箱', '姓名', '状态', '成员关系数', '余额', '最近登录', '操作'])
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['用户', '联系方式', '状态', '成员关系数', '余额', '最近登录', '操作'])
+  })
+
+  it('the 用户 cell is a round avatar and the name (the e-mail when there is no name); 联系方式 is the e-mail', async () => {
+    await mount()
+    for (const r of rows()) {
+      expect(r.querySelector('[data-test=user-avatar]')!.className).toContain('rounded-full')
+      expect(r.querySelector('[data-test=user-name]')!.textContent!.trim()).not.toBe('')
+    }
+  })
+
+  it('four stat cards: the list total and the sum / funded / in-debt figures of the current page', async () => {
+    await mount()
+    const balances = rows().map((r) => money(r.querySelector('[data-test=user-balance]')!.textContent!))
+    expect($$('[data-test=user-stats] .gx-card')).toHaveLength(4)
+    expect(statValue('stat-total')).toBe(String(rows().length))
+    const sum = balances.reduce((a, b) => a + b, 0)
+    expect(money(statValue('stat-balance'))).toBeCloseTo(sum, 4)
+    expect(statValue('stat-funded')).toBe(String(balances.filter((b) => b > 0).length))
+    expect(statValue('stat-debt')).toBe(String(balances.filter((b) => b < 0).length))
   })
 
   it('shows how many memberships each person has (membership_count from the server)', async () => {
@@ -188,8 +210,30 @@ describe('UsersView (GET /gatex/admin/users)', () => {
     })
     await r
     await waitFor(() => !!$('[data-test=list-error]'))
+    // a failed load is not a zero: the stat cards show a dash
+    for (const k of ['stat-total', 'stat-balance', 'stat-funded', 'stat-debt']) expect(statValue(k)).toBe('-')
     click(btn('重试', $('[data-test=list-error]')!))
     await waitFor(() => emails().length > 0)
+    expect(statValue('stat-total')).not.toBe('-')
+  })
+
+  it('a disabled person is a red pill, 待改密 is a warning pill, an enabled one green', async () => {
+    await mount()
+    click(await menuItem(rowOf('bob@gatex.dev').querySelector('[data-test=row-more]')!, '停用'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => rowOf('bob@gatex.dev').querySelector('[data-test=user-state]')!.className.includes('danger'))
+    expect(rowOf('alice@gatex.dev').querySelector('[data-test=user-state]')!.className).toContain('success')
+    const mustChange = $$('[data-test=must-change]')
+    for (const el of mustChange) expect(el.className).toMatch(/rounded-full.*warning|warning.*rounded-full/)
+  })
+
+  it('a person without a display name shows the local part of the e-mail as the name; the contact keeps the full e-mail', async () => {
+    await mount('admin@gatex.dev', '/platform/users', async () => {
+      await team.createMember(1, { email: 'noname.person@example.com', role: 'team_member' })
+    })
+    const r = rowOf('noname.person@example.com')
+    expect(r.querySelector('[data-test=user-name]')!.textContent).toBe('noname.person')
   })
 })
 

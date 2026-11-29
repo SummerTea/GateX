@@ -15,7 +15,7 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 const toasts = () => useToast().toasts.value.map((x) => x.message)
 const rows = () => $$('[data-test=users-table] tbody tr').filter((r) => r.querySelector('td') && !r.querySelector('.gx-skeleton') && !r.querySelector('[data-test^=list-]'))
-const rowOf = (email: string) => rows().find((r) => r.querySelector('td')!.textContent === email)!
+const rowOf = (email: string) => rows().find((r) => r.querySelector('[data-test=user-email]')!.textContent === email)!
 const topDialog = () => $$('[role=dialog]').pop()!
 const creates = () => cap.calls.filter((c) => c.method === 'POST' && c.url === '/gatex/admin/users')
 const deletes = () => cap.calls.filter((c) => c.method === 'DELETE' && /^\/gatex\/admin\/users\/\d+$/.test(c.url))

@@ -309,17 +309,14 @@ describe('运维监控: the trend charts', () => {
     await mount()
     const chart = $('[data-test=ops-throughput-trend]')!
     expect([...chart.querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['QPS', 'TPS'])
-    // each axis has round ticks of its own: every tick is a whole number of steps of 1, 2, 2.5 or 5 times a power of ten
+    // each axis has AIStack's ticks of its own: zero and four equal steps
     const ticks = (side: string) => [...chart.querySelectorAll(`[data-test=chart-axis-${side}], [data-test=chart-tick-${side}]`)].map((e) => Number(e.textContent!.replace(/,/g, '')))
     for (const side of ['left', 'right']) {
       const list = ticks(side)
+      expect(list, side).toHaveLength(5)
       const step = list[1] - list[0]
-      const m = step / 10 ** Math.floor(Math.log10(step))
-      expect([1, 2, 2.5, 5, 10].some((x) => Math.abs(m - x) < 1e-9), `${side}: ${list.join(' ')}`).toBe(true)
-      expect(list.every((v, i) => Math.abs(v - i * step) < step * 1e-9)).toBe(true)
+      expect(list.every((v, i) => Math.abs(v - i * step) < step * 1e-9), `${side}: ${list.join(' ')}`).toBe(true)
     }
-    expect(chart.querySelectorAll('[data-test=chart-tick-left]').length).toBeGreaterThanOrEqual(3)
-    expect(chart.querySelectorAll('[data-test=chart-tick-right]').length).toBeGreaterThanOrEqual(3)
     expect(chart.querySelector('[data-test=chart-axis-right]')).not.toBeNull()
     // no platform and no group picked: the server splits by platform
     expect($$('[data-test=ops-chip]').map((c) => c.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Anthropic800', 'OpenAI400'])

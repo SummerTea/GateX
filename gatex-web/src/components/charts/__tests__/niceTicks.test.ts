@@ -1,28 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { niceTicks } from '../scale'
 
-/** A step is 1, 2, 2.5 or 5 times a power of ten. */
-const isNiceStep = (step: number): boolean => {
-  const e = Math.floor(Math.log10(step))
-  const m = step / 10 ** e
-  return [1, 2, 2.5, 5, 10].some((x) => Math.abs(m - x) < 1e-9)
-}
-
+/** The axes of the live AIStack dashboard (recharts): zero and four equal steps, the top never below the data. */
 describe('niceTicks', () => {
   it.each([
-    [0.57, [0, 0.2, 0.4, 0.6]],
-    [76000, [0, 20000, 40000, 60000, 80000]],
-    [58, [0, 20, 40, 60]],
-    [190, [0, 50, 100, 150, 200]],
+    // token axes
+    [2_500_000, [0, 650_000, 1_300_000, 1_950_000, 2_600_000]],
+    [139_000_000, [0, 35_000_000, 70_000_000, 105_000_000, 140_000_000]],
+    [270_000_000, [0, 70_000_000, 140_000_000, 210_000_000, 280_000_000]],
+    [1_150_000, [0, 300_000, 600_000, 900_000, 1_200_000]],
+    // TTFT in ms, a percentage
+    [3_500, [0, 900, 1800, 2700, 3600]],
     [100, [0, 25, 50, 75, 100]],
-    [5, [0, 1, 2, 3, 4, 5]],
-    [116_100_000, [0, 25_000_000, 50_000_000, 75_000_000, 100_000_000, 125_000_000]],
-    [57.2, [0, 20, 40, 60]],
-    [68, [0, 25, 50, 75]]
+    // QPS, TPS, errors, the latency histogram
+    [0.57, [0, 0.15, 0.3, 0.45, 0.6]],
+    [76_000, [0, 20_000, 40_000, 60_000, 80_000]],
+    [1.9, [0, 0.5, 1, 1.5, 2]],
+    [190, [0, 50, 100, 150, 200]],
+    // the examples of the old axes
+    [116_100_000, [0, 30_000_000, 60_000_000, 90_000_000, 120_000_000]],
+    [57.2, [0, 15, 30, 45, 60]],
+    [68, [0, 20, 40, 60, 80]]
   ])('%s: %j', (top, ticks) => {
     const a = niceTicks(top)
     expect(a.ticks).toEqual(ticks)
-    expect(a.max).toBe(ticks[ticks.length - 1])
+    expect(a.max).toBe(ticks[4])
     expect(a.max).toBeGreaterThanOrEqual(top)
   })
 
@@ -40,34 +42,17 @@ describe('niceTicks', () => {
     }
   })
 
-  it('tiny and huge magnitudes keep round ticks, free of floating-point noise', () => {
-    for (const top of [1e-9, 3.3e-7, 0.0017, 0.9, 12345678901234, 4.2e15]) {
+  it('tiny and huge magnitudes: always zero and four steps, the top above the data, no floating-point tail', () => {
+    for (let top = 1e-9; top < 1e16; top *= 1.7) {
       const a = niceTicks(top)
+      expect(a.ticks).toHaveLength(5)
       expect(a.max).toBeGreaterThanOrEqual(top)
-      expect(isNiceStep(a.step)).toBe(true)
-      expect(a.ticks[0]).toBe(0)
-      expect(a.ticks.length).toBeGreaterThanOrEqual(4)
-      expect(a.ticks.length).toBeLessThanOrEqual(6)
-      // a whole multiple of the step, written without a floating-point tail (0.30000000000000004)
-      for (const tk of a.ticks) expect(Number(tk.toPrecision(3))).toBe(tk)
+      // (a step of one digit is a whole unit, so up to 2x for a rough step just above one: recharts does the same)
+      expect(a.max).toBeLessThan(top * 2.01)
+      // two significant digits at most, the last one 0 or 5
+      expect(Number(a.step.toPrecision(2))).toBe(a.step)
+      for (const [i, tk] of a.ticks.entries()) expect(Math.abs(tk - i * a.step)).toBeLessThanOrEqual(a.step * 1e-9)
     }
-    expect(niceTicks(0.0017).ticks).toEqual([0, 0.0005, 0.001, 0.0015, 0.002])
-  })
-
-  it('the top never leaves a whole step of empty room above the data', () => {
-    for (let top = 0.013; top < 1e7; top *= 1.37) {
-      const a = niceTicks(top)
-      expect(a.max).toBeGreaterThanOrEqual(top)
-      expect(a.max - top).toBeLessThan(a.step)
-      expect(isNiceStep(a.step)).toBe(true)
-    }
-  })
-
-  it('a second axis asks for the first one\'s count of intervals and gets it where the steps allow', () => {
-    // among steps that end on the same top, the one with the asked count of intervals wins
-    expect(niceTicks(100, 4).ticks.length - 1).toBe(4)
-    expect(niceTicks(100, 5).ticks.length - 1).toBe(5)
-    // no step gives 4 intervals for 0.57 with the lowest top: it keeps the lowest top
-    expect(niceTicks(0.57, 4).max).toBe(0.6)
+    expect(niceTicks(0.0017).ticks).toEqual([0, 0.00045, 0.0009, 0.00135, 0.0018])
   })
 })

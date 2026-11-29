@@ -61,6 +61,7 @@ import { GxSkeleton, GxStatCard } from '@/components/base'
 import { formatCompact, formatNumber } from '@/components/house'
 import { pairChangeHint, percentChangeHint, rateChangeHint } from '../dashboardCompare'
 import { DASH, latencyRows, msText, rateOfTpot, rateText, tpotText, type TokenTotals } from '../dashboardMetrics'
+import type { PreviousWindow } from '../dashboardRange'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 import { iconOf } from './icon'
@@ -75,7 +76,7 @@ const props = defineProps<{
   tokens: PanelView<TokenTotals>
   latency: PanelView<LatencySummary>
   /** What the previous window read (null while it reads or when it failed: no hint). `sameTime`: today so far against yesterday up to the same time. */
-  previous?: { tokens: TokenTotals | null; latency: LatencySummary | null; sameTime: boolean } | null
+  previous?: { tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] } | null
 }>()
 const emit = defineEmits<{ (e: 'retry-tokens'): void; (e: 'retry-latency'): void }>()
 const { t } = useI18n()
@@ -88,7 +89,7 @@ const { t } = useI18n()
 const cmp = computed(() => {
   const p = props.previous
   if (!p) return null
-  const label = t(p.sameTime ? 'dash.cmp.sameTime' : 'dash.cmp.previous')
+  const label = t(`dash.cmp.${p.label}`)
   const c = props.tokens.data
   const l = props.latency.data
   const per = (n: number | undefined): number => n ?? 0

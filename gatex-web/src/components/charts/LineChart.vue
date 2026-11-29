@@ -177,17 +177,17 @@ const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
 /* ---- several series ---- */
 const series = computed(() => props.series ?? [])
 const labels = computed(() => (series.value[0]?.points ?? []).map((p) => p.label))
-/** Each axis has round ticks of its own (scale.ts niceTicks) and ends on the last of them; the right one follows the left one's count where it can. */
+/** Each axis has AIStack's ticks of its own (scale.ts niceTicks: zero and four steps), so the right ticks sit on the left grid lines. */
 const leftAxis = computed(() => niceTicks(axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value)))))
 const hasRight = computed(() => series.value.some((s) => s.axis === 'right'))
-const rightAxis = computed(() => niceTicks(series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value))), leftAxis.value.ticks.length - 1))
+const rightAxis = computed(() => niceTicks(series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value)))))
 const leftMax = computed(() => leftAxis.value.max)
 const rightMax = computed(() => rightAxis.value.max)
 const leftTicks = computed(() => leftAxis.value.ticks.map((v) => ({ v, y: yOf(v, leftAxis.value.max) })))
 const rightTicks = computed(() => rightAxis.value.ticks.map((v) => ({ v, y: yOf(v, rightAxis.value.max) })))
 /** The left axis is formatted by the chart's formatter, else by the first left series' own (a chart whose series each know their unit). */
-const leftFormat = computed(() => props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
-const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatValue)
+const leftFormat = computed(() => series.value.find((s) => s.axis !== 'right' && s.formatTick)?.formatTick ?? props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
+const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatTick ?? series.value.find((s) => s.axis === 'right')?.formatValue)
 const drawn = computed(() =>
   series.value.map((s) => {
     const list = coords(s.points, W, props.height, 6, s.axis === 'right' ? rightMax.value : leftMax.value)

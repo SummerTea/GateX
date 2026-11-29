@@ -123,6 +123,15 @@ export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: 
   })
 }
 
+/** AIStack's axis label of a token count (dashboard-new/page.tsx formatTokens): `650.00K`, `1.30M`, `2.00B`; below a thousand a whole number. */
+export function formatTokens(v: number): string {
+  if (!Number.isFinite(v)) return '-'
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`
+  if (v >= 1e3) return `${(v / 1e3).toFixed(2)}K`
+  return Math.round(v).toLocaleString()
+}
+
 /** `—` for a figure the backend left null (no sample). */
 export const DASH = '—'
 

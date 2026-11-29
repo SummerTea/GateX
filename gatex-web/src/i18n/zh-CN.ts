@@ -156,7 +156,9 @@ export default {
     expand: '展开',
     cmp: {
       sameTime: '较昨日同期',
-      previous: '上期',
+      previousDay: '较前一日',
+      previousSame: '较上期同期',
+      previous: '较上期',
       change: '环比 {change}',
       withPrevious: '{label} {value} · 环比 {change}',
       withPreviousPair: '{label} {a} / {b} · 环比 {change}',

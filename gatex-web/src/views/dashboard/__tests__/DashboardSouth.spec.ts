@@ -325,17 +325,17 @@ describe('南向 Provider 分布: the model and the window', () => {
 
   it('a read still in flight when the window changes does not win', async () => {
     await mount()
-    // the slow one: a day of yesterday by day (one bucket); the quick one after it: by hour (24 buckets)
+    // the slow one: yesterday by hour (24 buckets; a day is read by the hour as AIStack does); the quick one after it: by day (one bucket)
     setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/model-providers', delayMs: 500, times: 1 })
     click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => providers().length === 2)
-    expect(providers()[1].params.granularity).toBe('day')
-    await pickOption('dash-granularity', '按小时')
+    expect(providers()[1].params.granularity).toBe('hour')
+    await pickOption('dash-granularity', '按天')
     await waitFor(() => providers().length === 3)
-    expect(providers()[2].params.granularity).toBe('hour')
+    expect(providers()[2].params.granularity).toBe('day')
     await new Promise((r) => setTimeout(r, 700))
     await flushPromises()
-    expect($$('[data-test=south-row]')[0].querySelectorAll('[data-test=time-bar-cell]')).toHaveLength(24)
+    expect($$('[data-test=south-row]')[0].querySelectorAll('[data-test=time-bar-cell]')).toHaveLength(1)
   })
 
   it('a window with no requests: an empty block, and nothing is asked', async () => {

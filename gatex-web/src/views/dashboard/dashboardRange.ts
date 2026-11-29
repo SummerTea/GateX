@@ -175,8 +175,11 @@ export const bucketLabel = (key: string): string => (/^\d{4}-\d{2}-\d{2}/.test(k
 export interface PreviousWindow {
   start: Date
   end: Date
-  /** The window is the start of a day up to some time of it (today so far): the previous one is yesterday up to the same time. */
-  sameTimeYesterday: boolean
+  /**
+   * How AIStack names it: `sameTime` (较昨日同期: today so far against yesterday up to the same time), `previousDay` (较前一日: one
+   * whole day), `previousSame` (较上期同期: several days, the last one partial), `previous` (较上期: whole days, or a window from some minute).
+   */
+  label: 'sameTime' | 'previousDay' | 'previousSame' | 'previous'
 }
 
 /**
@@ -192,9 +195,11 @@ export function previousWindow(r: Pick<DashRange, 'start' | 'end'>): PreviousWin
   const e = r.end.getTime()
   if (startOfDay(s) === s) {
     const days = Math.max(1, bucketKeys(r, 'day').length)
-    return { start: new Date(addDays(s, -days)), end: new Date(addDays(e, -days)), sameTimeYesterday: days === 1 && e !== addDays(s, 1) }
+    const partial = e !== addDays(s, days)
+    const label = days === 1 ? (partial ? 'sameTime' : 'previousDay') : partial ? 'previousSame' : 'previous'
+    return { start: new Date(addDays(s, -days)), end: new Date(addDays(e, -days)), label }
   }
-  return { start: new Date(s - (e - s)), end: new Date(s), sameTimeYesterday: false }
+  return { start: new Date(s - (e - s)), end: new Date(s), label: 'previous' }
 }
 
 /** The presets that run up to now: they are read again up to the new now when the page refreshes. */

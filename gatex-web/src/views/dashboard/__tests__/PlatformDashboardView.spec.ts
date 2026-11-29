@@ -368,6 +368,22 @@ describe('PlatformDashboardView: the filters', () => {
     expect(($('[data-test=dash-prev]') as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('as AIStack: a day or two read by the hour, a week or a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
+    const { router } = await mount()
+    click($('[data-test=dash-presets] [data-value=last7d]'))
+    await waitFor(() => router.currentRoute.value.query.granularity === 'day')
+    await ready()
+    click($('[data-test=dash-presets] [data-value=today]'))
+    await waitFor(() => router.currentRoute.value.query.granularity === 'hour')
+    await ready()
+    expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
+    click($('[data-test=dash-prev]'))
+    await waitFor(() => !$('[data-test=dash-presets] [aria-pressed=true]'))
+    await ready()
+    // (yesterday's window, but reached by the arrow: a custom one)
+    expect($$('[data-test=dash-presets] [aria-pressed=true]')).toHaveLength(0)
+  })
+
   it('the granularity is a select of 按小时 / 按天; the switch re-reads the trends only, and back to a granularity already read asks nothing', async () => {
     const { router } = await mount()
     expect(text('#dash-granularity')).toContain('按小时')
@@ -460,11 +476,11 @@ describe('PlatformDashboardView: what is shown', () => {
     // 10 requests against 5: two slots against one
     expect(sum(cur, 'requests')).toBe(10)
     expect(sum(prev, 'requests')).toBe(5)
-    expect(text('[data-test=dash-cmp-requests]')).toBe('请求 上期 5 · 环比 +100.0%')
-    expect(text('[data-test=dash-cmp-tokens]')).toBe(`Token 上期 ${compact(sum(prev, 'total_tokens'))} · 环比 ${chg(sum(cur, 'total_tokens'), sum(prev, 'total_tokens'))}`)
-    expect(text('[data-test=dash-cmp-sequence]')).toBe(`上期 ${compact(isl(prev))} / ${compact(osl(prev))} · 环比 ${chg(isl(cur), isl(prev))} / ${chg(osl(cur), osl(prev))}`)
-    expect(text('[data-test=dash-cmp-cache]')).toBe(`上期 ${hit(prev).toFixed(1)}% · 环比 ${chg(hit(cur), hit(prev))}`)
-    expect(text('[data-test=dash-cmp-latency]')).toBe(`上期 ${msText(prevLat.ttft.avg_ms)} / ${tpotText(prevLat.tpot.avg_ms)} · 环比 ${chg(curLat.ttft.avg_ms!, prevLat.ttft.avg_ms!)} / ${chg(curLat.tpot.avg_ms!, prevLat.tpot.avg_ms!)}`)
+    expect(text('[data-test=dash-cmp-requests]')).toBe('请求 较上期 5 · 环比 +100.0%')
+    expect(text('[data-test=dash-cmp-tokens]')).toBe(`Token 较上期 ${compact(sum(prev, 'total_tokens'))} · 环比 ${chg(sum(cur, 'total_tokens'), sum(prev, 'total_tokens'))}`)
+    expect(text('[data-test=dash-cmp-sequence]')).toBe(`较上期 ${compact(isl(prev))} / ${compact(osl(prev))} · 环比 ${chg(isl(cur), isl(prev))} / ${chg(osl(cur), osl(prev))}`)
+    expect(text('[data-test=dash-cmp-cache]')).toBe(`较上期 ${hit(prev).toFixed(1)}% · 环比 ${chg(hit(cur), hit(prev))}`)
+    expect(text('[data-test=dash-cmp-latency]')).toBe(`较上期 ${msText(prevLat.ttft.avg_ms)} / ${tpotText(prevLat.tpot.avg_ms)} · 环比 ${chg(curLat.ttft.avg_ms!, prevLat.ttft.avg_ms!)} / ${chg(curLat.tpot.avg_ms!, prevLat.tpot.avg_ms!)}`)
     expect(text('[data-test=dash-card-requests]')).not.toMatch(/NaN|undefined|Infinity/)
   })
 
@@ -499,7 +515,7 @@ describe('PlatformDashboardView: what is shown', () => {
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
     expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('含缓存读写')
     // the left axis is named in the unit of the tokens it measures (compact), not as a raw count
-    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d)?K$/)
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
   })
 

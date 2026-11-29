@@ -67,7 +67,18 @@ watch(
 )
 
 const today = computed(() => dayOf(Date.now()))
+/** After an arrow or a picked day the window is a custom one (AIStack shows no quick range pressed), even when it equals one. */
+const custom = ref(false)
+watch(
+  () => props.range,
+  (r, old) => {
+    if (r !== old && !picking) custom.value = false
+    picking = false
+  }
+)
+let picking = false
 const active = computed(() => {
+  if (custom.value) return ''
   const key = matchPreset(props.range)
   return key && SEGMENTED.includes(key) ? key : ''
 })
@@ -80,8 +91,12 @@ const granularityOptions = computed(() => [
   { value: 'day', label: t('team.dashboard.byDay') }
 ])
 
+/** AIStack: a day or two are read by the hour, a week or a month by the day. */
 function pickPreset(key: string): void {
-  if (SEGMENTED.includes(key as PresetKey)) emit('update:range', presetRange(key as PresetKey))
+  if (!SEGMENTED.includes(key as PresetKey)) return
+  custom.value = false
+  emit('update:granularity', key === 'today' || key === 'yesterday' ? 'hour' : 'day')
+  emit('update:range', presetRange(key as PresetKey))
 }
 
 function pickGranularity(g: string | number | boolean | null): void {
@@ -89,7 +104,10 @@ function pickGranularity(g: string | number | boolean | null): void {
 }
 
 function shift(r: DashRange | null): void {
-  if (r) emit('update:range', r)
+  if (!r) return
+  custom.value = true
+  picking = true
+  emit('update:range', r)
 }
 
 /** Both days picked (a native date field answers only once its date is whole): the window, or the reason it is not one. */
@@ -101,7 +119,11 @@ function apply(): void {
   }
   issue.value = rangeIssue(r)
   const same = localInput(r.start) === localInput(props.range.start) && localInput(r.end) === localInput(props.range.end)
-  if (!issue.value && !same) emit('update:range', r)
+  if (!issue.value && !same) {
+    custom.value = true
+    picking = true
+    emit('update:range', r)
+  }
 }
 </script>
 

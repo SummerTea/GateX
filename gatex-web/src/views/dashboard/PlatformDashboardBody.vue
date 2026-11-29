@@ -34,7 +34,7 @@ import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
@@ -189,10 +189,10 @@ const totals = computed<PanelView<TokenTotals>>(() => ({ loading: models.loading
 const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? []) : null))
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
 /** The comparison of the range cards: what the previous window read, and how to name it. Failed or still reading: no hint. */
-const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; sameTime: boolean }>(() => ({
+const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] }>(() => ({
   tokens: prevModels.data ? sumModels(prevModels.data, model.value) : null,
   latency: prevSummary.data,
-  sameTime: prevWindow.value.sameTimeYesterday
+  label: prevWindow.value.label
 }))
 const modelNames = computed(() => (models.data ?? []).map((m) => m.model))
 

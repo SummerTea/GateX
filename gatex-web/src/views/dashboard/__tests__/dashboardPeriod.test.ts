@@ -21,21 +21,21 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       use()
       const p = previousWindow(range(at(2026, 11, 20), NOW()))
       expect(text(p)).toBe('2026-11-19T00:00 ~ 2026-11-19T14:30')
-      expect(p.sameTimeYesterday).toBe(true)
+      expect(p.label).toBe('sameTime')
     })
 
     it('yesterday is the day before: a whole day, not "the same time"', () => {
       use()
       const p = previousWindow(range(at(2026, 11, 19), at(2026, 11, 20)))
       expect(text(p)).toBe('2026-11-18T00:00 ~ 2026-11-19T00:00')
-      expect(p.sameTimeYesterday).toBe(false)
+      expect(p.label).toBe('previousDay')
     })
 
     it('the last 7 days (today so far) are the 7 days before, up to the same time of day', () => {
       use()
       const p = previousWindow(range(at(2026, 11, 14), NOW()))
       expect(text(p)).toBe('2026-11-07T00:00 ~ 2026-11-13T14:30')
-      expect(p.sameTimeYesterday).toBe(false)
+      expect(p.label).toBe('previousSame')
       // the same length: 6 days 14.5 hours, as the window is
       expect(p.end.getTime() - p.start.getTime()).toBe(NOW().getTime() - at(2026, 11, 14).getTime())
     })
@@ -54,7 +54,9 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       const custom = previousWindow(range(at(2026, 11, 19, 8, 15), at(2026, 11, 20, 20, 45)))
       // 36.5 hours long, so the 36.5 hours before 11-19 08:15
       expect(text(custom)).toBe('2026-11-17T19:45 ~ 2026-11-19T08:15')
-      expect(custom.sameTimeYesterday).toBe(false)
+      expect(custom.label).toBe('previous')
+      // whole days of several: 较上期
+      expect(previousWindow(range(at(2026, 11, 1), at(2026, 11, 4))).label).toBe('previous')
     })
 
     it('across the clock change a day is a wall-clock day: yesterday of 11-02 is the 25-hour 11-01', () => {

@@ -24,6 +24,8 @@ export interface ChartSeries {
   colour?: number
   /** Formats this series' values in the tooltip (and the right axis). */
   formatValue?: (n: number) => string
+  /** Formats the ticks of this series' axis where they are written otherwise than the tooltip's values (AIStack: `200.00K` on the axis). */
+  formatTick?: (n: number) => string
   /** The fixed top of this series' axis (a percentage: 100) instead of its own maximum. */
   max?: number
 }
@@ -47,34 +49,23 @@ export interface NiceAxis {
   ticks: number[]
 }
 
-const STEP_MULTIPLES = [1, 2, 2.5, 5]
 const round12 = (n: number): number => Number(n.toPrecision(12))
 
 /**
- * Round ticks for a value axis from 0 to at least `top`: a step of 1, 2, 2.5 or 5 times a power of ten, as few as
- * 3 and as many as 5 intervals (so 4 to 6 ticks with the zero), the axis ending on a tick. Of the steps that fit,
- * the one with the lowest top wins (the least empty room above the data); of those, the one nearest `want`
- * intervals (4 unless the other axis of a chart asks for its own count, so the grid lines serve both).
+ * AIStack's axis (recharts getNiceTickValues): zero and four equal steps, the step being max / 4 rounded UP to a
+ * multiple of 0.05 of its power of ten (0.1 for a step of one digit: whole units), so the top tick is never below the
+ * data: 0.57 gives 0 / 0.15 / 0.3 / 0.45 / 0.6, 76,000 gives 0 / 20,000 ... 80,000, 190 gives 0 / 50 ... 200.
  * Nothing positive (0, NaN, negative) is an axis of 0..1.
  */
-export function niceTicks(top: number, want = 4): NiceAxis {
+export function niceTicks(top: number): NiceAxis {
   const max = Number.isFinite(top) && top > 0 ? top : 1
-  const e0 = Math.floor(Math.log10(max))
-  const eps = 1e-9 * max
-  let best: { step: number; n: number } | null = null
-  for (let e = e0 - 2; e <= e0 + 1; e++) {
-    for (const m of STEP_MULTIPLES) {
-      const step = m * 10 ** e
-      const n = Math.ceil(max / step - 1e-9)
-      if (n < 3 || n > 5) continue
-      const lower = best === null || n * step < best.n * best.step - eps
-      const same = best !== null && Math.abs(n * step - best.n * best.step) <= eps
-      if (lower || (same && best !== null && Math.abs(n - want) < Math.abs(best.n - want))) best = { step, n }
-    }
-  }
-  // Unreachable for a finite positive value (the steps cover a factor of 10 and each decade holds a fit); a guard for the extremes.
-  const { step, n } = best ?? { step: max / 4, n: 4 }
-  return { max: round12(n * step), step: round12(step), ticks: Array.from({ length: n + 1 }, (_, i) => round12(i * step)) }
+  const rough = max / 4
+  const digits = Math.floor(Math.log10(rough)) + 1
+  const scale = digits === 1 ? 0.1 : 0.05
+  const ratio = rough / 10 ** digits
+  // (the 1e-9 keeps a ratio that is a multiple, 0.15000000000000002, from stepping up)
+  const step = round12(Math.ceil(ratio / scale - 1e-9) * scale * 10 ** digits)
+  return { max: round12(step * 4), step, ticks: [0, 1, 2, 3, 4].map((i) => round12(i * step)) }
 }
 
 /**

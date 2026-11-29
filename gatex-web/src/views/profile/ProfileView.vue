@@ -32,7 +32,7 @@
             <code class="ml-2 font-mono text-caption text-fg-muted">{{ row.team.code }}</code>
             <GxTag v-if="row.member_id === session.member?.member_id" tone="brand" class="ml-2" data-test="current-team">{{ t('profile.current') }}</GxTag>
           </template>
-          <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
+          <template #cell-role="{ row }"><GxStatusBadge :status="row.role === 'team_admin' ? 'error' : 'default'" :label="t(`role.${row.role}`)" /></template>
           <template #cell-status="{ row }">
             <GxStatusBadge :status="row.status === 'active' ? 'active' : 'inactive'" :label="t(`team.memberStatus.${row.status}`)" />
           </template>

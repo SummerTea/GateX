@@ -24,6 +24,9 @@ const toneClass = computed(() => {
     case 'error':
     case 'danger':
       return 'bg-danger-500/15 text-danger-700 ring-danger-500/20'
+    case 'brand':
+    case 'info':
+      return 'bg-brand-500/15 text-brand-700 ring-brand-500/20'
     default:
       return 'bg-ink-100 text-ink-700 ring-ink-200'
   }

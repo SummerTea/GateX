@@ -70,7 +70,7 @@
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
               <GxStatusBadge v-if="row.pending_action && row.last_publish_error" status="error" :label="t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed')" data-test="row-failed" />
               <GxStatusBadge v-else-if="row.pending_action" status="warning" :label="t('catalogAdmin.unreconciled')" data-test="row-unreconciled" />
-              <GxTag v-else-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
+              <GxStatusBadge v-else-if="row.pending_draft" status="brand" :label="t('catalogAdmin.pending')" data-test="row-pending" />
               <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>
             <span v-if="row.last_publish_error" class="mt-0.5 block max-w-[280px] truncate text-caption text-danger-700" :title="row.last_publish_error" data-test="row-error">{{ row.last_publish_error }}</span>

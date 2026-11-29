@@ -49,7 +49,7 @@
           <template #cell-email="{ row }"><span class="font-medium text-fg">{{ row.person.email }}</span></template>
           <template #cell-name="{ row }">{{ row.person.display_name || '-' }}</template>
           <template #cell-team="{ row }">{{ row.team.name }}</template>
-          <template #cell-role="{ row }"><GxTag :tone="row.role === 'team_admin' ? 'brand' : 'neutral'">{{ t(`role.${row.role}`) }}</GxTag></template>
+          <template #cell-role="{ row }"><GxStatusBadge :status="row.role === 'team_admin' ? 'error' : 'default'" :label="t(`role.${row.role}`)" /></template>
           <template #cell-status="{ row }">
             <GxStatusBadge :status="badge(displayStatus(row as MemberView))" :label="t(`team.memberStatus.${displayStatus(row as MemberView)}`)" />
           </template>
@@ -96,7 +96,7 @@ import { useI18n } from 'vue-i18n'
 import { forceLogoutMember, listMembers, removeMember, setMemberStatus } from '@/api/team'
 import { errorMessage } from '@/api/errors'
 import type { CreateMemberResult, MemberView } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import {
   displayStatus, formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, PageHeader, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider,
   TableEmpty, TeamPicker, type KeyValueItem, type RowMenuItem

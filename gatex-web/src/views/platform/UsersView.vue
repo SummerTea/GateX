@@ -1,7 +1,7 @@
 <template>
   <Page>
     <!-- AIStack /admin/users: four figures above the toolbar (the list total; the balance figures of the current page). -->
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" :class="refreshing && 'opacity-60'" data-test="user-stats">
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" :class="refreshing && 'opacity-60'" data-test="user-stats">
       <MetricCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="statsReady ? list.total.value.toLocaleString() : '-'" icon="group" />
       <MetricCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="statsReady ? formatMoney(stats.balance, 4) : '-'" icon="wallet" />
       <MetricCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="statsReady ? stats.funded.toLocaleString() : '-'" icon="addCircle" />

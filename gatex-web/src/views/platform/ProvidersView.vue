@@ -77,7 +77,7 @@
               <div><GxStatusBadge :status="badgeOf(runtimeOf(row).kind)" :label="t(`platform.providers.runtime.${runtimeOf(row).kind}`)" /></div>
               <span v-if="runtimeOf(row).until" class="block text-caption tabular-nums text-fg-muted" data-test="row-until">{{ t('platform.providers.until', { time: formatDateTime(runtimeOf(row).until) }) }}</span>
               <span v-if="row.temp_unschedulable_reason && runtimeOf(row).kind === 'temp_unschedulable'" class="block max-w-[200px] truncate text-caption text-fg-muted" :title="row.temp_unschedulable_reason">{{ row.temp_unschedulable_reason }}</span>
-              <GxTag v-for="m in modelLimits(row)" :key="m.model" tone="warning" class="mr-1" data-test="model-limit" :title="t('platform.providers.until', { time: formatDateTime(m.until) })">{{ m.model }}</GxTag>
+              <GxStatusBadge v-for="m in modelLimits(row)" :key="m.model" status="warning" :label="m.model" class="mr-1" data-test="model-limit" :title="t('platform.providers.until', { time: formatDateTime(m.until) })" />
               <span v-if="row.error_message" class="block max-w-[220px] truncate text-caption text-danger-500" :title="row.error_message" data-test="row-error">{{ row.error_message }}</span>
             </div>
           </template>

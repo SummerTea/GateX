@@ -28,7 +28,7 @@
           <span v-if="who.get((row as AdminSubscription).user_id)" class="block min-w-0" data-test="sub-member">
             <span class="flex items-center gap-2">
               <span class="truncate text-fg">{{ resolvedName(who.get((row as AdminSubscription).user_id)!) }}</span>
-              <GxTag v-if="memberState((row as AdminSubscription).user_id)" tone="warning" data-test="sub-member-state">{{ t(`billing.subs.memberState.${memberState((row as AdminSubscription).user_id)}`) }}</GxTag>
+              <GxStatusBadge v-if="memberState((row as AdminSubscription).user_id)" status="warning" :label="t(`billing.subs.memberState.${memberState((row as AdminSubscription).user_id)}`)" data-test="sub-member-state" />
             </span>
             <span class="block truncate text-caption text-fg-muted">{{ who.get((row as AdminSubscription).user_id)!.team.name }}</span>
           </span>
@@ -39,7 +39,7 @@
           <p v-if="(row as AdminSubscription).notes" class="max-w-[200px] truncate text-caption text-fg-muted" :title="(row as AdminSubscription).notes" data-test="sub-notes">{{ (row as AdminSubscription).notes }}</p>
         </template>
         <template #cell-status="{ row }">
-          <GxTag :tone="STATUS_TONE[shownStatus(row as AdminSubscription)]" data-test="sub-status">{{ t(`billing.subs.status.${shownStatus(row as AdminSubscription)}`) }}</GxTag>
+          <GxStatusBadge :status="STATUS_TONE[shownStatus(row as AdminSubscription)]" :label="t(`billing.subs.status.${shownStatus(row as AdminSubscription)}`)" data-test="sub-status" />
         </template>
         <template v-for="w in WINDOWS" :key="w" #[`cell-${w}`]="{ row }">
           <div class="min-w-[96px]" :data-test="`sub-${w}`">
@@ -128,7 +128,7 @@ import { useI18n } from 'vue-i18n'
 import type { ResolvedNativeUser } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import { listSubscriptionGroups, listSubscriptions, restoreSubscription, revokeSubscription, SUBSCRIPTION_STATUSES, type AdminGroup, type AdminSubscription } from '@/api/subscriptions'
-import { GxButton, GxConfirmDialog, GxDataTable, GxDropdown, GxDropdownItem, GxPagination, GxSelect, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxDropdown, GxDropdownItem, GxPagination, GxSelect, GxStatusBadge, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { formatDateTime, formatMoney, QueryField, QueryFilter, TableEmpty } from '@/components/house'
 import { enumField, idField } from '@/composables/listFields'
@@ -156,7 +156,7 @@ const resolver = createNativeResolver()
 
 const WINDOWS = ['daily', 'weekly', 'monthly'] as const
 type StatusFilter = (typeof SUBSCRIPTION_STATUSES)[number] | ''
-const STATUS_TONE = { active: 'success', expired: 'neutral', suspended: 'warning', revoked: 'danger' } as const
+const STATUS_TONE = { active: 'success', expired: 'default', suspended: 'warning', revoked: 'danger' } as const
 
 const who = ref(new Map<number, ResolvedNativeUser>())
 async function lookUp(ids: number[]): Promise<void> {

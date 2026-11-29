@@ -68,8 +68,8 @@
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5" data-test="row-status">
               <GxStatusBadge :status="statusBadge(row.status)" :label="t(`catalogAdmin.status.${row.status}`)" />
-              <GxTag v-if="row.pending_action && row.last_publish_error" tone="danger" data-test="row-failed">{{ t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed') }}</GxTag>
-              <GxTag v-else-if="row.pending_action" tone="warning" data-test="row-unreconciled">{{ t('catalogAdmin.unreconciled') }}</GxTag>
+              <GxStatusBadge v-if="row.pending_action && row.last_publish_error" status="error" :label="t(row.pending_action === 'delist' ? 'catalogAdmin.delistFailed' : 'catalogAdmin.publishFailed')" data-test="row-failed" />
+              <GxStatusBadge v-else-if="row.pending_action" status="warning" :label="t('catalogAdmin.unreconciled')" data-test="row-unreconciled" />
               <GxTag v-else-if="row.pending_draft" tone="brand" data-test="row-pending">{{ t('catalogAdmin.pending') }}</GxTag>
               <GxTag v-if="row.access === 'granted'" data-test="row-access">{{ t('catalogAdmin.access.granted') }}</GxTag>
             </div>

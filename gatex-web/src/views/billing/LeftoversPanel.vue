@@ -9,13 +9,13 @@
         <template #cell-team="{ row }">
           <span class="flex items-center gap-2">
             {{ (row as Leftover).team.name }}
-            <GxTag v-if="(row as Leftover).team.deleted" tone="warning">{{ t('billing.leftovers.teamDeleted') }}</GxTag>
+            <GxStatusBadge v-if="(row as Leftover).team.deleted" status="warning" :label="t('billing.leftovers.teamDeleted')" />
           </span>
         </template>
         <template #cell-state="{ row }">
           <span class="flex flex-wrap items-center gap-2">
-            <GxTag tone="danger">{{ t('team.memberStatus.removed') }}</GxTag>
-            <GxTag v-if="(row as Leftover).claimed" tone="warning" data-test="claimed">{{ t('billing.leftovers.claimed') }}</GxTag>
+            <GxStatusBadge status="error" :label="t('team.memberStatus.removed')" />
+            <GxStatusBadge v-if="(row as Leftover).claimed" status="warning" :label="t('billing.leftovers.claimed')" data-test="claimed" />
           </span>
         </template>
         <template #cell-balance="{ row }"><span class="tabular-nums" data-test="row-balance">{{ formatMoney((row as Leftover).balance, 4) }}</span></template>
@@ -61,7 +61,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { errorMessage } from '@/api/errors'
 import { listLeftovers, type Leftover } from '@/api/billing'
-import { GxButton, GxConfirmDialog, GxDataTable, GxPagination, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDataTable, GxPagination, GxStatusBadge, useToast, type Column } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import { formatMoney, TableEmpty } from '@/components/house'
 import { useListPage } from '@/composables/useListPage'

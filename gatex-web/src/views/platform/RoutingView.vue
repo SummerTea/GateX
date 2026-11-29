@@ -20,7 +20,7 @@
         <template #cell-name="{ row }">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-medium text-fg">{{ row.name }}</span>
-            <GxTag v-if="row.status !== 'active'" tone="warning">{{ t('routing.inactive') }}</GxTag>
+            <GxStatusBadge v-if="row.status !== 'active'" status="warning" :label="t('routing.inactive')" />
           </div>
         </template>
         <template #cell-platform="{ row }">{{ platformLabel(row.platform) }}</template>

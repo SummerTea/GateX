@@ -401,8 +401,10 @@ describe('PlatformDashboardView: the filters', () => {
       // half an hour later: › from yesterday is today up to NOW (10:30), not up to the 10:00 of the page's last change
       vi.setSystemTime(t + 30 * 60_000)
       click($('[data-test=dash-next]'))
-      await waitFor(() => router.currentRoute.value.query.range === undefined && !!router.currentRoute.value.query.end)
-      expect(router.currentRoute.value.query.end).toBe(localInput(new Date(t + 30 * 60_000)))
+      await waitFor(() => router.currentRoute.value.query.range === undefined && !!router.currentRoute.value.query.start)
+      await waitFor(() => gx('latency-summary').some((c) => c.params.end_time === localInput(new Date(t + 30 * 60_000))))
+      // (an open window: its address is its start alone)
+      expect(router.currentRoute.value.query.end).toBeUndefined()
     } finally {
       vi.useRealTimers()
     }

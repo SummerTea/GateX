@@ -184,7 +184,8 @@ function refresh(): void {
   void loadStats()
   void loadActive()
   const next = refreshedRange(range.value)
-  if (next !== range.value) range.value = next
+  // (through the path of any change of window: a window that grew past 7 days is read by day)
+  if (next !== range.value) onRange(next)
   else {
     loadWindow()
     opsToken.value++

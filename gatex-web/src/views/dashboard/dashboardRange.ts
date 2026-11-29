@@ -127,7 +127,9 @@ const RANGE_TOKENS: Record<PresetKey, string> = { today: 'today', yesterday: 'ye
  */
 export function rangeQuery(r: DashRange): { range?: string; start?: string; end?: string } {
   if (r.rolling) return { range: '24h' }
-  return r.preset ? { range: RANGE_TOKENS[r.preset] } : { start: localInput(r.start), end: localInput(r.end) }
+  if (r.preset) return { range: RANGE_TOKENS[r.preset] }
+  // An open window (a picked range ending today) is its start alone: it is read up to now when the address is opened.
+  return r.open ? { start: localInput(r.start) } : { start: localInput(r.start), end: localInput(r.end) }
 }
 
 /** A drill-down names its window the same way. */
@@ -139,6 +141,11 @@ export function rangeFromQuery(q: LocationQuery, now = new Date()): DashRange {
   const named = PRESETS.find((p) => RANGE_TOKENS[p] === first(q.range))
   if (named) return presetRange(named, now)
   const start = parseLocal(first(q.start))
+  // A start alone is the open window from it to now (a start in the future, or one too far back, is not a window).
+  if (start && !first(q.end)) {
+    const open = { start, end: new Date(Math.max(minuteOf(now).getTime(), start.getTime() + MINUTE)), rolling: false, open: true }
+    return start.getTime() <= now.getTime() && !rangeIssue(open) ? open : presetRange('today', now)
+  }
   const end = parseLocal(first(q.end))
   if (!start || !end || rangeIssue({ start, end })) return presetRange('today', now)
   return { start, end, rolling: false }
@@ -215,32 +222,20 @@ export function previousWindow(r: Pick<DashRange, 'start' | 'end'> & Partial<Pic
   return { start: new Date(s - (e - s)), end: new Date(s), label: 'previous' }
 }
 
-/** The presets that run up to now: they are read again up to the new now when the page refreshes. */
-const OPEN_PRESETS: readonly PresetKey[] = ['today', 'last7d', 'last14d', 'last30d', 'thisMonth']
-
-/** The preset a window is (same start; an open preset ends today, a closed one ends where the preset does; `last24h` is the rolling one), else null. */
-export function matchPreset(r: DashRange, now = new Date()): PresetKey | null {
-  for (const key of PRESETS) {
-    if (key === 'last24h') {
-      if (r.rolling) return key
-      continue
-    }
-    const p = presetRange(key, now)
-    if (r.start.getTime() !== p.start.getTime()) continue
-    if (OPEN_PRESETS.includes(key) ? r.end.getTime() > r.start.getTime() && r.end.getTime() <= p.end.getTime() + MINUTE && dayText(r.end.getTime() - 1, getZone()) === dayText(now.getTime(), getZone()) : r.end.getTime() === p.end.getTime()) return key
-  }
-  return null
-}
-
 /**
  * The window of a refresh: the rolling one and a quick range are computed again from the clock (today after midnight is the new
- * today); any other open window (a picked range ending today) gets its end moved to now; a closed one stays.
+ * today); any other open window (a picked range ending today) keeps its start and its end moves to now, so across midnight it
+ * grows; a window that would pass the 93 days the backend answers for loses its first days instead (the longest window that
+ * still ends now). A closed one stays. The caller sets it like any change of window (`setRange`: hours only up to 7 days).
  */
 export function refreshedRange(r: DashRange, now = new Date()): DashRange {
   if (r.rolling) return rollingRange(now)
   if (r.preset) return presetRange(r.preset, now)
-  if (r.open) return { ...r, end: new Date(Math.max(minuteOf(now).getTime(), r.start.getTime() + MINUTE)) }
-  return r
+  if (!r.open) return r
+  const end = new Date(Math.max(minuteOf(now).getTime(), r.start.getTime() + MINUTE))
+  const grown = { ...r, end }
+  if (rangeIssue(grown) !== 'long') return grown
+  return { ...grown, start: new Date(addDays(startOfDay(end.getTime()), -(MAX_RANGE_DAYS - 1))) }
 }
 
 /**
@@ -279,6 +274,8 @@ export function dayRange(from: string, to: string, now = new Date()): DashRange 
   const start = wallToMs(a.y, a.mo, a.d, 0, 0, getZone())
   const nextMidnight = wallToMs(b.y, b.mo, b.d + 1, 0, 0, getZone())
   // The last day being today (or later): up to now, as the presets are (an open window; in the first minute of the day, that minute).
+  // A start in the future is no window (the end is its start: 'order').
+  if (start > now.getTime()) return pickedRange(new Date(start), new Date(start), now)
   const open = nextMidnight > now.getTime()
   return pickedRange(new Date(start), new Date(open ? Math.max(minuteOf(now).getTime(), start + MINUTE) : nextMidnight), now, open)
 }

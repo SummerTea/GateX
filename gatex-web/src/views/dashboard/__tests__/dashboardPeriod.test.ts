@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setServerZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
-import { dayRange, localInput, matchPreset, presetRange, previousWindow, rangeIssue, refreshedRange, rollingRange, shiftRange, type DashRange } from '../dashboardRange'
+import { dayRange, drillRangeQuery, hourlyAllowed, localInput, presetRange, previousWindow, rangeFromQuery, rangeIssue, rangeQuery, refreshedRange, rollingRange, shiftRange, type DashRange } from '../dashboardRange'
 
 // The window of the comparison and the arrows is the dashboard's wall clock, not the browser's: every case runs in
 // several zones, one of which sets its clocks back on 2026-11-01 (a day of 25 hours).
@@ -108,14 +108,14 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       // 7 days back from today: forward reaches today and ends at now (the last 7 days again)
       const week = shiftRange(range(at(2026, 11, 7), at(2026, 11, 14)), 1, NOW())!
       expect(text(week)).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
-      expect(matchPreset(week, NOW())).toBe('last7d')
+      expect(week.open).toBe(true)
     })
 
     it('yesterday forward is today so far, which is the latest period', () => {
       use()
       const today = shiftRange(range(at(2026, 11, 19), at(2026, 11, 20)), 1, NOW())!
       expect(text(today)).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
-      expect(matchPreset(today, NOW())).toBe('today')
+      expect(today.open).toBe(true)
       expect(shiftRange(today, 1, NOW())).toBeNull()
     })
 
@@ -144,14 +144,52 @@ describe.each(ZONES)('in the zone %s', (zone) => {
   })
 
   describe('which preset a window is, and what a refresh does to it', () => {
-    it('the presets are found again from their window; an open one still ends today; a custom one is none', () => {
+    it('every quick range carries its key and whether it runs to now; an arrow that clamps to now and a picked range ending today are open too', () => {
       use()
-      for (const key of ['today', 'yesterday', 'last7d', 'last14d', 'last30d', 'thisMonth', 'lastMonth'] as const) expect(matchPreset(presetRange(key, NOW()), NOW())).toBe(key)
-      expect(matchPreset(rollingRange(NOW()), NOW())).toBe('last24h')
-      // today at 10:00 is still today at 14:30
-      expect(matchPreset(range(at(2026, 11, 20), at(2026, 11, 20, 10)), NOW())).toBe('today')
-      expect(matchPreset(range(at(2026, 11, 18), at(2026, 11, 20)), NOW())).toBeNull()
-      expect(matchPreset(range(at(2026, 11, 20, 1), NOW()), NOW())).toBeNull()
+      for (const key of ['today', 'yesterday', 'last7d', 'last14d', 'last30d', 'thisMonth', 'lastMonth'] as const) expect(presetRange(key, NOW())).toMatchObject({ preset: key, open: key !== 'yesterday' && key !== 'lastMonth' })
+      expect(rollingRange(NOW())).toMatchObject({ preset: 'last24h', rolling: true })
+      expect(dayRange('2026-11-18', '2026-11-20', NOW())!.open).toBe(true)
+      expect(dayRange('2026-11-18', '2026-11-19', NOW())!.open).toBeUndefined()
+    })
+
+    it('an open custom window keeps its start across midnight and grows; one that would pass 93 days loses its first days', () => {
+      use()
+      const w = dayRange('2026-11-14', '2026-11-20', NOW())!
+      const next = refreshedRange(w, at(2026, 11, 21, 0, 5))
+      expect(text(next)).toBe('2026-11-14T00:00 ~ 2026-11-21T00:05')
+      // 7 days become 8 and hours are no longer allowed: the page downgrades (setRange / onRange) as for any change
+      expect(hourlyAllowed(w)).toBe(true)
+      expect(hourlyAllowed(next)).toBe(false)
+      const long = dayRange('2026-08-20', '2026-11-20', NOW())!
+      expect(rangeIssue(long)).toBe('')
+      const grown = refreshedRange(long, at(2026, 11, 21, 0, 5))
+      expect(rangeIssue(grown)).toBe('')
+      expect(grown.end.getTime()).toBe(at(2026, 11, 21, 0, 5).getTime())
+      expect(grown.open).toBe(true)
+    })
+
+    it('a start in the future is no window', () => {
+      use()
+      const r = dayRange('2026-12-05', '2026-11-20', NOW())!
+      expect(rangeIssue(r)).toBe('order')
+      expect(rangeIssue(dayRange('2026-12-05', '2026-12-05', NOW())!)).toBe('order')
+    })
+
+    it('an open window survives the address, a drill-down link and the way home: it is its start alone, read up to now when opened', () => {
+      use()
+      const w = dayRange('2026-11-14', '2026-11-20', NOW())!
+      for (const q of [rangeQuery(w), drillRangeQuery(w)]) {
+        expect(q).toEqual({ start: '2026-11-14T00:00' })
+        const back = rangeFromQuery(q, at(2026, 11, 20, 18, 0))
+        expect(back).toMatchObject({ open: true, rolling: false, start: w.start })
+        expect(text(back)).toBe('2026-11-14T00:00 ~ 2026-11-20T18:00')
+        // and so is its comparison named: several days to now
+        expect(previousWindow(back).label).toBe('previousSame')
+        expect(text(refreshedRange(back, at(2026, 11, 20, 19, 0)))).toBe('2026-11-14T00:00 ~ 2026-11-20T19:00')
+      }
+      // a closed one keeps both ends, a start in the future is today
+      expect(rangeQuery(dayRange('2026-11-14', '2026-11-16', NOW())!)).toEqual({ start: '2026-11-14T00:00', end: '2026-11-17T00:00' })
+      expect(rangeFromQuery({ start: '2026-12-05T00:00' }, NOW())).toMatchObject({ preset: 'today' })
     })
 
     it('refresh: the rolling day and a preset that runs to now reach the new now; a past window stays', () => {

@@ -101,7 +101,7 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     trendCache.clear()
     latCache.clear()
     const next = refreshedRange(range.value)
-    if (next !== range.value) range.value = next
+    if (next !== range.value) setRange(next)
     else {
       loadAll()
       readToken.value++

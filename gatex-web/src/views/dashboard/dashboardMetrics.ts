@@ -132,6 +132,12 @@ export function formatTokens(v: number): string {
   return Math.round(v).toLocaleString()
 }
 
+/** A latency axis label as AIStack writes it: `0ms`, `250ms`, `750ms`, `1s`, `1.8s` (seconds from a thousand ms, trailing zeros dropped). */
+export function msTick(v: number): string {
+  if (!Number.isFinite(v)) return '-'
+  return v >= 1000 ? `${Number((v / 1000).toFixed(2))}s` : `${Math.round(v)}ms`
+}
+
 /** `—` for a figure the backend left null (no sample). */
 export const DASH = '—'
 

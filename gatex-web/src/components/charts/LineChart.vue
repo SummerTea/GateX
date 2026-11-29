@@ -133,7 +133,7 @@ import GxEmpty from '../base/GxEmpty.vue'
 import { computed, ref } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { axisMax, coords, niceTicks, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
+import { coords, dataMax, niceTicks, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -178,9 +178,9 @@ const format = (n: number, axis: 'left' | 'right' = 'left'): string => {
 const series = computed(() => props.series ?? [])
 const labels = computed(() => (series.value[0]?.points ?? []).map((p) => p.label))
 /** Each axis has AIStack's ticks of its own (scale.ts niceTicks: zero and four steps), so the right ticks sit on the left grid lines. */
-const leftAxis = computed(() => niceTicks(axisMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value)))))
+const leftAxis = computed(() => niceTicks(dataMax(series.value.filter((s) => s.axis !== 'right').flatMap((s) => s.points.map((p) => p.value)))))
 const hasRight = computed(() => series.value.some((s) => s.axis === 'right'))
-const rightAxis = computed(() => niceTicks(series.value.find((s) => s.axis === 'right' && s.max)?.max ?? axisMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value)))))
+const rightAxis = computed(() => niceTicks(series.value.find((s) => s.axis === 'right' && s.max)?.max ?? dataMax(series.value.filter((s) => s.axis === 'right').flatMap((s) => s.points.map((p) => p.value)))))
 const leftMax = computed(() => leftAxis.value.max)
 const rightMax = computed(() => rightAxis.value.max)
 const leftTicks = computed(() => leftAxis.value.ticks.map((v) => ({ v, y: yOf(v, leftAxis.value.max) })))

@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/i18n/zh-CN'
+import { formatTokens, msTick } from '../dashboardMetrics'
 import { formatPercentChange, pairChangeHint, percentChangeHint, periodOverPercentChange, rateChangeHint, type Translate } from '../dashboardCompare'
 
 const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } })
 const t = i18n.global.t as unknown as Translate
 const same = '较昨日同期'
 const fmt = (n: number) => String(n)
+
+describe('axis labels as AIStack writes them', () => {
+  it('latency ticks: ms below a second, seconds from it, trailing zeros dropped', () => {
+    expect([0, 250, 500, 750, 1000].map(msTick)).toEqual(['0ms', '250ms', '500ms', '750ms', '1s'])
+    expect([0, 900, 1800, 2700, 3600].map(msTick)).toEqual(['0ms', '900ms', '1.8s', '2.7s', '3.6s'])
+  })
+
+  it('token ticks: two decimals with K / M / B, a whole number below a thousand', () => {
+    expect([0, 150, 200_000, 650_000, 1_300_000, 2_000_000_000].map(formatTokens)).toEqual(['0', '150', '200.00K', '650.00K', '1.30M', '2.00B'])
+  })
+})
 
 describe('periodOverPercentChange', () => {
   it('(current - previous) / previous in percent', () => {

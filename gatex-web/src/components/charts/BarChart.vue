@@ -39,7 +39,7 @@
 import GxEmpty from '../base/GxEmpty.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { axisMax, niceTicks, type ChartPoint } from './scale'
+import { dataMax, niceTicks, type ChartPoint } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -55,7 +55,7 @@ const props = withDefaults(
 
 const { t } = useI18n()
 /** The bars share an axis of round ticks; 100% of the track is its last tick, not the largest bar. */
-const axis = computed(() => niceTicks(axisMax(props.items.map((i) => i.value))))
+const axis = computed(() => niceTicks(dataMax(props.items.map((i) => i.value))))
 const max = computed(() => axis.value.max)
 const ticks = computed(() => axis.value.ticks.map((v) => ({ v, f: v / axis.value.max })))
 const GUTTER = 48

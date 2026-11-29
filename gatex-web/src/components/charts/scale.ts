@@ -41,6 +41,9 @@ export function axisMax(values: number[]): number {
   return max > 0 ? max : 1
 }
 
+/** The largest positive value, 0 when there is none (the axis then is the original's 0..4, see niceTicks). */
+export const dataMax = (values: number[]): number => Math.max(0, ...values.map(finite))
+
 export interface NiceAxis {
   /** The top of the axis: the last tick, never below the largest value. */
   max: number
@@ -52,19 +55,25 @@ export interface NiceAxis {
 const round12 = (n: number): number => Number(n.toPrecision(12))
 
 /**
- * AIStack's axis (recharts getNiceTickValues): zero and four equal steps, the step being max / 4 rounded UP to a
- * multiple of 0.05 of its power of ten (0.1 for a step of one digit: whole units), so the top tick is never below the
- * data: 0.57 gives 0 / 0.15 / 0.3 / 0.45 / 0.6, 76,000 gives 0 / 20,000 ... 80,000, 190 gives 0 / 50 ... 200.
- * Nothing positive (0, NaN, negative) is an axis of 0..1.
+ * AIStack's axis: recharts-scale 0.4.5 `getNiceTickValues([0, max], 5, true)` (calculateStep / getFormatStep), in plain
+ * numbers (the original uses decimal.js: every product is rounded to 12 digits instead, so 0.15 stays 0.15).
+ * Zero and four equal steps; the step is max / 4 with its ratio to the next power of ten rounded UP to a multiple of
+ * 0.05 (0.1 when the power has one digit, so whole units): 0.57 gives 0 / 0.15 ... 0.6, 76,000 gives 0 / 20,000 ... 80,000.
+ * Where the steps would still need more than five ticks to cover the data the step is bumped by one unit of that
+ * multiple (the original's correction factor). An axis with nothing positive is the original's single-value case: 0..4.
  */
 export function niceTicks(top: number): NiceAxis {
-  const max = Number.isFinite(top) && top > 0 ? top : 1
-  const rough = max / 4
+  if (!(Number.isFinite(top) && top > 0)) return { max: 4, step: 1, ticks: [0, 1, 2, 3, 4] }
+  const rough = top / 4
   const digits = Math.floor(Math.log10(rough)) + 1
+  const power = 10 ** digits
   const scale = digits === 1 ? 0.1 : 0.05
-  const ratio = rough / 10 ** digits
-  // (the 1e-9 keeps a ratio that is a multiple, 0.15000000000000002, from stepping up)
-  const step = round12(Math.ceil(ratio / scale - 1e-9) * scale * 10 ** digits)
+  const ratio = round12(rough / power / scale)
+  let step = 0
+  for (let correction = 0; correction < 100; correction++) {
+    step = round12((Math.ceil(ratio) + correction) * scale * power)
+    if (Math.ceil(round12(top / step)) + 1 <= 5) break
+  }
   return { max: round12(step * 4), step, ticks: [0, 1, 2, 3, 4].map((i) => round12(i * step)) }
 }
 

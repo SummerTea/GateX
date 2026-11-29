@@ -26,7 +26,7 @@ import { GxIcon } from '@/components/icons'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { CardHeader, formatCompact } from '@/components/house'
-import { formatTokens, msText, type TrendRow } from '../dashboardMetrics'
+import { formatTokens, msText, msTick, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
@@ -44,7 +44,7 @@ const series = computed<ChartSeries[]>(() => {
   const nonEmpty = rows.some((r) => r.totalTokens > 0 || r.avgTtft !== null)
   if (!nonEmpty) return []
   const out: ChartSeries[] = [{ key: 'tokens', label: t('dash.trend.totalTokens'), points: rows.map((r) => ({ label: r.label, value: r.totalTokens })), formatValue: formatCompact, formatTick: formatTokens }]
-  if (!props.latencyError) out.push({ key: 'ttft', label: t('dash.trend.avgTtft'), axis: 'right', colour: 2, points: rows.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatValue: msText })
+  if (!props.latencyError) out.push({ key: 'ttft', label: t('dash.trend.avgTtft'), axis: 'right', colour: 2, points: rows.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatValue: msText, formatTick: msTick })
   return out
 })
 </script>

@@ -1,58 +1,84 @@
 import { describe, expect, it } from 'vitest'
 import { niceTicks } from '../scale'
 
-/** The axes of the live AIStack dashboard (recharts): zero and four equal steps, the top never below the data. */
-describe('niceTicks', () => {
-  it.each([
-    // token axes
-    [2_500_000, [0, 650_000, 1_300_000, 1_950_000, 2_600_000]],
-    [139_000_000, [0, 35_000_000, 70_000_000, 105_000_000, 140_000_000]],
-    [270_000_000, [0, 70_000_000, 140_000_000, 210_000_000, 280_000_000]],
-    [1_150_000, [0, 300_000, 600_000, 900_000, 1_200_000]],
-    // TTFT in ms, a percentage
-    [3_500, [0, 900, 1800, 2700, 3600]],
-    [100, [0, 25, 50, 75, 100]],
-    // QPS, TPS, errors, the latency histogram
-    [0.57, [0, 0.15, 0.3, 0.45, 0.6]],
-    [76_000, [0, 20_000, 40_000, 60_000, 80_000]],
-    [1.9, [0, 0.5, 1, 1.5, 2]],
-    [190, [0, 50, 100, 150, 200]],
-    // the examples of the old axes
-    [116_100_000, [0, 30_000_000, 60_000_000, 90_000_000, 120_000_000]],
-    [57.2, [0, 15, 30, 45, 60]],
-    [68, [0, 20, 40, 60, 80]]
-  ])('%s: %j', (top, ticks) => {
-    const a = niceTicks(top)
+/**
+ * Expected values are the OUTPUT of the original: recharts-scale 0.4.5 `getNiceTickValues([0, max], 5, true)`
+ * (AIStack's frontend/node_modules), run on each maximum. This is a port in plain numbers, not a copy.
+ */
+const ORIGINAL: Array<[number, number[]]> = [
+  [0, [0, 1, 2, 3, 4]],
+  [1e-9, [0, 2.5e-10, 5e-10, 7.5e-10, 1e-9]],
+  [0.0017, [0, 0.00045, 0.0009, 0.00135, 0.0018]],
+  [0.0123, [0, 0.0035, 0.007, 0.0105, 0.014]],
+  [0.57, [0, 0.15, 0.3, 0.45, 0.6]],
+  [0.6, [0, 0.15, 0.3, 0.45, 0.6]],
+  [1, [0, 0.25, 0.5, 0.75, 1]],
+  [1.9, [0, 0.5, 1, 1.5, 2]],
+  [2, [0, 0.5, 1, 1.5, 2]],
+  [3.3, [0, 0.85, 1.7, 2.55, 3.4]],
+  [4, [0, 1, 2, 3, 4]],
+  [5, [0, 2, 4, 6, 8]],
+  [7.7, [0, 2, 4, 6, 8]],
+  [9.99, [0, 3, 6, 9, 12]],
+  [10, [0, 3, 6, 9, 12]],
+  [12, [0, 3, 6, 9, 12]],
+  [17, [0, 5, 10, 15, 20]],
+  [33, [0, 9, 18, 27, 36]],
+  [57.2, [0, 15, 30, 45, 60]],
+  [68, [0, 20, 40, 60, 80]],
+  [99, [0, 25, 50, 75, 100]],
+  [100, [0, 25, 50, 75, 100]],
+  [130, [0, 35, 70, 105, 140]],
+  [180, [0, 45, 90, 135, 180]],
+  [190, [0, 50, 100, 150, 200]],
+  [200, [0, 50, 100, 150, 200]],
+  [340, [0, 85, 170, 255, 340]],
+  [999, [0, 250, 500, 750, 1000]],
+  [1000, [0, 250, 500, 750, 1000]],
+  [1010, [0, 300, 600, 900, 1200]],
+  [3500, [0, 900, 1800, 2700, 3600]],
+  [4000, [0, 1000, 2000, 3000, 4000]],
+  [76000, [0, 20000, 40000, 60000, 80000]],
+  [80000, [0, 20000, 40000, 60000, 80000]],
+  [123456, [0, 35000, 70000, 105000, 140000]],
+  [1150000, [0, 300000, 600000, 900000, 1200000]],
+  [2500000, [0, 650000, 1300000, 1950000, 2600000]],
+  [116100000, [0, 30000000, 60000000, 90000000, 120000000]],
+  [139000000, [0, 35000000, 70000000, 105000000, 140000000]],
+  [270000000, [0, 70000000, 140000000, 210000000, 280000000]],
+  [4.2e15, [0, 1.5e15, 3e15, 4.5e15, 6e15]]
+]
+
+describe('niceTicks (recharts-scale getNiceTickValues([0, max], 5))', () => {
+  it.each(ORIGINAL)('max %s gives what the original gives', (max, ticks) => {
+    const a = niceTicks(max)
     expect(a.ticks).toEqual(ticks)
     expect(a.max).toBe(ticks[4])
-    expect(a.max).toBeGreaterThanOrEqual(top)
+    expect(a.step).toBe(ticks[1])
   })
 
-  it('a value that is exactly a tick ends the axis there, not one step later', () => {
-    expect(niceTicks(0.6).max).toBe(0.6)
-    expect(niceTicks(80000).max).toBe(80000)
-    expect(niceTicks(200).max).toBe(200)
+  it('the live AIStack axes: latency 0/45/90/135/180, QPS, TPS, errors, tokens, TTFT', () => {
+    expect(niceTicks(180).ticks).toEqual([0, 45, 90, 135, 180])
+    expect(niceTicks(0.57).ticks).toEqual([0, 0.15, 0.3, 0.45, 0.6])
+    expect(niceTicks(76000).ticks).toEqual([0, 20000, 40000, 60000, 80000])
+    expect(niceTicks(1.9).ticks).toEqual([0, 0.5, 1, 1.5, 2])
+    expect(niceTicks(2_500_000).ticks).toEqual([0, 650_000, 1_300_000, 1_950_000, 2_600_000])
+    expect(niceTicks(139_000_000).ticks).toEqual([0, 35e6, 70e6, 105e6, 140e6])
+    expect(niceTicks(1_150_000).ticks).toEqual([0, 300_000, 600_000, 900_000, 1_200_000])
+    expect(niceTicks(999).ticks).toEqual([0, 250, 500, 750, 1000])
   })
 
-  it('nothing positive (0, negative, NaN, Infinity) is the axis 0..1', () => {
-    for (const v of [0, -3, Number.NaN, Number.POSITIVE_INFINITY]) {
-      const a = niceTicks(v)
-      expect(a.max).toBe(1)
-      expect(a.ticks).toEqual([0, 0.25, 0.5, 0.75, 1])
-    }
+  it('nothing positive (negative, NaN, Infinity) is the original\'s single-value axis 0..4', () => {
+    for (const v of [-3, Number.NaN, Number.POSITIVE_INFINITY]) expect(niceTicks(v).ticks).toEqual([0, 1, 2, 3, 4])
   })
 
-  it('tiny and huge magnitudes: always zero and four steps, the top above the data, no floating-point tail', () => {
-    for (let top = 1e-9; top < 1e16; top *= 1.7) {
+  it('always zero and four equal steps, the top never below the data, no floating-point tail, over every magnitude', () => {
+    for (let top = 1e-9; top < 1e16; top *= 1.37) {
       const a = niceTicks(top)
       expect(a.ticks).toHaveLength(5)
       expect(a.max).toBeGreaterThanOrEqual(top)
-      // (a step of one digit is a whole unit, so up to 2x for a rough step just above one: recharts does the same)
-      expect(a.max).toBeLessThan(top * 2.01)
-      // two significant digits at most, the last one 0 or 5
-      expect(Number(a.step.toPrecision(2))).toBe(a.step)
+      expect(Number(a.step.toPrecision(3))).toBe(a.step)
       for (const [i, tk] of a.ticks.entries()) expect(Math.abs(tk - i * a.step)).toBeLessThanOrEqual(a.step * 1e-9)
     }
-    expect(niceTicks(0.0017).ticks).toEqual([0, 0.00045, 0.0009, 0.00135, 0.0018])
   })
 })

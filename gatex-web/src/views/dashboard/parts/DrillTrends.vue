@@ -16,7 +16,7 @@ import { GxSkeleton } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact, formatNumber } from '@/components/house'
-import { formatTokens, msText, type TrendRow } from '../dashboardMetrics'
+import { formatTokens, msText, msTick, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
@@ -45,7 +45,7 @@ const cards = computed(() => {
   const latency: ChartSeries[] =
     lat.some((r) => r.avgTtft !== null || r.avgDuration !== null)
       ? [
-          { key: 'ttft', label: t('dash.trend.avgTtft'), points: lat.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })) },
+          { key: 'ttft', label: t('dash.trend.avgTtft'), points: lat.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatTick: msTick },
           { key: 'duration', label: t('dash.trend.avgDuration'), points: lat.map((r) => ({ label: r.label, value: r.avgDuration ?? Number.NaN })), colour: 2 }
         ]
       : []

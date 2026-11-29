@@ -2,10 +2,10 @@
   <Page>
     <!-- AIStack /admin/users: four figures above the toolbar (the list total; the balance figures of the current page). -->
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" data-test="user-stats">
-      <GxStatCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="list.total.value" :icon="statIcons.total" />
-      <GxStatCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="stats.balance" :format-value="(v) => formatMoney(Number(v), 4)" :icon="statIcons.balance" icon-variant="success" />
-      <GxStatCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="stats.funded" :icon="statIcons.funded" />
-      <GxStatCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="stats.debt" :icon="statIcons.debt" icon-variant="danger" />
+      <MetricCard data-test="stat-total" :title="t('platform.users.stats.total')" :value="list.total.value.toLocaleString()" icon="group" />
+      <MetricCard data-test="stat-balance" :title="t('platform.users.stats.balance')" :value="formatMoney(stats.balance, 4)" icon="wallet" />
+      <MetricCard data-test="stat-funded" :title="t('platform.users.stats.funded')" :value="stats.funded.toLocaleString()" icon="addCircle" />
+      <MetricCard data-test="stat-debt" :title="t('platform.users.stats.debt')" :value="stats.debt.toLocaleString()" icon="subtractCircle" />
     </div>
 
     <QueryFilter @search="list.search" @reset="list.reset()">
@@ -108,16 +108,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { deleteUser, forceLogoutPerson, listPersonMemberships, listUsers, resetUserPassword, setUserStatus } from '@/api/admin'
 import { errorMessage } from '@/api/errors'
 import type { MemberView, PersonInfo, PersonListItem } from '@/api/types'
-import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatCard, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
+import { GxButton, GxDataTable, GxInput, GxPagination, GxSelect, GxStatusBadge, GxTag, useToast, type Column } from '@/components/base'
 import {
-  formatDateTime, formatMoney, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
+  formatDateTime, formatMoney, MetricCard, OneTimeSecretDialog, OutcomeDialog, Page, provideOutcome, QueryField, QueryFilter, RowActions, RowActionsProvider, TableEmpty, type KeyValueItem, type RowMenuItem
 } from '@/components/house'
-import { GxIcon, type GxIconName } from '@/components/icons'
+import { GxIcon } from '@/components/icons'
 import { enumField, textField } from '@/composables/listFields'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
@@ -150,10 +150,6 @@ const initialLoading = computed(() => list.loading.value && list.items.value.len
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
 
 const stats = computed(() => pageBalanceStats(list.items.value))
-// GxStatCard takes a component: a functional one that draws the named icon.
-const statIcon = (name: GxIconName) => () => h(GxIcon, { name })
-const statIcons = { total: statIcon('group'), balance: statIcon('wallet'), funded: statIcon('addCircle'), debt: statIcon('subtractCircle') }
-
 const columns = computed<Column[]>(() => [
   { key: 'user', label: t('platform.users.col.user') },
   { key: 'email', label: t('platform.users.col.contact') },

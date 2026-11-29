@@ -13,13 +13,13 @@ describe.each(ZONES)('in the zone %s', (zone) => {
   const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(wallToMs(y, mo, d, h, mi, zone))
   const use = () => setServerZone(zone)
   const text = (w: { start: Date; end: Date }) => `${localInput(w.start)} ~ ${localInput(w.end)}`
-  const range = (start: Date, end: Date, rolling = false): DashRange => ({ start, end, rolling })
+  const range = (start: Date, end: Date, rolling = false, open = false): DashRange => ({ start, end, rolling, ...(open ? { open } : {}) })
   const NOW = () => at(2026, 11, 20, 14, 30)
 
   describe('previousWindow: the same length, the same alignment', () => {
     it('today so far is yesterday up to the same time of day', () => {
       use()
-      const p = previousWindow(range(at(2026, 11, 20), NOW()))
+      const p = previousWindow(range(at(2026, 11, 20), NOW(), false, true))
       expect(text(p)).toBe('2026-11-19T00:00 ~ 2026-11-19T14:30')
       expect(p.label).toBe('sameTime')
     })
@@ -33,11 +33,29 @@ describe.each(ZONES)('in the zone %s', (zone) => {
 
     it('the last 7 days (today so far) are the 7 days before, up to the same time of day', () => {
       use()
-      const p = previousWindow(range(at(2026, 11, 14), NOW()))
+      const p = previousWindow(range(at(2026, 11, 14), NOW(), false, true))
       expect(text(p)).toBe('2026-11-07T00:00 ~ 2026-11-13T14:30')
       expect(p.label).toBe('previousSame')
       // the same length: 6 days 14.5 hours, as the window is
       expect(p.end.getTime() - p.start.getTime()).toBe(NOW().getTime() - at(2026, 11, 14).getTime())
+    })
+
+    it('the label follows the kind of window, not its start: only an open window is 同期; a rolling day is always 较上期; a part of a past day or week is 较上期', () => {
+      use()
+      // a rolling day that happens to start at midnight
+      const r = rollingRange(at(2026, 11, 21))
+      expect(r.start.getTime()).toBe(at(2026, 11, 20).getTime())
+      const p = previousWindow(r)
+      expect(p.label).toBe('previous')
+      expect(text(p)).toBe('2026-11-19T00:00 ~ 2026-11-20T00:00')
+      // a part of a past day (an old address) and of a past week
+      expect(previousWindow(range(at(2026, 11, 19), at(2026, 11, 19, 12))).label).toBe('previous')
+      expect(previousWindow(range(at(2026, 11, 10), at(2026, 11, 16, 12))).label).toBe('previous')
+      // open: today so far, the last days
+      expect(previousWindow(range(at(2026, 11, 19), at(2026, 11, 19, 12), false, true)).label).toBe('sameTime')
+      expect(previousWindow(range(at(2026, 11, 10), at(2026, 11, 16, 12), false, true)).label).toBe('previousSame')
+      // a whole day, whatever the flag
+      expect(previousWindow(range(at(2026, 11, 19), at(2026, 11, 20))).label).toBe('previousDay')
     })
 
     it('the last 30 days, and a whole-day window of any length ends where the next begins', () => {
@@ -139,8 +157,14 @@ describe.each(ZONES)('in the zone %s', (zone) => {
     it('refresh: the rolling day and a preset that runs to now reach the new now; a past window stays', () => {
       use()
       const morning = at(2026, 11, 20, 10)
-      expect(text(refreshedRange(range(at(2026, 11, 20), morning), NOW()))).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
-      expect(text(refreshedRange(range(at(2026, 11, 14), morning), NOW()))).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
+      expect(text(refreshedRange(presetRange('today', morning), NOW()))).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
+      expect(text(refreshedRange(presetRange('last7d', morning), NOW()))).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
+      // any other open window (a picked range ending today, a clamped arrow) has its end moved to now
+      expect(text(refreshedRange(range(at(2026, 11, 14), morning, false, true), NOW()))).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
+      // after midnight "today" is the new today, and "yesterday" the new yesterday
+      const nextDay = at(2026, 11, 21, 0, 5)
+      expect(text(refreshedRange(presetRange('today', NOW()), nextDay))).toBe('2026-11-21T00:00 ~ 2026-11-21T00:05')
+      expect(text(refreshedRange(presetRange('yesterday', NOW()), nextDay))).toBe('2026-11-20T00:00 ~ 2026-11-21T00:00')
       const roll = refreshedRange(rollingRange(morning), NOW())
       expect(roll.rolling).toBe(true)
       expect(text(roll)).toBe('2026-11-19T14:30 ~ 2026-11-20T14:30')

@@ -35,7 +35,7 @@ const series = computed<ChartSeries[]>(() => {
     { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
     ...(props.cacheWrite ? [{ key: 'cacheWrite', label: t('dash.trend.cacheWrite'), points: pick((r) => r.cacheCreation), colour: 2 }] : []),
     { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 },
-    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%` }
+    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%`, formatTick: (v) => `${Math.round(v)}%` }
   ]
 })
 </script>

@@ -72,7 +72,8 @@ export function niceTicks(top: number): NiceAxis {
   let step = 0
   for (let correction = 0; correction < 100; correction++) {
     step = round12((Math.ceil(ratio) + correction) * scale * power)
-    if (Math.ceil(round12(top / step)) + 1 <= 5) break
+    // (the original's recursion: more ticks needed than five, bump the step; the top tick must not be below the data either, as with a tail like 0.6000000000000001)
+    if (Math.ceil(round12(top / step)) + 1 <= 5 && step * 4 >= top) break
   }
   return { max: round12(step * 4), step, ticks: [0, 1, 2, 3, 4].map((i) => round12(i * step)) }
 }

@@ -2,7 +2,7 @@
   <!-- AIStack dashboard filter row (no card, no caption): the quick ranges, the arrows and the two days of the window, the granularity; 刷新 at the right. -->
   <div class="flex flex-wrap items-center gap-2" data-test="dash-filters">
     <Segmented :model-value="active" :options="presetOptions" :label="t('dash.window')" size="md" data-test="dash-presets" @update:model-value="pickPreset" />
-    <GxButton :disabled="!earlier" :aria-label="t('dash.previousPeriod')" :title="t('dash.previousPeriod')" data-test="dash-prev" @click="shift(earlier)">
+    <GxButton :disabled="!earlier" :aria-label="t('dash.previousPeriod')" :title="t('dash.previousPeriod')" data-test="dash-prev" @click="shift(-1)">
       <template #icon><GxIcon name="chevronLeft" /></template>
     </GxButton>
     <div class="gx-field h-ctl w-auto gap-2 px-[11px]" data-test="dash-window">
@@ -11,7 +11,7 @@
       <input v-model="to" type="date" :max="today" :aria-label="t('dash.end')" class="dash-range-input" data-test="dash-end" @change="apply" />
     </div>
     <span :title="later ? t('dash.nextPeriod') : t('dash.latestPeriod')">
-      <GxButton :disabled="!later" :aria-label="later ? t('dash.nextPeriod') : t('dash.latestPeriod')" data-test="dash-next" @click="shift(later)">
+      <GxButton :disabled="!later" :aria-label="later ? t('dash.nextPeriod') : t('dash.latestPeriod')" data-test="dash-next" @click="shift(1)">
         <template #icon><GxIcon name="chevronRight" /></template>
       </GxButton>
     </span>
@@ -30,14 +30,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxButton, GxSelect } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { getZone, zoneNote } from '@/utils/serverZone'
 import { dayText } from '@/utils/zoned'
-import { dayRange, HOURLY_MAX_DAYS, hourlyAllowed, localInput, matchPreset, MAX_RANGE_DAYS, presetRange, rangeIssue, shiftRange, type DashRange, type Granularity, type PresetKey } from '../dashboardRange'
+import { dayRange, HOURLY_MAX_DAYS, hourlyAllowed, localInput, MAX_RANGE_DAYS, presetRange, rangeIssue, shiftRange, type DashRange, type Granularity, type PresetKey } from '../dashboardRange'
 
 /**
  * The filters every dashboard page shares, laid out as AIStack's: the quick ranges (今日 昨日 近 7 天 近 30 天), the arrows
@@ -66,24 +66,17 @@ watch(
   }
 )
 
-const today = computed(() => dayOf(Date.now()))
-/** After an arrow or a picked day the window is a custom one (AIStack shows no quick range pressed), even when it equals one. */
-const custom = ref(false)
-watch(
-  () => props.range,
-  (r, old) => {
-    if (r !== old && !picking) custom.value = false
-    picking = false
-  }
-)
-let picking = false
-const active = computed(() => {
-  if (custom.value) return ''
-  const key = matchPreset(props.range)
-  return key && SEGMENTED.includes(key) ? key : ''
-})
-const earlier = computed(() => shiftRange(props.range, -1))
-const later = computed(() => shiftRange(props.range, 1))
+/** The clock of the page, to the minute: "today" (the latest day of the fields) and whether the arrow on has anywhere to go move with it. */
+const clock = ref(Date.now())
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => (timer = setInterval(() => (clock.value = Date.now()), 15_000)))
+onBeforeUnmount(() => clearInterval(timer))
+const today = computed(() => dayOf(clock.value))
+/** The quick range the window IS (it came from one): after an arrow or a picked day it is a custom window, nothing is pressed (as AIStack). */
+const active = computed(() => (props.range.preset && SEGMENTED.includes(props.range.preset) ? props.range.preset : ''))
+// Only for whether the arrows are enabled; a click works out its window from the clock at that moment.
+const earlier = computed(() => shiftRange(props.range, -1, new Date(clock.value)))
+const later = computed(() => shiftRange(props.range, 1, new Date(clock.value)))
 const hourly = computed(() => hourlyAllowed(props.range))
 const presetOptions = computed(() => SEGMENTED.map((p) => ({ value: p, label: t(`dash.presets.${p}`) })))
 const granularityOptions = computed(() => [
@@ -94,7 +87,6 @@ const granularityOptions = computed(() => [
 /** AIStack: a day or two are read by the hour, a week or a month by the day. */
 function pickPreset(key: string): void {
   if (!SEGMENTED.includes(key as PresetKey)) return
-  custom.value = false
   emit('update:granularity', key === 'today' || key === 'yesterday' ? 'hour' : 'day')
   emit('update:range', presetRange(key as PresetKey))
 }
@@ -103,27 +95,23 @@ function pickGranularity(g: string | number | boolean | null): void {
   if (g === 'hour' || g === 'day') emit('update:granularity', g)
 }
 
-function shift(r: DashRange | null): void {
-  if (!r) return
-  custom.value = true
-  picking = true
-  emit('update:range', r)
+function shift(dir: -1 | 1): void {
+  clock.value = Date.now()
+  const r = shiftRange(props.range, dir, new Date(clock.value))
+  if (r) emit('update:range', r)
 }
 
 /** Both days picked (a native date field answers only once its date is whole): the window, or the reason it is not one. */
 function apply(): void {
-  const r = dayRange(from.value, to.value)
+  clock.value = Date.now()
+  const r = dayRange(from.value, to.value, new Date(clock.value))
   if (!r) {
     issue.value = ''
     return
   }
   issue.value = rangeIssue(r)
   const same = localInput(r.start) === localInput(props.range.start) && localInput(r.end) === localInput(props.range.end)
-  if (!issue.value && !same) {
-    custom.value = true
-    picking = true
-    emit('update:range', r)
-  }
+  if (!issue.value && !same) emit('update:range', r)
 }
 </script>
 
@@ -134,7 +122,7 @@ function apply(): void {
   padding: 0;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size);
   line-height: 20px;
   outline: none;
 }

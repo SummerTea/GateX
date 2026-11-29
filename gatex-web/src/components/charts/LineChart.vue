@@ -147,8 +147,10 @@ const props = withDefaults(
     ariaLabel?: string
     /** Formats a value of the left axis and of a series without its own formatter. */
     formatValue?: (n: number) => string
+    /** Formats the ticks of the left axis where the values are written otherwise (a count rounds, a tick 0.25 must not). */
+    formatTick?: (n: number) => string
   }>(),
-  { points: () => [], series: undefined, area: false, height: 160, ariaLabel: undefined, formatValue: undefined }
+  { points: () => [], series: undefined, area: false, height: 160, ariaLabel: undefined, formatValue: undefined, formatTick: undefined }
 )
 
 const { t } = useI18n()
@@ -186,7 +188,7 @@ const rightMax = computed(() => rightAxis.value.max)
 const leftTicks = computed(() => leftAxis.value.ticks.map((v) => ({ v, y: yOf(v, leftAxis.value.max) })))
 const rightTicks = computed(() => rightAxis.value.ticks.map((v) => ({ v, y: yOf(v, rightAxis.value.max) })))
 /** The left axis is formatted by the chart's formatter, else by the first left series' own (a chart whose series each know their unit). */
-const leftFormat = computed(() => series.value.find((s) => s.axis !== 'right' && s.formatTick)?.formatTick ?? props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
+const leftFormat = computed(() => series.value.find((s) => s.axis !== 'right' && s.formatTick)?.formatTick ?? props.formatTick ?? props.formatValue ?? series.value.find((s) => s.axis !== 'right' && s.formatValue)?.formatValue)
 const rightFormat = computed(() => series.value.find((s) => s.axis === 'right')?.formatTick ?? series.value.find((s) => s.axis === 'right')?.formatValue)
 const drawn = computed(() =>
   series.value.map((s) => {

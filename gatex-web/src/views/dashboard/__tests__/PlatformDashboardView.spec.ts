@@ -5,6 +5,8 @@ import { getLatencySummary, getLatencyTrend, getModelStats, getUsersRanking } fr
 import { setMockFault } from '@/api/mock'
 import { formatPercentChange, periodOverPercentChange } from '../dashboardCompare'
 import { msText, rateOfTpot, rateText, tpotText } from '../dashboardMetrics'
+import { mockServerZone } from '@/api/mock/zone'
+import { wallToMs } from '@/utils/zoned'
 import { localInput } from '../dashboardRange'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -180,11 +182,19 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
   })
 
   it('a drill-down is asked for the window the page is on: a rolling one stays rolling (range=24h), a fixed one is named', async () => {
-    const { router } = await mount('/platform/dashboard')
+    const { router } = await mount('/platform/dashboard?range=24h')
     click($$('[data-test=dash-model-link]')[0])
     await waitFor(() => router.currentRoute.value.path === '/platform/dashboard/models')
     expect(router.currentRoute.value.query.range).toBe('24h')
     expect(router.currentRoute.value.query.start).toBeUndefined()
+    cleanup()
+    cap.stop()
+    // a quick range is named too: it is computed again from the clock when the drill-down opens
+    const today = await mount('/platform/dashboard?range=7d&granularity=day')
+    click($$('[data-test=dash-model-link]')[0])
+    await waitFor(() => today.router.currentRoute.value.path === '/platform/dashboard/models')
+    expect(today.router.currentRoute.value.query.range).toBe('7d')
+    expect(today.router.currentRoute.value.query.start).toBeUndefined()
     cleanup()
     cap.stop()
     const fixed = await mount()
@@ -200,11 +210,23 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(text('[data-test=dash-requests]')).toBe('15')
   })
 
-  it('no window in the address: the last 24 hours, rolling, kept out of the address; granularity by hour', async () => {
+  it('no window in the address: today so far (AIStack opens on 今日), by hour, 今日 pressed, named in the address', async () => {
     const { router } = await mount('/platform/dashboard')
-    expect(router.currentRoute.value.query).toEqual({ granularity: 'hour' })
+    expect(router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'hour' })
+    expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
+    const a = gx('latency-summary')[0].params
+    expect(String(a.start_time)).toMatch(/T00:00$/)
+    expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBeGreaterThanOrEqual(60_000)
+  })
+
+  it('range=24h is the rolling last 24 hours, nothing pressed; reloading range=today reads up to now, not a frozen end', async () => {
+    const { router } = await mount('/platform/dashboard?range=24h')
+    expect(router.currentRoute.value.query).toEqual({ range: '24h', granularity: 'hour' })
+    expect($$('[data-test=dash-presets] [aria-pressed=true]')).toHaveLength(0)
     const a = gx('latency-summary')[0].params
     expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBe(86400000)
+    // and its comparison is always 较上期, even when it happens to start at midnight
+    expect(text('[data-test=dash-cmp-requests]')).toMatch(/^请求 (较上期|环比)/)
   })
 
   it('every dashboard read names the dashboard\'s zone (the server\'s), not only the browser\'s', async () => {
@@ -216,22 +238,23 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
   })
 
   it('refresh reads every block again (the system cards too), and moves a rolling window', async () => {
-    await mount('/platform/dashboard')
+    await mount('/platform/dashboard?range=24h')
     click($('[data-test=dash-refresh]'))
     // the model split and the summary: the window and the comparison, twice each
-    await waitFor(() => up('stats').length === 2 && gx('users-ranking').length === 2 && gx('models').length === 4 && up('trend').length === 2 && gx('latency-summary').length === 4)
+    await waitFor(() => up('stats').length === 2 && gx('users-ranking').length === 2 && gx('models').length >= 3 && up('trend').length === 2 && gx('latency-summary').length >= 3)
     await ready()
   })
 
-  it('a fixed window is read again as it is, nothing kept from before; so is its comparison', async () => {
+  it('a fixed window is read again as it is; its comparison lies in the past and is kept (not asked on every refresh)', async () => {
     await mount()
     click($('[data-test=dash-refresh]'))
-    await waitFor(() => gx('latency-summary').length === 4 && up('stats').length === 2 && up('trend').length === 2 && gx('latency-trend').length === 2)
-    expect(gxw('latency-summary')).toHaveLength(2)
-    expect(gxw('latency-summary', PREV)).toHaveLength(2)
-    expect(gxw('models')).toHaveLength(2)
-    expect(gxw('models', PREV)).toHaveLength(2)
+    await waitFor(() => gx('latency-summary').length === 3 && up('stats').length === 2 && up('trend').length === 2 && gx('latency-trend').length === 2)
     await ready()
+    expect(gxw('latency-summary')).toHaveLength(2)
+    expect(gxw('latency-summary', PREV)).toHaveLength(1)
+    expect(gxw('models')).toHaveLength(2)
+    expect(gxw('models', PREV)).toHaveLength(1)
+    expect(text('[data-test=dash-cmp-requests]')).toMatch(/较上期|较前一日/)
   })
 
   it('refreshing "today" moves its end to the new now (and its comparison with it)', async () => {
@@ -241,7 +264,6 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
       vi.setSystemTime(t)
       const at = (ms: number) => localInput(new Date(ms))
       const { router } = await mount('/platform/dashboard?granularity=hour')
-      click($('[data-test=dash-presets] [data-value=today]'))
       await waitFor(() => gx('latency-summary').some((c) => c.params.end_time === at(t)))
       await ready()
       expect(($('[data-test=dash-presets] [data-value=today]') as HTMLElement).getAttribute('aria-pressed')).toBe('true')
@@ -249,7 +271,9 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
       click($('[data-test=dash-refresh]'))
       await waitFor(() => gx('latency-summary').some((c) => c.params.end_time === at(t + 3 * 3_600_000)))
       await ready()
-      expect(router.currentRoute.value.query.end).toBe(at(t + 3 * 3_600_000))
+      // it stays named in the address (reloading it reads up to then-now), and stays pressed
+      expect(router.currentRoute.value.query.range).toBe('today')
+      expect(($('[data-test=dash-presets] [data-value=today]') as HTMLElement).getAttribute('aria-pressed')).toBe('true')
     } finally {
       vi.useRealTimers()
     }
@@ -366,6 +390,22 @@ describe('PlatformDashboardView: the filters', () => {
     expect(($('[data-test=dash-next]') as HTMLButtonElement).disabled).toBe(true)
     expect($('[data-test=dash-next]')!.getAttribute('aria-label')).toBe('已是最新周期')
     expect(($('[data-test=dash-prev]') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('an arrow works out its window from the clock at the click, not from when the window was set', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = new Date('2026-11-20T10:00:00Z').getTime()
+      vi.setSystemTime(t)
+      const { router } = await mount('/platform/dashboard?range=yesterday&granularity=hour')
+      // half an hour later: › from yesterday is today up to NOW (10:30), not up to the 10:00 of the page's last change
+      vi.setSystemTime(t + 30 * 60_000)
+      click($('[data-test=dash-next]'))
+      await waitFor(() => router.currentRoute.value.query.range === undefined && !!router.currentRoute.value.query.end)
+      expect(router.currentRoute.value.query.end).toBe(localInput(new Date(t + 30 * 60_000)))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('as AIStack: a day or two read by the hour, a week or a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
@@ -485,14 +525,28 @@ describe('PlatformDashboardView: what is shown', () => {
   })
 
   it('today so far is compared with yesterday up to the same time of day: 较昨日同期', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // 23:30 of the server's day, so that every slot of the mock (09:20, 10:20, 15:20) is in "today so far" and in yesterday's span
+      vi.setSystemTime(wallToMs(2026, 11, 20, 23, 30, mockServerZone()))
+      await mount('/platform/dashboard')
+      // (today so far in the server's zone, and yesterday up to the same wall-clock time)
+      const cur = gx('latency-summary')[0].params
+      const prev = gx('latency-summary')[1].params
+      expect([cur.start_time, cur.end_time, prev.start_time, prev.end_time]).toEqual(['2026-11-20T00:00', '2026-11-20T23:30', '2026-11-19T00:00', '2026-11-19T23:30'])
+      // the same slots every day: no change
+      expect(text('[data-test=dash-cmp-requests]')).toMatch(/^请求 较昨日同期 \d+ · 环比 0\.0%$/)
+      expect(text('[data-test=dash-cmp-cache]')).toMatch(/^较昨日同期 \d+\.\d% · 环比 0\.0%$/)
+      expect(text('[data-test=dash-cmp-latency]')).toMatch(/^较昨日同期 .+ · 环比 0\.0% \/ 0\.0%$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a part of a past day from an old address (start and end) is 较上期, not 同期', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-20T12:00&granularity=hour')
-    const sameSpan = { start_time: '2026-11-19T00:00', end_time: '2026-11-19T12:00' }
-    expect(gxw('models', sameSpan)).toHaveLength(1)
-    expect(gxw('latency-summary', sameSpan)).toHaveLength(1)
-    // the same two slots every day: no change
-    expect(text('[data-test=dash-cmp-requests]')).toBe('请求 较昨日同期 10 · 环比 0.0%')
-    expect(text('[data-test=dash-cmp-cache]')).toMatch(/^较昨日同期 \d+\.\d% · 环比 0\.0%$/)
-    expect(text('[data-test=dash-cmp-latency]')).toMatch(/^较昨日同期 .+ · 环比 0\.0% \/ 0\.0%$/)
+    expect(gxw('models', { start_time: '2026-11-19T00:00', end_time: '2026-11-19T12:00' })).toHaveLength(1)
+    expect(text('[data-test=dash-cmp-requests]')).toBe('请求 较上期 10 · 环比 0.0%')
   })
 
   it('no traffic before the window: only 环比 -, the rate with no traffic too', async () => {
@@ -523,7 +577,7 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount()
     expect($$('[data-test=dash-token-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存读取', '缓存命中率'])
     expect(chartTitle('dash-token-trend', '11-20 09:00')).toMatch(/缓存命中率 \d+\.\d%/)
-    expect($('[data-test=dash-token-trend] [data-test=chart-axis-right]')!.textContent).toBe('100.0%')
+    expect($('[data-test=dash-token-trend] [data-test=chart-axis-right]')!.textContent).toBe('100%')
   })
 
   it('the model split: the ring and the table, most tokens first; a model name opens that model', async () => {

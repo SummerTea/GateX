@@ -70,8 +70,8 @@ const series = computed<ChartSeries[]>(() => {
   const pts = trend.value?.points ?? []
   const label = (p: { bucket_start: string }) => props.label(p.bucket_start, props.longWindow)
   return [
-    { key: 'qps', label: t('ops.qps'), points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
-    { key: 'tps', label: t('ops.tps'), axis: 'right', colour: 1, formatValue: rate, points: pts.map((p) => ({ label: label(p), value: num(p.tps) })) }
+    { key: 'qps', label: t('ops.qps'), formatTick: String, points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
+    { key: 'tps', label: t('ops.tps'), axis: 'right', colour: 1, formatValue: rate, formatTick: String, points: pts.map((p) => ({ label: label(p), value: num(p.tps) })) }
   ]
 })
 

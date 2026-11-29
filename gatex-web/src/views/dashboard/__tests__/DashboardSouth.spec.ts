@@ -163,7 +163,7 @@ describe('南向 Provider 分布: the block', () => {
   })
 
   it('the deleted account is there in the default last 24 hours, and the bars have a bucket per hour', async () => {
-    await mount('/platform/dashboard')
+    await mount('/platform/dashboard?range=24h')
     expect(row('anthropic-legacy').querySelector('[data-test=south-deleted]')).toBeTruthy()
     expect(row('anthropic-main').querySelectorAll('[data-test=time-bar-cell]').length).toBeGreaterThanOrEqual(24)
   })

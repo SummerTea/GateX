@@ -20,8 +20,12 @@ export type Granularity = 'hour' | 'day'
 export interface DashRange {
   start: Date
   end: Date
-  /** The last 24 hours up to now: refreshing moves it (and it is not kept in the address). */
+  /** The last 24 hours up to now: refreshing moves it (`range=24h` in the address). */
   rolling: boolean
+  /** The end is "now" (today so far, the last 7 days, a picked range ending today): refreshing moves it to the new now. */
+  open?: boolean
+  /** The quick range it came from (a window from `presetRange`): it is named in the address, and a refresh re-computes it. */
+  preset?: PresetKey
 }
 
 /** GateX: a window longer than this is a 400 GATEX_RANGE_TOO_LARGE. */
@@ -60,7 +64,7 @@ export function parseLocal(text: string | null | undefined): Date | null {
 
 export function rollingRange(now = new Date()): DashRange {
   const end = minuteOf(now)
-  return { start: new Date(end.getTime() - DAY), end, rolling: true }
+  return { start: new Date(end.getTime() - DAY), end, rolling: true, open: true, preset: 'last24h' }
 }
 
 export const PRESETS = ['today', 'yesterday', 'last24h', 'last7d', 'last14d', 'last30d', 'thisMonth', 'lastMonth'] as const
@@ -68,9 +72,10 @@ export type PresetKey = (typeof PRESETS)[number]
 
 /** AIStack's eight presets (dashboard-new/page.tsx DATE_RANGE_PRESETS); a day that is over ends at the next midnight. */
 export function presetRange(key: PresetKey, now = new Date()): DashRange {
-  const end = minuteOf(now)
   const today = startOfDay(now.getTime())
-  const fixed = (start: number, stop: Date): DashRange => ({ start: new Date(start), end: stop, rolling: false })
+  // An open window is never empty: in the first minute of the day "today" is that minute.
+  const end = new Date(Math.max(minuteOf(now).getTime(), today + MINUTE))
+  const fixed = (start: number, stop: Date): DashRange => ({ start: new Date(start), end: stop, rolling: false, preset: key, open: stop === end })
   const w = wallOf(now.getTime(), getZone())
   const monthStart = (offset: number): number => wallToMs(w.y, w.mo + offset, 1, 0, 0, getZone())
   switch (key) {
@@ -113,30 +118,36 @@ export function upstreamDays(r: Pick<DashRange, 'start' | 'end'>): { start_date:
   return { start_date: dayText(r.start.getTime(), getZone()), end_date: dayText(r.end.getTime() - 1, getZone()) }
 }
 
-/** The window as the page keeps it in its address: nothing while it is the rolling last 24 hours. */
-export function rangeQuery(r: DashRange): { start?: string; end?: string } {
-  return r.rolling ? {} : { start: localInput(r.start), end: localInput(r.end) }
+/** How a quick range is written in the address: `range=today`. */
+const RANGE_TOKENS: Record<PresetKey, string> = { today: 'today', yesterday: 'yesterday', last24h: '24h', last7d: '7d', last14d: '14d', last30d: '30d', thisMonth: 'month', lastMonth: 'lastmonth' }
+
+/**
+ * The window as every dashboard page keeps it in its address: a quick range by its name (`range=today`, `7d`, `24h` ...: it is
+ * read again from the clock when the address is opened, so it never replays a frozen end), any other window by its start and end.
+ */
+export function rangeQuery(r: DashRange): { range?: string; start?: string; end?: string } {
+  if (r.rolling) return { range: '24h' }
+  return r.preset ? { range: RANGE_TOKENS[r.preset] } : { start: localInput(r.start), end: localInput(r.end) }
 }
 
-/** A drill-down names its window always: `range=24h` while it is the rolling one (so it keeps rolling), else the fixed start and end. */
-export function drillRangeQuery(r: DashRange): { range?: '24h'; start?: string; end?: string } {
-  return r.rolling ? { range: '24h' } : { start: localInput(r.start), end: localInput(r.end) }
-}
+/** A drill-down names its window the same way. */
+export const drillRangeQuery = rangeQuery
 
-/** A window from an address (`range=24h` is the rolling one); an absent or unusable one is the rolling last 24 hours too. */
+/** A window from an address; an absent or unusable one is today so far (AIStack opens on 今日). */
 export function rangeFromQuery(q: LocationQuery, now = new Date()): DashRange {
   const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? ''))
-  if (first(q.range) === '24h') return rollingRange(now)
+  const named = PRESETS.find((p) => RANGE_TOKENS[p] === first(q.range))
+  if (named) return presetRange(named, now)
   const start = parseLocal(first(q.start))
   const end = parseLocal(first(q.end))
-  if (!start || !end || rangeIssue({ start, end })) return rollingRange(now)
+  if (!start || !end || rangeIssue({ start, end })) return presetRange('today', now)
   return { start, end, rolling: false }
 }
 
-/** A window picked by hand is the rolling one again when it is exactly the last 24 hours up to now. */
-export function pickedRange(start: Date, end: Date, now = new Date()): DashRange {
+/** A window picked by hand is the rolling one again when it is exactly the last 24 hours up to now; `open`: its end is now. */
+export function pickedRange(start: Date, end: Date, now = new Date(), open = false): DashRange {
   const rolling = end.getTime() - start.getTime() === DAY && Math.abs(now.getTime() - end.getTime()) < MINUTE
-  return { start, end, rolling }
+  return { start, end, rolling, ...(open ? { open } : {}) }
 }
 
 /** `YYYY-MM-DD HH:00` (an hour bucket key of upstream's trend, in the dashboard's zone) as the start of that hour; null for any other key. */
@@ -190,13 +201,15 @@ export interface PreviousWindow {
  *  - Any other window (a rolling 24 hours, a start at some minute) is the same length straight before its start.
  * GateX's reads take both to the minute, so nothing is approximate.
  */
-export function previousWindow(r: Pick<DashRange, 'start' | 'end'>): PreviousWindow {
+export function previousWindow(r: Pick<DashRange, 'start' | 'end'> & Partial<Pick<DashRange, 'rolling' | 'open'>>): PreviousWindow {
   const s = r.start.getTime()
   const e = r.end.getTime()
-  if (startOfDay(s) === s) {
+  // A rolling day is GateX's own kind of window (whatever hour it starts at): the length before it, named 较上期.
+  if (!r.rolling && startOfDay(s) === s) {
     const days = Math.max(1, bucketKeys(r, 'day').length)
     const partial = e !== addDays(s, days)
-    const label = days === 1 ? (partial ? 'sameTime' : 'previousDay') : partial ? 'previousSame' : 'previous'
+    // "同期" is for a window that runs to now; a part of a past day (an old address) is only 较上期.
+    const label = days === 1 ? (!partial ? 'previousDay' : r.open ? 'sameTime' : 'previous') : partial && r.open ? 'previousSame' : 'previous'
     return { start: new Date(addDays(s, -days)), end: new Date(addDays(e, -days)), label }
   }
   return { start: new Date(s - (e - s)), end: new Date(s), label: 'previous' }
@@ -219,11 +232,15 @@ export function matchPreset(r: DashRange, now = new Date()): PresetKey | null {
   return null
 }
 
-/** The window of a refresh: the rolling one moves to now, an open preset ("today") reaches the new now, any other stays. */
+/**
+ * The window of a refresh: the rolling one and a quick range are computed again from the clock (today after midnight is the new
+ * today); any other open window (a picked range ending today) gets its end moved to now; a closed one stays.
+ */
 export function refreshedRange(r: DashRange, now = new Date()): DashRange {
   if (r.rolling) return rollingRange(now)
-  const key = matchPreset(r, now)
-  return key && OPEN_PRESETS.includes(key) ? presetRange(key, now) : r
+  if (r.preset) return presetRange(r.preset, now)
+  if (r.open) return { ...r, end: new Date(Math.max(minuteOf(now).getTime(), r.start.getTime() + MINUTE)) }
+  return r
 }
 
 /**
@@ -240,12 +257,14 @@ export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRan
     if (dir < 0) return pickedRange(new Date(addDays(s, -days)), new Date(s), now)
     const start = addDays(s, days)
     if (start >= nowMinute) return null
-    return pickedRange(new Date(start), new Date(Math.min(addDays(start, days), nowMinute)), now)
+    const end = Math.min(addDays(start, days), nowMinute)
+    return pickedRange(new Date(start), new Date(end), now, end === nowMinute)
   }
   const len = e - s
   if (dir < 0) return pickedRange(new Date(s - len), new Date(s), now)
   if (e >= nowMinute) return null
-  return pickedRange(new Date(e), new Date(Math.min(e + len, nowMinute)), now)
+  const end = Math.min(e + len, nowMinute)
+  return pickedRange(new Date(e), new Date(end), now, end === nowMinute)
 }
 
 /** The window of two picked days (`YYYY-MM-DD`, the end day included): from the first midnight to the next one after the last day, or to now when that day is today. Null for a text that is not a day. */
@@ -259,8 +278,9 @@ export function dayRange(from: string, to: string, now = new Date()): DashRange 
   if (!a || !b) return null
   const start = wallToMs(a.y, a.mo, a.d, 0, 0, getZone())
   const nextMidnight = wallToMs(b.y, b.mo, b.d + 1, 0, 0, getZone())
-  // The last day being today (or later): up to now, as the presets are.
-  return pickedRange(new Date(start), new Date(nextMidnight > now.getTime() ? Math.max(minuteOf(now).getTime(), start) : nextMidnight), now)
+  // The last day being today (or later): up to now, as the presets are (an open window; in the first minute of the day, that minute).
+  const open = nextMidnight > now.getTime()
+  return pickedRange(new Date(start), new Date(open ? Math.max(minuteOf(now).getTime(), start + MINUTE) : nextMidnight), now, open)
 }
 
 /** The window as text: `2026-11-20 14:30 ~ 2026-11-21 14:30`. */

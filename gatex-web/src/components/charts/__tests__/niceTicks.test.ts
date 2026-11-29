@@ -68,6 +68,13 @@ describe('niceTicks (recharts-scale getNiceTickValues([0, max], 5))', () => {
     expect(niceTicks(999).ticks).toEqual([0, 250, 500, 750, 1000])
   })
 
+  it('a maximum a hair above a tick (a float tail, a 13-digit integer) bumps the step: the top is never below the data', () => {
+    // as the original (exact decimals) does: the ratio is just above a multiple of 0.05, so the next one
+    expect(niceTicks(0.6000000000000001).ticks).toEqual([0, 0.2, 0.4, 0.6, 0.8])
+    expect(niceTicks(1_200_000_000_000_100).ticks).toEqual([0, 3.5e14, 7e14, 1.05e15, 1.4e15])
+    for (const top of [0.6000000000000001, 1_200_000_000_000_100, 0.30000000000000004, 8_000_000_000_001]) expect(niceTicks(top).max).toBeGreaterThanOrEqual(top)
+  })
+
   it('nothing positive (negative, NaN, Infinity) is the original\'s single-value axis 0..4', () => {
     for (const v of [-3, Number.NaN, Number.POSITIVE_INFINITY]) expect(niceTicks(v).ticks).toEqual([0, 1, 2, 3, 4])
   })

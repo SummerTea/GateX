@@ -11,7 +11,7 @@
           class="absolute right-0 translate-y-1/2 pr-2 text-right text-caption leading-none tabular-nums text-ink-500"
           :style="{ bottom: `${tk.f * 100}%` }"
           data-test="chart-bar-tick"
-        >{{ format(tk.v) }}</span>
+        >{{ tk.text }}</span>
       </div>
       <div class="relative min-w-0 flex-1">
         <div v-for="(tk, i) in ticks" :key="i" class="absolute inset-x-0 border-t border-dashed border-border" :style="{ bottom: `${tk.f * 100}%` }" data-test="chart-grid"></div>
@@ -47,18 +47,22 @@ const props = withDefaults(
     height?: number
     ariaLabel?: string
     formatValue?: (n: number) => string
+    /** Formats the ticks where the values are written otherwise (a count rounds to whole numbers, a tick of 0.25 must not). */
+    formatTick?: (n: number) => string
     /** Few bars with short, fixed labels (buckets): every label is written whole, on two lines where it must (at the hyphen), never cut. */
     wrapLabels?: boolean
   }>(),
-  { height: 140, ariaLabel: undefined, formatValue: undefined, wrapLabels: false }
+  { height: 140, ariaLabel: undefined, formatValue: undefined, formatTick: undefined, wrapLabels: false }
 )
 
 const { t } = useI18n()
 /** The bars share an axis of round ticks; 100% of the track is its last tick, not the largest bar. */
 const axis = computed(() => niceTicks(dataMax(props.items.map((i) => i.value))))
 const max = computed(() => axis.value.max)
-const ticks = computed(() => axis.value.ticks.map((v) => ({ v, f: v / axis.value.max })))
-const GUTTER = 48
+const tickText = (n: number): string => (!Number.isFinite(n) ? '-' : (props.formatTick ?? props.formatValue)?.(n) ?? String(n))
+const ticks = computed(() => axis.value.ticks.map((v) => ({ v, f: v / axis.value.max, text: tickText(v) })))
+/** The gutter of the labels is as wide as the widest of them ($1,400.0000, 1,200,000), with a floor of 48px. */
+const GUTTER = computed(() => Math.max(48, Math.ceil(Math.max(...ticks.value.map((tk) => tk.text.length)) * 7) + 12))
 /** 0..1 of the track; a negative or non-finite value draws nothing. */
 const share = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.min(n / max.value, 1) : 0)
 const format = (n: number): string => (!Number.isFinite(n) ? '-' : props.formatValue ? props.formatValue(n) : String(n))
@@ -91,7 +95,7 @@ watch(
 onBeforeUnmount(() => observer?.disconnect())
 
 /** Width one bar has, gap included. */
-const slot = computed(() => ((width.value > 0 ? width.value : FALLBACK_WIDTH) - GUTTER) / Math.max(props.items.length, 1))
+const slot = computed(() => ((width.value > 0 ? width.value : FALLBACK_WIDTH) - GUTTER.value) / Math.max(props.items.length, 1))
 const gap = computed(() => (slot.value >= 36 ? 12 : slot.value >= 14 ? 4 : slot.value >= 6 ? 2 : 1))
 const labelEvery = computed(() => (props.wrapLabels ? 1 : Math.max(1, Math.ceil(LABEL_WIDTH / slot.value))))
 </script>

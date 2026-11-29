@@ -147,7 +147,7 @@ describe('工作台: what is shown', () => {
     await mount()
     expect($$('[data-test=my-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存写入', '缓存读取', '缓存命中率'])
     expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7)
-    expect($('[data-test=my-trend] [data-test=chart-axis-right]')!.textContent).toBe('100.0%')
+    expect($('[data-test=my-trend] [data-test=chart-axis-right]')!.textContent).toBe('100%')
   })
 
   it('the three distributions: models, plans and API keys, with requests and tokens', async () => {

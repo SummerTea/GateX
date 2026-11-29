@@ -93,8 +93,9 @@ const latCache = new Map<string, LatencyTrend>()
 const memoKey = (): string => `${range.value.start.getTime()}~${range.value.end.getTime()}|${model.value}|${granularity.value}`
 
 /**
- * The window the cards are compared with, read with the very same reads (the model split, the latency summary) and kept by
- * window like every answer here: one period back (←) is the window already read as the comparison, so it asks nothing again.
+ * The window the cards are compared with, read with the very same reads (the model split, the latency summary). Those two answers
+ * are kept by window until a refresh (which keeps only the comparison window, lying in the past): going one period back (‹) then
+ * finds the window it moves to already read as the comparison. The trends are kept the same way, by window and granularity.
  * A comparison fails on its own and shows no hint, never an error card.
  */
 const prevModels = reactive(loaded<PlatformModelStat[]>())
@@ -168,12 +169,18 @@ function onRange(r: DashRange): void {
   if (!hourlyAllowed(r)) granularity.value = 'day'
   range.value = r
 }
-/** A rolling window moves to now (which re-reads every block); a fixed one re-reads. 系统指标 is read either way. */
+/** Empties a cache but keeps one answer: the comparison window, which lies in the past and cannot have changed. */
+function clearExcept<T>(cache: Map<string, T>, keep: string): void {
+  const kept = cache.get(keep)
+  cache.clear()
+  if (kept !== undefined && prevWindow.value.end.getTime() <= Date.now()) cache.set(keep, kept)
+}
+/** A rolling window or a quick range moves with the clock (which re-reads every block); a fixed one re-reads. 系统指标 is read either way. */
 function refresh(): void {
   trendCache.clear()
   latCache.clear()
-  modelsCache.clear()
-  summaryCache.clear()
+  clearExcept(modelsCache, windowKey(prevWindow.value))
+  clearExcept(summaryCache, summaryKey(prevWindow.value))
   void loadStats()
   void loadActive()
   const next = refreshedRange(range.value)

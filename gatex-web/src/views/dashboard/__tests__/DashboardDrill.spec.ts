@@ -225,8 +225,9 @@ describe('model page', () => {
     expect(router.currentRoute.value.query.range).toBe('24h')
     expect(router.currentRoute.value.query.start).toBeUndefined()
     const href = decodeURIComponent($('[data-test=dash-breadcrumbs] a')!.getAttribute('href')!)
+    // the way back names the same window
     expect(href).not.toContain('start=')
-    expect(href).not.toContain('range=')
+    expect(href).toContain('range=24h')
     click($('[data-test=dash-refresh]'))
     await ready()
     expect(router.currentRoute.value.query.range).toBe('24h')

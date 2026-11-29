@@ -189,6 +189,18 @@ describe('BarChart', () => {
     expect(bars.map((b) => parseFloat(b.style.height).toFixed(2))).toEqual(['92.86', '42.86'])
   })
 
+  it('the ticks have their own formatter: a count axis shows 0.25, not a rounded 0; the gutter is as wide as the widest label', () => {
+    mountReal(BarChart, { props: { items: [{ label: 'a', value: 1 }], formatValue: (n: number) => String(Math.round(n)), formatTick: String } })
+    expect([...html().querySelectorAll('[data-test=chart-bar-tick]')].map((e) => e.textContent)).toEqual(['0', '0.25', '0.5', '0.75', '1'])
+    const narrow = parseInt(html().querySelector<HTMLElement>('[data-test=chart-bar-axis]')!.style.width)
+    cleanup()
+    mountReal(BarChart, { props: { items: [{ label: 'a', value: 1_400 }], formatValue: (n: number) => `$${n.toLocaleString()}.0000` } })
+    const wide = parseInt(html().querySelector<HTMLElement>('[data-test=chart-bar-axis]')!.style.width)
+    const longest = Math.max(...[...html().querySelectorAll('[data-test=chart-bar-tick]')].map((e) => e.textContent!.length))
+    expect(wide).toBeGreaterThan(narrow)
+    expect(wide).toBeGreaterThanOrEqual(longest * 7)
+  })
+
   it('wrap-labels: every label is written whole and may wrap (at its hyphen), never cut and never thinned', () => {
     const items = Array.from({ length: 30 }, (_, i) => ({ label: `${i}00-${i + 1}00`, value: i + 1 }))
     mountReal(BarChart, { props: { items, wrapLabels: true } })

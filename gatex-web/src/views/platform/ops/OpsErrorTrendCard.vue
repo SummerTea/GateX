@@ -5,7 +5,7 @@
     <GxSkeleton v-if="!snapshot && !error" :height="`${height}px`" />
     <PanelError v-else-if="!snapshot" :message="error" data-test="ops-error-trend-error" @retry="emit('retry')" />
     <GxEmpty v-else-if="empty" :style="{ height: `${height}px` }" data-test="ops-error-trend-empty">{{ t('ops.chart.emptyErrors') }}</GxEmpty>
-    <LineChart v-else :series="series" :height="height" :aria-label="t('ops.chart.errors')" :format-value="formatNumber" />
+    <LineChart v-else :series="series" :height="height" :aria-label="t('ops.chart.errors')" :format-value="formatNumber" :format-tick="String" />
   </OpsCard>
 </template>
 

@@ -172,5 +172,91 @@ export function bucketKeys(r: Pick<DashRange, 'start' | 'end'>, granularity: Gra
 /** `11-20 14:00` / `11-20` for an axis; a `YYYY-MM-DD` of any length is left alone when it is not a bucket key. */
 export const bucketLabel = (key: string): string => (/^\d{4}-\d{2}-\d{2}/.test(key) ? key.slice(5) : key)
 
+export interface PreviousWindow {
+  start: Date
+  end: Date
+  /** The window is the start of a day up to some time of it (today so far): the previous one is yesterday up to the same time. */
+  sameTimeYesterday: boolean
+}
+
+/**
+ * The window the figures of `r` are compared with, exactly comparable: the same length, the same alignment.
+ *  - A window that starts at midnight spans N whole or partial days: it is moved back N days on the wall clock, both ends
+ *    (today so far is yesterday up to the same time; yesterday, the day before; the last 7 days, the 7 before, up to the same
+ *    time of day). A window of whole days ends where the next one begins; one that ends mid-day leaves the rest of that day out.
+ *  - Any other window (a rolling 24 hours, a start at some minute) is the same length straight before its start.
+ * GateX's reads take both to the minute, so nothing is approximate.
+ */
+export function previousWindow(r: Pick<DashRange, 'start' | 'end'>): PreviousWindow {
+  const s = r.start.getTime()
+  const e = r.end.getTime()
+  if (startOfDay(s) === s) {
+    const days = Math.max(1, bucketKeys(r, 'day').length)
+    return { start: new Date(addDays(s, -days)), end: new Date(addDays(e, -days)), sameTimeYesterday: days === 1 && e !== addDays(s, 1) }
+  }
+  return { start: new Date(s - (e - s)), end: new Date(s), sameTimeYesterday: false }
+}
+
+/** The presets that run up to now: they are read again up to the new now when the page refreshes. */
+const OPEN_PRESETS: readonly PresetKey[] = ['today', 'last7d', 'last14d', 'last30d', 'thisMonth']
+
+/** The preset a window is (same start; an open preset ends today, a closed one ends where the preset does; `last24h` is the rolling one), else null. */
+export function matchPreset(r: DashRange, now = new Date()): PresetKey | null {
+  for (const key of PRESETS) {
+    if (key === 'last24h') {
+      if (r.rolling) return key
+      continue
+    }
+    const p = presetRange(key, now)
+    if (r.start.getTime() !== p.start.getTime()) continue
+    if (OPEN_PRESETS.includes(key) ? r.end.getTime() > r.start.getTime() && r.end.getTime() <= p.end.getTime() + MINUTE && dayText(r.end.getTime() - 1, getZone()) === dayText(now.getTime(), getZone()) : r.end.getTime() === p.end.getTime()) return key
+  }
+  return null
+}
+
+/** The window of a refresh: the rolling one moves to now, an open preset ("today") reaches the new now, any other stays. */
+export function refreshedRange(r: DashRange, now = new Date()): DashRange {
+  if (r.rolling) return rollingRange(now)
+  const key = matchPreset(r, now)
+  return key && OPEN_PRESETS.includes(key) ? presetRange(key, now) : r
+}
+
+/**
+ * The window one period earlier (`-1`) or later (`1`), the arrows of the filter bar. A window from midnight moves by the
+ * days it spans (a partial last day, today so far, gives way to the whole days before; later it is cut at now); any other
+ * window moves by its own length. Later than now there is nothing: null (the arrow is disabled).
+ */
+export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRange | null {
+  const s = r.start.getTime()
+  const e = r.end.getTime()
+  const nowMinute = minuteOf(now).getTime()
+  if (startOfDay(s) === s) {
+    const days = Math.max(1, bucketKeys(r, 'day').length)
+    if (dir < 0) return pickedRange(new Date(addDays(s, -days)), new Date(s), now)
+    const start = addDays(s, days)
+    if (start >= nowMinute) return null
+    return pickedRange(new Date(start), new Date(Math.min(addDays(start, days), nowMinute)), now)
+  }
+  const len = e - s
+  if (dir < 0) return pickedRange(new Date(s - len), new Date(s), now)
+  if (e >= nowMinute) return null
+  return pickedRange(new Date(e), new Date(Math.min(e + len, nowMinute)), now)
+}
+
+/** The window of two picked days (`YYYY-MM-DD`, the end day included): from the first midnight to the next one after the last day, or to now when that day is today. Null for a text that is not a day. */
+export function dayRange(from: string, to: string, now = new Date()): DashRange | null {
+  const parse = (text: string): { y: number; mo: number; d: number } | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+    return m ? { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) } : null
+  }
+  const a = parse(from)
+  const b = parse(to)
+  if (!a || !b) return null
+  const start = wallToMs(a.y, a.mo, a.d, 0, 0, getZone())
+  const nextMidnight = wallToMs(b.y, b.mo, b.d + 1, 0, 0, getZone())
+  // The last day being today (or later): up to now, as the presets are.
+  return pickedRange(new Date(start), new Date(nextMidnight > now.getTime() ? Math.max(minuteOf(now).getTime(), start) : nextMidnight), now)
+}
+
 /** The window as text: `2026-11-20 14:30 ~ 2026-11-21 14:30`. */
 export const rangeText = (r: Pick<DashRange, 'start' | 'end'>): string => `${localInput(r.start).replace('T', ' ')} ~ ${localInput(r.end).replace('T', ' ')}`

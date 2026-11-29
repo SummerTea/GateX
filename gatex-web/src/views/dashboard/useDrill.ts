@@ -5,7 +5,7 @@ import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard
 import { getLatencySummary, getLatencyTrend, type LatencySummary, type LatencyTrend } from '@/api/dashboardAdmin'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, rollingRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, rangeFromQuery, refreshedRange, windowTrend, type DashRange, type Granularity } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import { idlePanel, runPanel, type PanelView } from './panel'
 
@@ -100,11 +100,12 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
     if (!hourlyAllowed(r)) granularity.value = 'day'
     range.value = r
   }
-  /** A rolling window moves to now; a fixed one is read again (nothing kept from before). */
+  /** A rolling window moves to now, and so does one that runs up to now (today so far); a fixed one is read again (nothing kept from before). */
   function refresh(): void {
     trendCache.clear()
     latCache.clear()
-    if (range.value.rolling) range.value = rollingRange()
+    const next = refreshedRange(range.value)
+    if (next !== range.value) range.value = next
     else {
       loadAll()
       readToken.value++

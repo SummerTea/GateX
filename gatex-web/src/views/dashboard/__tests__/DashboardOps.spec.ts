@@ -179,7 +179,7 @@ describe('仪表盘 · 运维面板: the window', () => {
     const counts = () => OPS_READS.map((n) => ops(n).length)
     expect(counts()).toEqual([1, 1, 1, 1])
     // the granularity: the trends of the dashboard are read again, the ops panels are not
-    click($('[data-test=dash-granularity] [data-value=day]'))
+    await pickOption('dash-granularity', '按天')
     await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/latency-trend').length === 2)
     await flushPromises()
     expect(counts()).toEqual([1, 1, 1, 1])
@@ -218,7 +218,7 @@ describe('仪表盘 · 运维面板: the window', () => {
       setMockFault({ method: 'GET', path: '/admin/ops/dashboard/snapshot-v2', delayMs: 600, times: 1 })
     })
     await waitFor(() => ops('dashboard/snapshot-v2').length === 1)
-    await pickOption('dash-preset', '昨天')
+    click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
     await ready()
     await new Promise((r) => setTimeout(r, 700))

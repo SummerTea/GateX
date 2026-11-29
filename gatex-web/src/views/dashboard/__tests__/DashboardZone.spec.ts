@@ -7,7 +7,7 @@ import { setServerZone } from '@/utils/serverZone'
 import { browserZone, dayText, offsetAt, offsetLabel } from '@/utils/zoned'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import DashboardModelView from '../DashboardModelView.vue'
-import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -85,10 +85,12 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
 
   it('a preset is a day of the server\'s zone: today starts at the server\'s midnight', async () => {
     await mount(DAY)
-    await pickOption('dash-preset', '今天')
-    await waitFor(() => gx('models').length === 2)
+    click($('[data-test=dash-presets] [data-value=today]'))
+    // the window and its comparison (yesterday up to the same time) are read
+    await waitFor(() => gx('models').length === 4)
     await ready()
-    expect(gx('models')[1].params.start_time).toBe(`${dayText(Date.now(), SERVER)}T00:00`)
+    expect(gx('models')[2].params.start_time).toBe(`${dayText(Date.now(), SERVER)}T00:00`)
+    expect(gx('models')[3].params.start_time).toBe(`${dayText(Date.now() - 86_400_000, SERVER)}T00:00`)
   })
 
   it('the zone is named beside the window when it is not the browser\'s, and not when it is', async () => {

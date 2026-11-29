@@ -1,0 +1,169 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { setServerZone } from '@/utils/serverZone'
+import { wallToMs } from '@/utils/zoned'
+import { dayRange, localInput, matchPreset, presetRange, previousWindow, rangeIssue, refreshedRange, rollingRange, shiftRange, type DashRange } from '../dashboardRange'
+
+// The window of the comparison and the arrows is the dashboard's wall clock, not the browser's: every case runs in
+// several zones, one of which sets its clocks back on 2026-11-01 (a day of 25 hours).
+const ZONES = ['UTC', 'Asia/Shanghai', 'Asia/Kolkata', 'Asia/Kathmandu', 'America/Los_Angeles']
+
+afterEach(() => setServerZone(null))
+
+describe.each(ZONES)('in the zone %s', (zone) => {
+  const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(wallToMs(y, mo, d, h, mi, zone))
+  const use = () => setServerZone(zone)
+  const text = (w: { start: Date; end: Date }) => `${localInput(w.start)} ~ ${localInput(w.end)}`
+  const range = (start: Date, end: Date, rolling = false): DashRange => ({ start, end, rolling })
+  const NOW = () => at(2026, 11, 20, 14, 30)
+
+  describe('previousWindow: the same length, the same alignment', () => {
+    it('today so far is yesterday up to the same time of day', () => {
+      use()
+      const p = previousWindow(range(at(2026, 11, 20), NOW()))
+      expect(text(p)).toBe('2026-11-19T00:00 ~ 2026-11-19T14:30')
+      expect(p.sameTimeYesterday).toBe(true)
+    })
+
+    it('yesterday is the day before: a whole day, not "the same time"', () => {
+      use()
+      const p = previousWindow(range(at(2026, 11, 19), at(2026, 11, 20)))
+      expect(text(p)).toBe('2026-11-18T00:00 ~ 2026-11-19T00:00')
+      expect(p.sameTimeYesterday).toBe(false)
+    })
+
+    it('the last 7 days (today so far) are the 7 days before, up to the same time of day', () => {
+      use()
+      const p = previousWindow(range(at(2026, 11, 14), NOW()))
+      expect(text(p)).toBe('2026-11-07T00:00 ~ 2026-11-13T14:30')
+      expect(p.sameTimeYesterday).toBe(false)
+      // the same length: 6 days 14.5 hours, as the window is
+      expect(p.end.getTime() - p.start.getTime()).toBe(NOW().getTime() - at(2026, 11, 14).getTime())
+    })
+
+    it('the last 30 days, and a whole-day window of any length ends where the next begins', () => {
+      use()
+      expect(text(previousWindow(range(at(2026, 10, 22), NOW())))).toBe('2026-09-22T00:00 ~ 2026-10-21T14:30')
+      const full = previousWindow(range(at(2026, 11, 1), at(2026, 11, 4)))
+      expect(text(full)).toBe('2026-10-29T00:00 ~ 2026-11-01T00:00')
+    })
+
+    it('a window that starts at some minute (a rolling day, a custom one) is the same length straight before its start', () => {
+      use()
+      const day = previousWindow(rollingRange(NOW()))
+      expect(text(day)).toBe('2026-11-18T14:30 ~ 2026-11-19T14:30')
+      const custom = previousWindow(range(at(2026, 11, 19, 8, 15), at(2026, 11, 20, 20, 45)))
+      // 36.5 hours long, so the 36.5 hours before 11-19 08:15
+      expect(text(custom)).toBe('2026-11-17T19:45 ~ 2026-11-19T08:15')
+      expect(custom.sameTimeYesterday).toBe(false)
+    })
+
+    it('across the clock change a day is a wall-clock day: yesterday of 11-02 is the 25-hour 11-01', () => {
+      use()
+      const p = previousWindow(range(at(2026, 11, 2), at(2026, 11, 3)))
+      expect(text(p)).toBe('2026-11-01T00:00 ~ 2026-11-02T00:00')
+    })
+
+    it('is as long as the window, so it can be read by the same reads (never longer than the 93 days the backend answers)', () => {
+      use()
+      const w = range(at(2026, 8, 20), NOW())
+      expect(rangeIssue(w)).toBe('')
+      expect(rangeIssue(previousWindow(w))).toBe('')
+    })
+  })
+
+  describe('shiftRange: the arrows', () => {
+    it('back from a window that runs to now: the whole days before; there is nothing later', () => {
+      use()
+      const w = range(at(2026, 11, 14), NOW())
+      expect(text(shiftRange(w, -1, NOW())!)).toBe('2026-11-07T00:00 ~ 2026-11-14T00:00')
+      expect(shiftRange(w, 1, NOW())).toBeNull()
+      expect(shiftRange(range(at(2026, 11, 20), NOW()), 1, NOW())).toBeNull()
+    })
+
+    it('forward moves by the days the window spans and stops at now', () => {
+      use()
+      const w = range(at(2026, 11, 10), at(2026, 11, 13))
+      expect(text(shiftRange(w, 1, NOW())!)).toBe('2026-11-13T00:00 ~ 2026-11-16T00:00')
+      expect(text(shiftRange(w, -1, NOW())!)).toBe('2026-11-07T00:00 ~ 2026-11-10T00:00')
+      // 7 days back from today: forward reaches today and ends at now (the last 7 days again)
+      const week = shiftRange(range(at(2026, 11, 7), at(2026, 11, 14)), 1, NOW())!
+      expect(text(week)).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
+      expect(matchPreset(week, NOW())).toBe('last7d')
+    })
+
+    it('yesterday forward is today so far, which is the latest period', () => {
+      use()
+      const today = shiftRange(range(at(2026, 11, 19), at(2026, 11, 20)), 1, NOW())!
+      expect(text(today)).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
+      expect(matchPreset(today, NOW())).toBe('today')
+      expect(shiftRange(today, 1, NOW())).toBeNull()
+    })
+
+    it('a window with minutes moves by its own length', () => {
+      use()
+      const w = range(at(2026, 11, 19, 8, 15), at(2026, 11, 20, 8, 15))
+      expect(text(shiftRange(w, -1, NOW())!)).toBe('2026-11-18T08:15 ~ 2026-11-19T08:15')
+      expect(text(shiftRange(w, 1, NOW())!)).toBe('2026-11-20T08:15 ~ 2026-11-20T14:30')
+    })
+
+    it('the rolling day goes back as a fixed window and cannot go on; coming forward to now makes it rolling again', () => {
+      use()
+      const r = rollingRange(NOW())
+      expect(shiftRange(r, 1, NOW())).toBeNull()
+      const back = shiftRange(r, -1, NOW())!
+      expect(back.rolling).toBe(false)
+      expect(text(back)).toBe('2026-11-18T14:30 ~ 2026-11-19T14:30')
+      expect(shiftRange(back, 1, NOW())!.rolling).toBe(true)
+    })
+
+    it('a whole-day window across the clock change moves by days, not by 24 hours', () => {
+      use()
+      expect(text(shiftRange(range(at(2026, 11, 2), at(2026, 11, 3)), -1, NOW())!)).toBe('2026-11-01T00:00 ~ 2026-11-02T00:00')
+      expect(text(shiftRange(range(at(2026, 10, 31), at(2026, 11, 1)), 1, NOW())!)).toBe('2026-11-01T00:00 ~ 2026-11-02T00:00')
+    })
+  })
+
+  describe('which preset a window is, and what a refresh does to it', () => {
+    it('the presets are found again from their window; an open one still ends today; a custom one is none', () => {
+      use()
+      for (const key of ['today', 'yesterday', 'last7d', 'last14d', 'last30d', 'thisMonth', 'lastMonth'] as const) expect(matchPreset(presetRange(key, NOW()), NOW())).toBe(key)
+      expect(matchPreset(rollingRange(NOW()), NOW())).toBe('last24h')
+      // today at 10:00 is still today at 14:30
+      expect(matchPreset(range(at(2026, 11, 20), at(2026, 11, 20, 10)), NOW())).toBe('today')
+      expect(matchPreset(range(at(2026, 11, 18), at(2026, 11, 20)), NOW())).toBeNull()
+      expect(matchPreset(range(at(2026, 11, 20, 1), NOW()), NOW())).toBeNull()
+    })
+
+    it('refresh: the rolling day and a preset that runs to now reach the new now; a past window stays', () => {
+      use()
+      const morning = at(2026, 11, 20, 10)
+      expect(text(refreshedRange(range(at(2026, 11, 20), morning), NOW()))).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
+      expect(text(refreshedRange(range(at(2026, 11, 14), morning), NOW()))).toBe('2026-11-14T00:00 ~ 2026-11-20T14:30')
+      const roll = refreshedRange(rollingRange(morning), NOW())
+      expect(roll.rolling).toBe(true)
+      expect(text(roll)).toBe('2026-11-19T14:30 ~ 2026-11-20T14:30')
+      const yesterday = range(at(2026, 11, 19), at(2026, 11, 20))
+      expect(refreshedRange(yesterday, NOW())).toBe(yesterday)
+      const custom = range(at(2026, 11, 18), at(2026, 11, 19, 6))
+      expect(refreshedRange(custom, NOW())).toBe(custom)
+    })
+  })
+
+  describe('dayRange: the two days of the picker', () => {
+    it('from midnight to the next midnight after the last day; the last day being today runs to now', () => {
+      use()
+      expect(text(dayRange('2026-11-18', '2026-11-19', NOW())!)).toBe('2026-11-18T00:00 ~ 2026-11-20T00:00')
+      expect(text(dayRange('2026-11-18', '2026-11-20', NOW())!)).toBe('2026-11-18T00:00 ~ 2026-11-20T14:30')
+      expect(text(dayRange('2026-11-20', '2026-11-20', NOW())!)).toBe('2026-11-20T00:00 ~ 2026-11-20T14:30')
+      expect(text(dayRange('2026-11-19', '2026-11-19', NOW())!)).toBe('2026-11-19T00:00 ~ 2026-11-20T00:00')
+    })
+
+    it('an end day before the start day is a window that is not one; a text that is not a day is none', () => {
+      use()
+      expect(rangeIssue(dayRange('2026-11-19', '2026-11-18', NOW())!)).toBe('order')
+      expect(rangeIssue(dayRange('2026-06-01', '2026-11-20', NOW())!)).toBe('long')
+      expect(dayRange('', '2026-11-18', NOW())).toBeNull()
+      expect(dayRange('2026-11-18', '11/19/2026', NOW())).toBeNull()
+    })
+  })
+})

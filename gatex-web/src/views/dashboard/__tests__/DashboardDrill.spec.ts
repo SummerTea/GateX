@@ -18,6 +18,11 @@ const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
 const WIN = 'start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const value = (card: string) => text(`[data-test=drill-card-${card}] [data-test=stat-value]`)
+/** A native date field: the value, then `change` (the browser fires it once the date is whole). */
+const setDay = (el: HTMLInputElement | null, v: string) => {
+  setInput(el, v)
+  el!.dispatchEvent(new Event('change', { bubbles: true }))
+}
 
 /** The page has started (the zone is known) and nothing is reading. */
 const ready = async () => {
@@ -141,17 +146,16 @@ describe('model page', () => {
 
   it('a window applied here: everything is read again, the address follows; by day reads the chart again, the figures are not read again', async () => {
     const { router } = await mountModel()
-    const end = $('[data-test=dash-end]') as HTMLInputElement
-    setInput(end, '2026-11-20T11:00')
-    await flushPromises()
-    expect(gx('latency-summary')).toHaveLength(1)
-    click($('[data-test=dash-apply]'))
+    // the window of the address (09:00 ~ 10:00) shows its day; picking the end day applies at once
+    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20')
+    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-11-19')
     await waitFor(() => gx('latency-summary').length === 2)
     await ready()
-    expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-20T09:00', end_time: '2026-11-20T11:00' })
-    expect(gx('models')[1].params).toMatchObject({ end_time: '2026-11-20T11:00' })
-    expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', end: '2026-11-20T11:00', granularity: 'hour' })
-    click($('[data-test=dash-granularity] [data-value=day]'))
+    // the drill-down reads no comparison: one read of each, for the window
+    expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-19T00:00', end_time: '2026-11-21T00:00' })
+    expect(gx('models')[1].params).toMatchObject({ end_time: '2026-11-21T00:00' })
+    expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', start: '2026-11-19T00:00', end: '2026-11-21T00:00', granularity: 'hour' })
+    await pickOption('dash-granularity', '按天')
     await waitFor(() => up('trend').length === 3)
     await ready()
     expect(up('trend')[2].params.granularity).toBe('day')
@@ -160,7 +164,7 @@ describe('model page', () => {
     expect(gx('models')).toHaveLength(2)
     expect(router.currentRoute.value.query.granularity).toBe('day')
     // back to hours: already read, nothing is sent
-    click($('[data-test=dash-granularity] [data-value=hour]'))
+    await pickOption('dash-granularity', '按小时')
     await ready()
     expect(up('trend')).toHaveLength(3)
     expect(gx('latency-trend')).toHaveLength(3)
@@ -238,10 +242,11 @@ describe('model page', () => {
     await mountModel()
     const before = { summary: gx('latency-summary').length, trend: up('trend').length }
     // a window over 7 days cannot be hourly: the granularity falls back to day in the same move
-    const start = $('[data-test=dash-start]') as HTMLInputElement
-    setInput(start, '2026-10-01T00:00')
-    setInput($('[data-test=dash-end]') as HTMLInputElement, '2026-10-31T00:00')
-    click($('[data-test=dash-apply]'))
+    // (an end day before the start day waits: it is not a window)
+    setDay($('[data-test=dash-end]') as HTMLInputElement, '2026-10-31')
+    await flushPromises()
+    expect(gx('latency-summary')).toHaveLength(before.summary)
+    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-10-01')
     await waitFor(() => gx('latency-summary').length === before.summary + 1)
     await ready()
     expect(up('trend').length).toBe(before.trend + 1)

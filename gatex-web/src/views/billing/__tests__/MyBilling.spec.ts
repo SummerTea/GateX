@@ -124,6 +124,17 @@ describe('账单 & 充值 · 我的账单', () => {
     expect(page.router.currentRoute.value.query.kind).toBe('reclaim')
   })
 
+  it('a deduct the platform took off the member is 扣减, outgoing, with no other side; the kind filter offers it', async () => {
+    await open('bob@gatex.dev', '/billing', 0, () => mockSeedTransfer({ from: 4, to: null, actorMemberId: 1, amount: 5, kind: 'deduct' }))
+    expect(tableRows('own-transfers')).toHaveLength(1)
+    const [row] = tableRows('own-transfers').map(cellsOf)
+    expect([row[1], row[2], row[3]]).toEqual(['扣减', '-$5.0000', '-'])
+    await pickOption($$('label').find((l) => l.textContent!.trim() === '类型')!.getAttribute('for')!, '扣减')
+    await waitFor(() => ownCalls().some((c) => c.params.kind === 'deduct'))
+    await waitFor(() => page.router.currentRoute.value.query.kind === 'deduct')
+    await waitFor(() => tableRows('own-transfers').length === 1)
+  })
+
   it('the platform administrator sees the other side of the own ledger by name (one lookup for the page)', async () => {
     await open('admin@gatex.dev', '/billing', 0, async () => {
       await transferBalance(4, 10, 'n1')

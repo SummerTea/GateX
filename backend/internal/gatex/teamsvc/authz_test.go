@@ -109,7 +109,7 @@ var methodOf = map[string]string{
 	"GetMember": "GetMember", "SetMemberRole": "SetMemberRole", "DisableMember": "SetMemberStatus",
 	"EnableMember": "SetMemberStatus", "RemoveMember": "RemoveMember", "ForceLogout": "ForceLogoutMember",
 	"ListKeys": "ListMemberKeys", "ListMemberTransfers": "ListMemberTransfers", "TransferTo": "Transfer",
-	"ReclaimFrom": "Transfer", "Mint": "Mint", "ContainTampered": "ContainTamperedAdminRow",
+	"ReclaimFrom": "Transfer", "Mint": "Mint", "Deduct": "Deduct", "ContainTampered": "ContainTamperedAdminRow",
 	"ListTeamKeys": "ListTeamKeys", "ListTeamKeysSubtree": "ListTeamKeys", "ListMemberLimits": "ListMemberLimits",
 	"SetKeyStatus": "SetKeyStatus", "SetMemberLimits": "SetMemberLimits", "SetMemberQuotas": "SetMemberLimits",
 	"ResetMemberQuotaWindow": "ResetMemberQuotaWindow", "GetMemberLimits": "GetMemberLimits",
@@ -286,6 +286,14 @@ SELECT $1, 'anthropic', 5 WHERE NOT EXISTS (SELECT 1 FROM user_platform_quotas W
 		}},
 		{name: "Mint", platformOnly: true, run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
 			_, err := e.svc.Mint(bg, a, teamsvc.MintInput{MemberID: m.ID, Amount: 1})
+			return err
+		}},
+		{name: "Deduct", platformOnly: true, run: func(e *env, a teamsvc.Actor, m *domain.MemberDetail) error {
+			_, err := e.svc.Deduct(bg, a, teamsvc.DeductInput{MemberID: m.ID, Amount: 1})
+			// The balance check runs after scope and platform checks: reaching it means authorised.
+			if errors.Is(err, teamsvc.ErrMemberBalanceInsufficient) {
+				return nil
+			}
 			return err
 		}},
 	}

@@ -78,10 +78,12 @@ func toPerson(p teamsvc.PersonInfo) personDTO {
 type personListItemDTO struct {
 	personDTO
 	MembershipCount int `json:"membership_count"`
+	// Balance sums the upstream balance of the person's live memberships.
+	Balance float64 `json:"balance"`
 }
 
 func toPersonListItem(p teamsvc.PersonSummary) personListItemDTO {
-	return personListItemDTO{personDTO: toPerson(p.PersonInfo), MembershipCount: p.MembershipCount}
+	return personListItemDTO{personDTO: toPerson(p.PersonInfo), MembershipCount: p.MembershipCount, Balance: p.Balance}
 }
 
 type memberDTO struct {

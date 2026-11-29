@@ -633,6 +633,34 @@ GROUP BY m.gatex_user_id`, pq.Array(gatexUserIDs))
 	return out, nil
 }
 
+// LiveBalancesByUsers sums, per GateX user, the upstream balance of its
+// non-removed memberships in live teams (the platform user listing's 余额), in
+// one grouped query. Users without such a membership are absent from the map.
+func (s *Store) LiveBalancesByUsers(ctx context.Context, gatexUserIDs []int64) (map[int64]float64, error) {
+	out := make(map[int64]float64, len(gatexUserIDs))
+	if len(gatexUserIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		user int64
+		bal  float64
+	}
+	rows, err := queryAll(ctx, s.ex(ctx), func(r scanner) (row, error) {
+		var x row
+		return x, r.Scan(&x.user, &x.bal)
+	}, `SELECT m.gatex_user_id, COALESCE(SUM(u.balance), 0) FROM gatex_members m
+JOIN gatex_teams t ON t.id = m.team_id JOIN users u ON u.id = m.native_user_id
+WHERE m.gatex_user_id = ANY($1::bigint[]) AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND m.status <> 'removed'
+GROUP BY m.gatex_user_id`, pq.Array(gatexUserIDs))
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		out[x.user] = x.bal
+	}
+	return out, nil
+}
+
 // NativeBalances returns the balance of the given upstream users rows in one
 // query. Ids without a row are absent from the map.
 func (s *Store) NativeBalances(ctx context.Context, nativeUserIDs []int64) (map[int64]float64, error) {

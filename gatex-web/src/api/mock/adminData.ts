@@ -217,7 +217,11 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
       const num = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : NaN)
       const page = num(p.page) > 0 ? num(p.page) : 1
       const size = num(p.page_size) > 0 ? Math.min(num(p.page_size), 100) : 20
-      const items = rows.slice((page - 1) * size, page * size).map((x) => ({ ...x, membership_count: mockMembershipsOf(x.id).length }))
+      // teamsvc ListPeople: the count and the balance sum are over the non-removed memberships in live teams.
+      const items = rows.slice((page - 1) * size, page * size).map((x) => {
+        const live = mockMembershipsOf(x.id).filter((m) => m.status !== 'removed')
+        return { ...x, membership_count: live.length, balance: +live.reduce((sum, m) => sum + m.balance, 0).toFixed(8) }
+      })
       return { items, total: rows.length, page, page_size: size, pages: Math.max(1, Math.ceil(rows.length / size)) }
     },
     'PATCH /gatex/admin/users/:id': (c, raw): PersonStatusResult => {

@@ -181,7 +181,7 @@ describe('balance / mint gating (review 3)', () => {
     click(erin.querySelector('[data-test=row-more]'))
     await waitFor(() => $$('[role=menuitem]').length > 0)
     const item = (label: string) => $$('[role=menuitem]').find((e) => e.querySelector('.truncate')!.textContent!.trim() === label)!
-    for (const label of ['额度调拨', '发放额度']) {
+    for (const label of ['额度调拨', '发放额度', '扣减余额']) {
       expect(item(label).hasAttribute('disabled'), label).toBe(true)
       expect(item(label).textContent).toContain('该成员已停用，不能调拨额度') // visible, not only a tooltip
     }

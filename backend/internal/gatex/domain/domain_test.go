@@ -186,4 +186,10 @@ func TestValidateTransfer(t *testing.T) {
 	if err := ValidateTransfer("gift", 1); !errors.Is(err, ErrInvalidKind) {
 		t.Fatal(err)
 	}
+	// every ledger kind is valid, deduct (a platform administrator's 扣减余额) included
+	for _, k := range []string{TransferKindTransfer, TransferKindReclaim, TransferKindMint, TransferKindDeduct} {
+		if err := ValidateTransfer(k, 1); err != nil {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
 }

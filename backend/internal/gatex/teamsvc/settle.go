@@ -123,7 +123,7 @@ func (s *Service) SettleMember(ctx context.Context, a Actor, memberID int64) (*S
 		s.invalidateUser(cctx, native)
 		s.invalidateUser(cctx, own)
 		if res.Direction == SettleCovered {
-			s.recordMintHistory(cctx, native, res.Amount, SettleNote)
+			s.recordAdjustHistory(cctx, native, res.Amount, SettleNote)
 		}
 	}
 	return res, nil

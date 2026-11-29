@@ -47,7 +47,7 @@
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-focus-fallback tabindex="-1" data-test="own-transfers">
       <GxDataTable :columns="columns" :data="list.items.value" :loading="initialLoading" row-key="id">
         <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
-        <template #cell-kind="{ row }">{{ t(`team.transfers.kind.${row.kind}`) }}</template>
+        <template #cell-kind="{ row }">{{ transferKindLabel(row.kind, t, te) }}</template>
         <template #cell-amount="{ row }">
           <span :class="['tabular-nums', row.direction === 'in' ? 'text-success-700' : 'text-fg']" :data-direction="row.direction" data-test="transfer-amount">
             {{ row.direction === 'in' ? '+' : '-' }}{{ formatMoney(row.amount, 4) }}
@@ -82,7 +82,7 @@ import { useAsyncResource } from '@/composables/useAsyncResource'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { useListPage } from '@/composables/useListPage'
 import { useSessionStore } from '@/stores/session'
-import { transferNote } from '@/views/team/transferNotes'
+import { TRANSFER_KINDS, transferKindLabel, transferNote } from '@/views/team/transferNotes'
 import PartyCell from './PartyCell.vue'
 
 /**
@@ -93,7 +93,7 @@ import PartyCell from './PartyCell.vue'
 const { t, te } = useI18n()
 const session = useSessionStore()
 
-const KINDS = ['transfer', 'reclaim', 'mint'] as const
+const KINDS = TRANSFER_KINDS
 type KindFilter = (typeof KINDS)[number] | ''
 
 const account = useAsyncResource((signal) => ownAccount(signal))
@@ -147,7 +147,7 @@ const list = useListPage({
 })
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
-const kindOptions = computed(() => [{ value: '', label: t('billing.allKinds') }, ...KINDS.map((k) => ({ value: k, label: t(`team.transfers.kind.${k}`) }))])
+const kindOptions = computed(() => [{ value: '', label: t('billing.allKinds') }, ...KINDS.map((k) => ({ value: k, label: transferKindLabel(k, t, te) }))])
 
 const columns = computed<Column[]>(() => [
   { key: 'created_at', label: t('billing.col.time') },
@@ -160,7 +160,7 @@ const columns = computed<Column[]>(() => [
 /**
  * The other side of a row: the sender of what came in, the receiver of what went out. A masked side (outside
  * the member's reach) is "团队外账号"; an account the page cannot name is "账号 #id" (a member may not look
- * other people up); no side at all (a mint has no sender) is "-".
+ * other people up); no side at all (a mint has no sender, a deduct no receiver: the money left the system) is "-".
  */
 const otherSide = (r: OwnTransfer): number | null => (r.direction === 'in' ? r.from : r.to)
 

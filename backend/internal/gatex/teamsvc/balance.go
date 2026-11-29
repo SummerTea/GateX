@@ -279,12 +279,126 @@ func (s *Service) Mint(ctx context.Context, a Actor, in MintInput) (*domain.Bala
 		return nil, err
 	}
 	s.invalidateUser(ctx, to)
-	s.recordMintHistory(ctx, to, in.Amount, in.Notes)
+	s.recordAdjustHistory(ctx, to, in.Amount, in.Notes)
 	return row, nil
 }
 
-// recordMintHistory writes upstream's balance-adjustment audit row, best effort.
-func (s *Service) recordMintHistory(ctx context.Context, userID int64, amount float64, notes string) {
+// DeductInput takes balance off a member's upstream row. Platform administrators only.
+type DeductInput struct {
+	MemberID       int64
+	Amount         float64
+	Notes          string
+	IdempotencyKey string
+}
+
+// Deduct is the counterpart of Mint: a platform administrator takes Amount off a
+// live member's upstream balance (money leaves the system, like the upstream
+// console's 退款), recorded in the ledger as kind deduct with the member as the
+// source and no recipient. The balance may not go below zero.
+func (s *Service) Deduct(ctx context.Context, a Actor, in DeductInput) (*domain.BalanceTransfer, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	if err := validateMovement(domain.TransferKindDeduct, in.Amount, in.Notes, in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	if a.platform && in.IdempotencyKey != "" {
+		if a.nativeID <= 0 {
+			return nil, fmt.Errorf("%w: an idempotency key needs the actor's upstream row", ErrInvalidInput)
+		}
+		if prior, err := s.replayDeduct(ctx, a.nativeID, in); prior != nil || err != nil {
+			return prior, err
+		}
+	}
+	md, err := s.memberInScope(ctx, a, in.MemberID)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requirePlatform(); err != nil {
+		return nil, err
+	}
+	if err := requireLive(md); err != nil {
+		return nil, err
+	}
+	from := md.NativeUserID
+	row := &domain.BalanceTransfer{
+		ActorMemberID: a.createdBy(), FromNativeUserID: &from,
+		Amount: in.Amount, Kind: domain.TransferKindDeduct, Notes: in.Notes,
+	}
+	if a.nativeID > 0 {
+		id := a.nativeID
+		row.ActorNativeUserID = &id
+	}
+	err = s.st.WithTxRetry(ctx, retryAttempts, func(txCtx context.Context) error {
+		r := *row
+		cur, err := s.st.GetMemberDetailLockTeam(txCtx, md.ID)
+		if err != nil {
+			return notFound(err)
+		}
+		if err := s.resolveMember(txCtx, a, cur); err != nil {
+			return err
+		}
+		if err := requireLive(cur); err != nil {
+			return err
+		}
+		if cur.NativeUserID != from {
+			return domain.ErrNotFound
+		}
+		if in.IdempotencyKey != "" {
+			// The ledger row first: a duplicate aborts here, before money moves.
+			if err := s.st.InsertBalanceTransferKeyed(txCtx, &r, in.IdempotencyKey); err != nil {
+				return err
+			}
+		}
+		if _, err := s.d.Users.AdjustBalance(txCtx, from, -in.Amount); err != nil {
+			if errors.Is(err, service.ErrBalanceNegative) {
+				return ErrMemberBalanceInsufficient
+			}
+			return err
+		}
+		if in.IdempotencyKey == "" {
+			if err := s.st.InsertBalanceTransfer(txCtx, &r); err != nil {
+				return err
+			}
+		}
+		*row = r
+		return nil
+	})
+	if err != nil {
+		if prior, perr := s.afterKeyConflict(ctx, err, a.nativeID, in.IdempotencyKey, row); prior != nil || perr != nil {
+			return prior, perr
+		}
+		return nil, err
+	}
+	s.invalidateUser(ctx, from)
+	s.recordAdjustHistory(ctx, from, -in.Amount, in.Notes)
+	return row, nil
+}
+
+// replayDeduct answers a keyed deduct that this platform actor already executed.
+func (s *Service) replayDeduct(ctx context.Context, actor int64, in DeductInput) (*domain.BalanceTransfer, error) {
+	prior, err := s.st.GetBalanceTransferByKey(ctx, actor, in.IdempotencyKey)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.st.GetMemberByIDRaw(ctx, in.MemberID)
+	if err != nil {
+		return nil, idempotencyError{}
+	}
+	from := m.NativeUserID
+	want := &domain.BalanceTransfer{FromNativeUserID: &from, Amount: in.Amount, Kind: domain.TransferKindDeduct, Notes: in.Notes}
+	if !sameMovement(prior, want) {
+		return nil, idempotencyError{}
+	}
+	return prior, nil
+}
+
+// recordAdjustHistory writes upstream's balance-adjustment audit row (the signed
+// difference, as the upstream console's own 充值 / 退款 do), best effort.
+func (s *Service) recordAdjustHistory(ctx context.Context, userID int64, amount float64, notes string) {
 	if s.d.RedeemCodes == nil {
 		return
 	}

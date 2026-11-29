@@ -195,7 +195,13 @@ function menuItems(row: MemberView): RowMenuItem[] {
     { key: 'limits', label: t('limits.menu'), icon: 'clock', disabled: (isSelf && !session.isPlatformAdmin) || removed, title: isSelf && !session.isPlatformAdmin ? t('limits.blocked.self') : removed ? t('team.members.removedRow') : undefined },
     { key: 'transfers', label: t('team.members.transfers'), icon: 'history' }
   ]
-  if (session.isPlatformAdmin) items.push({ key: 'mint', label: t('team.members.mint'), icon: 'addCircle', disabled: !active, title: inactiveReason(row) })
+  if (session.isPlatformAdmin) {
+    // Platform only: create balance on the row, or take it off (the money leaves the system).
+    items.push(
+      { key: 'mint', label: t('team.members.mint'), icon: 'addCircle', disabled: !active, title: inactiveReason(row) },
+      { key: 'deduct', label: t('team.members.deduct'), icon: 'subtractCircle', disabled: !active, title: inactiveReason(row) }
+    )
+  }
   items.push(
     { key: 'sep1', label: '', divider: true },
     {
@@ -241,7 +247,7 @@ function menuItems(row: MemberView): RowMenuItem[] {
 const addOpen = ref(false)
 const keys = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 const role = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
-const balance = reactive<{ open: boolean; mode: 'transfer' | 'mint'; row: MemberView | null }>({ open: false, mode: 'transfer', row: null })
+const balance = reactive<{ open: boolean; mode: 'transfer' | 'mint' | 'deduct'; row: MemberView | null }>({ open: false, mode: 'transfer', row: null })
 const transfers = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 const limits = reactive<{ open: boolean; row: MemberView | null }>({ open: false, row: null })
 /** The one-time temporary password; dropped from memory when the user confirms. */
@@ -276,9 +282,9 @@ async function onAction(key: string, row: MemberView): Promise<void> {
     } else if (key === 'role') {
       role.row = row
       role.open = true
-    } else if (key === 'balance' || key === 'mint') {
+    } else if (key === 'balance' || key === 'mint' || key === 'deduct') {
       balance.row = row
-      balance.mode = key === 'mint' ? 'mint' : 'transfer'
+      balance.mode = key === 'balance' ? 'transfer' : key
       balance.open = true
     } else if (key === 'limits') {
       limits.row = row

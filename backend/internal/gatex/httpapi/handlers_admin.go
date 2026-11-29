@@ -160,6 +160,31 @@ func (a *API) mint(c *gin.Context) {
 	response.Success(c, toLedger(t))
 }
 
+// deduct takes balance off a member's upstream row (POST /admin/members/:id/deduct),
+// the counterpart of mint; same body and idempotency rules.
+func (a *API) deduct(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req mintReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	key, err := idempotencyKey(c.GetHeader("Idempotency-Key"), req.IdempotencyKey)
+	if err != nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "the Idempotency-Key header and idempotency_key disagree")
+		return
+	}
+	t, err := a.d.Team.Deduct(c.Request.Context(), scopeOf(c).Actor, teamsvc.DeductInput{
+		MemberID: id, Amount: req.Amount, Notes: strings.TrimSpace(req.Notes), IdempotencyKey: key})
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, toLedger(t))
+}
+
 func (a *API) contain(c *gin.Context) {
 	id, ok := pathID(c, "id")
 	if !ok {

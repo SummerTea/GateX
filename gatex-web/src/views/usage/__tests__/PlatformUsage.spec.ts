@@ -99,7 +99,9 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(rows.every((c) => /^\d+ms$/.test(c[col('延迟')]))).toBe(true)
     expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+$/.test(c[col('Tokens')]))).toBe(true)
     expect(rows.every((c) => /^\$\d+\.\d+$/.test(c[col('费用')]))).toBe(true)
-    expect($$('[data-test=model-pill]').length).toBe(rows.length)
+    // 模型 is plain text (AIStack), not a tag
+    expect(tableRows().every((r) => r.querySelector('[data-col=model] > span > span')!.children.length === 0)).toBe(true)
+    expect(tableRows().every((r) => !/rounded-full|bg-brand/.test(r.querySelector('[data-col=model]')!.innerHTML))).toBe(true)
     cleanup()
     page.cap.stop()
     // the upstream side is one click away in 列设置
@@ -190,6 +192,10 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     // jsdom measures nothing, so the row holds the first four fields: AIStack's first row
     const where = $$('[data-test=platform-filter] [data-field]').map((e) => `${e.getAttribute('data-field')}${e.closest('[data-test=fit-filter-more]') ? '+' : ''}`)
     expect(where).toEqual(['time', 'request', 'response', 'key', ...['user', 'team', 'ip', 'model', 'status', 'stream', 'package', 'account', 'group', 'type', 'billing', 'mode', 'mismatch', 'duration', 'ttft', 'tokens'].map((k) => `${k}+`)])
+    // the time range is one track, as wide as the others (AIStack), not a double one
+    const track = (k: string) => $(`[data-test=platform-filter] [data-field=${k}]`)!.className
+    expect(track('time')).toBe(track('request'))
+    expect(track('time')).not.toMatch(/408px/)
     expect(field('response-filter').getAttribute('placeholder')).toBe('响应 ID（支持部分匹配）')
     expect(field('key-filter').textContent).toContain('全部 API Key')
     expect($('[data-test=fit-filter-extra] [data-test=export]')).not.toBeNull()
@@ -232,15 +238,34 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(tableRows().every((r) => r.querySelector('[data-col=stream]')!.textContent!.trim() === '是')).toBe(true)
   })
 
-  it('更多筛选 opens in the flow under the row, so the table header stays in view', async () => {
+  it('更多筛选 floats over the table like the house QueryFilter\'s panel; a click outside closes it, a select\'s list does not', async () => {
     await open()
+    const down = (el: Element) => el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     click($('[data-test=qf-more]'))
     await flushPromises()
     const more = field('fit-filter-more')
     expect(more.style.display).not.toBe('none')
-    expect(more.className).not.toMatch(/\babsolute\b|\bfixed\b/)
-    // working in the table does not close it
-    click($$('[data-test=usage-table] thead th')[1])
+    // the house popover: over the table (which does not move), under the row
+    expect(more.className).toMatch(/\bgx-popover\b/)
+    expect(more.className).toMatch(/\babsolute\b/)
+    expect(more.className).toMatch(/\btop-full\b/)
+    // inside the panel, and in a select's teleported list, it stays open
+    down(field('mode-filter'))
+    await flushPromises()
+    expect(more.style.display).not.toBe('none')
+    const list = document.createElement('div')
+    list.setAttribute('role', 'listbox')
+    document.body.appendChild(list)
+    down(list)
+    await flushPromises()
+    expect(more.style.display).not.toBe('none')
+    list.remove()
+    // a click in the table closes it
+    down($$('[data-test=usage-table] thead th')[1])
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    // and the toggle opens and closes it as before
+    click($('[data-test=qf-more]'))
     await flushPromises()
     expect(more.style.display).not.toBe('none')
     click($('[data-test=qf-more]'))
@@ -703,6 +728,15 @@ describe('pure helpers', () => {
     expect(countVisible(fs, 1200, 170)).toBe(3)
     expect(countVisible(fs, 300, 150)).toBe(1)
     expect(countVisible([], 300, 150)).toBe(0)
+  })
+
+  it('at 1440×900 the row holds the time, 请求 ID, 响应 ID and API Key next to the actions and 导出', () => {
+    // measured in Chrome at 1440: the row is 1160 px; 导出 CSV takes 103 + its 8 px margin + the 8 px gap, so the
+    // fields and the actions share 1041 (zone + actions + gap); the actions (重置, 更多筛选, 搜索) take 148
+    const fields = Array.from({ length: 20 }, () => ({}))
+    expect(countVisible(fields, 1041, 148)).toBe(4)
+    // with the time as a double track it was three: API Key went under 更多筛选
+    expect(countVisible([{ span: 2 as const }, ...fields.slice(1)], 1041, 148)).toBe(3)
   })
 
   it('the default columns are AIStack\'s; each scope drops only the columns it has no data for', () => {

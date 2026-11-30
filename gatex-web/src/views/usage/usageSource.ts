@@ -105,7 +105,8 @@ export interface UsageSource<V = UsageFilterValues> {
  * requests one after the other; never one per row). A failed lookup leaves the rows as they are (—), never the list.
  */
 export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
-  const ids = [...new Set(items.map((r) => r.request_id).filter(Boolean))]
+  // an id the endpoint refuses (over 255 characters) would fail its whole batch: such a row just stays —
+  const ids = [...new Set(items.map((r) => r.request_id).filter((id) => id && id.length <= 255))]
   if (!ids.length) return items
   const found = new Map<string, UsageExtras>()
   try {

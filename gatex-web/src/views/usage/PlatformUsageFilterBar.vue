@@ -209,7 +209,8 @@ function onSearch(): void {
  */
 const f = computed(() => props.applied)
 const fields = computed<FitField[]>(() => [
-  { key: 'time', span: 2, active: !!(f.value.time.from || f.value.time.to) },
+  // one track like every other field (AIStack): at 1440 the row holds the time, both ids and the key
+  { key: 'time', active: !!(f.value.time.from || f.value.time.to) },
   { key: 'request', active: f.value.request.trim() !== '' },
   { key: 'response', active: f.value.response.trim() !== '' },
   { key: 'key', active: f.value.key !== null },

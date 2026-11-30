@@ -554,16 +554,21 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
     },
     /**
      * The response id and status of the caller's own calls, by request id (the upstream list 我的 reads carries
-     * neither). At most 100 ids; an id that is not one of the caller's calls is left out of the answer.
+     * neither). Comma-separated, de-duplicated, at most 100, each at most 255 characters (else 400); a bare id or
+     * `client:<id>`, echoed as sent. An id that is not one of the caller's calls is left out of the answer; an own
+     * call GateX did not observe comes back with nulls.
      */
-    'GET /gatex/me/usage-extras': (c): { items: UsageExtras[] } => {
+    'GET /gatex/team/me/usage-extras': (c): { items: UsageExtras[] } => {
       const a = ctx.actor(c)
       const ids = [...new Set(str(q(c).request_ids).split(',').map((s) => s.trim()).filter(Boolean))]
+      if (!ids.length) bad('request_ids is required')
       if (ids.length > USAGE_EXTRAS_MAX) bad(`at most ${USAGE_EXTRAS_MAX} request ids`)
-      const want = new Set(ids)
-      const items = mockRecordsOf(a.memberId)
-        .filter((r) => want.has(r.request_id))
-        .map((r) => ({ request_id: r.request_id, ...responseOf(r) }))
+      if (ids.some((id) => id.length > 255)) bad('request id too long')
+      const own = mockRecordsOf(a.memberId)
+      const items = ids.flatMap((id) => {
+        const r = own.find((x) => requestMatches(x, id))
+        return r ? [{ ...responseOf(r), request_id: id }] : []
+      })
       return { items }
     },
     'GET /gatex/team/usage-records/:id': (c): TeamUsageRecordRaw => {

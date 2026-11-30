@@ -64,7 +64,8 @@ describe('UsageView: 调用明细', () => {
   })
 
   describe('响应 ID and 状态码: upstream\'s list has neither, GateX looks them up for each page', () => {
-    const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/gatex/me/usage-extras')
+    const EXTRAS = '/gatex/team/me/usage-extras'
+    const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === EXTRAS)
     const col = (key: string) => rows().map((r) => r.querySelector(`[data-col=${key}]`)!.textContent!.replace(/\s+/g, ' ').trim())
 
     it('one lookup per page, by the request ids of that page; a call recorded while the log was off says —', async () => {
@@ -85,7 +86,7 @@ describe('UsageView: 调用明细', () => {
     })
 
     it('a lookup that fails leaves both columns —; the list itself is shown', async () => {
-      await mount('/usage', 'bob@gatex.dev', async () => setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+      await mount('/usage', 'bob@gatex.dev', async () => setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
       expect(extrasCalls()).toHaveLength(1)
       expect(rows()).toHaveLength(20)
       expect($('[data-test=list-error]')).toBeNull()
@@ -97,8 +98,8 @@ describe('UsageView: 调用明细', () => {
       const page = Array.from({ length: 250 }, (_, i) => ({ id: i + 1, request_id: `req_4_${String(i + 1).padStart(4, '0')}` }) as UsageRecord)
       await mount()
       const before = extrasCalls().length
-      setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', times: 1 }) // the first batch passes
-      setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+      setMockFault({ method: 'GET', path: EXTRAS, times: 1 }) // the first batch passes
+      setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
       const out = await withUsageExtras(page, new AbortController().signal)
       const asked = extrasCalls().slice(before).map((c) => String(c.params.request_ids).split(','))
       expect(asked.map((a) => a.length)).toEqual([100, 100]) // the second failed: no third

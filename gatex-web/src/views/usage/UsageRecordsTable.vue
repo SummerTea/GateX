@@ -50,13 +50,10 @@
 
         <span v-else-if="c.key === 'key'" :title="keyLabel(row)">{{ keyLabel(row) }}</span>
 
-        <!-- The model the client asked for, as AIStack's brand pill. With 上游模型 hidden, it carries the mismatch marker
+        <!-- The model the client asked for, as plain text (AIStack). With 上游模型 hidden, it carries the mismatch marker
              (the stored flag, as the filter reads it). -->
         <span v-else-if="c.key === 'model'" class="flex min-w-0 items-center gap-1">
-          <span v-if="row.model" class="inline-flex min-w-0 max-w-full items-center rounded-full bg-brand-500/15 px-2 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-brand-500/20" :title="row.model" data-test="model-pill">
-            <span class="block min-w-0 truncate">{{ row.model }}</span>
-          </span>
-          <span v-else>{{ NONE }}</span>
+          <span class="min-w-0 truncate" :title="row.model || undefined">{{ row.model || NONE }}</span>
           <span
             v-if="!upstreamShown && row.upstream_model_mismatch === true"
             class="inline-flex shrink-0 text-warning-700"

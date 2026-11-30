@@ -6,6 +6,7 @@
         class="fit-control gx-field h-ctl min-w-0 gap-2 px-[11px] text-left outline-none focus-visible:border-brand-600"
         :aria-label="t('usageAll.filter.time')"
         :aria-expanded="open"
+        :title="summary"
         data-test="time-filter"
         @click="toggle"
       >

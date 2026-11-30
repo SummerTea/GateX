@@ -383,15 +383,16 @@ export interface UsageExtras {
   status_code: number | null
 }
 
-/** The most request ids one GET /gatex/me/usage-extras takes. */
+/** The most request ids one GET /gatex/team/me/usage-extras takes. */
 export const USAGE_EXTRAS_MAX = 100
 
 /**
- * The response id and status of the caller's own calls, by request id (at most USAGE_EXTRAS_MAX). An id that is not
- * one of the caller's calls, or was made while the request log was off, is absent or has nulls.
+ * The response id and status of the caller's own calls, by request id (at most USAGE_EXTRAS_MAX, each a bare uuid or
+ * `client:<uuid>`, echoed as sent). An id that is not one of the caller's calls is absent; an own call GateX did not
+ * observe (the request log off) comes back with nulls.
  */
 export async function getMyUsageExtras(requestIds: string[], signal?: AbortSignal): Promise<UsageExtras[]> {
-  return (await http.get<{ items: UsageExtras[] }>('/gatex/me/usage-extras', { params: { request_ids: requestIds.join(',') }, signal })).data.items ?? []
+  return (await http.get<{ items: UsageExtras[] }>('/gatex/team/me/usage-extras', { params: { request_ids: requestIds.join(',') }, signal })).data.items ?? []
 }
 
 export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<CallBody> {

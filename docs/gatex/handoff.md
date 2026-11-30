@@ -1,6 +1,24 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★★ 11-27 02:58（以本节为准）
+## ★★★★★ 11-30 10:40 补记（以本节为准）
+
+- **11-30 应用户要求，main 快进到本节提交并推送到 origin**：main 现在包含 AIStack 对齐两块和 ES 请求体，feat 与 main 同一提交。`claude/confident-pasteur-agix2x` 已是 main 的祖先，那边以后从 main 合即可。
+- **ES 请求体合入 feat**（`38d389fd4`）：来自远端分支 `claude/confident-pasteur-agix2x` 的 `9665b8672`、`380468d86`（按 AIStack 格式把请求/回复体写 Elasticsearch，月索引 `sub2api-gateway-body-log-{yyyy.mm}`，系统设置「日志清理」保留期，迁移 `gatex_0015_request_log_retention.sql`）。合入前这两个提交不在 main 上，也没有 PR。
+- 合并方式：该分支带着 PR #1/#2 压缩前的原始历史，直接 merge 会找到过旧的共同祖先，在用户管理文件上误报冲突。做法是 `merge -s ours` 记下祖先关系，再把 `origin/main..380468d86` 的差异（56 个文件）三方打上；核对过：结果相对分支的差异 = feat 相对 main 的差异（62 文件 +1928/−403）。以后再合这个分支只会带进新提交。
+- 复验：go build；gatex 与 service 单测（`-tags unit`）全过；请求体与保留期集成测试（`-tags integration -run "RequestBody|RequestLog|ErrorRecordBody"`）过；vue-tsc、lint、vitest 2148 全过。
+- walkenv 加了 ES：容器 `gatex-walk-es`（127.0.0.1:28920，单节点，副本 0），`run-backend.sh` 默认打开 request_log，`up.sh`/`down.sh` 管理容器。实测 20 个请求 → 20 条文档；调用明细详情里有请求头/请求体/返回头/拼接回复/原始 SSE。28190 预览副本未开 ES（里面是真实上游账号，不在本地造流量）。两边二进制都是 `38d389fd4`（旧的留在 `sub2api.138b49e91`）。
+
+## ★★★★★ 11-30 02:00
+
+- **main 已合入 feat**（`b4b36cea4`）：远端 main 的 #1（整站按 AIStack 前端重绘）、#2（用户管理充值/扣减/余额记录，迁移 `gatex_0014_ledger_deduct.sql`）。feat 原有的 `a6ec75968`（管理员行公开分组）不在 main 上。
+- **AIStack 对齐两块已合入 feat**，HEAD `138b49e91`，只在本地：
+  - `wip/ui-list-toolbar`：列表工具栏一行（字段 → 重置/更多/搜索紧随 → 页面按钮在 `QueryFilter #extra` 靠右，窄屏时按钮留右上、重置/搜索换行）；用户管理 4 张 `MetricCard` 统计卡、用户（头像+名字，无名字取邮箱 @ 前）/联系方式列；`GxStatusBadge` 全局改 AIStack 胶囊（warning/danger 文字用 -700，比 AIStack 深一档，为 AA 对比度），角色、待改密等状态类标签也用胶囊。
+  - `wip/ui-dash-compare`：仪表盘时间栏（今日/昨日/近 7 天/近 30 天、‹ ›、只到天的日期、按小时/按天）；默认「今日」；地址里带 `range=today|yesterday|7d|14d|30d|month|lastmonth|24h`，到今天为止的自定义窗口只写 start；区间卡比较文案（较昨日同期/较前一日/较上期同期/较上期，环比 -）；坐标轴刻度移植 recharts-scale `getNiceTickValues([0,max],5)`，吞吐与计数轴原始数值。
+  - 线上 AIStack（http://36.103.247.165:9001/token）比本机 `aistack-master` 源码新：时间栏和比较文案只在线上，以线上为准。
+- 复验：合并后 vue-tsc、lint、vitest 120 文件 2110 用例全过；两块各经独立评审，修复逐条复核。已知未改：「系统角色」列（人员列表接口没有平台管理员字段，要后端加）；打开的自定义窗口超过 93 天后 F5 回到今日（刷新会裁剪）；有夏令时的时区里 93 天边界可能多一小时。
+- 本地环境都换成 `138b49e91`：walkenv 28090（旧二进制 `sub2api.b4b36cea4`）；预览数据本地副本 28190（库 `gatex_preview`，见 `GateX-walkenv-backup/snap/README.md`）。公网预览实例仍是 `a6ec75968`，未更新。
+
+## ★★★★ 11-27 02:58
 
 - **feat HEAD `9f8262eb4`**（本节提交之前）：决定 16「从上游获取」已合入（`dc26525a5`、`2ebcf19ff`、`9f8262eb4`，来自 `wip/prov-discover`）。接口 `POST /api/v1/gatex/admin/providers/discover-models`，传 `{platform, base_url, api_key}`（不存账号）或 `{account_id}`（已保存的供应商）；私有化部署账号返回 400 `GATEX_PROVIDER_INVALID`（field=account_id），无 gatex_providers 行 404。经上游 `FetchUpstreamSupportedModels`，20 秒超时。`cmd/server/wire_gen.go` 是手改的（`ProvideModule` 多一个 `accountTest` 参数，挪到 accountTestService 之后），以后能联网跑 wire 时重新生成核对。
 - 复验：go build、tripwire、gatex 单测、vue-tsc、vitest 110 文件 1849 用例全过；feat 串行集成 8 包全过（`scratchpad/feat-integration-9f8262eb4.log`）。

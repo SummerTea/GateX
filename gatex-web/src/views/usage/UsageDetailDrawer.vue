@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import { getUsageRecordBody, type UsageRecord } from '@/api/usageRecords'
 import { GxAlert, GxDrawer } from '@/components/base'
 import { formatDateTime, formatNumber } from '@/components/house'
+import { cacheUsage, hitRateText } from './cacheUsage'
 import { useCallBody } from './callBody'
 import CallBodySections from './CallBodySections.vue'
 import { callRequestModel } from './callStreamReply'
@@ -103,6 +104,7 @@ const basic = computed<Item[]>(() => {
   const r = shown.value!
   const b = body.state.status === 'ok' ? body.state.data : null
   const team = r.team ? `${r.team.name}（${r.team.code}）` : props.showUpstream && r.who ? `${r.who.team_name}（${r.who.team_code}）` : ''
+  const cache = cacheUsage(r)
   return [
     // AIStack's items, from what a GateX record has (the method and the path from the stored request once it is read).
     basicField('url', r.inbound_endpoint || (b ? `${b.path}${b.path_truncated ? ' …' : ''}` : '')),
@@ -130,10 +132,13 @@ const basic = computed<Item[]>(() => {
     ...(props.showUpstream ? [field('upstreamEndpoint', r.upstream_endpoint)] : []),
     field('tier', r.service_tier),
     field('effort', r.reasoning_effort),
+    // The stored input is the part outside the cache: all of it is that plus what the cache gave and took.
+    field('totalInput', formatNumber(cache.total)),
     field('input', formatNumber(r.input_tokens)),
     field('output', formatNumber(r.output_tokens)),
     field('cacheCreate', formatNumber(r.cache_creation_tokens)),
     field('cacheRead', formatNumber(r.cache_read_tokens)),
+    field('hitRate', cache.ratio === null ? '' : `${hitRateText(cache)}（${formatNumber(cache.read)} / ${formatNumber(cache.total)}）`),
     ...(r.image_count > 0 ? [field('images', formatNumber(r.image_count))] : []),
     field('firstToken', durationLabel(r.first_token_ms)),
     field('duration', durationLabel(r.duration_ms)),

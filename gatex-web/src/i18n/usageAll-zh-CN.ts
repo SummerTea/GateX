@@ -104,7 +104,16 @@ export default {
     move: '{name}：按住拖动，或用上下方向键调整顺序',
     resize: '调整 {name} 列宽'
   },
-  tokens: { input: '输入', output: '输出', cacheWrite: '缓存写入', cacheRead: '缓存读取', total: '合计' },
+  tokens: {
+    uncached: '未缓存输入',
+    cacheRead: '缓存命中',
+    cacheWrite: '缓存写入',
+    totalInput: '总输入',
+    output: '输出',
+    hitRate: '命中率',
+    cacheLine: '缓存 {rate}',
+    writeLine: '写入 {n}'
+  },
   cost: { input: '输入', output: '输出', cacheWrite: '缓存写入', cacheRead: '缓存读取', standard: '标准费用', rate: '倍率', actual: '实际费用' },
   nonMember: '非成员',
   mismatch: '上游返回的模型是 {model}，与发送的不一致',

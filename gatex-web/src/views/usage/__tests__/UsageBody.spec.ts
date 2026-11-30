@@ -90,9 +90,14 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
     const items = basic()
     expect(items.slice(0, 6)).toEqual(['请求URL：/v1/chat/completions', '请求方法：POST', '团队名称：-', '客户 IP：203.0.113.7', '请求模型：gpt-4o', '状态码：200'])
     expect(basicLabels()).toEqual(
-      expect.arrayContaining(['请求 ID', '时间', '密钥', '分组', '请求类型', '计费', '输入 Token', '输出 Token', '缓存写入 Token', '缓存读取 Token', '首字耗时', '总耗时', '标准费用', '费率倍数', '实际费用', 'User-Agent', '会话 ID'])
+      expect.arrayContaining(['请求 ID', '时间', '密钥', '分组', '请求类型', '计费', '总输入 Token', '未缓存输入 Token', '输出 Token', '缓存写入 Token', '缓存读取 Token', '缓存命中率', '首字耗时', '总耗时', '标准费用', '费率倍数', '实际费用', 'User-Agent', '会话 ID'])
     )
     expect(items).toContain('请求 ID：req_4_0001')
+    // the stored input is the part outside the cache: 800 + 400 read + 256 written
+    expect(items).toEqual(expect.arrayContaining(['总输入 Token：1,456', '未缓存输入 Token：800', '缓存读取 Token：400', '缓存写入 Token：256', '缓存命中率：27.5%（400 / 1,456）']))
+    // the total sits right before the parts, the rate right after them
+    const labels = basicLabels()
+    expect(labels.slice(labels.indexOf('总输入 Token'), labels.indexOf('缓存命中率') + 1)).toEqual(['总输入 Token', '未缓存输入 Token', '输出 Token', '缓存写入 Token', '缓存读取 Token', '缓存命中率'])
     expect(basicLabels()).not.toContain('模型供应商')
     expect(basicLabels()).not.toContain('供应商模型')
     expect(basicLabels()).not.toContain('上游入口')

@@ -451,6 +451,7 @@ func newService(t testing.TB, f *fakeES, o svcOpt) *Service {
 			// Whatever happened to the documents, no budget may leak.
 			require.Zero(t, s.Stats().InflightBytes, "in-flight budget leaked")
 			require.Zero(t, s.encoded.Load(), "encode budget leaked")
+			require.Zero(t, s.answerHeld.Load(), "answer budget leaked")
 		}
 	})
 	return s

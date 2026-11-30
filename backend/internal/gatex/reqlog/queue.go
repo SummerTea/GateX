@@ -75,6 +75,8 @@ type Service struct {
 	encoded  atomic.Int64 // bytes of encoded documents in the writer's batch (encodeBudget)
 	readHeld atomic.Int64 // bytes reserved against readBudget by reads in progress
 	stats    counters
+	// Bytes reserved against answerBudget by answers being written.
+	answerHeld atomic.Int64
 
 	circuitUntil atomic.Int64 // unix nanoseconds; enqueue drops before it
 	// Unix nanoseconds of the last warning of each rate-limited kind.

@@ -498,24 +498,8 @@ func TestRequestBodySlowReaderStarvesNoOne(t *testing.T) {
 	aliceRow, aliceReq := b.recorded(b.mAlice.NativeUserID)
 	es.set(aliceReq, b.at, "request_body", big)
 
-	srv := httptest.NewServer(pkghttputil.WithWriteTimeout(b.router, time.Minute))
-	t.Cleanup(srv.Close)
-	stalled := func() net.Conn {
-		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
-		require.NoError(t, err)
-		_, err = fmt.Fprintf(conn, "GET %s/team/usage-records/%d/body HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer %s\r\n\r\n",
-			base, bobRow, b.bob.jwt)
-		require.NoError(t, err)
-		// The status line: the answer is encoded and being written. Nothing
-		// more is read.
-		require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
-		head := make([]byte, 12)
-		_, err = io.ReadFull(conn, head)
-		require.NoError(t, err)
-		require.Equal(t, "HTTP/1.1 200", string(head))
-		return conn
-	}
-	slow := []net.Conn{stalled(), stalled()}
+	srv := b.server()
+	slow := []net.Conn{b.stalledRead(srv, b.bob, bobRow), b.stalledRead(srv, b.bob, bobRow)}
 
 	busy := b.body(b.bob, bobRow)
 	require.Equal(t, http.StatusServiceUnavailable, busy.Status, busy.raw[:min(len(busy.raw), 300)])
@@ -529,6 +513,74 @@ func TestRequestBodySlowReaderStarvesNoOne(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return b.body(b.bob, bobRow).Status == 200 }, 10*time.Second, 50*time.Millisecond,
 		"bob's cut-off reads were not given back")
+}
+
+// TestRequestBodyAnswersBeingWrittenAreBounded: the answers being written share
+// a byte budget as large as the read budget. Three 20 MB answers stalled in
+// their writes (bob twice, erin once) leave no room for alice's: 503
+// GATEX_REQUEST_LOG_BUSY with Retry-After, unaudited. Once erin's connection is
+// gone, alice reads.
+func TestRequestBodyAnswersBeingWrittenAreBounded(t *testing.T) {
+	es := newBodyES(t)
+	// fetchLimit = 6 x (2 x 2 MB + 16 KB) + 1 MB, about 25 MB; the read and the
+	// answer budgets are three times that, about 75 MB: three 20 MB answers fit,
+	// a fourth does not.
+	b := newBodyEnv(t, es, func(c *reqlog.Config) {
+		c.MaxRequestBytes, c.MaxResponseBytes = 2<<20, 2<<20
+		c.ReadTimeout = 5 * time.Second
+	})
+	big := strings.Repeat("q", 20<<20)
+	row := func(native int64) int64 {
+		id, requestID := b.recorded(native)
+		es.set(requestID, b.at, "request_body", big)
+		return id
+	}
+	bobRow, erinRow, aliceRow := row(b.mBob.NativeUserID), row(b.mErin.NativeUserID), row(b.mAlice.NativeUserID)
+
+	srv := b.server()
+	bob1, bob2 := b.stalledRead(srv, b.bob, bobRow), b.stalledRead(srv, b.bob, bobRow)
+	erin := b.stalledRead(srv, b.erin, erinRow)
+	audits := b.audits()
+
+	busy := b.body(b.alice, aliceRow)
+	require.Equal(t, http.StatusServiceUnavailable, busy.Status, busy.raw[:min(len(busy.raw), 300)])
+	require.Equal(t, "GATEX_REQUEST_LOG_BUSY", busy.Reason)
+	require.NotEmpty(t, busy.Header.Get("Retry-After"))
+	require.Equal(t, audits, b.audits(), "a read that is not handed out is not audited")
+
+	_ = erin.Close()
+	var r *reply
+	require.Eventually(t, func() bool { r = b.body(b.alice, aliceRow); return r.Status == 200 }, 10*time.Second, 50*time.Millisecond,
+		"erin's cut-off answer was not given back")
+	require.Len(t, r.field(t, "request_body"), len(big))
+	_ = bob1.Close()
+	_ = bob2.Close()
+}
+
+// server serves the router over a real connection, behind the server's
+// per-write timeout as in production.
+func (b *bodyEnv) server() *httptest.Server {
+	srv := httptest.NewServer(pkghttputil.WithWriteTimeout(b.router, time.Minute))
+	b.t.Cleanup(srv.Close)
+	return srv
+}
+
+// stalledRead asks for the body of row and reads nothing past the status
+// line: once that has arrived, the answer is encoded and being written.
+func (b *bodyEnv) stalledRead(srv *httptest.Server, s *session, row int64) net.Conn {
+	b.t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	require.NoError(b.t, err)
+	b.t.Cleanup(func() { _ = conn.Close() })
+	_, err = fmt.Fprintf(conn, "GET %s/team/usage-records/%d/body HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer %s\r\n\r\n",
+		base, row, s.jwt)
+	require.NoError(b.t, err)
+	require.NoError(b.t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	head := make([]byte, 12)
+	_, err = io.ReadFull(conn, head)
+	require.NoError(b.t, err)
+	require.Equal(b.t, "HTTP/1.1 200", string(head))
+	return conn
 }
 
 // TestRequestBodyLargeBodiesOverHTTP: 1 MB bodies come back whole through the

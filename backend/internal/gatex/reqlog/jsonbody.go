@@ -49,7 +49,7 @@ func escapedUnit(b []byte) (width, size int) {
 	case r == utf8.RuneError && w == 1:
 		return 1, len(replacementChar)
 	case r == lineSeparator, r == paragraphSeparator:
-		return w, 6 //  ,
+		return w, 6 // \u2028, \u2029
 	}
 	return w, w
 }

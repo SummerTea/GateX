@@ -385,6 +385,47 @@ func TestFetchReadBudget(t *testing.T) {
 	require.Zero(t, s.readHeld.Load())
 }
 
+// TestHoldAnswer: an encoded answer trades the read budget for the answer
+// budget, which bounds the answers being written; one that does not fit holds
+// nothing and gives the read budget back all the same.
+func TestHoldAnswer(t *testing.T) {
+	const id = "abc"
+	body := strings.Repeat("x", 300<<10)
+	es := newFakeES(t)
+	es.setSearch(func(w http.ResponseWriter, _ *http.Request, _ []byte) bool {
+		searchHits(w, hit(map[string]any{"client_request_id": id, "user_id": 3, "request_body": body}))
+		return true
+	})
+	s := newService(t, es, svcOpt{noStart: true, cfg: func(c *Config) { c.MaxRequestBytes, c.MaxResponseBytes = 32<<10, 32<<10 }})
+	answer := int(s.answerBudget() / 3)
+	var written []func()
+	for i := 0; i < 3; i++ {
+		doc, err := s.Fetch(context.Background(), id, time.Now())
+		require.NoError(t, err)
+		require.Positive(t, s.readHeld.Load())
+		done, ok := doc.HoldAnswer(answer)
+		require.True(t, ok, "answer %d", i)
+		require.Zero(t, s.readHeld.Load(), "the read budget is traded")
+		written = append(written, done)
+	}
+	require.EqualValues(t, 3*answer, s.answerHeld.Load())
+	doc, err := s.Fetch(context.Background(), id, time.Now())
+	require.NoError(t, err, "the read budget is free while answers are written")
+	_, ok := doc.HoldAnswer(answer)
+	require.False(t, ok, "the answer budget is full")
+	require.Zero(t, s.readHeld.Load())
+	require.EqualValues(t, 3*answer, s.answerHeld.Load())
+	for _, done := range written {
+		done()
+		done() // twice is harmless
+	}
+	require.Zero(t, s.answerHeld.Load())
+	done, ok := (&Document{}).HoldAnswer(answer)
+	require.True(t, ok, "a document not fetched holds nothing")
+	done()
+	require.Zero(t, s.answerHeld.Load())
+}
+
 // TestFetchDeadlineGrowsWithTheAnswer: a large answer that takes longer than
 // the read timeout to arrive, but no longer than its size allows, is read; a
 // stalled one still times out.

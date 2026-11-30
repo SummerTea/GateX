@@ -167,17 +167,24 @@ func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 			doc.Release()
 		}
 	}()
-	if !a.auditBodyRead(c, sc, res, time.Since(started)) {
-		failReason(c, http.StatusServiceUnavailable, ReasonAuditFailed, "the read could not be audited; try again")
-		return
-	}
 	payload, err := encodeBodyAnswer(doc)
-	// The answer is all that is left of the read: the budget goes back before a
-	// write that may be slow, and the decoded document can go.
-	doc.Release()
-	res.Document, doc = nil, nil
 	if err != nil {
 		fail(c, err, nil)
+		return
+	}
+	// The answer is all that is left of the read: the read budget is traded for
+	// the answer budget before a write that may be slow, and the decoded
+	// document can go.
+	written, ok := doc.HoldAnswer(len(payload))
+	res.Document, doc = nil, nil
+	if !ok {
+		fail(c, usage.ErrBodyBusy, nil)
+		return
+	}
+	defer written()
+	// Audited only once it will be handed out.
+	if !a.auditBodyRead(c, sc, res, time.Since(started)) {
+		failReason(c, http.StatusServiceUnavailable, ReasonAuditFailed, "the read could not be audited; try again")
 		return
 	}
 	if err := writeBodyAnswer(c, payload, bodyWriteTimeout(len(payload))); err != nil {
@@ -188,8 +195,11 @@ func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 
 // Body answers. The read budget (reqlog readBudget) is held from the fetch
 // until the answer is encoded; the write runs without it, so a reader on a
-// slow link holds nothing other readers need. What such a write does hold, its
+// slow link holds nothing other reads need. What such a write does hold, its
 // encoded answer, is bounded:
+//   - in bytes: the answers being written share reqlog's answer budget (as
+//     large as the read budget, Document.HoldAnswer); one that does not fit is
+//     503 GATEX_REQUEST_LOG_BUSY;
 //   - in time: the answer is written within bodyWriteTimeout of its size, or
 //     the connection is cut (writeBodyAnswer);
 //   - per caller: at most bodyReadsPerCaller body reads of one user are in
@@ -236,8 +246,9 @@ func (s *bodyReadSlots) give(user int64) {
 }
 
 // encodeBodyAnswer is response.Success's answer for d, without HTML escaping:
-// stored bodies are often markup, and < for every < would make the answer
-// up to six times the document (the read budget counts it once).
+// stored bodies are often markup, and the six bytes \u003c for every < would
+// make the answer up to six times the document (the read budget counts it
+// once).
 func encodeBodyAnswer(d *reqlog.Document) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

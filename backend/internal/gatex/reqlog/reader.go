@@ -77,10 +77,36 @@ func (h *readHold) release() {
 	h.once.Do(func() { h.s.readHeld.Add(-h.n) })
 }
 
+// answerBudget bounds the answers of reads being written to their clients.
+// Once encoded, a read's answer is written without the read budget (a slow
+// reader must not hold what other reads need), against this budget instead,
+// as large as the read budget: three of the largest answers, many ordinary ones.
+func (s *Service) answerBudget() int64 { return s.readBudget() }
+
+// HoldAnswer trades what reading d holds of the read budget for n bytes of the
+// answer budget: the read endpoint calls it once d is encoded into an answer of
+// n bytes, and calls release once the answer is written or abandoned (safe more
+// than once). False means the answer budget is exhausted: nothing is held, and
+// the read budget is given back all the same. A document that was not fetched
+// holds nothing.
+func (d *Document) HoldAnswer(n int) (release func(), ok bool) {
+	if d == nil || d.hold == nil {
+		return func() {}, true
+	}
+	s := d.hold.s
+	d.Release()
+	if s.answerHeld.Add(int64(n)) > s.answerBudget() {
+		s.answerHeld.Add(-int64(n))
+		return func() {}, false
+	}
+	var once sync.Once
+	return func() { once.Do(func() { s.answerHeld.Add(-int64(n)) }) }, true
+}
+
 // Release hands back what reading the document holds of the read budget. The
-// read endpoint calls it once its answer is encoded, before writing it (a slow
-// reader holds no budget); it is safe on nil, on a
-// document that was not fetched, and more than once.
+// read endpoint trades it for the answer budget once its answer is encoded
+// (HoldAnswer); it is safe on nil, on a document that was not fetched, and more
+// than once.
 func (d *Document) Release() {
 	if d != nil && d.hold != nil {
 		d.hold.release()

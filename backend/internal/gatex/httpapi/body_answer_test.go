@@ -65,7 +65,7 @@ func TestWriteBodyAnswerCutsASlowReader(t *testing.T) {
 func TestEncodeBodyAnswer(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	d := &reqlog.Document{ClientRequestID: "client:abc", RequestID: "srv-1", StatusCode: 200,
-		RequestBody: `<html>&amp;</html>` + " \x01", ResponseBody: `{"a":"<b>"}`}
+		RequestBody: `<html>&amp;</html>` + "\u2028\x01", ResponseBody: `{"a":"<b>"}`}
 	got, err := encodeBodyAnswer(d)
 	require.NoError(t, err)
 	w := httptest.NewRecorder()

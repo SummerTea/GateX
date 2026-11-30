@@ -3,6 +3,7 @@
  * tokenPairChangeHint, rateChangeHint; lib/admin-dashboard-token-metrics.ts periodOverPercentChange, formatPercentChange):
  * `较昨日同期 35 · 环比 +1088.6%`. Pure text: the caller reads the previous window (dashboardRange.ts previousWindow).
  */
+import { formatHitRate } from '@/components/house/format'
 
 /** Translates a key with `{name}` values (vue-i18n's `t`). */
 export type Translate = (key: string, values?: Record<string, string | number>) => string
@@ -41,11 +42,11 @@ export function pairChangeHint(current: [number, number], previous: [number, num
 
 /**
  * A rate in percent (the cache hit rate). A previous rate above 0 reads like any figure; a rate of 0 WITH traffic is a real
- * value, `上期 0.0% · 环比 -`; with no traffic at all only `环比 -`.
+ * value, `上期 0% · 环比 -`; with no traffic at all only `环比 -`.
  */
 export function rateChangeHint(current: number, previous: number | null | undefined, previousRequests: number, label: string, t: Translate): string {
   const prev = typeof previous === 'number' && Number.isFinite(previous) && previous > 0 ? previous : null
   const change = formatPercentChange(periodOverPercentChange(current, prev))
   if (prev === null) return previousRequests > 0 ? t('dash.cmp.previousRateNone', { label }) : t('dash.cmp.change', { change })
-  return t('dash.cmp.withPreviousRate', { label, rate: prev.toFixed(1), change })
+  return t('dash.cmp.withPreviousRate', { label, rate: formatHitRate(prev), change })
 }

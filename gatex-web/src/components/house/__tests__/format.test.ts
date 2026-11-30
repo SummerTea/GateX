@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { formatDateTime, formatDay } from '../format'
+import { formatDateTime, formatDay, formatHitRate } from '../format'
+
+describe('formatHitRate: 0% and 100% only when exact', () => {
+  it('rounds to one decimal and keeps a rate that rounds to either end off it', () => {
+    expect(formatHitRate(99.96)).toBe('99.9%')
+    expect(formatHitRate(0.04)).toBe('0.1%')
+    expect(formatHitRate(12.34)).toBe('12.3%')
+    expect(formatHitRate(50)).toBe('50.0%')
+  })
+  it('exactly nothing read is 0%, exactly all read is 100%', () => {
+    expect(formatHitRate(0)).toBe('0%')
+    expect(formatHitRate(100)).toBe('100%')
+  })
+  it('no input is empty', () => {
+    expect(formatHitRate(null)).toBe('')
+  })
+  it('a number that is not a rate: NaN is empty, a negative is 0%', () => {
+    expect(formatHitRate(NaN)).toBe('')
+    expect(formatHitRate(-1)).toBe('0%')
+  })
+})
 
 describe('formatDateTime: the time of a record', () => {
   it('is local time to the second, zero-padded', () => {

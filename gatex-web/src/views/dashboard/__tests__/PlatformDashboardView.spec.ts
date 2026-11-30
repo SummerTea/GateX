@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { getLatencySummary, getLatencyTrend, getModelStats, getUsersRanking } from '@/api/dashboardAdmin'
+import { getPlatformTrend } from '@/api/adminDashboard'
 import { setMockFault } from '@/api/mock'
+import { formatCompact } from '@/components/house'
 import { formatPercentChange, periodOverPercentChange } from '../dashboardCompare'
 import { msText, rateOfTpot, rateText, tpotText } from '../dashboardMetrics'
 import { mockServerZone } from '@/api/mock/zone'
@@ -103,13 +105,13 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     // the two figures are the same size (one wrapper sets it)
     expect($(`${card} [data-test=dash-total]`)!.parentElement).toBe($(`${card} [data-test=dash-requests]`)!.parentElement)
     expect($(`${card} [data-test=dash-total]`)!.parentElement!.className).toContain('text-2xl')
-    // the parts: input without the cache, the cache, the output; and no 合计
-    const parts = text(`${card} [data-test=dash-token-parts]`)
-    expect($$('[data-test=dash-token-parts] span').map((e) => e.textContent)).toEqual([`输入 ${compact(s('input_tokens'))}`, `缓存 ${compact(s('cache_read_tokens') + s('cache_creation_tokens'))}`, `输出 ${compact(s('output_tokens'))}`])
-    expect(parts).toContain('输入')
+    // the parts: all the input (the cache in it) and the output, which add up to the headline; and no 合计
+    const totalInput = s('input_tokens') + s('cache_read_tokens') + s('cache_creation_tokens')
+    expect($$('[data-test=dash-token-parts] span').map((e) => e.textContent)).toEqual([`输入 ${compact(totalInput)}`, `输出 ${compact(s('output_tokens'))}`])
+    expect(totalInput).toBeGreaterThan(s('input_tokens'))
+    expect(totalInput + s('output_tokens')).toBe(s('total_tokens'))
     expect(text(card)).not.toContain('合计')
     expect(text(card)).not.toContain('含缓存')
-    expect(s('input_tokens') + s('cache_read_tokens') + s('cache_creation_tokens') + s('output_tokens')).toBe(s('total_tokens'))
     expect(text(`${card} [data-test=stat-title]`)).toContain('区间 Token / 请求')
   })
 
@@ -491,6 +493,7 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(totalInput + sum('output_tokens')).toBe(sum('total_tokens'))
     const rate = ((sum('cache_read_tokens') / totalInput) * 100).toFixed(1)
     expect(text('[data-test=dash-card-cache]')).toContain(`${rate}%`)
+    expect(text('[data-test=dash-card-cache]')).toContain(`缓存命中 ${compact(sum('cache_read_tokens'))} · 输入 ${compact(totalInput)}`)
     expect(text('[data-test=dash-card-isl]')).toContain(`${compact(totalInput / sum('requests'))} / ${compact(sum('output_tokens') / sum('requests'))}`)
     expect($('[data-test=dash-rate-avg]')!.textContent).toMatch(/^\d+(\.\d)?Token\/s$/)
     const grid = text('[data-test=dash-card-latency]')
@@ -569,7 +572,7 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${shown}`)
     expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
-    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('含缓存读写')
+    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
     // the left axis is named in the unit of the tokens it measures (compact), not as a raw count
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
@@ -577,9 +580,25 @@ describe('PlatformDashboardView: what is shown', () => {
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
     await mount()
-    expect($$('[data-test=dash-token-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存读取', '缓存命中率'])
+    expect($$('[data-test=dash-token-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存命中', '缓存命中率'])
     expect(chartTitle('dash-token-trend', '11-20 09:00')).toMatch(/缓存命中率 \d+\.\d%/)
+    // the 输入 series is all the input: uncached + cache read + cache write
+    const nine = (await getPlatformTrend({ start_date: '2026-11-20', end_date: '2026-11-20', granularity: 'hour' })).find((p) => p.date === '2026-11-20 09:00')!
+    expect(nine.cache_read_tokens + nine.cache_creation_tokens).toBeGreaterThan(0)
+    expect(chartTitle('dash-token-trend', '11-20 09:00')).toContain(`输入 ${formatCompact(nine.input_tokens + nine.cache_read_tokens + nine.cache_creation_tokens)}`)
     expect($('[data-test=dash-token-trend] [data-test=chart-axis-right]')!.textContent).toBe('100%')
+  })
+
+  it('the hit rate is 100% only when every input token was read from the cache: 9,996 of 10,000 shows 99.9% on the card, an all-read bucket 100% in the tooltip', async () => {
+    const ok = (data: object) => ({ code: 0, message: 'success', data })
+    const row = { requests: 5, input_tokens: 4, output_tokens: 10, cache_creation_tokens: 0, cache_read_tokens: 9996, total_tokens: 10010, cost: 0, actual_cost: 0 }
+    await mount(DAY, () => {
+      setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/models', body: ok({ models: [{ model: 'gpt-5', ...row }] }) })
+      setMockFault({ method: 'GET', path: '/admin/dashboard/trend', body: ok({ trend: [{ date: '2026-11-20 09:00', ...row, input_tokens: 0, cache_read_tokens: 500, total_tokens: 510 }] }) })
+    })
+    expect(text('[data-test=dash-card-cache] [data-test=stat-value]')).toBe('99.9%')
+    expect(text('[data-test=dash-card-cache]')).not.toContain('100.0%')
+    expect(chartTitle('dash-token-trend', '11-20 09:00')).toContain('缓存命中率 100%')
   })
 
   it('the model split: the ring and the table, most tokens first; a model name opens that model', async () => {

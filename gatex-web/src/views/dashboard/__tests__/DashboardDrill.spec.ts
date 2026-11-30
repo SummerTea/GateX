@@ -85,16 +85,16 @@ describe('model page', () => {
     expect(cap.where('GET', '/native-users/resolve')).toHaveLength(0)
   })
 
-  it('the eight figures of the model: requests, input (without cache), output, total (with cache), RPM and TPM over the window\'s minutes, response and TTFT', async () => {
+  it('the eight figures of the model: requests, input (cache included), output, total, RPM and TPM over the window\'s minutes, response and TTFT', async () => {
     await mountModel()
     // 09:20 of 11-20: two gpt-5 requests (Bob's and Admin's); the window is 60 minutes
     expect(value('requests')).toBe('2')
     expect(value('rpm')).toBe('0.03')
-    // input without the cache: Bob 3000 + Admin 1200; output 800 + 300; the total adds the cache (100 + 400)
-    expect(value('input')).toBe('4.2K')
+    // all the input: Bob 3000 + Admin 1200 uncached, plus the cache (100 + 400); output 800 + 300; input + output is the total
+    expect(value('input')).toBe('4.7K')
     expect(value('output')).toBe('1.1K')
     expect(value('total')).toBe('5.8K')
-    expect($('[data-test=drill-card-input] [data-test=stat-help-trigger]')!.getAttribute('title')).toContain('不含缓存')
+    expect($('[data-test=drill-card-input] [data-test=stat-help-trigger]')!.getAttribute('title')).toContain('含缓存命中与缓存写入')
     expect(value('tpm')).toBe('96.7')
     expect(value('duration')).toBe('3.5s')
     expect(value('ttft')).toBe('600ms')
@@ -105,8 +105,8 @@ describe('model page', () => {
     await mountModel('/platform/dashboard/models?model=gpt-5&start=2026-11-20T09:30&end=2026-11-20T10:30&granularity=hour')
     // 10:20 is in; 09:20 is out (the hourly chart still shows the 09:00 hour it starts in, the figures do not)
     expect(value('requests')).toBe('2')
-    // 10:20 rows are scaled by 1.1 (input and output, not the cache): 3300 + 1320
-    expect(value('input')).toBe('4.6K')
+    // 10:20 rows are scaled by 1.1 (input and output, not the cache): 3300 + 1320 uncached, plus the cache 500
+    expect(value('input')).toBe('5.1K')
   })
 
   it('RPM and TPM run from the start to the end of the window, or to now while the end is still ahead', async () => {
@@ -126,7 +126,9 @@ describe('model page', () => {
   it('the three trends: tokens by kind, requests, latency; the hours of the window only', async () => {
     await mountModel()
     const legend = (id: string) => $$(`[data-test=drill-trend-${id}] [data-test=chart-legend] li`).map((l) => l.textContent!.trim())
-    expect(legend('token')).toEqual(['输入', '输出', '缓存写入', '缓存读取'])
+    expect(legend('token')).toEqual(['输入', '输出', '缓存写入', '缓存命中'])
+    // the 输入 series is all the input (4.7K for the hour of the two requests), not the 4.2K uncached
+    expect($$('[data-test=drill-trend-token] [data-test=chart-hover]').map((e) => e.getAttribute('title')).join('|')).toContain('输入 4.7K')
     expect(legend('requests')).toEqual(['请求'])
     expect(legend('latency')).toEqual(['平均 TTFT', '平均响应'])
     expect($$('[data-test=drill-trend-requests] [data-test=chart-hover]')).toHaveLength(1)

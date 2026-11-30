@@ -242,21 +242,63 @@ describe('TeamDashboardView: totals, members and teams', () => {
     const stats = $('[data-test=usage-stats]')!.textContent!
     for (const s of ['请求数', 'Token', '费用', '成员数']) expect(stats).toContain(s)
     expect(memberRows().map((r) => cells(r)[0])).toEqual(expect.arrayContaining([expect.stringContaining('alice@gatex.dev')]))
-    expect($$('[data-test=usage-members] thead th').map((th) => th.textContent!.trim())).toEqual(['成员', '请求数', '输入 Token', '输出 Token', '缓存 Token', 'Token', '费用'])
+    expect($$('[data-test=usage-members] thead th').map((th) => th.textContent!.trim())).toEqual(['成员', '请求数', '输入 Token', '缓存命中率', '输出 Token', 'Token', '费用'])
     expect(router.currentRoute.value.query).toEqual({}) // defaults are not written to the URL
     expect($('[data-test=usage-teams]')).toBeNull()
   })
 
-  it('cache tokens are creation + read; thousands separators; the total row equals the stats', async () => {
+  it('输入 is all the input (the cache in it); thousands separators; input + output is the Token column', async () => {
     await mount('admin@gatex.dev', 0, '/team/dashboard?team=3&range_from=2026-11-01&range_to=2026-11-30')
     expect(calls()[0].params).toMatchObject({ start: '2026-11-01', end: '2026-11-30' })
     const carol = memberRows().find((r) => cells(r)[0].includes('carol@gatex.dev'))!
     const c = cells(carol)
     expect(c[1]).toMatch(/^\d{1,3}(,\d{3})*$/)
     const m = (s: string) => Number(s.replace(/,/g, ''))
-    expect(m(c[4])).toBeGreaterThan(0)
-    expect(m(c[5])).toBe(m(c[2]) + m(c[3]) + m(c[4]))
+    expect(c[3]).toMatch(/^(\d+\.\d%|0%|100%|-)$/)
+    expect(m(c[5])).toBe(m(c[2]) + m(c[4]))
     expect(c[6]).toBe('$0.0000')
+  })
+
+  it('a member with input 707, cache read 535296, cache write 10 and output 100: 输入 536,013, 缓存命中率 99.9%, and 输入 + 输出 is the Token column', async () => {
+    const metrics = { requests: 4, input_tokens: 707, output_tokens: 100, cache_creation_tokens: 10, cache_read_tokens: 535296, total_tokens: 536113 }
+    const row = { ...metrics, member_id: 31, native_user_id: 31, gatex_user_id: 31, email: 'cache@gatex.dev', display_name: 'Cache', team_id: 2, team_code: 'T', member_status: 'active', today_cost: 0.5, cost: 1.5 }
+    await mount('alice@gatex.dev', 0, '/team/dashboard', async () => {
+      setMockFault({
+        method: 'GET',
+        path: '/gatex/team/teams/:id/usage',
+        body: { code: 0, message: 'success', data: { ...metrics, total_cost: 1.5, today_cost: 0.5, unlisted_cost: 0, unlisted_usage: { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0 }, by_member: [row], member_count: 1 } }
+      })
+    })
+    const c = cells(memberRows().find((r) => cells(r)[0].includes('cache@gatex.dev'))!)
+    expect(c.slice(2, 6)).toEqual(['536,013', '99.9%', '100', '536,113'])
+  })
+
+  it('输入 Token sorts on the total input, not on the uncached part; a member without input has no hit rate', async () => {
+    const zero = { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0 }
+    const member = (id: number, m: Partial<typeof zero>) => {
+      const x = { ...zero, ...m }
+      return { ...x, total_tokens: x.input_tokens + x.output_tokens + x.cache_creation_tokens + x.cache_read_tokens, member_id: id, native_user_id: id, gatex_user_id: id, email: `m${id}@gatex.dev`, display_name: `M${id}`, team_id: 2, team_code: 'T', member_status: 'active', today_cost: 0, cost: 0 }
+    }
+    // uncached input order: M3 0 < M1 100 < M2 900; total input order: M3 0 < M2 900 < M1 5,100
+    const rows = [member(1, { requests: 1, input_tokens: 100, cache_read_tokens: 5000 }), member(2, { requests: 1, input_tokens: 900 }), member(3, {})]
+    await mount('alice@gatex.dev', 0, '/team/dashboard', async () => {
+      setMockFault({
+        method: 'GET',
+        path: '/gatex/team/teams/:id/usage',
+        body: { code: 0, message: 'success', data: { ...zero, requests: 2, total_tokens: 6000, total_cost: 0, today_cost: 0, unlisted_cost: 0, unlisted_usage: zero, by_member: rows, member_count: 3 } }
+      })
+    })
+    const th = $$('[data-test=usage-members] thead th').find((x) => x.textContent!.includes('输入 Token'))!
+    const inputs = () => memberRows().map((r) => cells(r)[2])
+    click(th)
+    await flushPromises()
+    expect(inputs()).toEqual(['0', '900', '5,100'])
+    click(th)
+    await flushPromises()
+    expect(inputs()).toEqual(['5,100', '900', '0'])
+    // 5,000 of 5,100 is read from the cache: 98.0%; none read is 0%; no input at all is the placeholder
+    const rate = (email: string) => cells(memberRows().find((r) => cells(r)[0].includes(email))!)[3]
+    expect([rate('m1@'), rate('m2@'), rate('m3@')]).toEqual(['98.0%', '0%', '-'])
   })
 
   it('a zero-cost row with requests shows ONE short hint; no hint otherwise', async () => {

@@ -162,8 +162,8 @@ export default {
       change: '环比 {change}',
       withPrevious: '{label} {value} · 环比 {change}',
       withPreviousPair: '{label} {a} / {b} · 环比 {change}',
-      withPreviousRate: '{label} {rate}% · 环比 {change}',
-      previousRateNone: '{label} 0.0% · 环比 -',
+      withPreviousRate: '{label} {rate} · 环比 {change}',
+      previousRateNone: '{label} 0% · 环比 -',
       tokens: 'Token',
       requests: '请求'
     },
@@ -184,24 +184,23 @@ export default {
     },
     range: {
       requestsTokens: '区间 Token / 请求',
-      requestsTokensHelp: '主值为区间 Token 合计与请求数。合计 = 输入 + 缓存 + 输出；输入不含缓存；缓存为缓存读取与缓存写入之和。',
+      requestsTokensHelp: '主值为区间 Token 合计与请求数。合计 = 输入 + 输出；输入含缓存命中与缓存写入。',
       isl: '区间 ISL / OSL',
-      islHelp: 'ISL = 总输入（输入 + 缓存）÷ 请求数；OSL = 输出 ÷ 请求数。Token/s = 1000 ÷ TPOT（毫秒），平均值取平均 TPOT。',
+      islHelp: 'ISL = 输入（含缓存命中与缓存写入）÷ 请求数；OSL = 输出 ÷ 请求数。Token/s = 1000 ÷ TPOT（毫秒），平均值取平均 TPOT。',
       cacheHit: '区间缓存命中率',
-      cacheHitHelp: '缓存读取 ÷ 总输入（输入 + 缓存）× 100%，按所选时间范围汇总。',
-      cacheDetail: '缓存读 {read} · 总输入 {input}',
+      cacheHitHelp: '缓存命中 ÷ 输入 × 100%（输入含缓存命中与缓存写入），按所选时间范围汇总。',
+      cacheDetail: '缓存命中 {read} · 输入 {input}',
       latency: '区间 TTFT / TPOT',
       latencyHelp: 'TTFT 为首个 Token 返回耗时；TPOT 为（总耗时 − TTFT）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求；请求耗时统计全部请求。主值为 TTFT 与 TPOT 的平均值。Token/s = 1000 ÷ TPOT（毫秒），逐列对应。',
       noStream: '无流式样本',
       average: '平均',
       input: '输入',
-      cache: '缓存',
       output: '输出',
       total: '合计',
       duration: '请求耗时'
     },
     models: { title: '模型分布', subtitle: '模型 Token 占比', totalTokens: '总 Token' },
-    trend: { ttftSubtitle: 'Token 用量与首 Token 延迟', tokensSubtitle: '输入、输出与缓存用量', ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token 含缓存读写（输入 + 缓存 + 输出），与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
+    trend: { ttftSubtitle: 'Token 用量与首 Token 延迟', tokensSubtitle: '输入（含缓存）、输出与缓存用量', ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存命中', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
     my: {
       group: '套餐',
       groups: '套餐分布',
@@ -211,7 +210,7 @@ export default {
       requests: '请求数',
       tokensDetail: '输入 {input} / 输出 {output}',
       cache: '缓存',
-      cacheDetail: '读取 {read} / 写入 {write}',
+      cacheDetail: '命中 {read} / 写入 {write}',
       cost: '费用消耗',
       costStandard: '标准费用 {cost}',
       duration: '平均响应'
@@ -228,7 +227,7 @@ export default {
       stats: '统计概览',
       requests: '请求',
       input: '输入 Token',
-      inputHelp: '不含缓存读取与缓存写入；总 Token 含缓存。',
+      inputHelp: '含缓存命中与缓存写入；总 Token = 输入 + 输出。',
       output: '输出 Token',
       total: '总 Token',
       rpm: 'RPM 均值',
@@ -264,7 +263,7 @@ export default {
       timeBar: '时间条',
       requests: '请求数',
       successRate: '成功率',
-      input: '输入(含缓存读)',
+      input: '输入',
       output: '输出',
       total: '合计',
       share: 'Token 占比',
@@ -1884,7 +1883,7 @@ export default {
       unlisted: '已移除成员',
       rangeInverted: '开始日期不能晚于结束日期',
       rangeTooLarge: '时间范围不能超过 {max} 天',
-      col: { member: '成员', input: '输入 Token', output: '输出 Token', cache: '缓存 Token', team: '团队', ownCost: '本团队费用', subtreeCost: '含下级费用' }
+      col: { member: '成员', input: '输入 Token', cacheHitRate: '缓存命中率', output: '输出 Token', team: '团队', ownCost: '本团队费用', subtreeCost: '含下级费用' }
     }
   },
   billing: {

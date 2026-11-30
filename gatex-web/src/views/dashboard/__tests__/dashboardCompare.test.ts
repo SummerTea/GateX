@@ -73,10 +73,13 @@ describe('the hints', () => {
 
   it('a rate: the previous rate and the change; 0 with traffic is a real value; no traffic is only the change', () => {
     expect(rateChangeHint(99.2, 98.7, 35, same, t)).toBe('较昨日同期 98.7% · 环比 +0.5%')
-    expect(rateChangeHint(50, 0, 12, '上期', t)).toBe('上期 0.0% · 环比 -')
+    // the previous rate is written as the card writes it: 100% only when exact, never 100.0%
+    expect(rateChangeHint(50, 99.96, 12, '上期', t)).toMatch(/^上期 99\.9% · /)
+    expect(rateChangeHint(50, 100, 12, '上期', t)).toMatch(/^上期 100% · /)
+    expect(rateChangeHint(50, 0, 12, '上期', t)).toBe('上期 0% · 环比 -')
     expect(rateChangeHint(50, 0, 0, '上期', t)).toBe('环比 -')
     expect(rateChangeHint(50, null, 0, '上期', t)).toBe('环比 -')
-    expect(rateChangeHint(50, undefined, 3, '上期', t)).toBe('上期 0.0% · 环比 -')
+    expect(rateChangeHint(50, undefined, 3, '上期', t)).toBe('上期 0% · 环比 -')
     expect(rateChangeHint(0, 40, 3, '上期', t)).toBe('上期 40.0% · 环比 -100.0%')
   })
 })

@@ -21,7 +21,7 @@ import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
 /**
- * The three trends of a drill-down page: tokens (input, output, cache write, cache read), requests, and latency
+ * The three trends of a drill-down page: tokens (input, which includes the cache; output; cache write; cache read), requests, and latency
  * (mean first-token time and mean response time, GateX's; a bucket without a sample is a gap).
  */
 const props = defineProps<{ /** Tokens and requests (upstream's trend). */ state: PanelView<TrendRow[]>; /** Latency (GateX's trend): its own loading and error. */ latency: PanelView<TrendRow[]> }>()
@@ -35,7 +35,7 @@ const cards = computed(() => {
   const some = (f: (r: TrendRow) => boolean): boolean => rows.some(f)
   const token: ChartSeries[] = some((r) => r.totalTokens > 0)
     ? [
-        { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input), formatTick: formatTokens },
+        { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.totalInput), formatTick: formatTokens },
         { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
         { key: 'cacheWrite', label: t('dash.trend.cacheWrite'), points: pick((r) => r.cacheCreation) },
         { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 }

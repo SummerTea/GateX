@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { setMockFault } from '@/api/mock'
+import { formatCompact } from '@/components/house'
 import { getModelProviders, getProviderDetail } from '@/api/dashboardAdmin'
 import { setMockProviderErrors } from '@/api/mock/providersData'
 import type { BarBucket } from '@/api/dashboardAdmin'
@@ -194,7 +195,7 @@ describe('南向 Provider 分布: the block', () => {
   it('the columns, in AIStack\'s order', async () => {
     await mount()
     const heads = $$('[data-test=dash-south-table] thead th').map((h) => h.textContent!.trim())
-    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '成功率', '输入(含缓存读)', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', 'TTFT', 'TPOT', '输出速率', '请求耗时', '费用'])
+    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '成功率', '输入', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', 'TTFT', 'TPOT', '输出速率', '请求耗时', '费用'])
     const main = row('anthropic-main')
     expect(cell(main, 'share')).toMatch(/^\d+\.\d%$/)
     expect(cell(main, 'cost')).toMatch(/^\$/)
@@ -430,6 +431,13 @@ describe('南向 Provider 分布: errors that cannot be counted', () => {
 describe('南向 Provider 分布: the drawer', () => {
   it('a row opens it: the figures of the row, the distribution, the time bar with its legend, the trends and the mapping chains', async () => {
     await mount()
+    const inputShown = cell(row('anthropic-backup')!, 'input')
+    // the figure is prompt_tokens (the cache in it), not the uncached input_tokens
+    const body = await getModelProviders({ start_time: '2026-11-20T00:00', end_time: '2026-11-23T00:00', model: 'claude-sonnet-4-5', granularity: 'day' })
+    const provider = body.providers.find((p) => p.name === 'anthropic-backup')!
+    expect(provider.cache_read_tokens + provider.cache_creation_tokens).toBeGreaterThan(0)
+    expect(inputShown).toBe(formatCompact(provider.prompt_tokens))
+    expect(inputShown).not.toBe(formatCompact(provider.input_tokens))
     click(row('anthropic-backup'))
     await waitFor(() => !!$('[data-test=provider-drawer]') && !!$('[data-test=provider-chains]'))
     const drawer = '[data-test=provider-drawer]'
@@ -442,7 +450,9 @@ describe('南向 Provider 分布: the drawer', () => {
     expect(card('success')).toMatch(/^成功率\d+\.\d%$/)
     expect(card('islosl')).toMatch(/^ISL \/ OSL.+ \/ .+$/)
     for (const k of ['cache', 'input', 'output', 'total', 'share']) expect($(`[data-test=provider-card-${k}]`), k).toBeTruthy()
-    expect(card('input')).toContain('输入(含缓存读)')
+    // 输入 is the row's prompt_tokens (the cache in it), the same figure as the table cell
+    expect(card('input')).toBe(`输入${inputShown}`)
+    expect(inputShown).toMatch(/^[\d.,]+[KMB]?$/)
     expect(card('share')).toContain('Token 占比')
     // the distribution: four metrics, average and four percentiles and the samples
     const head = $$('[data-test=provider-percentiles] thead th').map((h) => h.textContent!.trim())

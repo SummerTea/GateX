@@ -6,7 +6,7 @@ import { listKeys } from '@/api/keys'
 import { getUsageStats } from '@/api/usageRecords'
 import { setMockFault } from '@/api/mock'
 import { setMockFailingKeyStats } from '@/api/mock/usageRecordsData'
-import { decodeEntities } from '@/components/house'
+import { decodeEntities, formatCompact } from '@/components/house'
 import { setMockServerTimezone } from '@/api/mock/zone'
 import { setServerZone } from '@/utils/serverZone'
 import { browserZone, dayText } from '@/utils/zoned'
@@ -119,11 +119,14 @@ describe('工作台: what is shown', () => {
     const card = (k: string) => text(`[data-test=my-card-${k}]`)
     expect($$('[data-test^=my-card-]')).toHaveLength(5)
     expect(card('requests')).toContain(String(s.total_requests))
-    expect(card('tokens')).toContain('输入')
-    expect(card('tokens')).toContain('输出')
-    const hit = (s.total_cache_read_tokens / (s.total_input_tokens + s.total_cache_creation_tokens + s.total_cache_read_tokens)) * 100
+    const totalInput = s.total_input_tokens + s.total_cache_creation_tokens + s.total_cache_read_tokens
+    expect(totalInput).toBeGreaterThan(s.total_input_tokens)
+    // the hint: all the input (the cache in it) and the output, which add up to the headline
+    expect(totalInput + s.total_output_tokens).toBe(s.total_tokens)
+    expect(card('tokens')).toContain(`输入 ${formatCompact(totalInput)} / 输出 ${formatCompact(s.total_output_tokens)}`)
+    const hit = (s.total_cache_read_tokens / totalInput) * 100
     expect(card('cache')).toContain(`${hit.toFixed(1)}%`)
-    expect(card('cache')).toMatch(/读取 .+ \/ 写入 .+/)
+    expect(card('cache')).toMatch(/命中 .+ \/ 写入 .+/)
     expect(card('cost')).toContain(`$${s.total_actual_cost.toFixed(2)}`)
     expect(card('cost')).toContain('标准费用')
     expect(card('duration')).toMatch(/\d(\.\d)?s|\dms/)
@@ -145,7 +148,7 @@ describe('工作台: what is shown', () => {
 
   it('the token trend: input, output, cache write, cache read and the hit rate, on the seven days', async () => {
     await mount()
-    expect($$('[data-test=my-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存写入', '缓存读取', '缓存命中率'])
+    expect($$('[data-test=my-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存写入', '缓存命中', '缓存命中率'])
     expect($$('[data-test=my-trend] [data-test=chart-hover]')).toHaveLength(7)
     expect($('[data-test=my-trend] [data-test=chart-axis-right]')!.textContent).toBe('100%')
   })
@@ -178,7 +181,8 @@ describe('工作台: what is shown', () => {
     })
     expect($$('[data-test$=-error]')).toHaveLength(0)
     expect(text('[data-test=my-card-requests]')).toContain('0')
-    expect(text('[data-test=my-card-cache]')).toContain('0.0%')
+    expect(text('[data-test=my-card-cache]')).toContain('0%')
+    expect(text('[data-test=my-card-cache]')).not.toContain('0.0%')
     expect($('[data-test=my-trend] [data-test=chart-empty]')).not.toBeNull()
     for (const id of ['my-models', 'my-groups', 'my-keys']) expect($(`[data-test=${id}-empty]`), id).not.toBeNull()
     expect(document.body.textContent).not.toMatch(/NaN|undefined/)

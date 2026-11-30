@@ -93,9 +93,9 @@
             </div>
           </template>
           <template #cell-requests="{ row }"><span class="tabular-nums">{{ formatNumber(row.requests) }}</span></template>
-          <template #cell-input_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.input_tokens) }}</span></template>
+          <template #cell-total_input_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.total_input_tokens) }}</span></template>
+          <template #cell-cache_hit_rate="{ row }"><span class="tabular-nums">{{ formatHitRate(row.cache_hit_rate) || '-' }}</span></template>
           <template #cell-output_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.output_tokens) }}</span></template>
-          <template #cell-cache_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.cache_tokens) }}</span></template>
           <template #cell-total_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.total_tokens) }}</span></template>
           <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
           <template #empty><TableEmpty :title="t('team.usage.empty')" /></template>
@@ -129,7 +129,7 @@ import { errorMessage } from '@/api/errors'
 import { teamUsage, teamUsageModels, teamUsageTrend, type TeamModels, type TeamTrend } from '@/api/team'
 import { GxAlert, GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, GxTag, type Column } from '@/components/base'
 import { BarChart, DonutChart, LineChart } from '@/components/charts'
-import { formatCompact, formatDate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
+import { formatCompact, formatDate, formatHitRate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { boolField, dateRangeField, idField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
@@ -308,14 +308,20 @@ const modelColumns = computed<Column[]>(() => [
 ])
 
 /* ---- members ---- */
-const memberRows = computed(() => list.items.value.map((m) => ({ ...m, cache_tokens: m.cache_creation_tokens + m.cache_read_tokens })))
+/** 输入 Token is all the input, the cache in it: the stored `input_tokens` is only the uncached part. The hit rate is null without input. */
+const memberRows = computed(() =>
+  list.items.value.map((m) => {
+    const total = m.input_tokens + m.cache_creation_tokens + m.cache_read_tokens
+    return { ...m, total_input_tokens: total, cache_hit_rate: total > 0 ? (m.cache_read_tokens / total) * 100 : null }
+  })
+)
 const memberColumns = computed<Column[]>(() => [
   { key: 'display_name', label: t('team.usage.col.member'), sortable: true },
   ...(list.applied.value.subtree ? [{ key: 'team_code', label: t('team.members.team'), sortable: true }] : []),
   { key: 'requests', label: t('team.usage.requests'), sortable: true },
-  { key: 'input_tokens', label: t('team.usage.col.input'), sortable: true },
+  { key: 'total_input_tokens', label: t('team.usage.col.input'), sortable: true },
+  { key: 'cache_hit_rate', label: t('team.usage.col.cacheHitRate'), sortable: true },
   { key: 'output_tokens', label: t('team.usage.col.output'), sortable: true },
-  { key: 'cache_tokens', label: t('team.usage.col.cache'), sortable: true },
   { key: 'total_tokens', label: t('team.usage.tokens'), sortable: true },
   { key: 'cost', label: t('team.usage.cost'), sortable: true }
 ])

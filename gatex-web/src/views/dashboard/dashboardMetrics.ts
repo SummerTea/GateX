@@ -4,6 +4,8 @@
  *  - total input = uncached input + cache creation + cache read (upstream records `input_tokens` without the cache);
  *  - total tokens = total input + output; cache hit rate = cache read / total input;
  *  - ISL = total input / requests; OSL = output / requests (the front end divides: no endpoint returns them).
+ * GateX shows 输入 on every dashboard as the total input, cache included, like the call list (user decision
+ * 2026-11-30; it overrides the earlier AIStack alignment where 输入 was the uncached figure).
  */
 import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard'
 import type { ResolvedNativeUser } from '@/api/admin'
@@ -73,10 +75,13 @@ export interface TrendRow {
   key: string
   label: string
   requests: number
+  /** Uncached input, as upstream records it. */
   input: number
   output: number
   cacheCreation: number
   cacheRead: number
+  /** All the input: uncached + cache write + cache read (what the 输入 series plots). */
+  totalInput: number
   /** Input including the cache, plus output. */
   totalTokens: number
   /** Percent. */
@@ -114,6 +119,7 @@ export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: 
       output,
       cacheCreation,
       cacheRead,
+      totalInput,
       totalTokens: totalInput + output,
       hitRate: totalInput > 0 ? (cacheRead / totalInput) * 100 : 0,
       avgTtft: samples > 0 && typeof ttft === 'number' && ttft > 0 ? ttft : null,

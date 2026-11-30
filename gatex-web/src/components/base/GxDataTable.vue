@@ -1079,6 +1079,16 @@ watch(
   { flush: 'post' }
 )
 
+// A parent that drives the default (a list whose sort is in the URL: Back / Forward) moves the arrow with it.
+watch(
+  () => [props.defaultSortKey, props.defaultSortOrder] as const,
+  ([key, order], [prevKey, prevOrder]) => {
+    if (key === prevKey && order === prevOrder) return
+    const k = normalizeSortKey(key || '')
+    if (k) applySortState({ key: k, order: normalizeSortOrder(order) })
+  }
+)
+
 watch(
   [sortKey, sortOrder],
   ([nextKey, nextOrder]) => {

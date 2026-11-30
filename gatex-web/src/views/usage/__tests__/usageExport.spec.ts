@@ -88,6 +88,16 @@ describe('usageCsv', () => {
     expect(lines[2]).toContain('同步,订阅')
   })
 
+  it('a list that carries the response id writes it and the status after the request id; empty cells when absent', () => {
+    const text = usageCsv([row(1, { response_id: 'chatcmpl-abc', status_code: 200 }), row(2, { response_id: null, status_code: null })], ['response'])
+    const lines = text.trim().split('\r\n')
+    expect(lines[0].startsWith('时间,请求ID,响应ID,状态码,模型,密钥')).toBe(true) // trim() drops the BOM
+    expect(lines[1]).toContain(',req_1,chatcmpl-abc,200,gpt-4o,')
+    expect(lines[2]).toContain(',req_2,,,gpt-4o,')
+    // a list that names no such column writes neither
+    expect(usageCsv([row(1, { response_id: 'x' })]).slice(1).startsWith('时间,请求ID,模型')).toBe(true)
+  })
+
   it('key names are written as typed (the backend stores them html-escaped), then quoted for CSV', () => {
     const text = usageCsv([row(1, { api_key: { id: 1, name: 'R&amp;D &lt;team&gt;' } }), row(2, { api_key: { id: 2, name: 'say &#34;hi&#34;, &#39;x&#39;' } })])
     const lines = text.trim().split('\r\n')
@@ -99,6 +109,7 @@ describe('usageCsv', () => {
 
 describe('collectUsageRows', () => {
   const paged = (total: number, size: number): UsageSource => ({
+    scope: 'mine',
     paging: 'page',
     range,
     maxPageSize: size,
@@ -133,6 +144,7 @@ describe('collectUsageRows', () => {
   it('follows cursors for a keyset source (total unknown) and respects the cap there too', async () => {
     const calls: Array<string | null> = []
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 100,
@@ -164,7 +176,7 @@ describe('collectUsageRows', () => {
     // Newest first, ids 10..1. Two new rows (12, 11) are recorded after page 1 was read: page 2 starts two rows early.
     const pages: Record<number, number[]> = { 1: [10, 9, 8, 7], 2: [8, 7, 6, 5], 3: [4, 3, 2, 1] }
     const totals: Record<number, number> = { 1: 10, 2: 12, 3: 12 }
-    const src: UsageSource = { paging: 'page', range, maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
+    const src: UsageSource = { scope: 'mine', paging: 'page', range, maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
     const seen: Array<[number, number | null]> = []
     const res = await collectUsageRows(src, { ...filters }, { onProgress: (d, t) => seen.push([d, t]) })
     expect(res.rows.map((r) => r.id)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
@@ -176,6 +188,7 @@ describe('collectUsageRows', () => {
 
   it('a cursor source that repeats a row is de-duplicated too', async () => {
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 2,
@@ -194,6 +207,7 @@ describe('collectUsageRows: 429 (fake timers)', () => {
   function source(plan: Record<number, unknown[]>) {
     const calls: number[] = []
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'page',
       range,
       maxPageSize: 2,
@@ -291,6 +305,7 @@ describe('collectUsageRows: 429 (fake timers)', () => {
     const cursors: Array<string | null> = []
     let refusals = 1
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 2,
@@ -342,6 +357,94 @@ describe('collectUsageRows: 429 (fake timers)', () => {
     const run = collectUsageRows(src, { ...filters })
     await vi.advanceTimersByTimeAsync(10_000)
     expect(await run).toMatchObject({ partial: true, error: { status: 429 } })
+  })
+})
+
+describe('collectUsageRows: a source that fills its rows afterwards (the own list\'s response id and status)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const limited = (retryAfter?: number) => ({ status: 429, code: 429, message: 'too many requests', retry_after_seconds: retryAfter })
+  /** 3 pages of 2 rows (ids 1..6); `plan[page]` is the list of failures the filling of that page gives first. */
+  function source(plan: Record<number, unknown[]>, enrich?: UsageSource['enrich']) {
+    const listed: number[] = []
+    const filled: number[] = []
+    /** The `answered` map each filling was handed. */
+    const maps: Array<Map<string, unknown> | undefined> = []
+    const src: UsageSource = {
+      scope: 'mine',
+      paging: 'page',
+      range,
+      maxPageSize: 2,
+      list: async (q) => {
+        listed.push(q.page)
+        return { items: [row(q.page * 2 - 1), row(q.page * 2)], total: 6 }
+      },
+      enrich:
+        enrich ??
+        (async (items, _signal, answered) => {
+          const page = items[1].id / 2
+          filled.push(page)
+          maps.push(answered)
+          // the first row is answered before the failure; a retry finds it in the map
+          if (!answered?.has(items[0].request_id)) answered?.set(items[0].request_id, true)
+          const fail = plan[page]?.shift()
+          if (fail) throw fail
+          return items.map((r) => ({ ...r, response_id: `resp_${r.id}`, status_code: 200 }))
+        })
+    }
+    return { src, listed, filled, maps }
+  }
+
+  it('every page is filled before it counts: no row of the file lacks them', async () => {
+    const { src, listed, filled } = source({})
+    const res = await collectUsageRows(src, { ...filters })
+    expect([listed, filled]).toEqual([
+      [1, 2, 3],
+      [1, 2, 3]
+    ])
+    expect(res.rows.map((r) => `${r.response_id}:${r.status_code}`)).toEqual([1, 2, 3, 4, 5, 6].map((i) => `resp_${i}:200`))
+    expect(usageCsv(res.rows, ['response']).split('\r\n')[1]).toContain(',req_1,resp_1,200,')
+  })
+
+  it('a 429 of the filling waits Retry-After and fills the same page again, without reading it again, keeping what was answered', async () => {
+    const { src, listed, filled, maps } = source({ 2: [limited(3)] })
+    const waits: number[] = []
+    const run = collectUsageRows(src, { ...filters }, { onWait: (s) => waits.push(s) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(waits).toEqual([3])
+    await vi.advanceTimersByTimeAsync(3000)
+    const res = await run
+    expect(listed).toEqual([1, 2, 3])
+    expect(filled).toEqual([1, 2, 2, 3])
+    // the retry of page 2 is handed the map of its first try (with its answer in it); each page starts a new one
+    expect(maps[2]).toBe(maps[1])
+    expect([...maps[2]!.keys()]).toEqual(['req_3'])
+    expect(new Set(maps).size).toBe(3)
+    expect(res.partial).toBe(false)
+    expect(res.rows.every((r) => r.response_id)).toBe(true)
+  })
+
+  it('a filling that fails ends the export as partial with its error: the pages before, never a page of blanks', async () => {
+    const failure = { status: 500, message: 'boom' }
+    const { src, listed } = source({ 2: [failure] })
+    const res = await collectUsageRows(src, { ...filters })
+    expect(listed).toEqual([1, 2])
+    expect(res).toMatchObject({ partial: true, capped: false, error: failure })
+    expect(res.rows.map((r) => r.id)).toEqual([1, 2])
+    expect(res.rows.every((r) => r.response_id)).toBe(true)
+  })
+
+  it('cancelled while a page is being filled: AbortError, and nothing further is read', async () => {
+    const ac = new AbortController()
+    const { src, listed } = source({}, (_items, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })))
+    const run = collectUsageRows(src, { ...filters }, { signal: ac.signal })
+    const failed = expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(0)
+    ac.abort()
+    await failed
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listed).toEqual([1])
   })
 })
 
@@ -410,7 +513,9 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
     expect(exportCalls).toHaveLength(1) // 57 rows fit one page of 1000
     expect(exportCalls[0].params).toMatchObject({ page: 1, page_size: 1000, sort_order: 'desc' })
     const text = await readBlob(blobs[0])
-    expect(text.startsWith('时间,请求ID')).toBe(true) // FileReader drops the BOM; usageCsv's own test pins it
+    // FileReader drops the BOM; usageCsv's own test pins it. The response id and status are GateX's lookup.
+    expect(text.startsWith('时间,请求ID,响应ID,状态码,模型')).toBe(true)
+    expect(text).toMatch(/,req_4_\d{4},(chatcmpl-|msg_|resp_)\w+,200,/)
     // header + every record of the default range (the mock spans a little more than seven days)
     const { total } = await listUsageRecords({ ...listCalls()[0].params, page: 1, page_size: 1 })
     expect(total).toBeGreaterThan(40)
@@ -444,11 +549,16 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
 
   it('shows progress while paging and can be cancelled: no file, no further page', async () => {
     await open({ exportCap: 3000 })
+    const exportWidth = $('[data-test=export]')!.className.match(/\bw-\[\d+px\]/)?.[0]
+    expect(exportWidth).toBeTruthy()
     setMockFault({ method: 'GET', path: '/usage', delayMs: 300, times: 1 })
     click($('[data-test=export]'))
     await waitFor(() => !!$('[data-test=export-progress]') || !!$('[data-test=export-cancel]'))
     expect($('[data-test=export-cancel]')).not.toBeNull()
     expect(($('[data-test=export]'))).toBeNull() // the button is replaced while exporting
+    // ...by 取消导出 of the same width; the progress, whose text changes as it runs, is said in the table card
+    expect($('[data-test=export-cancel]')!.className).toContain(exportWidth)
+    expect($('[data-test=usage-table] [data-test=export-progress]')).not.toBeNull()
     click($('[data-test=export-cancel]'))
     await waitFor(() => useToast().toasts.value.some((x) => x.message === '导出已取消'))
     expect(blobs).toHaveLength(0)
@@ -548,5 +658,44 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error'))
     expect(blobs).toHaveLength(0)
     expect(btn('导出 CSV')).toBeTruthy()
+  })
+
+  const EXTRAS = '/gatex/team/me/usage-extras'
+  const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === EXTRAS)
+  /** The table's own lookup has answered (so a fault set next is the export's). */
+  const tableFilled = () => waitFor(() => extrasCalls().length >= 1 && !!$('[data-test=usage-table] [data-col=status] [data-test=status-code]'))
+
+  it('the response id lookup fails in the middle: the file is offered as incomplete, with the pages that were filled', async () => {
+    await open({ source: small })
+    await tableFilled()
+    const before = extrasCalls().length
+    setMockFault({ method: 'GET', path: EXTRAS, times: 1 }) // the first page's lookup passes
+    setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=export]'))
+    await waitFor(() => !!$('[data-test=export-partial]'))
+    expect(extrasCalls().length - before).toBe(2)
+    expect(blobs).toHaveLength(0)
+    expect($('[data-test=export-partial]')!.textContent).toContain('导出中断：boom。只取得最新的 20 行。')
+    click($('[data-test=export-partial-download]'))
+    await waitFor(() => blobs.length === 1)
+    const lines = (await readBlob(blobs[0])).trim().split('\r\n')
+    expect(lines).toHaveLength(21)
+    expect(lines.slice(1).some((l) => /,req_4_\d{4},(chatcmpl-|msg_|resp_)\w+,200,/.test(l))).toBe(true)
+  })
+
+  it('cancelled while a page\'s response ids are looked up: no file, nothing read further', async () => {
+    await open({ source: small })
+    await tableFilled()
+    const before = listCalls().length
+    const lookups = extrasCalls().length
+    setMockFault({ method: 'GET', path: EXTRAS, delayMs: 2000, times: 1 })
+    click($('[data-test=export]'))
+    await waitFor(() => extrasCalls().length > lookups && !!$('[data-test=export-cancel]'))
+    click($('[data-test=export-cancel]'))
+    await waitFor(() => useToast().toasts.value.some((x) => x.message === '导出已取消'))
+    expect(extrasCalls().at(-1)!.signal!.aborted).toBe(true)
+    expect(listCalls().length - before).toBe(1)
+    expect(blobs).toHaveLength(0)
+    expect($('[data-test=export-partial]')).toBeNull()
   })
 })

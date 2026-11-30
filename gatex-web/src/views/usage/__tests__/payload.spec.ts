@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatJson, renderPayload, sortedHeaders } from '../payload'
+import { BODY_DISPLAY_LIMIT, formatJson, formatJsonPrefix, head, renderPayload, renderPayloadBounded, sortedHeaders, utf8Length } from '../payload'
 
 describe('renderPayload (AIStack admin/call-details renderPayload)', () => {
   it('nothing, an empty or blank text and an object without a key are 无数据 (null)', () => {
@@ -112,5 +112,62 @@ describe('formatJson: re-indents without touching a literal', () => {
   it('very deep nesting is left as stored instead of overflowing the stack', () => {
     expect(formatJson('['.repeat(5000) + ']'.repeat(5000))).toBeNull()
     expect(formatJson('['.repeat(50) + ']'.repeat(50))).not.toBeNull()
+  })
+})
+
+describe('a large body is shown in part (renderPayloadBounded / formatJsonPrefix)', () => {
+  const doc = JSON.stringify({ model: 'gpt-4o', messages: Array.from({ length: 50 }, (_, i) => ({ role: 'user', content: `第 ${i} 条` })) })
+
+  it('within the limit: the same view as formatJson, not clipped', () => {
+    expect(formatJsonPrefix(doc, 1e6)).toEqual({ out: formatJson(doc), clipped: false })
+    expect(renderPayloadBounded(doc)).toEqual({ text: renderPayload(doc), clipped: false })
+  })
+
+  it('over it: exactly the first `limit` characters of the indented view, clipped', () => {
+    const full = formatJson(doc)!
+    for (const n of [1, 17, 300, full.length - 1]) expect(formatJsonPrefix(doc, n)).toEqual({ out: full.slice(0, n), clipped: true })
+    expect(formatJsonPrefix(doc, full.length)).toEqual({ out: full, clipped: false })
+  })
+
+  it('the rest of a clipped document is never read: what lies past the view does not change it', () => {
+    const view = formatJsonPrefix(doc, 200)!
+    // the same head with a broken (or cut-off) tail
+    expect(formatJsonPrefix(doc.slice(0, 400) + '<<not json', 200)).toEqual(view)
+    expect(formatJsonPrefix(doc.slice(0, 400), 200)).toEqual(view)
+    // ...while a document read to its end has to be whole
+    expect(formatJsonPrefix(doc.slice(0, 400), Infinity)).toBeNull()
+  })
+
+  it('text that is not JSON is its first `limit` characters as stored; a surrogate pair is never split', () => {
+    expect(renderPayloadBounded('hello world', 5)).toEqual({ text: 'hello', clipped: true })
+    expect(renderPayloadBounded('  hello  ', 5)).toEqual({ text: 'hello', clipped: false })
+    expect(renderPayloadBounded('ab😀cd', 3)).toEqual({ text: 'ab', clipped: true })
+    for (const v of [null, undefined, '', '  \n']) expect(renderPayloadBounded(v)).toEqual({ text: null, clipped: false })
+  })
+
+  it('a 20 MB body: the view is BODY_DISPLAY_LIMIT characters', () => {
+    const big = `[${Array.from({ length: 200_000 }, (_, i) => `{"i":${i},"text":"${'x'.repeat(80)}"}`).join(',')}]`
+    expect(big.length).toBeGreaterThan(19 * 1024 * 1024)
+    const v = renderPayloadBounded(big)
+    expect(v.clipped).toBe(true)
+    expect(v.text!.length).toBe(BODY_DISPLAY_LIMIT)
+    expect(v.text!.startsWith('[\n  {\n    "i": 0,\n    "text": "xxx')).toBe(true)
+    // a stream (not JSON) is cut the same way
+    const sse = 'data: {"x":1}\n\n'.repeat(1_400_000)
+    expect(renderPayloadBounded(sse)).toEqual({ text: sse.slice(0, BODY_DISPLAY_LIMIT), clipped: true })
+  })
+})
+
+describe('the size of a body and where it is cut', () => {
+  it('utf8Length counts the bytes TextEncoder would give, without encoding', () => {
+    const enc = new TextEncoder()
+    for (const s of ['', 'abc', 'é', '中文', '😀', 'a😀b中', '\ud83d', '\ude00x', '\ud83dx', 'x\ud83d', '{"k":"值 🙂"}'.repeat(50)]) expect([s, utf8Length(s)]).toEqual([s, enc.encode(s).length])
+  })
+
+  it('head never splits a surrogate pair', () => {
+    expect(head('ab😀', 3)).toBe('ab')
+    expect(head('ab😀', 4)).toBe('ab😀')
+    expect(head('abc', 2)).toBe('ab')
+    expect(head('abc', 9)).toBe('abc')
   })
 })

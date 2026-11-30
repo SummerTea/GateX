@@ -11,35 +11,41 @@
         <p v-if="rangeError" class="gx-form-error" data-test="range-error">{{ rangeError }}</p>
       </template>
     </QueryField>
-    <QueryField :label="t('usage.filter.member')">
+    <!-- AIStack's first row: the time, 请求 ID, 响应 ID; whose calls they are is under 更多筛选 with the rest. -->
+    <QueryField :label="t('usage.filter.requestId')">
       <template #default="{ id }">
-        <GxSelect
-          :id="id"
-          :aria-label="t('usage.filter.member')"
-          :model-value="filters.member"
-          :options="memberOptions"
-          :placeholder="t('usage.filter.all')"
-          :loading="members.loading"
-          remote
-          clearable
-          data-test="member-filter"
-          @search="searchMembers"
-          @update:model-value="(v) => emit('apply', { member: typeof v === 'number' ? v : null })"
-        />
+        <GxInput :id="id" :model-value="filters.request" :placeholder="t('usageAll.filter.request')" autocomplete="off" data-test="request-filter" @update:model-value="(v) => emit('draft', { request: String(v) })" />
       </template>
     </QueryField>
-    <QueryField label-hidden>
+    <QueryField :label="t('usageAll.filter.response')">
       <template #default="{ id }">
-        <label class="gx-check-label h-ctl">
-          <input :id="id" type="checkbox" :checked="filters.subtree" class="gx-checkbox" data-test="subtree" @change="emit('apply', { subtree: ($event.target as HTMLInputElement).checked, member: null })" />
-          {{ t('team.members.subtreeHint') }}
-        </label>
+        <GxInput :id="id" :model-value="filters.response" :placeholder="t('usageAll.filter.responseHint')" :maxlength="RESPONSE_ID_MAX" autocomplete="off" data-test="response-filter" @update:model-value="(v) => emit('draft', { response: String(v) })" />
       </template>
     </QueryField>
     <template #more>
-      <QueryField :label="t('usage.filter.requestId')" :active="filters.request !== ''">
+      <QueryField :label="t('usage.filter.member')" :active="filters.member !== null">
         <template #default="{ id }">
-          <GxInput :id="id" :model-value="filters.request" autocomplete="off" @update:model-value="(v) => emit('draft', { request: String(v) })" />
+          <GxSelect
+            :id="id"
+            :aria-label="t('usage.filter.member')"
+            :model-value="filters.member"
+            :options="memberOptions"
+            :placeholder="t('usageAll.filter.userAll')"
+            :loading="members.loading"
+            remote
+            clearable
+            data-test="member-filter"
+            @search="searchMembers"
+            @update:model-value="(v) => emit('apply', { member: typeof v === 'number' ? v : null })"
+          />
+        </template>
+      </QueryField>
+      <QueryField label-hidden :active="filters.subtree">
+        <template #default="{ id }">
+          <label class="gx-check-label h-ctl">
+            <input :id="id" type="checkbox" :checked="filters.subtree" class="gx-checkbox" data-test="subtree" @change="emit('apply', { subtree: ($event.target as HTMLInputElement).checked, member: null })" />
+            {{ t('team.members.subtreeHint') }}
+          </label>
         </template>
       </QueryField>
       <QueryField :label="t('usage.filter.model')" :active="filters.model !== ''">
@@ -58,6 +64,7 @@
         </template>
       </QueryField>
     </template>
+    <template v-if="$slots.extra" #extra><slot name="extra" /></template>
   </QueryFilter>
 </template>
 
@@ -68,11 +75,11 @@ import { listMembers } from '@/api/team'
 import type { TeamListItem } from '@/api/types'
 import { GxDateRangePicker, GxInput, GxSelect } from '@/components/base'
 import { QueryField, QueryFilter, TeamPicker } from '@/components/house'
-import { effectiveRange, rangeDays, TEAM_RANGE_MAX_DAYS, type TeamUsageFilterValues } from './usageFilters'
+import { effectiveRange, rangeDays, RESPONSE_ID_MAX, TEAM_RANGE_MAX_DAYS, type TeamUsageFilterValues } from './usageFilters'
 
 /**
  * The filter bar of the team call list. Team, range, 含下级 and member apply at once; the request id and the
- * model (both exact matches on the server) are typed and applied by 搜索.
+ * model (both exact matches on the server) and the response id (a part of it) are typed and applied by 搜索.
  */
 const props = defineProps<{
   /** The draft of the list page (useListPage `filters`). */

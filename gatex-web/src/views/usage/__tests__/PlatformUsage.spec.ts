@@ -2,14 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { setMockFault } from '@/api/mock'
-import { listPlatformUsageRecords } from '@/api/usageRecords'
+import { listPlatformUsageRecords, type UsageRecord } from '@/api/usageRecords'
 import { collectUsageRows } from '../usageExport'
 import { countVisible } from '../fitFilter'
-import { defaultSettings, defaultWidth, moved, sanitise } from '../platformColumns'
+import { COLUMNS_STORAGE_KEYS, defaultSettings, defaultWidth, fromV2, moved, sanitise, SCOPE_COLUMNS, type UsageColumnKey } from '../platformColumns'
 import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
+import { billingTypeLabel, latencyLabel, memberLabel, packageLabel, traceId, ttftLabel } from '../usageLabels'
 import { platformUsageSource } from '../usageSource'
 import { $, $$, click, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
-import { cellsOf, headers, openUsage, tableRows } from './usageHelpers'
+import { cellsOf, currentPage, headers, openUsage, pagerNext, pagerPage, pagerPrev, tableRows } from './usageHelpers'
 
 vi.setConfig({ testTimeout: 20000 })
 
@@ -37,9 +38,13 @@ const search = async () => {
   click($('[data-test=qf-search]'))
   await flushPromises()
 }
-const COLUMNS_KEY = 'gatex.usage.platform.columns.v2'
-const DEFAULT_HEADERS = ['时间', '用户', '团队', '模型', '密钥', 'Token', '费用', '耗时', '操作']
-const ALL_HEADERS = ['时间', '用户', '团队', '模型', '上游模型', '密钥', '上游账号', '分组', '类型', '计费', 'Token', '费用', '首字', '耗时', '来源 IP', '操作']
+const COLUMNS_KEY = 'gatex.usage.platform.columns.v3'
+/** The default order of the platform list's v2 settings. */
+const V2_ORDER = ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions']
+/** AIStack's 调用明细 columns, in its order, all shown. */
+const DEFAULT_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '模型供应商', '套餐', '计费类型', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作']
+/** ...and GateX's own, off by default, in their places. */
+const ALL_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '上游模型', '模型供应商', '套餐', '分组', '计费类型', '计费模式', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '请求类型', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作']
 /** Setup of `open`: every column shown (the login of the test helper starts from an empty storage). */
 const showAllColumns = () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify({ hidden: [] }))
 const defaults = (): PlatformUsageFilterValues =>
@@ -73,20 +78,61 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(page.get(/native-users\/resolve/)).toHaveLength(0) // the server names member and team
   })
 
-  it('the table: the default columns fit the window, one Token cell, the person and team by name', async () => {
+  it('the table: AIStack\'s columns in its order and formats, the person and team by name', async () => {
     await open()
     expect(headers()).toEqual(DEFAULT_HEADERS)
+    // the table scrolls sideways (AIStack's scroll x); 时间 and 操作 stay in place
+    expect(field('usage-table').querySelector('.table-wrapper')).not.toBeNull()
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
-    expect(rows.every((c) => !/^(rd|platform|mkt|root)-/.test(c[col('用户')]))).toBe(true)
-    expect(rows.some((c) => c[col('团队')] === '平台组')).toBe(true)
-    expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+$/.test(c[col('Token')]))).toBe(true)
+    expect(rows.every((c) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(c[col('时间')]))).toBe(true)
+    expect(rows.every((c) => /^(req_|5e1f0000-)/.test(c[col('请求 ID')]))).toBe(true)
+    // the response id and status as the server records them; an old row without them says —
+    expect(rows.some((c) => /^(chatcmpl-|msg_|resp_)/.test(c[col('响应 ID')]))).toBe(true)
+    expect(rows.some((c) => c[col('响应 ID')] === '—' && c[col('状态码')] === '—')).toBe(true)
+    expect(rows.every((c) => ['200', '—'].includes(c[col('状态码')]))).toBe(true)
+    expect(rows.every((c) => /^(openai-main|openai-limited|anthropic-pool|claude-max-oauth|gemini-labs|—)$/.test(c[col('模型供应商')]))).toBe(true)
+    expect(rows.every((c) => c[col('套餐')] === '按量计费' && c[col('计费类型')] === '余额计费')).toBe(true)
+    expect(rows.every((c) => !/^(rd|platform|mkt|root)-/.test(c[col('用户名称')]))).toBe(true)
+    expect(rows.some((c) => c[col('团队名称')] === '平台组')).toBe(true)
+    // 流式请求 是/否; 首 Token 延迟 '-' when the call did not stream; both latencies in ms
+    expect(rows.every((c) => ['是', '否'].includes(c[col('流式请求')]))).toBe(true)
+    expect(rows.every((c) => (c[col('流式请求')] === '否' ? c[col('首 Token 延迟')] === '-' : /^(\d+ms|-)$/.test(c[col('首 Token 延迟')])))).toBe(true)
+    expect(rows.every((c) => /^\d+ms$/.test(c[col('延迟')]))).toBe(true)
+    expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+$/.test(c[col('Tokens')]))).toBe(true)
+    expect(rows.every((c) => /^\$\d+\.\d+$/.test(c[col('费用')]))).toBe(true)
+    // 模型 is plain text (AIStack), not a tag
+    expect(tableRows().every((r) => r.querySelector('[data-col=model] > span > span')!.children.length === 0)).toBe(true)
+    expect(tableRows().every((r) => !/rounded-full|bg-brand/.test(r.querySelector('[data-col=model]')!.innerHTML))).toBe(true)
     cleanup()
     page.cap.stop()
     // the upstream side is one click away in 列设置
     await open('/usage/all', showAllColumns)
     expect(headers()).toEqual(ALL_HEADERS)
     expect(tableRows().map(cellsOf).every((c) => /^(Claude 标准|OpenAI 标准|Gemini 实验)$/.test(c[col('分组')]))).toBe(true)
+  })
+
+  it('the ids are shown short with the whole on hover, and copied whole (the gateway\'s client: prefix dropped)', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (s: string) => void copied.push(s)) } })
+    await open()
+    // a call stored under the client's id (client:<uuid>) shows and copies the bare uuid
+    const svc = tableRows().find((r) => r.querySelector('[data-test=request-id] [title]')!.getAttribute('title')!.startsWith('5e1f0000-'))!
+    expect(svc.querySelector('[data-col=request]')!.textContent).not.toContain('client:')
+    click(svc.querySelector('[data-test=copy-request]'))
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toMatch(/^5e1f0000-0000-4000-8000-\d{12}$/)
+    const first = tableRows()[0]
+    const request = first.querySelector('[data-test=request-id] [title]')!
+    expect(request.getAttribute('title')).toMatch(/^(req_|5e1f0000-)/)
+    expect(request.className).toMatch(/\btruncate\b/)
+    expect(first.querySelector('[data-test=copy-request]')!.getAttribute('aria-label')).toBe('复制请求 ID')
+    const withResponse = tableRows().find((r) => r.querySelector('[data-test=response-id] [title]'))!
+    expect(withResponse.querySelector('[data-test=response-id] [title]')!.getAttribute('title')).toMatch(/^(chatcmpl-|msg_|resp_)/)
+    expect(withResponse.querySelector('[data-test=copy-response]')!.getAttribute('aria-label')).toBe('复制响应 ID')
+    // a row without a response id has nothing to copy
+    const without = tableRows().find((r) => r.querySelector('[data-col=response]')!.textContent!.trim() === '—')!
+    expect(without.querySelector('[data-test=copy-response]')).toBeNull()
   })
 
   it('the mismatch marker is the stored flag the filter reads, not a comparison of names', async () => {
@@ -111,7 +157,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await open('/usage/all?mismatch=0', showAllColumns)
     const mapped = tableRows()
       .map(cellsOf)
-      .filter((c) => c[col('上游模型')] !== '-' && c[col('上游模型')] !== c[col('模型')])
+      .filter((c) => c[col('上游模型')] !== '—' && c[col('上游模型')] !== c[col('模型')])
     expect(mapped.length).toBeGreaterThan(0)
     expect($$('[data-test=upstream-mismatch], [data-test=model-mismatch]')).toHaveLength(0)
   })
@@ -137,26 +183,140 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(last()).toMatchObject({ account_id: 2, billing_mode: 'token', with_total: 1 })
     // the rows of the second answer, not whatever was on screen before it
     await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false' && tableRows().length > 0)
-    expect(tableRows().every((r) => cellsOf(r)[col('上游账号')] === 'anthropic-pool')).toBe(true)
+    expect(tableRows().every((r) => cellsOf(r)[col('模型供应商')] === 'anthropic-pool')).toBe(true)
     // jsdom measures nothing: the row holds the first four fields, the rest are under 更多筛选
     expect($('[data-test=qf-badge]')!.textContent!.trim()).toBe('2')
     expect(page.router.currentRoute.value.query).toMatchObject({ account: '2', mode: 'token' })
   })
 
-  it('更多筛选 opens in the flow under the row, so the table header stays in view', async () => {
+  it('AIStack\'s filter row: the time, 请求 ID, 响应 ID, API Key, then 重置 / 更多筛选 / 搜索, 导出 at the far right', async () => {
     await open()
+    // jsdom measures nothing, so the row holds the first four fields: AIStack's first row
+    const where = $$('[data-test=platform-filter] [data-field]').map((e) => `${e.getAttribute('data-field')}${e.closest('[data-test=fit-filter-more]') ? '+' : ''}`)
+    expect(where).toEqual(['time', 'request', 'response', 'key', ...['user', 'team', 'ip', 'model', 'status', 'stream', 'package', 'account', 'group', 'type', 'billing', 'mode', 'mismatch', 'duration', 'ttft', 'tokens'].map((k) => `${k}+`)])
+    // the time range is one track, as wide as the others (AIStack), not a double one
+    const track = (k: string) => $(`[data-test=platform-filter] [data-field=${k}]`)!.className
+    expect(track('time')).toBe(track('request'))
+    expect(track('time')).not.toMatch(/408px/)
+    expect(field('response-filter').getAttribute('placeholder')).toBe('响应 ID（支持部分匹配）')
+    expect(field('key-filter').textContent).toContain('全部 API Key')
+    expect($('[data-test=fit-filter-extra] [data-test=export]')).not.toBeNull()
+    expect(field('user-filter').textContent).toContain('全部用户')
+    expect(field('package-filter').textContent).toContain('全部套餐')
+    // the calls listed here all succeeded: the status is pinned to 200, as in AIStack
+    expect((field('status-filter') as HTMLInputElement).value).toBe('状态码：200')
+    expect(field('status-filter').getAttribute('title')).toBe('调用明细只列出成功的调用')
+    expect((field('status-filter') as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('响应 ID (a part of it), 请求 ID (as typed), 套餐 and 流式请求 reach the server', async () => {
+    await open()
+    setInput(field('response-filter') as HTMLInputElement, ' Mock0000 ')
+    setInput(field('request-filter') as HTMLInputElement, ' 9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b ')
+    await pick('package-filter', 'OpenAI 订阅')
+    await pick('stream-filter', '否')
+    expect(calls()).toHaveLength(1)
+    await search()
+    await waitFor(() => calls().length === 2)
+    // the bare id the list shows is sent as it is (the server also matches it as `client:` + it); 套餐 is a
+    // subscription group; 流式请求 is the list's stream flag
+    expect(last()).toMatchObject({ response_id: 'Mock0000', request_id: '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b', group_id: 5, stream: 'false' })
+    expect(last()).not.toHaveProperty('request_type')
+    // the URL keeps what was typed (like 请求 ID); the request carries it trimmed
+    expect(page.router.currentRoute.value.query).toMatchObject({ response: ' Mock0000 ', package: '5', stream: '0' })
+    // 请求类型 is a filter of its own beside 流式请求; 分组 clears 套餐 (the same dimension)
+    await pick('stream-filter', '是')
+    await pick('type-filter', '流式')
+    await pick('group-filter', 'Claude 标准')
+    setInput(field('request-filter') as HTMLInputElement, '')
+    await search()
+    await waitFor(() => calls().length === 3)
+    expect(last()).toMatchObject({ response_id: 'Mock0000', group_id: 1, stream: 'true', request_type: 'stream' })
+    expect(last()).not.toHaveProperty('request_id')
+    expect(page.router.currentRoute.value.query).toMatchObject({ stream: '1', type: 'stream' })
+    expect(page.router.currentRoute.value.query).not.toHaveProperty('package')
+    await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false' && tableRows().length > 0)
+    expect(tableRows().every((r) => r.querySelector('[data-col=response]')!.textContent!.toLowerCase().includes('mock0000'))).toBe(true)
+    expect(tableRows().every((r) => r.querySelector('[data-col=stream]')!.textContent!.trim() === '是')).toBe(true)
+  })
+
+  it('更多筛选 floats over the table like the house QueryFilter\'s panel; a click outside closes it, a select\'s list does not', async () => {
+    await open()
+    const down = (el: Element) => el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     click($('[data-test=qf-more]'))
     await flushPromises()
     const more = field('fit-filter-more')
     expect(more.style.display).not.toBe('none')
-    expect(more.className).not.toMatch(/\babsolute\b|\bfixed\b/)
-    // working in the table does not close it
-    click($$('[data-test=usage-table] thead th')[1])
+    // the house popover: over the table (which does not move), under the row
+    expect(more.className).toMatch(/\bgx-popover\b/)
+    expect(more.className).toMatch(/\babsolute\b/)
+    expect(more.className).toMatch(/\btop-full\b/)
+    // inside the panel, and in a select's teleported list, it stays open
+    down(field('mode-filter'))
+    await flushPromises()
+    expect(more.style.display).not.toBe('none')
+    const list = document.createElement('div')
+    list.setAttribute('role', 'listbox')
+    document.body.appendChild(list)
+    down(list)
+    await flushPromises()
+    expect(more.style.display).not.toBe('none')
+    list.remove()
+    // a click in the table closes it
+    down($$('[data-test=usage-table] thead th')[1])
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    // and the toggle opens and closes it as before
+    click($('[data-test=qf-more]'))
     await flushPromises()
     expect(more.style.display).not.toBe('none')
     click($('[data-test=qf-more]'))
     await flushPromises()
     expect(more.style.display).toBe('none')
+  })
+
+  it('Esc with the focus in 更多筛选 gives it to the 更多筛选 button; in the row, or on a click outside, the focus stays put', async () => {
+    await open()
+    const toggle = () => $('[data-test=qf-more]')!
+    const more = field('fit-filter-more')
+    const esc = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const openMore = async () => {
+      click(toggle())
+      await flushPromises()
+      expect(more.style.display).not.toBe('none')
+    }
+    await openMore()
+    const model = field('model-filter') as HTMLInputElement
+    expect(model.closest('[data-test=fit-filter-more]')).not.toBeNull()
+    model.focus()
+    esc(model)
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).toBe(toggle())
+    // a field of the row keeps the focus
+    await openMore()
+    const request = field('request-filter') as HTMLInputElement
+    request.focus()
+    esc(request)
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).toBe(request)
+    // a click outside closes it without moving the focus to the button
+    await openMore()
+    model.focus()
+    $$('[data-test=usage-table] thead th')[1].dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).not.toBe(toggle())
+  })
+
+  it('a response id is cut to GateX\'s 255 characters (a longer one would fail the list)', async () => {
+    await open(`/usage/all?response=${'r'.repeat(300)}`)
+    expect(String(last().response_id)).toHaveLength(255)
+    expect($('[data-test=list-error]')).toBeNull()
+    expect(field('response-filter').getAttribute('maxlength')).toBe('255')
+    // the server refuses anything longer, as GateX does
+    await expect(listPlatformUsageRecords({ start: new Date(Date.now() - 3600_000).toISOString(), end: new Date().toISOString(), response_id: 'r'.repeat(256) })).rejects.toMatchObject({ status: 400 })
   })
 
   it('every filter of a deep link reaches the server', async () => {
@@ -190,10 +350,21 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     })
   })
 
+  it('a deep link with two filters of one kind: 流式请求 and 请求类型 both apply; 套餐 applies over 分组, which then shows nothing picked', async () => {
+    await open('/usage/all?stream=0&type=stream&package=5&group=1')
+    expect(last()).toMatchObject({ stream: 'false', request_type: 'stream', group_id: 5 })
+    await waitFor(() => field('package-filter').textContent!.includes('OpenAI 订阅'))
+    expect(field('stream-filter').textContent).toContain('否')
+    expect(field('type-filter').textContent).toContain('流式')
+    expect(field('group-filter').textContent).not.toContain('Claude 标准')
+    // 更多筛选 counts what applies: 流式请求, 套餐 and 请求类型, not 分组
+    expect($('[data-test=qf-badge]')!.textContent!.trim()).toBe('3')
+  })
+
   it('a team reads its subtree; a non-member row has no person or team', async () => {
     await open('/usage/all?team=2')
     expect(last()).toMatchObject({ team_id: 2, subtree: 1 })
-    const teams = tableRows().map((r) => cellsOf(r)[col('团队')])
+    const teams = tableRows().map((r) => cellsOf(r)[col('团队名称')])
     expect(teams.every((x) => /^(研发中心|平台组)/.test(x))).toBe(true)
     expect(teams.some((x) => x.startsWith('平台组'))).toBe(true) // the descendant team
     cleanup()
@@ -202,7 +373,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
     // the address alone, no caption under it; 非成员 is on hover
-    expect(rows.every((c) => c[col('用户')] === 'svc-batch@upstream.invalid' && c[col('团队')] === '-')).toBe(true)
+    expect(rows.every((c) => c[col('用户名称')] === 'svc-batch@upstream.invalid' && c[col('团队名称')] === '—')).toBe(true)
     expect($$('[data-test=non-member]').every((e) => e.getAttribute('title') === 'svc-batch@upstream.invalid（非成员）')).toBe(true)
   })
 
@@ -213,7 +384,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await flushPromises()
     await search()
     expect(calls()).toHaveLength(1)
-    expect(document.body.textContent).toContain('来源 IP 需为完整的 IPv4 或 IPv6 地址')
+    expect(document.body.textContent).toContain('客户 IP 需为完整的 IPv4 或 IPv6 地址')
     setInput(field('ip-filter') as HTMLInputElement, '2001:db8::17')
     const [lo, hi] = field('tokens-filter').querySelectorAll('input')
     setInput(lo as HTMLInputElement, '500')
@@ -285,17 +456,17 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: t0 })
     try {
       await open(`/usage/all?time_from=${wallSeconds(new Date(t0 - 30 * 86400000))}`)
-      await waitFor(() => !!$('[data-test=pager-next]'))
+      await waitFor(() => !!pagerNext())
       const p1 = { start: last().start, end: last().end }
       expect(Date.parse(String(p1.end))).toBe(Math.floor(t0 / 1000) * 1000)
       vi.setSystemTime(t0 + 90_000)
-      click($('[data-test=pager-next]'))
+      click(pagerNext())
       await waitFor(() => calls().length === 2)
       expect(last().cursor).toBeTruthy()
       expect(last()).toMatchObject(p1)
       await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false')
       vi.setSystemTime(t0 + 180_000)
-      click($('[data-test=pager-prev]'))
+      click(pagerPrev())
       await waitFor(() => calls().length === 3)
       expect(last()).toMatchObject(p1)
       await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false')
@@ -308,39 +479,64 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     }
   })
 
-  it('cursor paging: the count only on the first page, back and forth', async () => {
+  it('cursor paging under AIStack\'s footer: 共 N 条, the pages, 20 条/页; the count only on the first page', async () => {
     await open(`/usage/all?time_from=${wallSeconds(new Date(Date.now() - 30 * 86400000))}`)
-    await waitFor(() => !!$('[data-test=pager-next]'))
+    await waitFor(() => !!pagerNext())
+    expect($('[data-test=pagination-total]')!.textContent).toMatch(/^共 \d+ 条$/)
+    expect(field('usage-pagination').textContent).toContain('20 条/页')
+    expect($('[data-test=cursor-pager]')).toBeNull()
+    // a keyset list reaches the pages it has seen and the next one
+    expect(currentPage()).toBe('1')
+    expect(pagerPage(2)!.disabled).toBe(false)
+    expect(pagerPage(3)!.disabled).toBe(true)
     // The mock's times follow the clock, so a page is told by the rows' other cells.
     const sig = () => tableRows().map((r) => cellsOf(r).slice(1).join('|')).join('\n')
     const first = sig()
-    click($('[data-test=pager-next]'))
+    click(pagerPage(2)!)
     await waitFor(() => calls().length === 2)
     expect(last().cursor).toBeTruthy()
     expect(last()).not.toHaveProperty('with_total')
-    await waitFor(() => tableRows().length > 0 && sig() !== first)
-    click($('[data-test=pager-prev]'))
+    await waitFor(() => tableRows().length > 0 && sig() !== first && currentPage() === '2')
+    expect(pagerPage(3)!.disabled).toBe(false)
+    click(pagerPrev())
     await waitFor(() => calls().length === 3)
     expect(last()).toHaveProperty('with_total') // the first page again: the count is asked again
     await waitFor(() => tableRows().length > 0 && sig() === first)
   })
 
-  it('the time header sorts oldest first and back', async () => {
+  it('the time header sorts oldest first and back; its arrow follows the URL (Back / Forward)', async () => {
     await open()
+    const arrow = () => $$('[data-test=usage-table] thead th')[0].getAttribute('aria-sort')
+    expect(arrow()).toBe('descending')
     click($$('[data-test=usage-table] thead th')[0])
     await waitFor(() => calls().length === 2)
     expect(last()).toMatchObject({ sort_order: 'asc', with_total: 1 })
+    expect(arrow()).toBe('ascending')
     click($$('[data-test=usage-table] thead th')[0])
     await waitFor(() => calls().length === 3)
     expect(last()).toMatchObject({ sort_order: 'desc' })
+    expect(arrow()).toBe('descending')
+    // another entry with the other order (a link, or 搜索 after a sort), then Back and Forward
+    await page.router.push({ query: { sort_by: 'created_at', sort_order: 'asc' } })
+    await waitFor(() => calls().length === 4 && arrow() === 'ascending')
+    expect(last().sort_order).toBe('asc')
+    page.router.back()
+    await waitFor(() => calls().length === 5 && arrow() === 'descending')
+    expect(last().sort_order).toBe('desc')
+    page.router.forward()
+    await waitFor(() => calls().length === 6 && arrow() === 'ascending')
+    expect(last().sort_order).toBe('asc')
   })
 
-  it('column settings: show, hide, reorder by keyboard, reset; kept in this browser', async () => {
+  it('column settings: the gear in the 操作 header; show, hide, reorder by keyboard, reset; kept in this browser', async () => {
     await open()
-    click($('[data-test=column-settings]'))
+    const gear = field('column-settings')
+    expect(gear.closest('th')).toBe($$('[data-test=usage-table] thead th').at(-1))
+    click(gear)
     await waitFor(() => !!$('[data-test=column-panel]'))
-    // the upstream side and 首字 are off by default, one click away
-    for (const k of ['upstream', 'account', 'group', 'kind', 'ttft', 'billing', 'ip']) expect($<HTMLInputElement>(`[data-test=column-toggle-${k}]`)!.checked).toBe(false)
+    // AIStack's columns are all on; GateX's own (the upstream model, 分组, 计费模式, 请求类型) are one click away
+    for (const k of ['upstream', 'group', 'mode', 'kind']) expect($<HTMLInputElement>(`[data-test=column-toggle-${k}]`)!.checked).toBe(false)
+    for (const k of ['request', 'response', 'account', 'package', 'billing', 'ip', 'status', 'stream', 'ttft']) expect($<HTMLInputElement>(`[data-test=column-toggle-${k}]`)!.checked).toBe(true)
     click($('[data-test=column-toggle-upstream]'))
     await flushPromises()
     expect(headers()).toContain('上游模型')
@@ -349,18 +545,19 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(headers()).not.toContain('费用')
     $('[data-test=column-move-team]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
     await flushPromises()
-    expect(headers().slice(0, 3)).toEqual(['时间', '团队', '用户'])
+    const teamBeforeUser = () => headers().indexOf('团队名称') === headers().indexOf('用户名称') - 1
+    expect(teamBeforeUser()).toBe(true)
     expect($<HTMLInputElement>('[data-test=column-toggle-time]')!.disabled).toBe(true)
     const stored = JSON.parse(window.localStorage.getItem(COLUMNS_KEY)!)
     expect(stored.hidden).toContain('cost')
     expect(stored.hidden).not.toContain('upstream')
-    expect(stored.order.slice(0, 3)).toEqual(['time', 'team', 'user'])
+    expect(stored.order.indexOf('team')).toBe(stored.order.indexOf('user') - 1)
 
     // A new visit reads them back (the login of the test helper starts from an empty storage: put them back first).
     cleanup()
     page.cap.stop()
     await open('/usage/all', () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify(stored)))
-    expect(headers().slice(0, 3)).toEqual(['时间', '团队', '用户'])
+    expect(teamBeforeUser()).toBe(true)
     expect(headers()).toContain('上游模型')
     expect(headers()).not.toContain('费用')
     click($('[data-test=column-settings]'))
@@ -370,52 +567,115 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(headers()).toEqual(DEFAULT_HEADERS)
   })
 
-  it('settings stored under the old wide default set are not read back', async () => {
-    const v1 = { order: ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions'], hidden: ['billing', 'ip'], widths: { model: 300 } }
-    await open('/usage/all', () => window.localStorage.setItem('gatex.usage.platform.columns.v1', JSON.stringify(v1)))
+  it('below md the rows are cards that fit the screen (no column widths), with 列设置 above them', async () => {
+    const real = window.matchMedia
+    // a phone: GxDataTable's (min-width: 768px) does not match
+    window.matchMedia = ((q: string) => ({ ...real(q), matches: false })) as typeof window.matchMedia
+    try {
+      page = await openUsage('admin@gatex.dev', '/usage/all')
+      const cardField = (k: string) => $$(`[data-test=usage-table] [data-field=${k}]`)
+      await waitFor(() => cardField('time').length > 0)
+      expect($('[data-test=usage-table] thead')).toBeNull()
+      const cells = $$('[data-test=usage-table] div[data-col]')
+      expect(cells.length).toBeGreaterThan(0)
+      expect(cells.filter((c) => c.style.width || c.style.minWidth || c.style.maxWidth)).toEqual([])
+      const gear = $('[data-test=column-settings-bar] [data-test=column-settings]')
+      expect(gear).not.toBeNull()
+      expect(cardField('ip').length).toBeGreaterThan(0)
+      click(gear)
+      await waitFor(() => !!$('[data-test=column-panel]'))
+      click($('[data-test=column-toggle-ip]'))
+      await flushPromises()
+      expect(cardField('ip')).toHaveLength(0)
+    } finally {
+      window.matchMedia = real
+    }
+  })
+
+  it('settings of the older default sets: v2 is carried over once (columns shown or hidden, widths) and removed, v1 is removed unread', async () => {
+    const V1 = 'gatex.usage.platform.columns.v1'
+    const V2 = 'gatex.usage.platform.columns.v2'
+    const v1 = { order: V2_ORDER, hidden: ['billing', 'ip'], widths: { model: 300 } }
+    // v2 as it stood by default, one width dragged: the v3 defaults (v2's hidden 账号 / IP / 首 Token are shown) with that width
+    const v2 = { order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'ttft', 'billing', 'ip'], widths: { tokens: 260 } }
+    await open('/usage/all', () => {
+      window.localStorage.setItem(V1, JSON.stringify(v1))
+      window.localStorage.setItem(V2, JSON.stringify(v2))
+    })
+    const width = (k: string) => ($(`[data-test=resize-${k}]`)!.parentElement as HTMLElement).style.width
     expect(headers()).toEqual(DEFAULT_HEADERS)
-    expect(($('[data-test=resize-model]')!.parentElement as HTMLElement).style.width).toBe('132px')
+    expect([width('model'), width('tokens')]).toEqual(['216px', '260px'])
+    expect([window.localStorage.getItem(V1), window.localStorage.getItem(V2)]).toEqual([null, null])
+    expect(JSON.parse(window.localStorage.getItem(COLUMNS_KEY)!).widths).toEqual({ tokens: 260 })
+    page.cap.stop()
+    cleanup()
+
+    // v3 is there already: it stands, and the v2 left behind is removed unread
+    await open('/usage/all', () => {
+      showAllColumns()
+      window.localStorage.setItem(V2, JSON.stringify({ ...v2, hidden: ['cost'] }))
+    })
+    expect(headers()).toEqual(ALL_HEADERS)
+    expect(window.localStorage.getItem(V2)).toBeNull()
+  })
+
+  it('from v2 only the columns shown or hidden against its defaults and the dragged widths are kept; the order is AIStack\'s', () => {
+    const v2Default = { order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'ip'], widths: {} }
+    expect(fromV2(v2Default)).toEqual(defaultSettings())
+    expect(fromV2(null)).toEqual(defaultSettings())
+    // 请求类型 shown and 团队 hidden against v2's defaults; 费用 moved before 模型; 模型 dragged
+    const changed = fromV2({
+      order: ['time', 'user', 'team', 'cost', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'ttft', 'duration', 'ip', 'actions'],
+      hidden: ['upstream', 'account', 'group', 'billing', 'ttft', 'ip', 'team'],
+      widths: { model: 300 }
+    })
+    expect(changed.hidden).toEqual(['upstream', 'group', 'mode', 'team'])
+    // one move in v2 would carry v2's whole order (用户 / 团队 up front, IP last): v3 keeps AIStack's
+    expect(changed.order).toEqual(defaultSettings().order)
+    expect(changed.widths).toEqual({ model: 300 })
+    // the own list has no 团队: a v2 setting of it is left out there
+    expect(fromV2({ ...v2Default, hidden: [...v2Default.hidden, 'team'] }, SCOPE_COLUMNS.mine)).toEqual(defaultSettings(SCOPE_COLUMNS.mine))
   })
 
   it('a column edge is dragged (or moved with ←/→) to a new width, which is kept', async () => {
     await open()
     const handle = $('[data-test=resize-model]')!
     const width = () => (handle.parentElement as HTMLElement).style.width
-    expect(width()).toBe('132px')
+    expect(width()).toBe('216px')
     handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await flushPromises()
-    expect(width()).toBe('148px')
-    expect(handle.getAttribute('aria-valuenow')).toBe('148')
+    expect(width()).toBe('232px')
+    expect(handle.getAttribute('aria-valuenow')).toBe('232')
     expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['56', '640'])
     const stored = () => JSON.parse(window.localStorage.getItem(COLUMNS_KEY) ?? '{"widths":{}}').widths
-    expect(stored()).toEqual({ model: 148 })
+    expect(stored()).toEqual({ model: 232 })
     // jsdom has no PointerEvent; the handlers read only clientX
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 160 }))
     await flushPromises()
-    expect(width()).toBe('208px')
-    expect(stored()).toEqual({ model: 148 }) // nothing is written while dragging
+    expect(width()).toBe('292px')
+    expect(stored()).toEqual({ model: 232 }) // nothing is written while dragging
     window.dispatchEvent(new MouseEvent('pointerup', { clientX: 160 }))
     await flushPromises()
-    expect(tableRows()[0].querySelector<HTMLElement>('[data-col=model]')!.style.width).toBe('208px')
-    expect(stored()).toEqual({ model: 208 })
+    expect(tableRows()[0].querySelector<HTMLElement>('[data-col=model]')!.style.width).toBe('292px')
+    expect(stored()).toEqual({ model: 292 })
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 400 }))
     await flushPromises()
-    expect(width()).toBe('208px') // the drag has ended
+    expect(width()).toBe('292px') // the drag has ended
 
     // A cancelled pointer ends the drag where it was; a second drag ends the first one.
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 90 }))
     window.dispatchEvent(new MouseEvent('pointercancel'))
     await flushPromises()
-    expect(stored()).toEqual({ model: 198 })
+    expect(stored()).toEqual({ model: 282 })
     const other = $('[data-test=resize-team]')!
     handle.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     other.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, bubbles: true }))
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 120 }))
     window.dispatchEvent(new MouseEvent('pointerup', { clientX: 120 }))
     await flushPromises()
-    expect(stored()).toEqual({ model: 198, team: 116 })
+    expect(stored()).toEqual({ model: 282, team: 156 })
   })
 
   it('the detail drawer shows the upstream side (account, upstream model and endpoint); its only request is the body read', async () => {
@@ -489,6 +749,18 @@ describe('the mock follows the server contract', () => {
     expect(img.items.every((r) => r.billing_mode === 'image' && r.image_count === 2)).toBe(true)
     const fast = await listPlatformUsageRecords({ ...window24(), first_token_max: 300, request_type: 'stream', page_size: 100 })
     expect(fast.items.every((r) => r.request_type === 'stream' && r.first_token_ms !== null && r.first_token_ms <= 300)).toBe(true)
+    // the stream flag (a WebSocket call counts as a stream)
+    const streamed = await listPlatformUsageRecords({ ...window24(), stream: true, page_size: 100 })
+    const plain = await listPlatformUsageRecords({ ...window24(), stream: false, page_size: 100 })
+    expect(streamed.items.length).toBeGreaterThan(0)
+    expect(plain.items.length).toBeGreaterThan(0)
+    expect(streamed.items.every((r) => r.stream || r.request_type === 'ws_v2')).toBe(true)
+    expect(plain.items.every((r) => !r.stream && r.request_type !== 'ws_v2')).toBe(true)
+    // the request id as stored, or the gateway's client: id of it (the bare id the list shows and copies)
+    const one = streamed.items[0]
+    expect((await listPlatformUsageRecords({ ...window24(), request_id: one.request_id })).items.map((r) => r.id)).toEqual([one.id])
+    const svc = 'client:5e1f0000-0000-4000-8000-000000000003'
+    for (const typed of [svc, svc.slice('client:'.length)]) expect((await listPlatformUsageRecords({ ...window24(), request_id: typed })).items.map((r) => r.request_id)).toEqual([svc])
     await expect(listPlatformUsageRecords({ ...window24(), tokens_min: 5, tokens_max: 1 })).rejects.toMatchObject({ status: 400 })
   })
 
@@ -588,13 +860,47 @@ describe('pure helpers', () => {
     expect(countVisible([], 300, 150)).toBe(0)
   })
 
-  it('the default columns fit the 1158px box of a 1440-wide window', () => {
-    // measured in Chrome: the table box is 1158px at 1440 (1482px at 1764); each cell adds 24px of padding (dense)
-    // and the time header its sort arrow (~20px)
-    const shown = defaultSettings().order.filter((k) => !defaultSettings().hidden.includes(k))
-    expect(shown).toEqual(['time', 'user', 'team', 'model', 'key', 'tokens', 'cost', 'duration', 'actions'])
-    const natural = shown.reduce((s, k) => s + defaultWidth(k) + 24, 20)
-    expect(natural).toBeLessThanOrEqual(1158)
+  it('at 1440×900 the row holds the time, 请求 ID, 响应 ID and API Key next to the actions and 导出', () => {
+    // measured in Chrome at 1440: the row is 1160 px; 导出 CSV (and 取消导出 in its place) is 112 wide + its 8 px
+    // margin + the 8 px gap, so the fields and the actions share 1032 (zone + actions + gap); the actions (重置,
+    // 更多筛选, 搜索) take 148
+    const fields = Array.from({ length: 20 }, () => ({}))
+    expect(countVisible(fields, 1032, 148)).toBe(4)
+    // with the time as a double track it was three: API Key went under 更多筛选
+    expect(countVisible([{ span: 2 as const }, ...fields.slice(1)], 1032, 148)).toBe(3)
+  })
+
+  it('the default columns are AIStack\'s; each scope drops only the columns it has no data for', () => {
+    const shown = (keys?: UsageColumnKey[]) => {
+      const s = defaultSettings(keys)
+      return s.order.filter((k) => !s.hidden.includes(k))
+    }
+    const AISTACK = ['time', 'request', 'response', 'key', 'model', 'account', 'package', 'billing', 'user', 'team', 'ip', 'status', 'stream', 'ttft', 'duration', 'tokens', 'cost', 'actions']
+    expect(shown()).toEqual(AISTACK)
+    expect(shown(SCOPE_COLUMNS.all)).toEqual(AISTACK)
+    // a team administrator is not shown the serving account; the own list names no person, team or serving account
+    expect(shown(SCOPE_COLUMNS.team)).toEqual(AISTACK.filter((k) => k !== 'account'))
+    expect(shown(SCOPE_COLUMNS.mine)).toEqual(AISTACK.filter((k) => !['account', 'user', 'team'].includes(k)))
+    // AIStack's widths (its table scrolls sideways rather than squeezing them)
+    expect(AISTACK.map((k) => defaultWidth(k as UsageColumnKey))).toEqual([156, 196, 196, 116, 216, 156, 116, 76, 116, 136, 156, 66, 76, 96, 76, 216, 116, 64])
+    expect(Object.values(COLUMNS_STORAGE_KEYS)).toEqual(['gatex.usage.platform.columns.v3', 'gatex.usage.team.columns.v1', 'gatex.usage.mine.columns.v1'])
+  })
+
+  it('AIStack\'s cell formats', () => {
+    expect(traceId('client:9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')).toBe('9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')
+    expect(traceId('local:abc')).toBe('local:abc')
+    expect(traceId(null)).toBe('')
+    // AIStack: — for any value not there; - only for the first-token latency of a call that did not stream
+    expect([latencyLabel(8291), latencyLabel(9050.4), latencyLabel(0), latencyLabel(null), latencyLabel(undefined), latencyLabel(NaN)]).toEqual(['8291ms', '9050ms', '0ms', '—', '—', '—'])
+    expect([ttftLabel({ stream: true, first_token_ms: 812 }), ttftLabel({ stream: true, first_token_ms: null }), ttftLabel({ stream: false, first_token_ms: null }), ttftLabel({ stream: false, first_token_ms: 40 })]).toEqual(['812ms', '—', '-', '-'])
+    expect([memberLabel({ display_name: '王五', email: 'w@x' }), memberLabel({ display_name: '', email: 'w@x' }), memberLabel({ display_name: '', email: '' }), memberLabel(null)]).toEqual(['王五', 'w@x', '—', '—'])
+    const r = { billing_type: 0, group_id: 4, group: { id: 4, name: 'Claude 订阅' } } as unknown as UsageRecord
+    expect([packageLabel(r), billingTypeLabel(r)]).toEqual(['按量计费', '余额计费'])
+    const sub = { ...r, billing_type: 1 } as UsageRecord
+    expect([packageLabel(sub), billingTypeLabel(sub)]).toEqual(['Claude 订阅', '订阅计费'])
+    expect(packageLabel({ ...sub, group: null } as UsageRecord)).toBe('#4')
+    expect(packageLabel({ ...sub, group: null, group_id: null } as UsageRecord)).toBe('—')
+    expect(billingTypeLabel({ ...r, billing_type: 9 } as UsageRecord)).toBe('—')
   })
 
   it('stored column settings are made whole', () => {

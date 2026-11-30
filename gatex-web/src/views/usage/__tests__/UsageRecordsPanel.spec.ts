@@ -48,6 +48,7 @@ function cursorSource() {
   const calls: UsageListQuery[] = []
   const held: Array<() => void> = []
   const source: UsageSource = {
+    scope: 'mine',
     paging: 'cursor',
     range: () => ({ from: '2026-11-01', to: '2026-11-30' }),
     maxPageSize: 100,
@@ -74,7 +75,7 @@ async function open(source: UsageSource) {
   await flushPromises()
 }
 
-const models = () => $$('[data-test=usage-table] tbody tr td:nth-child(2)').map((td) => td.textContent!.trim())
+const models = () => $$('[data-test=usage-table] tbody [data-col=model]').map((td) => td.textContent!.trim())
 const next = () => $('[data-test=pager-next]') as HTMLButtonElement
 const prev = () => $('[data-test=pager-prev]') as HTMLButtonElement
 const pageText = () => $('[data-test=cursor-pager] span')!.textContent!.trim()

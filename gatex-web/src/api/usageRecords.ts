@@ -10,6 +10,13 @@ import type { PaginatedResponse } from './types'
 export interface UsageRecord {
   id: number
   request_id: string
+  /**
+   * The id of the upstream's answer as the client got it (`chatcmpl-…`, `msg_…`, `resp_…`). Only the GateX lists
+   * (team and platform) carry it; null / absent = not recorded.
+   */
+  response_id?: string | null
+  /** The HTTP status the client got; only the GateX lists carry it; null / absent = not recorded. */
+  status_code?: number | null
   api_key_id: number
   group_id: number | null
   model: string
@@ -192,6 +199,10 @@ export async function getUsageError(id: number, signal?: AbortSignal): Promise<U
 export interface TeamUsageRecordRaw {
   id: number
   request_id: string
+  /** The upstream response id returned to the client; null / absent = not recorded. */
+  response_id?: string | null
+  /** The HTTP status returned to the client; null / absent = not recorded. */
+  status_code?: number | null
   created_at: string
   model: string
   service_tier: string | null
@@ -254,6 +265,8 @@ export interface TeamUsageRecordParams {
   model?: string
   /** exact */
   request_id?: string
+  /** case-insensitive substring of the response id */
+  response_id?: string
   stream?: boolean
   billing_type?: number
   sort_order?: 'asc' | 'desc'
@@ -268,6 +281,8 @@ export function fromTeamRecord(r: TeamUsageRecordRaw): UsageRecord {
   return {
     id: r.id,
     request_id: r.request_id,
+    response_id: r.response_id ?? null,
+    status_code: r.status_code ?? null,
     api_key_id: r.api_key_id,
     group_id: r.group_id,
     model: r.model,
@@ -322,7 +337,7 @@ export async function getTeamUsageRecord(id: number, signal?: AbortSignal): Prom
  * opens a detail drawer.
  * Errors: 404 GATEX_NOT_FOUND, 404 GATEX_REQUEST_LOG_DISABLED, 404 GATEX_REQUEST_LOG_NO_DETAIL,
  * 404 GATEX_REQUEST_LOG_NOT_RECORDED, 503 GATEX_REQUEST_LOG_UNAVAILABLE (Retry-After),
- * 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
+ * 503 GATEX_REQUEST_LOG_BUSY (the read budget is full; Retry-After), 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
  * ---------------------------------------------------------------------------------------------- */
 export interface CallBody {
   /** The id the gateway gave the request (bare UUID, no `client:` prefix). */
@@ -359,6 +374,36 @@ export interface CallBody {
   response_body_tail: string
   /** '' | binary | multipart | budget | route: why a body is not stored. */
   body_omitted_reason: string
+}
+
+/** What GateX records of one of the caller's own calls that upstream's GET /usage does not carry. */
+export interface UsageExtras {
+  request_id: string
+  response_id: string | null
+  status_code: number | null
+}
+
+/** The most request ids one GET /gatex/team/me/usage-extras takes. */
+export const USAGE_EXTRAS_MAX = 100
+
+/**
+ * The request of getMyUsageExtras: each id its own `request_ids=` (repeated, no brackets). GateX also splits each
+ * value on commas, so an id with a comma in it would be read as two; request ids are uuids and have none.
+ */
+export const usageExtrasRequest = (requestIds: string[]) => ({
+  url: '/gatex/team/me/usage-extras',
+  params: { request_ids: requestIds },
+  paramsSerializer: { indexes: null }
+})
+
+/**
+ * The response id and status of the caller's own calls, by request id (at most USAGE_EXTRAS_MAX, each a bare uuid or
+ * `client:<uuid>`, echoed as sent). An id that is not one of the caller's calls is absent; an own call GateX did not
+ * observe (the request log off) comes back with nulls.
+ */
+export async function getMyUsageExtras(requestIds: string[], signal?: AbortSignal): Promise<UsageExtras[]> {
+  const { url, ...config } = usageExtrasRequest(requestIds)
+  return (await http.get<{ items: UsageExtras[] }>(url, { ...config, signal })).data.items ?? []
 }
 
 export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<CallBody> {
@@ -408,7 +453,12 @@ export interface PlatformUsageParams {
   account_id?: number
   group_id?: number
   model?: string
+  /** exact: the stored id, or `client:` + the value (the bare id the list shows) */
   request_id?: string
+  /** case-insensitive substring of the response id */
+  response_id?: string
+  /** WebSocket calls count as streams */
+  stream?: boolean
   request_type?: string
   billing_type?: number
   billing_mode?: string
@@ -454,6 +504,7 @@ export async function listPlatformUsageRecords(p: PlatformUsageParams, signal?: 
     ...p,
     subtree: p.subtree ? 1 : undefined,
     with_total: p.with_total ? 1 : undefined,
+    stream: p.stream === undefined ? undefined : p.stream ? 'true' : 'false',
     upstream_model_mismatch: p.upstream_model_mismatch === undefined ? undefined : p.upstream_model_mismatch ? 'true' : 'false'
   })
   return (await http.get<PlatformUsagePage>('/gatex/admin/usage-records', { params, signal })).data

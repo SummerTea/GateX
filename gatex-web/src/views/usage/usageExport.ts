@@ -68,9 +68,12 @@ function waitSeconds(e: unknown): number {
  *
  * - Offset pages shift while new calls are recorded, so a row can come back on the next page: rows are
  *   de-duplicated by id.
- * - A 429 keeps what was read: the same page is read again after the wait. When one page is refused
- *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason, the result is
- *   `partial` with the `error` (or the error is thrown when nothing was read).
+ * - A source that fills its rows afterwards (`enrich`: the own list's response id and status) fills each page before
+ *   it counts as read: a file never has a page without them. A page filled again after a 429 keeps what its first
+ *   try was answered (`answered`): only the rest is asked.
+ * - A 429 keeps what was read: the same page is read (or filled) again after the wait. When one page is refused
+ *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason (its filling included), the
+ *   result is `partial` with the `error` and the pages read before it (or the error is thrown when nothing was read).
  */
 export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, opts: CollectOptions = {}): Promise<Collected> {
   const cap = opts.cap ?? EXPORT_ROW_CAP
@@ -85,11 +88,22 @@ export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, op
   let total: number | null = null
   let more = true
   let hits = 0
+  type Page = Awaited<ReturnType<UsageSource<V>['list']>>
+  /** A page read whose filling failed with a 429: filled again after the wait, not read again. */
+  let unfilled: Page | null = null
+  /** What the filling of the page has been answered so far (handed in again on its retry). */
+  let answered = new Map<string, unknown>()
   while (more && rows.length < cap) {
     if (signal.aborted) throw cancelled()
-    let res: Awaited<ReturnType<UsageSource<V>['list']>>
+    let res: Page
     try {
-      res = await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal })
+      res = unfilled ?? (await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal }))
+      if (source.enrich) {
+        if (!unfilled) answered = new Map()
+        unfilled = res
+        res = { ...res, items: await source.enrich(res.items, signal, answered) }
+        unfilled = null
+      }
     } catch (e) {
       if (signal.aborted) throw e
       // Any failure that ends the export keeps what was read: the caller offers it as an incomplete file
@@ -141,8 +155,8 @@ const localTime = (iso: string): string => {
 /** U+FEFF written as a code point: an editor or a tool that rewrites the source must not turn it into an invisible character. */
 const BOM = String.fromCodePoint(0xfeff)
 
-/** What an extra column writes: its header key and its cell(s). */
-const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
+/** What an extra column writes after the time: its header key and its cell(s). (`response` goes next to the request id.) */
+const EXTRA: Record<Exclude<UsageExtraColumn, 'response'>, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
   member: { head: ['member', 'memberEmail'], cells: (r) => [r.member ? memberLabel(r.member) : '', r.member?.email ?? ''] },
   team: { head: ['team'], cells: (r) => [r.team ? `${r.team.name}（${r.team.code}）` : ''] },
   // The person and team when GateX knows the upstream user, and always the upstream address. A row whose
@@ -156,16 +170,26 @@ const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) 
 
 /**
  * The CSV text (UTF-8 BOM so spreadsheets read the Chinese headers), CRLF line ends. `columns` are the
- * source's extra columns (member / team / user / account), written after the time.
+ * source's extra columns: member / team / user / account written after the time, `response` (the response id and
+ * the status code) after the request id.
  */
 export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []): string {
   const t = (k: string) => i18n.global.t(`usage.csv.${k}`)
-  const head = ['time', ...columns.flatMap((c) => EXTRA[c].head), 'requestId', 'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'].map(t)
+  const extra = columns.filter((c): c is Exclude<UsageExtraColumn, 'response'> => c !== 'response')
+  const response = columns.includes('response')
+  const head = [
+    'time',
+    ...extra.flatMap((c) => EXTRA[c].head),
+    'requestId',
+    ...(response ? ['responseId', 'statusCode'] : []),
+    'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'
+  ].map(t)
   const lines = rows.map((r) =>
     [
       localTime(r.created_at),
-      ...columns.flatMap((c) => EXTRA[c].cells(r)),
+      ...extra.flatMap((c) => EXTRA[c].cells(r)),
       r.request_id,
+      ...(response ? [r.response_id ?? '', r.status_code ?? ''] : []),
       r.model,
       // Key names are stored html-escaped (entities.ts); the file gets the name as it was typed.
       r.api_key ? decodeEntities(r.api_key.name) : r.api_key_id,

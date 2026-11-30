@@ -55,9 +55,12 @@ export function effectiveRange(r: { from: string; to: string }): { from: string;
 export const STREAM_VALUES = ['1', '0'] as const
 const BILLING_VALUES = ['0', '1'] as const
 
+/** The longest response id the filter takes: GateX's limit (a longer one is refused with 400, failing the list). */
+export const RESPONSE_ID_MAX = 255
+
 /**
  * The filters of the team list (GET /gatex/team/teams/:id/usage-records). `team` unset = the actor's own
- * team. `model` and `request` are exact matches on the server.
+ * team. `model` and `request` are exact matches on the server, `response` a part of the response id.
  */
 export const teamUsageFields = {
   team: idField(),
@@ -66,6 +69,7 @@ export const teamUsageFields = {
   member: idField(),
   model: textField('', { maxLength: 200 }),
   request: textField('', { maxLength: 255 }),
+  response: textField('', { maxLength: RESPONSE_ID_MAX }),
   stream: enumField(STREAM_VALUES),
   billing: enumField(BILLING_VALUES)
 }
@@ -161,7 +165,9 @@ const bound = () => numberField({ min: 0, max: 2 ** 40, int: true })
 
 /**
  * The filters of the platform list (GET /gatex/admin/usage-records). The URL key is the name. `team` reads its
- * subtree (a team with its descendants); `mismatch` is upstream's upstream_model_mismatch.
+ * subtree (a team with its descendants); `mismatch` is upstream's upstream_model_mismatch. `package` is AIStack's
+ * 套餐: a subscription group (the group a subscription call was billed under), so it and `group` are one
+ * dimension and the bar keeps only one of them set.
  */
 export const platformUsageFields = {
   time: instantRangeField(),
@@ -170,6 +176,9 @@ export const platformUsageFields = {
   key: idField(),
   model: textField('', { maxLength: 200 }),
   request: textField('', { maxLength: 255 }),
+  response: textField('', { maxLength: RESPONSE_ID_MAX }),
+  stream: enumField(STREAM_VALUES),
+  package: idField(),
   account: idField(),
   group: idField(),
   ip: textField('', { maxLength: 64 }),

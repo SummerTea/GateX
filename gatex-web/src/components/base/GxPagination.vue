@@ -2,9 +2,9 @@
   <!-- AIStack PaginationBar: 共 N 条 on the left, antd Pagination (pages, then the page size) on the right. -->
   <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-3 text-body text-ink-500">
     <div class="flex flex-1 items-center justify-between sm:hidden">
-      <GxButton size="sm" :disabled="page === 1" @click="goToPage(page - 1)">{{ t('pagination.previous') }}</GxButton>
-      <span class="text-body text-ink-500">{{ t('pagination.pageOf', { page, total: totalPages }) }}</span>
-      <GxButton size="sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">{{ t('pagination.next') }}</GxButton>
+      <GxButton size="sm" :disabled="disabled || page === 1" @click="goToPage(page - 1)">{{ t('pagination.previous') }}</GxButton>
+      <span class="text-body text-ink-500">{{ t('pagination.pageOf', { page, total: pageCount }) }}</span>
+      <GxButton size="sm" :disabled="disabled || page >= reachable" @click="goToPage(page + 1)">{{ t('pagination.next') }}</GxButton>
     </div>
 
     <div class="hidden min-w-0 sm:block" data-test="pagination-total">{{ t('pagination.total', { total }) }}</div>
@@ -13,7 +13,7 @@
       <nav class="flex items-center gap-2" :aria-label="t('pagination.label')">
         <button
           type="button"
-          :disabled="page === 1"
+          :disabled="disabled || page === 1"
           :aria-label="t('pagination.previous')"
           class="gx-page-item"
           @click="goToPage(page - 1)"
@@ -25,7 +25,7 @@
           v-for="(pageNum, index) in visiblePages"
           :key="`${pageNum}-${index}`"
           type="button"
-          :disabled="typeof pageNum !== 'number'"
+          :disabled="typeof pageNum !== 'number' || pageNum > reachable || (disabled && pageNum !== page)"
           :class="['gx-page-item', pageNum === page && 'is-active', typeof pageNum !== 'number' && 'is-ellipsis']"
           :aria-label="typeof pageNum === 'number' ? t('pagination.goToPage', { page: pageNum }) : undefined"
           :aria-current="pageNum === page ? 'page' : undefined"
@@ -36,7 +36,7 @@
 
         <button
           type="button"
-          :disabled="page >= totalPages"
+          :disabled="disabled || page >= reachable"
           :aria-label="t('pagination.next')"
           class="gx-page-item"
           @click="goToPage(page + 1)"
@@ -90,6 +90,14 @@ interface Props {
   pageSizeOptions?: number[]
   showPageSizeSelector?: boolean
   showJump?: boolean
+  /**
+   * The last page that can be reached from here (keyset paging: the pages already visited and the next one); the
+   * pages after it are shown but disabled. It may lie past the counted total (rows arrived after the count): that
+   * page is shown and reachable too. Unset = every page.
+   */
+  maxPage?: number
+  /** Nothing can be picked (a keyset page is loading: its cursor is not known yet). */
+  disabled?: boolean
 }
 
 interface Emits {
@@ -101,12 +109,16 @@ const props = withDefaults(defineProps<Props>(), {
   pageSize: 20,
   pageSizeOptions: () => getConfiguredTablePageSizeOptions(),
   showPageSizeSelector: true,
-  showJump: false
+  showJump: false,
+  disabled: false
 })
 
 const emit = defineEmits<Emits>()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
+/** The pages shown: the counted ones, and past them a keyset page the count did not see yet. */
+const pageCount = computed(() => (props.maxPage === undefined ? totalPages.value : Math.max(totalPages.value, props.maxPage)))
+const reachable = computed(() => (props.maxPage === undefined ? totalPages.value : Math.max(1, props.maxPage)))
 
 const pageSizeSelectOptions = computed(() => {
   const options = Array.from(new Set([...props.pageSizeOptions, normalizeTablePageSize(props.pageSize, props.pageSizeOptions)])).sort(
@@ -120,7 +132,7 @@ const jumpPage = ref('')
 const visiblePages = computed(() => {
   const pages: (number | string)[] = []
   const maxVisible = 7
-  const total = totalPages.value
+  const total = pageCount.value
 
   if (total <= maxVisible) {
     for (let i = 1; i <= total; i++) pages.push(i)
@@ -138,7 +150,7 @@ const visiblePages = computed(() => {
 })
 
 const goToPage = (newPage: number) => {
-  if (newPage >= 1 && newPage <= totalPages.value && newPage !== props.page) {
+  if (!props.disabled && newPage >= 1 && newPage <= reachable.value && newPage !== props.page) {
     emit('update:page', newPage)
   }
 }
@@ -156,6 +168,6 @@ const submitJump = () => {
   const pageNum = Number.parseInt(value, 10)
   if (Number.isNaN(pageNum)) return
   jumpPage.value = ''
-  goToPage(Math.min(Math.max(pageNum, 1), totalPages.value))
+  goToPage(Math.min(Math.max(pageNum, 1), reachable.value))
 }
 </script>

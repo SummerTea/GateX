@@ -1,77 +1,255 @@
 <template>
-  <GxDataTable :columns="allColumns" :data="rows" :loading="loading" row-key="id">
-    <template #cell-time="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
-    <template #cell-member="{ row }">
-      <div class="flex items-center gap-2">
-        <div class="min-w-0">
-          <p class="truncate text-fg">{{ memberLabel(row.member) }}</p>
-          <p v-if="row.member?.display_name" class="truncate text-caption text-fg-muted">{{ row.member.email }}</p>
-        </div>
-        <GxTag v-if="row.member && row.member.status !== 'active' && te(`team.memberStatus.${row.member.status}`)" :tone="row.member.status === 'removed' ? 'danger' : 'warning'">{{ t(`team.memberStatus.${row.member.status}`) }}</GxTag>
+  <!-- Below md GxDataTable shows cards, which draw no header: 列设置 sits above them instead. -->
+  <div v-if="!desktop" class="flex justify-end border-b border-border px-2 py-1" data-test="column-settings-bar">
+    <ColumnSettingsMenu :api="api" />
+  </div>
+  <GxDataTable
+    :columns="columns"
+    :data="rows"
+    :loading="loading"
+    row-key="id"
+    server-side-sort
+    dense
+    :column-settings="false"
+    default-sort-key="time"
+    :default-sort-order="order"
+    data-test="usage-records"
+    @sort="(_k: string, o: 'asc' | 'desc') => emit('sort', o)"
+  >
+    <template v-for="c in columns" :key="`h-${c.key}`" #[`header-${c.key}`]>
+      <!-- AIStack DataTable: the 列设置 gear sits in the last header cell (操作), after its title. -->
+      <div v-if="c.key === 'actions'" class="flex items-center gap-1" :style="widthStyle(c.key)">
+        <span class="truncate">{{ c.label }}</span>
+        <ColumnSettingsMenu :api="api" />
+      </div>
+      <div v-else class="relative flex items-center" :style="widthStyle(c.key)">
+        <span class="truncate">{{ c.label }}</span>
+        <span
+          role="separator"
+          aria-orientation="vertical"
+          :aria-label="t('usageAll.columns.resize', { name: c.label })"
+          :aria-valuenow="api.widthOf(c.key)"
+          :aria-valuemin="COLUMN_MIN_WIDTH"
+          :aria-valuemax="COLUMN_MAX_WIDTH"
+          tabindex="0"
+          class="absolute -right-3 top-1/2 h-5 w-2 -translate-y-1/2 cursor-col-resize rounded-sm after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-border hover:after:bg-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+          :data-test="`resize-${c.key}`"
+          @click.stop
+          @pointerdown.stop.prevent="(e) => startResize(e, c.key)"
+          @keydown.left.prevent.stop="api.setWidth(c.key, api.widthOf(c.key) - 16)"
+          @keydown.right.prevent.stop="api.setWidth(c.key, api.widthOf(c.key) + 16)"
+        ></span>
       </div>
     </template>
-    <template #cell-team="{ row }">{{ row.team?.name ?? '-' }}</template>
-    <template #cell-user="{ row }">
-      <!-- Platform list: the person and team behind the upstream user; an upstream user GateX does not know keeps its upstream address, marked. -->
-      <div v-if="row.who" class="flex items-center gap-2" data-test="usage-who">
-        <div class="min-w-0">
-          <p class="truncate text-fg">{{ row.who.name }}<code class="ml-2 font-mono text-caption text-fg-muted">{{ row.who.team_code }}</code></p>
-          <p v-if="showEmailUnder(row.who.name, row.who.email)" class="truncate text-caption text-fg-muted">{{ row.who.email }}</p>
-        </div>
-        <GxTag v-if="row.who.member_status !== 'active' && te(`team.memberStatus.${row.who.member_status}`)" :tone="row.who.member_status === 'removed' ? 'danger' : 'warning'">{{ t(`team.memberStatus.${row.who.member_status}`) }}</GxTag>
+
+    <template v-for="c in columns" :key="`c-${c.key}`" #[`cell-${c.key}`]="{ row }">
+      <div class="min-w-0 truncate" :style="widthStyle(c.key)" :data-col="c.key">
+        <span v-if="c.key === 'time'" class="whitespace-nowrap font-mono tabular-nums">{{ toSecond(row.created_at) }}</span>
+
+        <!-- AIStack CallTraceIDCell: the id cut short, the whole of it on hover and by the copy button. -->
+        <span v-else-if="c.key === 'request' || c.key === 'response'" class="flex min-w-0 items-center gap-1" :data-test="`${c.key}-id`">
+          <span class="min-w-0 flex-1 truncate font-mono text-caption text-fg-muted" :title="idOf(row, c.key) || undefined">{{ idOf(row, c.key) || NONE }}</span>
+          <CopyButton v-if="idOf(row, c.key)" :value="idOf(row, c.key)" :label="t(`usageAll.copy.${c.key}`)" class="shrink-0" :data-test="`copy-${c.key}`" />
+        </span>
+
+        <span v-else-if="c.key === 'key'" :title="keyLabel(row)">{{ keyLabel(row) }}</span>
+
+        <!-- The model the client asked for, as plain text (AIStack). With 上游模型 hidden, it carries the mismatch marker
+             (the stored flag, as the filter reads it). -->
+        <span v-else-if="c.key === 'model'" class="flex min-w-0 items-center gap-1">
+          <span class="min-w-0 truncate" :title="row.model || undefined">{{ row.model || NONE }}</span>
+          <span
+            v-if="!upstreamShown && row.upstream_model_mismatch === true"
+            class="inline-flex shrink-0 text-warning-700"
+            role="img"
+            :aria-label="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })"
+            :title="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })"
+            data-test="model-mismatch"
+          ><GxIcon name="exclamationTriangle" size="14px" /></span>
+        </span>
+
+        <template v-else-if="c.key === 'upstream'">
+          <span v-if="!row.upstream_model" class="text-fg-muted">{{ NONE }}</span>
+          <!-- Marked by the stored flag the 模型映射 filter reads, so a marked row is one the filter finds. -->
+          <span v-else-if="row.upstream_model_mismatch === true" class="text-warning-700" :title="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })" data-test="upstream-mismatch">{{ row.upstream_model }}</span>
+          <span v-else class="text-fg-muted" :title="row.upstream_model">{{ row.upstream_model }}</span>
+        </template>
+
+        <span v-else-if="c.key === 'account'" :title="row.account ? `${providerLabel(row)}（ID: ${row.account.id}）` : undefined">{{ providerLabel(row) }}</span>
+        <span v-else-if="c.key === 'package'" :title="packageLabel(row)">{{ packageLabel(row) }}</span>
+        <span v-else-if="c.key === 'group'" :title="row.group?.name">{{ row.group?.name ?? NONE }}</span>
+        <span v-else-if="c.key === 'billing'">{{ billingTypeLabel(row) }}</span>
+        <span v-else-if="c.key === 'mode'">{{ modeLabel(row) }}</span>
+
+        <!-- AIStack UserIdentityCell: the name on one line, the address on hover. -->
+        <template v-else-if="c.key === 'user'">
+          <span v-if="row.who" :title="row.who.email">{{ row.who.name }}</span>
+          <span v-else-if="row.member" :title="row.member.email">{{ memberLabel(row.member) }}</span>
+          <!-- An upstream user no member stands behind: the address alone (the team column is empty), 非成员 on hover. -->
+          <span v-else-if="row.user" :title="`${row.user.email}（${t('usageAll.nonMember')}）`" data-test="non-member">{{ row.user.email }}</span>
+          <span v-else>{{ NONE }}</span>
+        </template>
+
+        <span v-else-if="c.key === 'team'" class="flex min-w-0 items-center gap-1.5">
+          <template v-if="teamOf(row)">
+            <span class="truncate" :title="teamOf(row)!.name">{{ teamOf(row)!.name }}</span>
+            <GxTag v-if="teamOf(row)!.status !== 'active' && te(`team.memberStatus.${teamOf(row)!.status}`)" :tone="teamOf(row)!.status === 'removed' ? 'danger' : 'warning'">{{ t(`team.memberStatus.${teamOf(row)!.status}`) }}</GxTag>
+          </template>
+          <span v-else>{{ NONE }}</span>
+        </span>
+
+        <span v-else-if="c.key === 'ip'" :title="row.ip_address ?? undefined">{{ row.ip_address || NONE }}</span>
+        <template v-else-if="c.key === 'status'">
+          <GxTag v-if="typeof row.status_code === 'number'" :tone="row.status_code >= 500 ? 'danger' : row.status_code >= 400 ? 'warning' : 'neutral'" data-test="status-code">{{ row.status_code }}</GxTag>
+          <span v-else>{{ NONE }}</span>
+        </template>
+        <span v-else-if="c.key === 'stream'">{{ streamLabel(row) }}</span>
+        <span v-else-if="c.key === 'kind'">{{ kindLabel(row) }}</span>
+        <span v-else-if="c.key === 'ttft'" class="font-mono text-caption tabular-nums">{{ ttftLabel(row) }}</span>
+        <span v-else-if="c.key === 'duration'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.duration_ms) }}</span>
+
+        <span v-else-if="c.key === 'tokens'" class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-caption tabular-nums" data-test="tokens-cell">
+          <span><span class="text-fg-muted">↑</span>{{ formatNumber(row.input_tokens) }}</span>
+          <span><span class="text-fg-muted">↓</span>{{ formatNumber(row.output_tokens) }}</span>
+          <GxTooltip width-class="w-52">
+            <template #trigger>
+              <span tabindex="0" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="tokenSummary(row)" data-test="tokens-info"><GxIcon name="infoCircle" size="14px" /></span>
+            </template>
+            <dl class="space-y-0.5 font-mono" data-test="tokens-breakdown">
+              <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4"><dt class="text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd>{{ formatNumber(v) }}</dd></div>
+            </dl>
+          </GxTooltip>
+        </span>
+
+        <span v-else-if="c.key === 'cost'" class="inline-flex items-center">
+          <GxTooltip width-class="w-56">
+            <template #trigger>
+              <span tabindex="0" class="cursor-help tabular-nums underline decoration-dotted decoration-border-strong underline-offset-4 outline-none focus-visible:text-brand-500" data-test="cost-cell">{{ rowCost(row.actual_cost) }}</span>
+            </template>
+            <dl class="space-y-0.5 font-mono" data-test="cost-breakdown">
+              <div v-for="[k, v] in costRows(row)" :key="k" class="flex justify-between gap-4" :class="k === 'standard' && 'mt-1 border-t border-white/10 pt-1'">
+                <dt class="text-ink-300">{{ t(`usageAll.cost.${k}`) }}</dt>
+                <dd>{{ v }}</dd>
+              </div>
+            </dl>
+          </GxTooltip>
+        </span>
+
+        <RowDetailButton v-else-if="c.key === 'actions'" data-test="usage-detail" @click="emit('detail', row)" />
       </div>
-      <div v-else-if="row.user" class="flex items-center gap-2" data-test="usage-upstream-user">
-        <span class="truncate text-fg">{{ row.user.email }}</span>
-        <GxTag tone="neutral">{{ t('usage.upstreamUser') }}</GxTag>
-      </div>
-      <span v-else>-</span>
-    </template>
-    <template #cell-account="{ row }">{{ row.account?.name ?? '-' }}</template>
-    <template #cell-model="{ row }"><span class="font-medium text-fg">{{ row.model }}</span></template>
-    <template #cell-key="{ row }">{{ keyLabel(row) }}</template>
-    <template #cell-kind="{ row }">{{ kindLabel(row) }}</template>
-    <template #cell-billing="{ row }">{{ billingLabel(row) }}</template>
-    <template #cell-input="{ row }"><span class="tabular-nums">{{ formatNumber(row.input_tokens) }}</span></template>
-    <template #cell-output="{ row }"><span class="tabular-nums">{{ formatNumber(row.output_tokens) }}</span></template>
-    <template #cell-cache="{ row }"><span class="tabular-nums">{{ formatNumber(row.cache_creation_tokens + row.cache_read_tokens) }}</span></template>
-    <template #cell-cost="{ row }"><span class="tabular-nums">{{ rowCost(row.actual_cost) }}</span></template>
-    <template #cell-duration="{ row }"><span class="tabular-nums">{{ durationLabel(row.duration_ms) }}</span></template>
-    <template #cell-actions="{ row }">
-      <RowDetailButton data-test="usage-detail" @click="emit('detail', row)" />
     </template>
     <template #empty><slot name="empty" /></template>
   </GxDataTable>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
-import { GxDataTable, GxTag, type Column } from '@/components/base'
-import { formatDateTime, formatNumber, RowDetailButton, showEmailUnder } from '@/components/house'
-import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'
-import type { UsageExtraColumn } from './usageSource'
+import { GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
+import { CopyButton, formatNumber, RowDetailButton } from '@/components/house'
+import { GxIcon } from '@/components/icons'
+import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
+import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
+import { wallSeconds } from './usageFilters'
+import { billingTypeLabel, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
 
 /**
- * The call table, independent of where the rows come from. A team or platform list adds whose call it was
- * (`columns`: member / team / user / account), placed right after the time.
+ * The call table of every scope (AIStack's call-details table): the columns the settings show, in their order and
+ * at their widths (drag a header's edge, or focus it and use ←/→); the table scrolls sideways, the time and 操作 stay
+ * in place. Token is one cell with the split on hover, the cost shows its breakdown on hover. Only the time sorts
+ * (the order of the server). A value the row does not have is AIStack's —.
  */
-const props = defineProps<{ rows: UsageRecord[]; loading?: boolean; columns?: UsageExtraColumn[] }>()
-const emit = defineEmits<{ (e: 'detail', row: UsageRecord): void }>()
+const props = defineProps<{ rows: UsageRecord[]; loading?: boolean; api: ColumnSettingsApi; order: 'asc' | 'desc' }>()
+const emit = defineEmits<{ (e: 'detail', row: UsageRecord): void; (e: 'sort', order: 'asc' | 'desc'): void }>()
 const { t, te } = useI18n()
 
-const allColumns = computed<Column[]>(() => [
-  { key: 'time', label: t('usage.col.time') },
-  ...(props.columns ?? []).map((c) => ({ key: c, label: t(`usage.col.${c}`) })),
-  { key: 'model', label: t('usage.col.model') },
-  { key: 'key', label: t('usage.col.key') },
-  { key: 'kind', label: t('usage.col.kind') },
-  { key: 'billing', label: t('usage.col.billing') },
-  { key: 'input', label: `${t('usage.col.input')} Token`, class: 'text-right' },
-  { key: 'output', label: `${t('usage.col.output')} Token`, class: 'text-right' },
-  { key: 'cache', label: `${t('usage.col.cache')} Token`, class: 'text-right' },
-  { key: 'cost', label: t('usage.col.cost'), class: 'text-right' },
-  { key: 'duration', label: t('usage.col.duration'), class: 'text-right' },
-  { key: 'actions', label: t('usage.col.actions'), width: 80 }
-])
+const columns = computed<Array<Column & { key: UsageColumnKey }>>(() =>
+  props.api.state.order
+    .filter((k) => !props.api.state.hidden.includes(k))
+    // The widths are this table's own (inner divs, resizable); the actions column too keeps its own instead of the default 120.
+    .map((k) => ({ key: k, label: t(`usageAll.column.${k}`), sortable: k === 'time', width: null }))
+)
+
+const upstreamShown = computed(() => props.api.state.order.includes('upstream') && !props.api.state.hidden.includes('upstream'))
+
+/** The call time to the second, local (the filter works to the second too). */
+const toSecond = (iso: string): string => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : wallSeconds(d).replace('T', ' ')
+}
+
+/** What the id cells show and copy: the request id without its `client:` prefix, the response id as it is. */
+const idOf = (r: UsageRecord, k: 'request' | 'response'): string => (k === 'request' ? traceId(r.request_id) : (r.response_id ?? '').trim())
+
+/** The team of the row: the one GateX names for the platform list's user, or the member's (team list). */
+function teamOf(r: UsageRecord): { name: string; status: string } | null {
+  if (r.who) return { name: r.who.team_name, status: r.who.member_status }
+  if (r.team) return { name: r.team.name, status: r.member?.status ?? 'active' }
+  return null
+}
+
+/** GxDataTable's switch: a table from md up, cards below (its own media query). */
+const DESKTOP_QUERY = '(min-width: 768px)'
+const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_QUERY) : null
+const desktop = ref(media?.matches ?? true)
+const onMedia = (e: MediaQueryListEvent) => (desktop.value = e.matches)
+onMounted(() => media?.addEventListener?.('change', onMedia))
+onBeforeUnmount(() => media?.removeEventListener?.('change', onMedia))
+
+/**
+ * Columns take their widths while there are rows, in the table; an empty table fits the box, so its message sits
+ * in view, and a card fits the screen.
+ */
+const sized = computed(() => desktop.value && (props.rows.length > 0 || props.loading))
+const widthStyle = (k: UsageColumnKey) => {
+  if (!sized.value) return {}
+  const w = `${props.api.widthOf(k)}px`
+  return { width: w, minWidth: w, maxWidth: w }
+}
+
+const tokenRows = (r: UsageRecord): Array<[string, number]> => [
+  ['input', r.input_tokens],
+  ['output', r.output_tokens],
+  ['cacheWrite', r.cache_creation_tokens],
+  ['cacheRead', r.cache_read_tokens],
+  ['total', r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens]
+]
+const tokenSummary = (r: UsageRecord) => tokenRows(r).map(([k, v]) => `${t(`usageAll.tokens.${k}`)} ${formatNumber(v)}`).join('，')
+const costRows = (r: UsageRecord): Array<[string, string]> => [
+  ['input', rowCost(r.input_cost)],
+  ['output', rowCost(r.output_cost)],
+  ['cacheWrite', rowCost(r.cache_creation_cost)],
+  ['cacheRead', rowCost(r.cache_read_cost)],
+  ['standard', rowCost(r.total_cost)],
+  ['rate', `×${r.rate_multiplier}`],
+  ['actual', rowCost(r.actual_cost)]
+]
+
+/*
+ * ---- resizing: pointer drag on a header's edge; the width is stored with the other settings when the drag ends ----
+ * One drag at a time: a new one ends the previous. A cancelled pointer (the system took it) ends it too, keeping the
+ * width reached so far.
+ */
+let stop: (() => void) | null = null
+function startResize(e: PointerEvent, k: UsageColumnKey): void {
+  stop?.()
+  const x0 = e.clientX
+  const w0 = props.api.widthOf(k)
+  const move = (ev: PointerEvent) => props.api.setWidth(k, w0 + ev.clientX - x0, false)
+  const end = () => stop?.()
+  stop = () => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', end)
+    window.removeEventListener('pointercancel', end)
+    document.body.style.cursor = ''
+    stop = null
+    props.api.save()
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', end)
+  window.addEventListener('pointercancel', end)
+  document.body.style.cursor = 'col-resize'
+}
+onBeforeUnmount(() => stop?.())
 </script>

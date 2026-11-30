@@ -644,6 +644,8 @@ export default {
       replyEmpty: '未发现可拼接的回复',
       download: '下载',
       truncated: '已截断：只保存了前 {stored}（原始大小 {size}）。',
+      clipped: '内容较大（{size}），这里只显示开头部分；复制和下载为完整内容。',
+      clippedReply: '回复较长，这里只显示开头部分。',
       tail: '返回参数结尾',
       tailNote: '流式返回超出保存上限：以下为最后 {size}，与上方的返回参数不连续，中间部分未保存。',
       tailMark: '已截断，以下为结尾部分',
@@ -661,6 +663,7 @@ export default {
         GATEX_REQUEST_LOG_NO_DETAIL: '这类请求不保存请求内容。',
         GATEX_REQUEST_LOG_NOT_RECORDED: '这次请求没有保存内容（可能未被采集、尚未写入，或已过保留期被清理）。',
         GATEX_REQUEST_LOG_UNAVAILABLE: '请求内容存储暂时不可用。',
+        GATEX_REQUEST_LOG_BUSY: '请求内容读取繁忙，请稍后重试。',
         GATEX_REQUEST_LOG_AUDIT_FAILED: '这次查看未能写入审计记录，内容没有返回，请重试。'
       }
     },
@@ -701,6 +704,7 @@ export default {
     },
     upstreamUser: '上游用户',
     resolveFailed: '无法读取用户信息，下列为上游用户地址。',
+    extrasFailed: '暂时无法读取响应 ID 和状态码，下列显示为 — 的不代表没有。',
     unresolved: '未解析',
     detail: '详情',
     detailTitle: '调用详情',
@@ -716,6 +720,7 @@ export default {
     detailFailed: '详情加载失败',
     field: {
       requestId: '请求 ID',
+      responseId: '响应 ID',
       time: '时间',
       member: '成员',
       team: '团队',
@@ -785,6 +790,8 @@ export default {
       account: '上游账号',
       upstreamModel: '上游模型',
       requestId: '请求ID',
+      responseId: '响应ID',
+      statusCode: '状态码',
       model: '模型',
       key: '密钥',
       group: '分组',

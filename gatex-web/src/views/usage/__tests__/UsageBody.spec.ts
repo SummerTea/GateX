@@ -4,9 +4,11 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { LOSSY_JSON, setMockRequestLog } from '@/api/mock/teamUsageData'
+import { getUsageRecordBody } from '@/api/usageRecords'
 import { useSessionStore } from '@/stores/session'
+import { BODY_DISPLAY_LIMIT } from '../payload'
 import { $, $$, btn, click, spyConsole, waitFor } from '../../team/__tests__/helpers'
-import { cellsOf, openUsage, readBlob, tableRows } from './usageHelpers'
+import { openUsage, readBlob, tableRows } from './usageHelpers'
 
 vi.setConfig({ testTimeout: 20000 })
 
@@ -160,6 +162,38 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
     expect(shown.replace(/\n\s*/g, '').replace(/": /g, '":')).toBe(copied[1])
   })
 
+  it('a body of some MB: only its head is put on screen (indented within it), said so; copy and download are the whole body', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (s: string) => void copied.push(s)) } })
+    const blobs: Blob[] = []
+    URL.createObjectURL = vi.fn((b: Blob) => (blobs.push(b), 'blob:mock')) as never
+    URL.revokeObjectURL = vi.fn()
+    const realClick = HTMLElement.prototype.click
+    vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      if (!(this instanceof HTMLAnchorElement && this.download)) realClick.call(this)
+    })
+    await open()
+    // the record's own document, with a 3 MB request body
+    const stored = await getUsageRecordBody(4001)
+    const big = JSON.stringify({ model: 'gpt-4o', messages: Array.from({ length: 30_000 }, (_, i) => ({ role: 'user', content: `第 ${i} 条 ${'x'.repeat(80)}` })) })
+    setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 200, body: { code: 0, message: 'success', data: { ...stored, request_body: big, request_body_bytes: new TextEncoder().encode(big).length } }, times: 1 })
+    await detail(0)
+    const shown = payload('request-body')!
+    expect(shown.length).toBe(BODY_DISPLAY_LIMIT + '\n…'.length)
+    expect(shown.startsWith('{\n  "model": "gpt-4o",\n  "messages": [\n    {\n      "role": "user",')).toBe(true)
+    expect(shown.endsWith('\n…')).toBe(true)
+    expect(section('request-body')!.querySelector('[data-test=body-clipped]')!.textContent).toMatch(/^内容较大（[\d.]+ MB），这里只显示开头部分；复制和下载为完整内容。$/)
+    // a body of ordinary size is whole, with no note
+    expect(section('response-body')!.querySelector('[data-test=body-clipped]')).toBeNull()
+
+    click(section('request-body')!.querySelector('[data-test=copy-button]'))
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toBe(big)
+    click(section('request-body')!.querySelector('[data-test=body-download]'))
+    await waitFor(() => blobs.length === 1)
+    expect(await readBlob(blobs[0])).toBe(big)
+  })
+
   it('a body is characters, never markup: <img onerror> and <b> stay text', async () => {
     await open()
     await detail(0)
@@ -193,6 +227,29 @@ describe('usage detail: 拼接回复 of a streamed response (the port of AIStack
     expect(payload('request-body')).toContain('"stream": true')
     // no copy / download of the derived reply, only of what was stored
     expect(section('stream-reply')!.querySelector('[data-test=copy-button]')).toBeNull()
+  })
+
+  it('a reply longer than the view: its head, never half a character, marked as cut like a body', async () => {
+    await open()
+    const stored = await getUsageRecordBody(4007)
+    const chunk = (delta: object, finish: string | null) =>
+      `data: ${JSON.stringify({ id: 'chatcmpl-big', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+    const cuts: number[] = []
+    // one character more in front moves the cut by one: one of the two falls inside an emoji's surrogate pair
+    for (const lead of ['', 'a']) {
+      const body = chunk({ role: 'assistant', content: lead + '😀'.repeat(600_000) }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n'
+      setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 200, body: { code: 0, message: 'success', data: { ...stored, response_body: body, response_body_bytes: new TextEncoder().encode(body).length } }, times: 1 })
+      await detail(6)
+      const shown = payload('stream-reply')!
+      expect(shown.endsWith('\n…')).toBe(true)
+      const text = shown.slice(0, -'\n…'.length)
+      const last = text.charCodeAt(text.length - 1)
+      expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+      expect(section('stream-reply')!.querySelector('[data-test=body-clipped]')).not.toBeNull()
+      cuts.push(text.length)
+      await closeDrawer()
+    }
+    expect(cuts.sort((a, b) => a - b)).toEqual([BODY_DISPLAY_LIMIT - 1, BODY_DISPLAY_LIMIT])
   })
 
   it('Anthropic messages: the message with its thinking block and its text block', async () => {
@@ -337,7 +394,17 @@ describe('usage detail: what the body endpoint can answer instead', () => {
     expect($('[data-test=body-retry]')).toBeNull()
     expect(sectionKeys()).toEqual([])
     expect(basic()).toContain('请求方法：POST') // AIStack's fallback while there is no stored request
-    expect(basicLabels()).not.toContain('状态码')
+    // no stored response to read it from: the status is the one GateX recorded for the row (looked up for 我的, after
+    // the rows are shown: the open drawer gets it when the lookup answers)
+    await waitFor(() => basic().includes('状态码：200'))
+    expect(bodyCalls()).toHaveLength(1)
+  })
+
+  it('a drawer opened before the response id lookup answers gets the status when it does, without reading again', async () => {
+    await open('bob@gatex.dev', '/usage', 0, () => setMockFault({ method: 'GET', path: '/gatex/team/me/usage-extras', delayMs: 600, times: 1 }))
+    await detail(3)
+    expect(basic().some((s) => s.startsWith('状态码'))).toBe(false)
+    await waitFor(() => basic().includes('状态码：200'))
     expect(bodyCalls()).toHaveLength(1)
   })
 
@@ -392,6 +459,29 @@ describe('usage detail: what the body endpoint can answer instead', () => {
       await waitFor(() => !!$('[data-test=call-payload]'))
       expect(bodyCalls()).toHaveLength(2)
       expect(payload('request-body')).toContain('"model": "gpt-4o"')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('503 GATEX_REQUEST_LOG_BUSY (the server\'s read budget is full): said so, with the same retry after Retry-After', async () => {
+    await open()
+    fault(503, 'GATEX_REQUEST_LOG_BUSY', { 'retry-after': '3' })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      await detail(0)
+      const retry = () => $('[data-test=body-retry]') as HTMLButtonElement
+      expect(reason()).toBe('GATEX_REQUEST_LOG_BUSY')
+      expect(message()).toBe('请求内容读取繁忙，请稍后重试。')
+      expect($('[data-test=body-error]')!.textContent).not.toContain('server says')
+      expect(retry().disabled).toBe(true)
+      expect($('[data-test=body-retry-wait]')!.textContent).toBe('请在 3 秒后重试。')
+      vi.advanceTimersByTime(3100)
+      await flushPromises()
+      expect(retry().disabled).toBe(false)
+      click(retry())
+      await waitFor(() => !!$('[data-test=call-payload]'))
+      expect(bodyCalls()).toHaveLength(2)
     } finally {
       vi.useRealTimers()
     }
@@ -472,7 +562,8 @@ describe('usage detail: who has the body read (request_log of the team context)'
     expect($('[data-test=body-retry]')).toBeNull()
   })
 
-  const rowOf = (email: string) => tableRows().findIndex((r) => cellsOf(r)[1].includes(email))
+  // 用户名称 shows the name; the address is on hover (AIStack UserIdentityCell).
+  const rowOf = (email: string) => tableRows().findIndex((r) => r.querySelector('[data-col=user] [title]')?.getAttribute('title') === email)
 
   it('a team admin who may read the team: a member\'s record is read', async () => {
     const { session } = await open('alice@gatex.dev', '/usage/team')

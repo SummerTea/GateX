@@ -1,10 +1,22 @@
 <template>
   <UsagePopover :label="t('usageAll.columns.button')" align="right">
+    <!-- The gear of GxDataTable's own 列设置 (AIStack DataTable), in the 操作 header. -->
     <template #trigger="{ toggle, open }">
-      <GxButton size="sm" :aria-expanded="open" data-test="column-settings" @click="toggle">
-        <template #icon><GxIcon name="settings" /></template>
-        {{ t('usageAll.columns.button') }}
-      </GxButton>
+      <span class="inline-flex shrink-0" @click.stop>
+        <GxButton
+          variant="text"
+          size="sm"
+          class="h-8 min-w-8 text-ink-500"
+          :aria-label="t('usageAll.columns.button')"
+          :title="t('usageAll.columns.button')"
+          aria-haspopup="dialog"
+          :aria-expanded="open"
+          data-test="column-settings"
+          @click="toggle"
+        >
+          <template #icon><GxIcon name="gear" /></template>
+        </GxButton>
+      </span>
     </template>
     <div class="w-56 p-2" data-test="column-panel">
       <ul class="max-h-[60vh] overflow-y-auto" @dragover.prevent>
@@ -58,16 +70,16 @@ import { useI18n } from 'vue-i18n'
 import { GxButton } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import UsagePopover from './UsagePopover.vue'
-import { isFixed, type ColumnSettingsApi, type PlatformColumnKey } from './platformColumns'
+import { isFixed, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
 
 /** 列设置 (AIStack's DataTable column settings): show or hide a column, drag (or arrow keys) to reorder, back to the defaults. */
 const props = defineProps<{ api: ColumnSettingsApi }>()
 const { t } = useI18n()
-const label = (k: PlatformColumnKey) => t(`usageAll.col.${k}`)
+const label = (k: UsageColumnKey) => t(`usageAll.column.${k}`)
 
-const dragging = ref<PlatformColumnKey | null>(null)
+const dragging = ref<UsageColumnKey | null>(null)
 const over = ref<number | null>(null)
-function onDragStart(e: DragEvent, k: PlatformColumnKey): void {
+function onDragStart(e: DragEvent, k: UsageColumnKey): void {
   if (isFixed(k)) return e.preventDefault()
   dragging.value = k
   e.dataTransfer?.setData('text/plain', k)

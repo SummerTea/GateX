@@ -3,12 +3,40 @@
     <template #field-time>
       <InstantRangePicker :model-value="filters.time" @update:model-value="(v) => draft({ time: v })" />
     </template>
+    <template #field-request>
+      <GxInput :model-value="filters.request" :placeholder="t('usageAll.filter.request')" :aria-label="t('usageAll.filter.request')" autocomplete="off" data-test="request-filter" @update:model-value="(v) => draft({ request: String(v) })" />
+    </template>
+    <template #field-response>
+      <GxInput
+        :model-value="filters.response"
+        :placeholder="t('usageAll.filter.responseHint')"
+        :aria-label="t('usageAll.filter.response')"
+        :maxlength="RESPONSE_ID_MAX"
+        autocomplete="off"
+        data-test="response-filter"
+        @update:model-value="(v) => draft({ response: String(v) })"
+      />
+    </template>
+    <template #field-key>
+      <GxSelect
+        :aria-label="t('usageAll.filter.key')"
+        :model-value="filters.key"
+        :options="withPicked(keys, filters.key, 'keyId')"
+        :placeholder="t('usageAll.filter.keyAll')"
+        :loading="keys.loading"
+        remote
+        clearable
+        data-test="key-filter"
+        @search="searchKeys"
+        @update:model-value="(v) => draft({ key: num(v) })"
+      />
+    </template>
     <template #field-user>
       <GxSelect
         :aria-label="t('usageAll.filter.user')"
         :model-value="filters.user"
         :options="withPicked(users, filters.user, 'userId')"
-        :placeholder="t('usageAll.filter.user')"
+        :placeholder="t('usageAll.filter.userAll')"
         :search-placeholder="t('usageAll.filter.userSearch')"
         :empty-text="t('usageAll.filter.userSearch')"
         :loading="users.loading"
@@ -33,21 +61,37 @@
         <template #selected="{ option }">{{ plainTeam(option) }}</template>
       </GxSelect>
     </template>
-    <template #field-model>
-      <GxInput :model-value="filters.model" :placeholder="t('usageAll.filter.model')" :aria-label="t('usageAll.filter.model')" autocomplete="off" data-test="model-filter" @update:model-value="(v) => draft({ model: String(v) })" />
+    <template #field-ip>
+      <GxInput
+        :model-value="filters.ip"
+        :placeholder="t('usageAll.filter.ip')"
+        :aria-label="t('usageAll.filter.ip')"
+        :error="ipInvalid ? t('usageAll.filter.ipInvalid') : undefined"
+        autocomplete="off"
+        data-test="ip-filter"
+        @update:model-value="(v) => draft({ ip: String(v) })"
+      />
     </template>
-    <template #field-key>
+    <template #field-model>
+      <GxInput :model-value="filters.model" :placeholder="t('usageAll.filter.modelAll')" :aria-label="t('usageAll.filter.model')" autocomplete="off" data-test="model-filter" @update:model-value="(v) => draft({ model: String(v) })" />
+    </template>
+    <!-- AIStack's 调用明细 pins the status code to 200: every call listed here succeeded (failures are under 错误请求). -->
+    <template #field-status>
+      <GxInput :model-value="`${t('usageAll.filter.status')}：200`" :aria-label="t('usageAll.filter.status')" :title="t('usageAll.filter.statusCalls')" disabled data-test="status-filter" />
+    </template>
+    <template #field-stream>
+      <GxSelect :aria-label="t('usageAll.filter.stream')" :model-value="filters.stream || null" :options="streamOptions" :placeholder="t('usageAll.filter.stream')" :searchable="false" clearable data-test="stream-filter" @update:model-value="(v) => draft({ stream: choice<V['stream']>(v) })" />
+    </template>
+    <template #field-package>
       <GxSelect
-        :aria-label="t('usageAll.filter.key')"
-        :model-value="filters.key"
-        :options="withPicked(keys, filters.key, 'keyId')"
-        :placeholder="t('usageAll.filter.key')"
-        :loading="keys.loading"
-        remote
+        :aria-label="t('usageAll.filter.package')"
+        :model-value="filters.package"
+        :options="packageOptions"
+        :placeholder="t('usageAll.filter.packageAll')"
+        searchable="auto"
         clearable
-        data-test="key-filter"
-        @search="searchKeys"
-        @update:model-value="(v) => draft({ key: num(v) })"
+        data-test="package-filter"
+        @update:model-value="(v) => draft({ package: num(v), group: null })"
       />
     </template>
     <template #field-account>
@@ -64,30 +108,17 @@
         @update:model-value="(v) => draft({ account: num(v) })"
       />
     </template>
+    <!-- 套餐 and 分组 are one dimension (the group): with both in a URL 套餐 applies, so 分组 shows nothing picked. -->
     <template #field-group>
       <GxSelect
         :aria-label="t('usageAll.filter.group')"
-        :model-value="filters.group"
+        :model-value="filters.package === null ? filters.group : null"
         :options="groupOptions"
         :placeholder="t('usageAll.filter.group')"
         searchable="auto"
         clearable
         data-test="group-filter"
-        @update:model-value="(v) => draft({ group: num(v) })"
-      />
-    </template>
-    <template #field-request>
-      <GxInput :model-value="filters.request" :placeholder="t('usageAll.filter.request')" :aria-label="t('usageAll.filter.request')" autocomplete="off" data-test="request-filter" @update:model-value="(v) => draft({ request: String(v) })" />
-    </template>
-    <template #field-ip>
-      <GxInput
-        :model-value="filters.ip"
-        :placeholder="t('usageAll.filter.ip')"
-        :aria-label="t('usageAll.filter.ip')"
-        :error="ipInvalid ? t('usageAll.filter.ipInvalid') : undefined"
-        autocomplete="off"
-        data-test="ip-filter"
-        @update:model-value="(v) => draft({ ip: String(v) })"
+        @update:model-value="(v) => draft({ group: num(v), package: null })"
       />
     </template>
     <template #field-type>
@@ -111,6 +142,7 @@
     <template #field-tokens>
       <BoundsField :name="t('usageAll.filter.tokens')" :min="filters.tok_min" :max="filters.tok_max" data-test="tokens-filter" @update:min="(v) => draft({ tok_min: v })" @update:max="(v) => draft({ tok_max: v })" />
     </template>
+    <template v-if="$slots.extra" #extra><slot name="extra" /></template>
   </FitFilterBar>
 </template>
 
@@ -128,12 +160,13 @@ import BoundsField from './BoundsField.vue'
 import FitFilterBar from './FitFilterBar.vue'
 import type { FitField } from './fitFilter'
 import InstantRangePicker from './InstantRangePicker.vue'
-import { badBound, BILLING_MODE_VALUES, REQUEST_TYPE_VALUES, type PlatformUsageFilterValues } from './usageFilters'
+import { badBound, BILLING_MODE_VALUES, REQUEST_TYPE_VALUES, RESPONSE_ID_MAX, type PlatformUsageFilterValues } from './usageFilters'
 
 /**
  * The filter bar of the platform call list (AIStack's call-details filters): every field edits the draft and
  * only 搜索 applies it. The fields come in AIStack's order; the row shows as many as fit, the rest are under
- * 更多筛选. User, key and account are looked up on the server as one types; a user narrows the keys offered.
+ * 更多筛选; the page action (导出, slot `extra`) sits at the far right of the row. User, key and account are looked
+ * up on the server as one types; a user narrows the keys offered.
  */
 const props = defineProps<{
   /** The draft of the list page (useListPage `filters`). */
@@ -170,18 +203,27 @@ function onSearch(): void {
   emit('search')
 }
 
-// What is in force is the applied query: the 更多筛选 count follows it, not what is being typed.
+/*
+ * What is in force is the applied query: the 更多筛选 count follows it, not what is being typed.
+ * AIStack's order: the time, 请求 ID, 响应 ID and API Key first (the row holds as many as fit), then 用户, 团队,
+ * 客户 IP, 模型, 状态码, 流式请求, 套餐; GateX's own filters after them.
+ */
 const f = computed(() => props.applied)
 const fields = computed<FitField[]>(() => [
-  { key: 'time', span: 2, active: !!(f.value.time.from || f.value.time.to) },
+  // one track like every other field (AIStack): at 1440 the row holds the time, both ids and the key
+  { key: 'time', active: !!(f.value.time.from || f.value.time.to) },
+  { key: 'request', active: f.value.request.trim() !== '' },
+  { key: 'response', active: f.value.response.trim() !== '' },
+  { key: 'key', active: f.value.key !== null },
   { key: 'user', active: f.value.user !== null },
   { key: 'team', active: f.value.team !== null },
-  { key: 'model', active: f.value.model.trim() !== '' },
-  { key: 'key', active: f.value.key !== null },
-  { key: 'account', active: f.value.account !== null },
-  { key: 'group', active: f.value.group !== null },
-  { key: 'request', active: f.value.request.trim() !== '' },
   { key: 'ip', active: f.value.ip.trim() !== '' },
+  { key: 'model', active: f.value.model.trim() !== '' },
+  { key: 'status', active: false },
+  { key: 'stream', active: f.value.stream !== '' },
+  { key: 'package', active: f.value.package !== null },
+  { key: 'account', active: f.value.account !== null },
+  { key: 'group', active: f.value.group !== null && f.value.package === null },
   { key: 'type', active: f.value.type !== '' },
   { key: 'billing', active: f.value.billing !== '' },
   { key: 'mode', active: f.value.mode !== '' },
@@ -196,11 +238,14 @@ const scope = useTeamScope()
 const teamOptions = computed(() => flattenTree(buildTeamTree(scope.teams.value)).map(({ team, level }) => ({ value: team.id, label: `${'　'.repeat(level)}${team.name}（${team.code}）` })))
 const plainTeam = (option: unknown): string => String((option as { label?: string } | null)?.label ?? t('usageAll.filter.team')).trim()
 const groups = useAsyncResource((signal) => listAllGroups(signal))
-const groupOptions = computed(() => {
-  const rows = (groups.data.value ?? []).map((g) => ({ value: g.id, label: g.name }))
-  const picked = props.filters.group
-  return picked === null || rows.some((r) => r.value === picked) ? rows : [{ value: picked, label: `#${picked}` }, ...rows]
-})
+/** The groups as options; a picked id the list does not hold (a deep link, a group since deleted) shows as `#id`. */
+const optionsOf = (rows: Array<{ id: number; name: string }>, picked: number | null) => {
+  const options = rows.map((g) => ({ value: g.id, label: g.name }))
+  return picked === null || options.some((r) => r.value === picked) ? options : [{ value: picked, label: `#${picked}` }, ...options]
+}
+const groupOptions = computed(() => optionsOf(groups.data.value ?? [], props.filters.group))
+/** 套餐 (AIStack's subscription packages): the subscription groups. */
+const packageOptions = computed(() => optionsOf((groups.data.value ?? []).filter((g) => g.subscription_type === 'subscription'), props.filters.package))
 
 /* ---- server lookups ---- */
 type Option = { value: number; label: string }
@@ -254,6 +299,10 @@ function withPicked(state: Lookup, picked: number | null, labelKey: string): Opt
   return [{ value: picked, label: state.names[picked] ?? t(`usage.filter.${labelKey}`, { id: picked }) }, ...state.rows]
 }
 
+const streamOptions = computed(() => [
+  { value: '1', label: t('usageAll.yes') },
+  { value: '0', label: t('usageAll.no') }
+])
 const typeOptions = computed(() => REQUEST_TYPE_VALUES.map((v) => ({ value: v, label: t(`usage.kind.${v}`) })))
 const billingOptions = computed(() => [
   { value: '0', label: t('usage.billing.balance') },

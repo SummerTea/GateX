@@ -1,6 +1,6 @@
 <template>
   <UsageRecordsPanel :source="source" :fields="teamUsageFields" :reset-keep="['team']">
-    <template #filters="{ list }">
+    <template #filters="{ list, exportAction }">
       <TeamUsageFilterBar
         :filters="list.filters"
         :teams="scope.teams.value"
@@ -9,7 +9,9 @@
         @reset="list.reset(['team'])"
         @apply="(p) => list.apply(p)"
         @draft="(p) => Object.assign(list.filters, p)"
-      />
+      >
+        <template #extra><component :is="exportAction" /></template>
+      </TeamUsageFilterBar>
     </template>
   </UsageRecordsPanel>
 </template>

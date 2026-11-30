@@ -1,6 +1,7 @@
 <template>
-  <form ref="root" class="relative min-w-0 flex-1" data-test="fit-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="expanded = false">
-    <div class="flex min-w-0 items-start gap-2">
+  <!-- `isolate z-10` / `z-40` / `z-30`: as the house QueryFilter, the row above its floating panel, the whole form below the sidebar mask. -->
+  <form ref="root" class="relative isolate z-10 min-w-0 flex-1" data-test="fit-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="onEsc">
+    <div class="relative z-40 flex min-w-0 items-start gap-2">
       <div ref="zone" class="flex min-w-0 flex-1 items-start gap-2 overflow-hidden">
         <div v-for="f in primary" :key="f.key" :class="cellClass(f)" :data-field="f.key">
           <slot :name="`field-${f.key}`" />
@@ -10,7 +11,7 @@
         <GxButton class="!px-0 w-[30px]" :aria-label="t('house.filter.reset')" :title="t('house.filter.reset')" data-test="qf-reset" @click="emit('reset')">
           <GxIcon name="refresh" />
         </GxButton>
-        <span v-if="secondary.length" class="relative inline-flex">
+        <span v-if="secondary.length" ref="toggle" class="relative inline-flex">
           <GxButton
             class="!px-0 w-[30px]"
             :aria-label="expanded ? t('usageAll.filter.less') : t('usageAll.filter.more')"
@@ -31,12 +32,17 @@
         </span>
         <GxButton type="submit" variant="primary" :auto-insert-space="false" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
       </div>
+      <!-- The page actions (AIStack extraActions: 导出) at the far right; the fields fit in what is left of the row. -->
+      <div v-if="$slots.extra" ref="extra" class="ml-2 flex shrink-0 items-center gap-2" data-test="fit-filter-extra">
+        <slot name="extra" />
+      </div>
     </div>
-    <!-- In the flow, under the row: it pushes the table down instead of covering its header. -->
+    <!-- AIStack's 更多筛选 floats over the table (the house QueryFilter's popover): the table does not move. -->
     <div
       v-if="secondary.length"
       v-show="expanded"
-      class="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-border bg-canvas p-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
+      ref="more"
+      class="gx-popover absolute inset-x-0 top-full z-30 mt-2 grid grid-cols-1 gap-2 p-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
       data-test="fit-filter-more"
     >
       <div v-for="f in secondary" :key="f.key" :class="['min-w-0', f.span === 2 && 'sm:col-span-2']" :data-field="f.key">
@@ -55,10 +61,11 @@ import { countVisible, type FitField } from './fitFilter'
 
 /**
  * AIStack's query filter (components/ui/QueryFilter.tsx): one row of as many fields as the width holds, the
- * rest in a 更多筛选 panel that opens under the row (in the flow, so the table moves down and its header stays in
- * view). The 更多筛选 button counts the applied filters it hides (`active` is set from the applied query, not the
- * draft). Fields edit a draft; only 搜索 (or Enter in a text field) applies it. Each field is the slot
- * `field-<key>`; fields carry no caption (the control names itself).
+ * rest in a 更多筛选 panel floating over the table, like the house QueryFilter's (which has a fixed row and so
+ * cannot fit fields to the width): a click outside or Esc closes it. The 更多筛选 button counts the applied
+ * filters it hides (`active` is set from the applied query, not the draft). Fields edit a draft; only 搜索 (or
+ * Enter in a text field) applies it. Each field is the slot `field-<key>`; fields carry no caption (the control
+ * names itself). The `extra` slot holds the page actions, at the far right of the row.
  */
 const props = defineProps<{ fields: FitField[] }>()
 const emit = defineEmits<{ (e: 'search'): void; (e: 'reset'): void }>()
@@ -67,6 +74,9 @@ const { t } = useI18n()
 const root = ref<HTMLElement | null>(null)
 const zone = ref<HTMLElement | null>(null)
 const actions = ref<HTMLElement | null>(null)
+const extra = ref<HTMLElement | null>(null)
+const toggle = ref<HTMLElement | null>(null)
+const more = ref<HTMLElement | null>(null)
 const expanded = ref(false)
 
 /** Before the first measurement (and without ResizeObserver): four tracks, the desktop default. */
@@ -95,12 +105,35 @@ onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
   observer = new ResizeObserver(measure)
   if (root.value) observer.observe(root.value)
+  // The page actions change width while they work (the export's progress): the fields get what is left.
+  if (extra.value) observer.observe(extra.value)
   measure()
 })
 
-// The panel is part of the page (not a popover): it stays open until the toggle or Esc closes it, so working in
-// the table below does not make the layout jump.
-onBeforeUnmount(() => observer?.disconnect())
+// A click outside closes the floating panel (the house QueryFilter's rule); a select's teleported list and a menu
+// count as inside.
+function onPointerDown(e: Event): void {
+  if (!expanded.value) return
+  const el = e.target
+  if (!(el instanceof Element) || root.value?.contains(el) || el.closest('.select-dropdown-portal,[role=listbox],[role=menu]')) return
+  expanded.value = false
+}
+onMounted(() => document.addEventListener('pointerdown', onPointerDown))
+
+/**
+ * Esc closes the panel. With the focus in it (now hidden) the focus goes back to the 更多筛选 button that opened it,
+ * not to the page; in the row it stays where it is. (A click outside leaves the focus where the click put it.)
+ */
+function onEsc(): void {
+  if (!expanded.value) return
+  const inside = !!more.value?.contains(document.activeElement)
+  expanded.value = false
+  if (inside) toggle.value?.querySelector('button')?.focus()
+}
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  document.removeEventListener('pointerdown', onPointerDown)
+})
 watch(expanded, (open) => {
   if (!open) measure()
 })

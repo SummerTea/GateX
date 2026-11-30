@@ -23,7 +23,8 @@
         <template v-if="s.kind === 'reply'">
           <h3 class="mb-2 text-emphasis font-semibold text-fg"><span data-test="section-title">{{ s.title }}</span></h3>
           <p v-if="reply!.incomplete" class="mb-2 text-caption text-warning-600" data-test="reply-incomplete">{{ t('usage.body.replyIncomplete') }}</p>
-          <pre v-if="reply!.response" class="whitespace-pre-wrap break-words rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text }}</pre>
+          <p v-if="s.clipped" class="mb-2 text-caption text-fg-muted" data-test="body-clipped">{{ t('usage.body.clippedReply') }}</p>
+          <pre v-if="reply!.response" class="whitespace-pre-wrap break-words rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text }}<template v-if="s.clipped">{{ '\n…' }}</template></pre>
           <p v-else class="text-body text-fg-muted" data-test="reply-empty">{{ t('usage.body.replyEmpty') }}</p>
         </template>
 
@@ -42,9 +43,11 @@
               </GxButton>
             </div>
           </div>
-          <GxAlert v-if="s.truncated" type="warning" class="mb-2" data-test="body-truncated">{{ t('usage.body.truncated', { stored: bytesLabel(utf8Length(s.stored)), size: bytesLabel(s.bytes) }) }}</GxAlert>
+          <GxAlert v-if="s.truncated" type="warning" class="mb-2" data-test="body-truncated">{{ t('usage.body.truncated', { stored: bytesLabel(s.storedBytes), size: bytesLabel(s.bytes) }) }}</GxAlert>
+          <!-- A large body is shown in part (the tab stays responsive); copy and download above give the whole of it. -->
+          <p v-if="s.clipped" class="mb-2 text-caption text-fg-muted" data-test="body-clipped">{{ t('usage.body.clipped', { size: bytesLabel(s.storedBytes) }) }}</p>
           <p v-if="s.omitted" class="text-body text-fg-muted" data-test="body-omitted">{{ s.omitted }}</p>
-          <pre v-else class="overflow-x-auto rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text ?? t('usage.body.noData') }}</pre>
+          <pre v-else class="overflow-x-auto rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text ?? t('usage.body.noData') }}<template v-if="s.clipped">{{ '\n…' }}</template></pre>
 
           <!-- The end of a cut-off stream is its own block: what lies between it and the part above was not stored. -->
           <div v-if="s.part === 'response' && d.response_body_tail" class="mt-4" data-test="body-tail-block">
@@ -66,7 +69,7 @@ import { CopyButton } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import type { BodyState } from './callBody'
 import { assembleCallStreamReply } from './callStreamReply'
-import { renderPayload, sortedHeaders } from './payload'
+import { BODY_DISPLAY_LIMIT, head, renderPayload, renderPayloadBounded, sortedHeaders, utf8Length } from './payload'
 import { downloadText } from './usageExport'
 import { bytesLabel } from './usageLabels'
 
@@ -124,19 +127,25 @@ interface Section {
   key: string
   kind: 'payload' | 'reply'
   title: string
-  /** The block's text (renderPayload); null = 无数据. */
+  /** The block's text (renderPayload, at most BODY_DISPLAY_LIMIT characters of it); null = 无数据. */
   text: string | null
+  /** The text is only the first part of the view (a large body): said above the block. */
+  clipped: boolean
   /** A body (not headers): its size, copy / download and the truncation notice. */
   part?: Part
   stored: string
+  /** Bytes of `stored` (counted once: a body can be some 20 MB). */
+  storedBytes: number
   bytes: number
   truncated: boolean
   omitted: string
 }
 
-const encoder = new TextEncoder()
-/** Bytes the stored text takes (the server counts the body in bytes, not characters). */
-const utf8Length = (s: string): number => encoder.encode(s).length
+/**
+ * The most of a streamed response the 拼接回复 is assembled from. Beyond it the reply is made from the first part
+ * and marked incomplete, like a body the store cut off.
+ */
+const REPLY_INPUT_LIMIT = 4 * BODY_DISPLAY_LIMIT
 
 /** Why a body is not there (only said for a side that has nothing stored). */
 function omittedText(stored: string): string {
@@ -150,29 +159,33 @@ function omittedText(stored: string): string {
  * incomplete); null for a call that did not stream, or whose answer is not an event stream (a JSON error to a
  * streaming request), and then there is no such block.
  */
-const reply = computed(() => (d.value?.stream ? assembleCallStreamReply(d.value.response_body, d.value.response_body_truncated) : null))
+const reply = computed(() => {
+  const b = d.value
+  if (!b?.stream) return null
+  const body = b.response_body ?? ''
+  const cut = body.length > REPLY_INPUT_LIMIT
+  return assembleCallStreamReply(cut ? head(body, REPLY_INPUT_LIMIT) : body, b.response_body_truncated || cut)
+})
 
 const sections = computed<Section[]>(() => {
   const b = d.value
   if (!b) return []
-  const headers = (key: string, title: string, map: Record<string, string>): Section => ({ key, kind: 'payload', title, text: renderPayload(sortedHeaders(map)), stored: '', bytes: 0, truncated: false, omitted: '' })
-  const body = (part: Part, title: string, stored: string, bytes: number, truncated: boolean): Section => ({
-    key: `${part}-body`,
-    kind: 'payload',
-    title,
-    text: renderPayload(stored),
-    part,
-    stored,
-    bytes,
-    truncated,
-    omitted: omittedText(stored)
-  })
+  const plain = { stored: '', storedBytes: 0, bytes: 0, truncated: false, omitted: '' }
+  const headers = (key: string, title: string, map: Record<string, string>): Section => ({ key, kind: 'payload', title, text: renderPayload(sortedHeaders(map)), clipped: false, ...plain })
+  const body = (part: Part, title: string, stored: string, bytes: number, truncated: boolean): Section => {
+    const view = renderPayloadBounded(stored)
+    const storedBytes = truncated || view.clipped ? utf8Length(stored) : 0
+    return { key: `${part}-body`, kind: 'payload', title, text: view.text, clipped: view.clipped, part, stored, storedBytes, bytes, truncated, omitted: omittedText(stored) }
+  }
   const r = reply.value
+  // The reply is an object made from at most REPLY_INPUT_LIMIT of the stream; its view is bounded like a body's.
+  const replyText = r ? renderPayload(r.response) : null
+  const replyView = { text: replyText === null ? null : head(replyText, BODY_DISPLAY_LIMIT), clipped: (replyText?.length ?? 0) > BODY_DISPLAY_LIMIT }
   return [
     headers('request-header', t('usage.body.section.requestHeader'), b.request_header),
     body('request', t('usage.body.section.requestBody'), b.request_body ?? '', b.request_body_bytes, b.request_body_truncated === true),
     headers('response-header', t('usage.body.section.responseHeader'), b.response_header),
-    ...(r ? [{ key: 'stream-reply', kind: 'reply' as const, title: t('usage.body.section.streamReply'), text: renderPayload(r.response), stored: '', bytes: 0, truncated: false, omitted: '' }] : []),
+    ...(r ? [{ key: 'stream-reply', kind: 'reply' as const, title: t('usage.body.section.streamReply'), text: replyView.text, clipped: replyView.clipped, ...plain }] : []),
     body('response', t('usage.body.section.responseBody'), b.response_body ?? '', b.response_body_bytes, b.response_body_truncated === true)
   ]
 })

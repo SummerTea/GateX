@@ -7,7 +7,7 @@ import { formatDate } from '@/components/house'
 import { effectiveRange } from '../usageFilters'
 import { toTeamRecordParams } from '../usageSource'
 import { $, $$, btn, click, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
-import { cellsOf, headers, labelFor, openUsage, readBlob, tableRows } from './usageHelpers'
+import { cellsOf, columnOf, currentPage, headers, labelFor, openUsage, pagerNext, pagerPage, pagerPrev, readBlob, tableRows, titlesOf } from './usageHelpers'
 
 vi.setConfig({ testTimeout: 20000 })
 
@@ -80,6 +80,11 @@ describe('调用明细: the scope switch per role', () => {
       ['团队', '/usage/team'],
       ['全平台', '/usage/all']
     ])
+    // AIStack's 120px items from sm up; below it each takes its content's width, so a phone holds all three
+    const items = $$('[data-test=usage-scope] [data-test=scope-item]').map((i) => i.className.split(/\s+/))
+    expect(items).toHaveLength(3)
+    for (const c of items) expect([c.includes('sm:min-w-[120px]'), c.includes('min-w-[120px]')]).toEqual([true, false])
+    expect($('[data-test=usage-scope]')!.className.split(/\s+/)).toContain('max-w-full')
     click($('[data-test=scope-all]'))
     await waitFor(() => platformCalls().length === 1)
     expect(router.currentRoute.value.path).toBe('/usage/all')
@@ -100,19 +105,25 @@ describe('调用明细: the scope switch per role', () => {
 })
 
 describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () => {
-  it('asks the own team for the last seven days, newest first; the table adds 成员 and 团队; the strip is the team totals', async () => {
+  it('asks the own team for the last seven days, newest first, with the count; AIStack\'s columns but the upstream side; the strip is the team totals', async () => {
     await open('alice@gatex.dev', '/usage/team')
     expect(recordCalls()).toHaveLength(1)
     expect(recordCalls()[0].url).toBe('/gatex/team/teams/2/usage-records')
-    expect(recordCalls()[0].params).toMatchObject({ start: range().from, end: range().to, page_size: 20, sort_order: 'desc' })
+    expect(recordCalls()[0].params).toMatchObject({ start: range().from, end: range().to, page_size: 20, sort_order: 'desc', with_total: 1 })
     expect(typeof recordCalls()[0].params.timezone).toBe('string')
-    for (const k of ['cursor', 'subtree', 'member_id', 'model', 'request_id', 'stream', 'billing_type', 'with_total']) expect(recordCalls()[0].params).not.toHaveProperty(k)
-    expect(headers()).toEqual(['时间', '成员', '团队', '模型', '密钥', '类型', '计费', '输入 Token', '输出 Token', '缓存 Token', '费用', '耗时', '操作'])
+    for (const k of ['cursor', 'subtree', 'member_id', 'model', 'request_id', 'response_id', 'stream', 'billing_type']) expect(recordCalls()[0].params).not.toHaveProperty(k)
+    // a team administrator never sees the serving account (模型供应商)
+    expect(headers()).toEqual(['时间', '请求 ID', '响应 ID', 'API Key', '模型', '套餐', '计费类型', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作'])
     expect(tableRows()).toHaveLength(20)
-    // name over e-mail in one cell
-    const people = new Set(tableRows().map((r) => cellsOf(r)[1].replace(/\s+/g, '')))
-    expect([...people].sort()).toEqual(['Alicealice@gatex.dev', 'Davedave@gatex.dev'])
-    expect(new Set(tableRows().map((r) => cellsOf(r)[2]))).toEqual(new Set(['研发中心']))
+    // the name on one line, the address on hover (AIStack UserIdentityCell)
+    expect(new Set(columnOf('user'))).toEqual(new Set(['Alice', 'Dave']))
+    expect(new Set(titlesOf('user'))).toEqual(new Set(['alice@gatex.dev', 'dave@gatex.dev']))
+    expect(new Set(columnOf('team'))).toEqual(new Set(['研发中心']))
+    // the response id and status the GateX list carries; an old row without them says —
+    expect(columnOf('response').some((x) => /^(chatcmpl-|msg_|resp_)/.test(x))).toBe(true)
+    expect(columnOf('status').every((x) => x === '200' || x === '—')).toBe(true)
+    // AIStack's footer: the count and the pages
+    expect($('[data-test=usage-pagination] [data-test=pagination-total]')!.textContent).toMatch(/^共 \d+ 条$/)
 
     await waitFor(() => totalCalls().length === 1 && $('[data-test=usage-stats]')!.textContent!.includes('成员数'))
     expect(totalCalls()[0].url).toBe('/gatex/team/teams/2/usage')
@@ -124,7 +135,7 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
   })
 
   it('every filter of a deep link reaches the request', async () => {
-    await open('alice@gatex.dev', '/usage/team?team=3&subtree=1&member=4&model=gpt-4o&request=req_4_0001&stream=0&billing=0&range_from=2026-01-01&range_to=2026-03-31')
+    await open('alice@gatex.dev', '/usage/team?team=3&subtree=1&member=4&model=gpt-4o&request=req_4_0001&response=CMPL&stream=0&billing=0&range_from=2026-01-01&range_to=2026-03-31')
     expect(recordCalls()[0].url).toBe('/gatex/team/teams/3/usage-records')
     expect(recordCalls()[0].params).toMatchObject({
       start: '2026-01-01',
@@ -133,9 +144,28 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
       member_id: 4,
       model: 'gpt-4o',
       request_id: 'req_4_0001',
+      response_id: 'CMPL',
       stream: 0,
       billing_type: 0
     })
+  })
+
+  it('请求 ID and 响应 ID sit in the first row; the response id is a part of it, the request id is sent as typed', async () => {
+    await open('alice@gatex.dev', '/usage/team')
+    expect($('[data-test=query-filter-more] [data-test=response-filter]')).toBeNull()
+    setInput($<HTMLInputElement>('[data-test=response-filter]'), ' MOCK000110 ')
+    setInput($<HTMLInputElement>('[data-test=request-filter]'), '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')
+    const idle = () => $('[data-test=usage-table]')!.getAttribute('aria-busy') === 'false'
+    click($('[data-test=qf-search]'))
+    await waitFor(() => recordCalls().length === 2 && idle())
+    // the bare id the list shows and copies is sent as typed (the server also matches it as `client:` + it)
+    expect(recordCalls()[1].params).toMatchObject({ response_id: 'MOCK000110', request_id: '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b' })
+    setInput($<HTMLInputElement>('[data-test=request-filter]'), '')
+    click($('[data-test=qf-search]'))
+    // (the rows of the answer, not those still on screen while it loads)
+    await waitFor(() => recordCalls().length === 3 && idle() && tableRows().length > 0)
+    expect(recordCalls()[2].params).not.toHaveProperty('request_id')
+    expect(columnOf('response').every((x) => x.toLowerCase().includes('mock000110'))).toBe(true)
   })
 
   it('含下级, the member select, the request id, the model and the two selects each reach the request', async () => {
@@ -151,11 +181,9 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     await pickOption(labelFor('成员'), 'Bob（bob@gatex.dev）')
     await waitFor(() => recordCalls().length === 3)
     expect(recordCalls()[2].params).toMatchObject({ member_id: 4, subtree: 1 })
-    await waitFor(() => tableRows().length > 0 && tableRows().every((r) => cellsOf(r)[1].includes('bob@gatex.dev')))
-    expect(new Set(tableRows().map((r) => cellsOf(r)[2]))).toEqual(new Set(['平台组']))
+    await waitFor(() => tableRows().length > 0 && titlesOf('user').every((x) => x === 'bob@gatex.dev'))
+    expect(new Set(columnOf('team'))).toEqual(new Set(['平台组']))
 
-    click($('[data-test=qf-more]'))
-    await flushPromises()
     setInput($<HTMLInputElement>(`#${labelFor('请求 ID')}`), ' req_4_0002 ')
     setInput($<HTMLInputElement>(`#${labelFor('模型')}`), 'claude-sonnet-4')
     click($('[data-test=qf-search]'))
@@ -217,33 +245,70 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
 
   it('cursor paging: next sends the cursor of the page before, back the one already used; no page number in the URL', async () => {
     const { router } = await open('alice@gatex.dev', '/usage/team')
-    expect($('[data-test=cursor-pager] span')!.textContent!.trim()).toBe('第 1 页')
-    const first = tableRows().map((r) => cellsOf(r).join('|'))
-    click($('[data-test=pager-next]'))
-    click($('[data-test=pager-next]')) // a double click moves one page
-    await waitFor(() => recordCalls().length === 2 && $('[data-test=cursor-pager] span')!.textContent!.trim() === '第 2 页')
-    await waitFor(() => !($('[data-test=pager-next]') as HTMLButtonElement).disabled)
+    expect(currentPage()).toBe('1')
+    // keyset paging reaches the pages visited and the next one, not a jump further
+    expect(pagerPage(2)!.disabled).toBe(false)
+    expect(pagerPage(3)!.disabled).toBe(true)
+    const first = tableRows().map((r) => cellsOf(r).slice(1).join('|'))
+    click(pagerNext())
+    click(pagerNext()) // a double click moves one page
+    const idle = () => $('[data-test=usage-table]')!.getAttribute('aria-busy') === 'false'
+    await waitFor(() => recordCalls().length === 2 && currentPage() === '2' && idle())
+    await waitFor(() => !pagerNext().disabled)
     expect(recordCalls()).toHaveLength(2)
     const c1 = String(recordCalls()[1].params.cursor)
     expect(atob(c1)).toMatch(/^d\d+\.\d+$/)
-    expect(tableRows().map((r) => cellsOf(r).join('|'))).not.toEqual(first)
+    expect(recordCalls()[1].params).not.toHaveProperty('with_total') // the count of the first page is kept
+    expect(tableRows().map((r) => cellsOf(r).slice(1).join('|'))).not.toEqual(first)
+    expect($('[data-test=pagination-total]')!.textContent).toMatch(/^共 \d+ 条$/)
 
-    click($('[data-test=pager-next]'))
-    await waitFor(() => recordCalls().length === 3)
-    await waitFor(() => !($('[data-test=pager-prev]') as HTMLButtonElement).disabled)
+    click(pagerNext())
+    await waitFor(() => recordCalls().length === 3 && idle())
     const c2 = String(recordCalls()[2].params.cursor)
     expect(c2).not.toBe(c1)
 
-    click($('[data-test=pager-prev]'))
-    await waitFor(() => recordCalls().length === 4)
+    click(pagerPrev())
+    await waitFor(() => recordCalls().length === 4 && idle())
     expect(recordCalls()[3].params.cursor).toBe(c1)
-    await waitFor(() => !($('[data-test=pager-prev]') as HTMLButtonElement).disabled)
-    click($('[data-test=pager-prev]'))
-    await waitFor(() => recordCalls().length === 5)
+    // a page number already visited goes straight there
+    click(pagerPage(1)!)
+    await waitFor(() => recordCalls().length === 5 && idle())
     expect(recordCalls()[4].params).not.toHaveProperty('cursor')
-    await waitFor(() => tableRows().map((r) => cellsOf(r).join('|')).join() === first.join())
+    await waitFor(() => tableRows().map((r) => cellsOf(r).slice(1).join('|')).join() === first.join())
     expect(router.currentRoute.value.query).toEqual({})
     expect(totalCalls()).toHaveLength(1) // paging does not change the totals
+  })
+
+  it('the count is asked once per query: the way back to page 1, a sort and a page size keep it; 搜索 and a filter change count again', async () => {
+    const { router } = await open('alice@gatex.dev', '/usage/team')
+    const idle = () => $('[data-test=usage-table]')!.getAttribute('aria-busy') === 'false'
+    const counted = () => recordCalls().map((c) => c.params.with_total === 1)
+    const shownTotal = () => $('[data-test=pagination-total]')?.textContent
+    const total = shownTotal()
+    expect(total).toMatch(/^共 \d+ 条$/)
+    click(pagerNext())
+    await waitFor(() => recordCalls().length === 2 && idle())
+    click(pagerPage(1)!)
+    await waitFor(() => recordCalls().length === 3 && idle())
+    // oldest first, and back
+    click($$('[data-test=usage-table] thead th')[0])
+    await waitFor(() => recordCalls().length === 4 && idle())
+    expect(recordCalls()[3].params.sort_order).toBe('asc')
+    click($$('[data-test=usage-table] thead th')[0])
+    await waitFor(() => recordCalls().length === 5 && idle())
+    // a page size (the URL key the page-size select writes)
+    await router.push({ query: { ...router.currentRoute.value.query, page_size: '50' } })
+    await waitFor(() => recordCalls().length === 6 && idle())
+    expect(recordCalls()[5].params.page_size).toBe(50)
+    expect(counted()).toEqual([true, false, false, false, false, false])
+    expect(shownTotal()).toBe(total)
+
+    click($('[data-test=qf-search]'))
+    await waitFor(() => recordCalls().length === 7 && idle())
+    setInput($<HTMLInputElement>('[data-test=request-filter]'), 'req_4_0002')
+    click($('[data-test=qf-search]'))
+    await waitFor(() => recordCalls().length === 8 && idle())
+    expect(counted().slice(6)).toEqual([true, true])
   })
 
   it('a query that takes too long (503 GATEX_USAGE_QUERY_TIMEOUT) says to narrow the range or the filters, with retry', async () => {
@@ -252,7 +317,7 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     )
     await waitFor(() => !!$('[data-test=list-error]'))
     expect($('[data-test=list-error]')!.textContent).toContain('查询超时，请缩小时间范围或增加筛选条件')
-    expect($('[data-test=cursor-pager]')).toBeNull()
+    expect($('[data-test=cursor-pager], [data-test=usage-pagination]')).toBeNull()
     click(btn('重试', $('[data-test=usage-table]')!))
     await waitFor(() => recordCalls().length === 2 && tableRows().length === 20)
     expect(recordCalls()[1].params.subtree).toBe(1)
@@ -261,8 +326,9 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
   it('the same timeout on a later page keeps the way back', async () => {
     await open('alice@gatex.dev', '/usage/team')
     setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage-records', status: 503, body: { code: 503, message: 'x', reason: 'GATEX_USAGE_QUERY_TIMEOUT' }, times: 1 })
-    click($('[data-test=pager-next]'))
+    click(pagerNext())
     await waitFor(() => !!$('[data-test=list-error]'))
+    // a failed page has no count: the footer is 上一页 / 下一页, and only the way back is open
     expect(($('[data-test=pager-next]') as HTMLButtonElement).disabled).toBe(true)
     click($('[data-test=pager-prev]'))
     await waitFor(() => recordCalls().length === 3 && tableRows().length === 20)
@@ -271,20 +337,20 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
 
   it('a cursor the server no longer accepts (400 GATEX_INVALID_CURSOR): the list starts over from the first page, not a retry with the dead cursor', async () => {
     await open('alice@gatex.dev', '/usage/team')
-    const first = tableRows().map((r) => cellsOf(r).join('|'))
+    const first = tableRows().map((r) => cellsOf(r).slice(1).join('|'))
     setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage-records', status: 400, body: { code: 400, message: 'invalid cursor', reason: 'GATEX_INVALID_CURSOR' }, times: 1 })
-    click($('[data-test=pager-next]'))
+    click(pagerNext())
     await waitFor(() => recordCalls().length === 3)
     expect(typeof recordCalls()[1].params.cursor).toBe('string') // the refused request
     expect(recordCalls()[2].params).not.toHaveProperty('cursor') // the restart
-    await waitFor(() => $('[data-test=cursor-pager] span')!.textContent!.trim() === '第 1 页' && tableRows().length === 20)
+    await waitFor(() => currentPage() === '1' && tableRows().length === 20)
     expect($('[data-test=list-error]')).toBeNull()
-    expect(tableRows().map((r) => cellsOf(r).join('|'))).toEqual(first)
-    expect(($('[data-test=pager-prev]') as HTMLButtonElement).disabled).toBe(true)
+    expect(tableRows().map((r) => cellsOf(r).slice(1).join('|'))).toEqual(first)
+    expect(pagerPrev().disabled).toBe(true)
   })
 
   it('an inverted range is refused before any request (the same check as the dashboard)', () => {
-    const f = { team: null, subtree: false, member: null, model: '', request: '', stream: '', billing: '' } as const
+    const f = { team: null, subtree: false, member: null, model: '', request: '', response: '', stream: '', billing: '' } as const
     expect(() => toTeamRecordParams({ ...f, range: { from: '2026-11-20', to: '2026-11-01' } })).toThrow(expect.objectContaining({ message: '开始日期不能晚于结束日期' }))
     expect(() => toTeamRecordParams({ ...f, range: { from: '2026-01-01', to: '2026-11-01' } })).toThrow(expect.objectContaining({ message: '时间范围不能超过 93 天' }))
     expect(toTeamRecordParams({ ...f, range: { from: '2026-11-01', to: '2026-11-01' } })).toMatchObject({ start: '2026-11-01', end: '2026-11-01' })
@@ -343,7 +409,7 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
       expect(calls[0].params).not.toHaveProperty('cursor')
       calls.slice(1).forEach((c) => expect(typeof c.params.cursor).toBe('string'))
       const lines = (await readBlob(blobs[0])).trim().split('\r\n')
-      expect(lines[0].startsWith('时间,成员,成员邮箱,团队,请求ID,模型,密钥')).toBe(true)
+      expect(lines[0].startsWith('时间,成员,成员邮箱,团队,请求ID,响应ID,状态码,模型,密钥')).toBe(true)
       expect(lines.length).toBeGreaterThan(20)
       expect(lines.slice(1).every((l) => /,(alice|dave)@gatex\.dev,研发中心（rd）,req_/.test(l) && l.includes(',同步,'))).toBe(true)
       expect(new Set(lines.slice(1).map((l) => l.split(',')[4])).size).toBe(lines.length - 1) // no row twice

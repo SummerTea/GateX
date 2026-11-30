@@ -1,66 +1,104 @@
 import { reactive } from 'vue'
 
 /**
- * The columns of the platform call list, in their default order. `time` and `actions` are always shown. The default
- * set (time, user, team, model, key, Token, cost, duration) fits a 1440-wide window without scrolling sideways; the
- * upstream side and the rest are one click away in 列设置.
+ * The columns of the call list (AIStack's call-details table), in their default order, every scope's: a scope shows
+ * the ones it has data for (SCOPE_COLUMNS). `time` and `actions` are always shown and never move. The widths are the
+ * inner widths of the cells (each cell adds 24px of padding): AIStack's column widths less that padding. The `hidden`
+ * ones are GateX's own (AIStack has no such column), off by default and one click away in 列设置.
  */
-export const PLATFORM_COLUMNS = [
-  { key: 'time', width: 148, fixed: true },
-  { key: 'user', width: 152 },
-  { key: 'team', width: 96 },
-  { key: 'model', width: 132 },
+export const USAGE_COLUMNS = [
+  { key: 'time', width: 156, fixed: true },
+  { key: 'request', width: 196 },
+  { key: 'response', width: 196 },
+  { key: 'key', width: 116 },
+  { key: 'model', width: 216 },
   { key: 'upstream', width: 196, hidden: true },
-  { key: 'key', width: 80 },
-  { key: 'account', width: 136, hidden: true },
-  { key: 'group', width: 112, hidden: true },
-  { key: 'kind', width: 84, hidden: true },
-  { key: 'billing', width: 112, hidden: true },
-  { key: 'tokens', width: 124, align: 'right' },
-  { key: 'cost', width: 80, align: 'right' },
-  { key: 'ttft', width: 64, hidden: true, align: 'right' },
-  { key: 'duration', width: 60, align: 'right' },
-  { key: 'ip', width: 136, hidden: true },
-  { key: 'actions', width: 32, fixed: true }
-] as const satisfies ReadonlyArray<{ key: string; width: number; fixed?: boolean; hidden?: boolean; align?: 'right' }>
+  { key: 'account', width: 156 },
+  { key: 'package', width: 116 },
+  { key: 'group', width: 116, hidden: true },
+  { key: 'billing', width: 76 },
+  { key: 'mode', width: 76, hidden: true },
+  { key: 'user', width: 116 },
+  { key: 'team', width: 136 },
+  { key: 'ip', width: 156 },
+  { key: 'status', width: 66 },
+  { key: 'stream', width: 76 },
+  { key: 'kind', width: 76, hidden: true },
+  { key: 'ttft', width: 96 },
+  { key: 'duration', width: 76 },
+  { key: 'tokens', width: 216 },
+  { key: 'cost', width: 116 },
+  { key: 'actions', width: 64, fixed: true }
+] as const satisfies ReadonlyArray<{ key: string; width: number; fixed?: boolean; hidden?: boolean }>
+
+export type UsageColumnKey = (typeof USAGE_COLUMNS)[number]['key']
+export type UsageScope = 'mine' | 'team' | 'all'
+
+const ALL_KEYS = USAGE_COLUMNS.map((c) => c.key) as UsageColumnKey[]
+const without = (...gone: UsageColumnKey[]): UsageColumnKey[] => ALL_KEYS.filter((k) => !gone.includes(k))
+
+/**
+ * The columns each scope has data for.
+ * - 团队: no serving account and no upstream model (a team administrator never sees the upstream side).
+ * - 我的: the rows are the viewer's own, so there is no person, team or serving account to name. The response id and
+ *   status code are looked up from GateX after each page (upstream's GET /usage carries neither).
+ */
+export const SCOPE_COLUMNS: Record<UsageScope, UsageColumnKey[]> = {
+  all: ALL_KEYS,
+  team: without('account', 'upstream'),
+  mine: without('account', 'upstream', 'user', 'team')
+}
 
 /**
  * Where a list keeps its column settings. The version is part of the key: settings stored under an earlier default
- * set (v1 showed the upstream side and was wider than the window) are not read back.
+ * set are read once through LEGACY_COLUMNS, not as they stand.
  */
-export const PLATFORM_COLUMNS_STORAGE_KEY = 'gatex.usage.platform.columns.v2'
+export const COLUMNS_STORAGE_KEYS: Record<UsageScope, string> = {
+  all: 'gatex.usage.platform.columns.v3',
+  team: 'gatex.usage.team.columns.v1',
+  mine: 'gatex.usage.mine.columns.v1'
+}
 
-export type PlatformColumnKey = (typeof PLATFORM_COLUMNS)[number]['key']
+/**
+ * The platform list's earlier settings. v2 (the eight-column default set) is carried over once when v3 has nothing
+ * yet: the columns the user showed or hid there and the widths dragged (fromV2), then it is removed. v1 (the upstream
+ * side shown, wider than the window) is removed unread.
+ */
+const LEGACY_COLUMNS: Record<string, { v2: string; dropped: string[] }> = {
+  [COLUMNS_STORAGE_KEYS.all]: { v2: 'gatex.usage.platform.columns.v2', dropped: ['gatex.usage.platform.columns.v1'] }
+}
+const V2_ORDER: UsageColumnKey[] = ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions']
+const V2_HIDDEN: UsageColumnKey[] = ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'ip']
+
 export const COLUMN_MIN_WIDTH = 56
 export const COLUMN_MAX_WIDTH = 640
 
 export interface ColumnSettings {
-  /** Every column key, in display order. */
-  order: PlatformColumnKey[]
-  hidden: PlatformColumnKey[]
-  widths: Partial<Record<PlatformColumnKey, number>>
+  /** Every column key of the list, in display order. */
+  order: UsageColumnKey[]
+  hidden: UsageColumnKey[]
+  widths: Partial<Record<UsageColumnKey, number>>
 }
 
-const KEYS = PLATFORM_COLUMNS.map((c) => c.key) as PlatformColumnKey[]
-const isKey = (k: unknown): k is PlatformColumnKey => typeof k === 'string' && (KEYS as string[]).includes(k)
-export const defaultWidth = (k: PlatformColumnKey): number => PLATFORM_COLUMNS.find((c) => c.key === k)!.width
-export const isFixed = (k: PlatformColumnKey): boolean => !!(PLATFORM_COLUMNS.find((c) => c.key === k) as { fixed?: boolean }).fixed
-export const alignOf = (k: PlatformColumnKey): 'left' | 'right' => ((PLATFORM_COLUMNS.find((c) => c.key === k) as { align?: 'right' }).align ?? 'left')
+const spec = (k: UsageColumnKey) => USAGE_COLUMNS.find((c) => c.key === k) as { width: number; fixed?: boolean; hidden?: boolean }
+export const defaultWidth = (k: UsageColumnKey): number => spec(k).width
+export const isFixed = (k: UsageColumnKey): boolean => !!spec(k).fixed
 
-export function defaultSettings(): ColumnSettings {
-  return { order: [...KEYS], hidden: PLATFORM_COLUMNS.filter((c) => (c as { hidden?: boolean }).hidden).map((c) => c.key), widths: {} }
+export function defaultSettings(keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
+  return { order: [...keys], hidden: keys.filter((k) => spec(k).hidden), widths: {} }
 }
 
 /**
- * What was stored, made whole: unknown keys dropped, columns added since appended in their default place
- * (before `actions`), widths clamped. Anything unreadable falls back to the defaults.
+ * What was stored, made whole for the list's `keys`: unknown keys dropped, columns added since appended in their
+ * default place (before `actions`), widths clamped. Anything unreadable falls back to the defaults.
  */
-export function sanitise(raw: unknown): ColumnSettings {
-  const def = defaultSettings()
+export function sanitise(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
+  const def = defaultSettings(keys)
   if (!raw || typeof raw !== 'object') return def
+  const isKey = (k: unknown): k is UsageColumnKey => typeof k === 'string' && (keys as string[]).includes(k)
   const r = raw as Partial<Record<keyof ColumnSettings, unknown>>
   const order = Array.isArray(r.order) ? [...new Set(r.order.filter(isKey))] : []
-  for (const k of KEYS) if (!order.includes(k)) order.push(k)
+  for (const k of keys) if (!order.includes(k)) order.push(k)
   // The fixed columns keep their place: time first, actions last.
   const middle = order.filter((k) => !isFixed(k))
   const hidden = Array.isArray(r.hidden) ? [...new Set(r.hidden.filter(isKey))].filter((k) => !isFixed(k)) : def.hidden
@@ -73,8 +111,27 @@ export function sanitise(raw: unknown): ColumnSettings {
   return { order: ['time', ...middle, 'actions'], hidden, widths }
 }
 
+/**
+ * v2 settings made v3 ones: only what the user changed against v2's defaults is carried, on the columns both sets
+ * have; everything else is v3's default (so a v2 default does not hide a column v3 shows). A column shown or hidden
+ * against v2's default stays so, and a dragged width is kept. The order is v3's (AIStack's): v2's order was its own,
+ * and one move there would carry the whole of it.
+ */
+export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
+  const def = defaultSettings(keys)
+  if (!raw || typeof raw !== 'object') return def
+  const r = raw as Partial<Record<keyof ColumnSettings, unknown>>
+  const shared = (k: unknown): k is UsageColumnKey => typeof k === 'string' && V2_ORDER.includes(k as UsageColumnKey) && keys.includes(k as UsageColumnKey)
+  let hidden = def.hidden
+  if (Array.isArray(r.hidden)) {
+    const was = new Set(r.hidden.filter(shared))
+    hidden = keys.filter((k) => (shared(k) && was.has(k) !== V2_HIDDEN.includes(k) ? was.has(k) : def.hidden.includes(k)))
+  }
+  return sanitise({ order: def.order, hidden, widths: r.widths }, keys)
+}
+
 /** Moves `key` to index `to` of the order; the fixed columns (first and last) never move and nothing passes them. */
-export function moved(order: PlatformColumnKey[], key: PlatformColumnKey, to: number): PlatformColumnKey[] {
+export function moved(order: UsageColumnKey[], key: UsageColumnKey, to: number): UsageColumnKey[] {
   if (isFixed(key)) return order
   const rest = order.filter((k) => k !== key)
   const at = Math.min(Math.max(1, to), rest.length - 1)
@@ -90,13 +147,30 @@ function read(storageKey: string): unknown {
   }
 }
 
+/** The stored settings of a list, its earlier ones carried over (and removed) the first time (LEGACY_COLUMNS). */
+function initialSettings(storageKey: string, keys: UsageColumnKey[]): ColumnSettings {
+  const current = read(storageKey)
+  const legacy = LEGACY_COLUMNS[storageKey]
+  if (!legacy) return sanitise(current, keys)
+  const old = current === null ? read(legacy.v2) : null
+  const state = current !== null ? sanitise(current, keys) : old !== null ? fromV2(old, keys) : defaultSettings(keys)
+  try {
+    if (old !== null) window.localStorage.setItem(storageKey, JSON.stringify(state))
+    for (const k of [legacy.v2, ...legacy.dropped]) window.localStorage.removeItem(k)
+  } catch {
+    /* storage not writable: read the same way next time */
+  }
+  return state
+}
+
 /**
  * The column settings of a list, kept in this browser (localStorage under `storageKey`): what is shown, in which
- * order and how wide. Storage that cannot be read or written leaves the defaults working. Every change is written
- * when it is made, except a width being dragged: that one is written once, when the drag ends (`save`).
+ * order and how wide, among the list's `keys`. Storage that cannot be read or written leaves the defaults working.
+ * Every change is written when it is made, except a width being dragged: that one is written once, when the drag
+ * ends (`save`).
  */
-export function useColumnSettings(storageKey: string) {
-  const state = reactive<ColumnSettings>(sanitise(read(storageKey)))
+export function useColumnSettings(storageKey: string, keys: UsageColumnKey[] = ALL_KEYS) {
+  const state = reactive<ColumnSettings>(initialSettings(storageKey, keys))
   function save(): void {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(state))
@@ -105,24 +179,24 @@ export function useColumnSettings(storageKey: string) {
     }
   }
   function reset(): void {
-    Object.assign(state, defaultSettings())
+    Object.assign(state, defaultSettings(keys))
     save()
   }
-  function toggle(k: PlatformColumnKey, shown: boolean): void {
+  function toggle(k: UsageColumnKey, shown: boolean): void {
     if (isFixed(k)) return
     state.hidden = shown ? state.hidden.filter((x) => x !== k) : [...new Set([...state.hidden, k])]
     save()
   }
-  function move(k: PlatformColumnKey, to: number): void {
+  function move(k: UsageColumnKey, to: number): void {
     state.order = moved(state.order, k, to)
     save()
   }
   /** `persist: false` while dragging; the drag calls `save` when it ends. */
-  function setWidth(k: PlatformColumnKey, w: number, persist = true): void {
+  function setWidth(k: UsageColumnKey, w: number, persist = true): void {
     state.widths = { ...state.widths, [k]: Math.round(Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, w))) }
     if (persist) save()
   }
-  const widthOf = (k: PlatformColumnKey): number => state.widths[k] ?? defaultWidth(k)
+  const widthOf = (k: UsageColumnKey): number => state.widths[k] ?? defaultWidth(k)
   return { state, reset, toggle, move, setWidth, widthOf, save }
 }
 export type ColumnSettingsApi = ReturnType<typeof useColumnSettings>

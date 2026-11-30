@@ -28,7 +28,7 @@
  * Every request body carries `<img src=x onerror=...>` in the user message, so a view that rendered HTML would show it.
  */
 import type { PaginatedResponse } from '../types'
-import type { AdminUsageRecord, CallBody, PlatformUsagePage, PlatformUsageRecordRaw, TeamUsagePage, TeamUsageRecordRaw, UsageRecord, UsageStats } from '../usageRecords'
+import { USAGE_EXTRAS_MAX, type AdminUsageRecord, type CallBody, type PlatformUsagePage, type PlatformUsageRecordRaw, type TeamUsagePage, type TeamUsageRecordRaw, type UsageExtras, type UsageRecord, type UsageStats } from '../usageRecords'
 import type { ModelUsage, TeamModels, TeamTrend, TrendBucket, UsageTotals } from '../team'
 import { mockAllUsageMembers, mockScopePath, mockUsageMember, mockUsageScope, type MockUsageMember, type TeamActor } from './teamData'
 import { mockOpsErrorRow } from './platformData'
@@ -74,11 +74,24 @@ const ACCOUNTS = [
   { id: 2, name: 'anthropic-pool' }
 ]
 
+/**
+ * The response id and status the client got, as the server records them: the upstream's own id form per model
+ * family (`msg_…` Anthropic, `resp_…` OpenAI responses, `chatcmpl-…` chat). Every seventh row is an old one
+ * written before either was recorded (null).
+ */
+function responseOf(r: UsageRecord): { response_id: string | null; status_code: number | null } {
+  if (r.id % 7 === 6) return { response_id: null, status_code: null }
+  const n = String(r.id).padStart(8, '0')
+  const id = r.model.startsWith('claude') ? `msg_01Mock${n}` : r.model.startsWith('gemini') ? `resp_68mock${n}` : `chatcmpl-BMock${n}`
+  return { response_id: id, status_code: 200 }
+}
+
 /** The team shape of a generated record. */
 function teamRow(r: UsageRecord, m: MockUsageMember): TeamUsageRecordRaw {
   return {
     id: r.id,
     request_id: r.request_id,
+    ...responseOf(r),
     created_at: r.created_at,
     model: r.model,
     service_tier: r.service_tier ?? null,
@@ -186,6 +199,21 @@ function platformRow(raw: TeamUsageRecordRaw, r: UsageRecord, i: number, userId:
 
 /** usage.streamExpr: WebSocket rows count as streams. */
 const effectiveStream = (r: { stream: boolean; request_type: string }) => r.stream || r.request_type === 'ws_v2'
+
+/**
+ * The `request_id` filter of both lists: the value as stored, or the gateway's `client:` id of it (the list shows and
+ * copies the bare id the client sent as X-Client-Request-Id).
+ */
+const requestMatches = (r: { request_id: string }, raw: unknown): boolean => {
+  const want = str(raw).trim()
+  return !want || r.request_id === want || r.request_id === `client:${want}`
+}
+
+/** The `response_id` filter of both lists: a case-insensitive part of the id; a row without one matches no value. */
+const responseMatches = (r: { response_id?: string | null }, raw: unknown): boolean => {
+  const want = str(raw).trim().toLowerCase()
+  return !want || (r.response_id ?? '').toLowerCase().includes(want)
+}
 
 const dayStart = (s: string): number => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : /^\d{4}-\d{2}-\d{2}T/.test(s) ? Date.parse(s) : NaN)
 
@@ -358,6 +386,10 @@ function errorBodyOf(row: { id: number; created_at: string; model: string; statu
 export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
   const fail = ctx.fail
   const bad = (m: string): never => fail(400, 'GATEX_INVALID_REQUEST', m)
+  /** Both lists refuse a request id or a response id over 255 characters, as GateX does. */
+  const idLengths = (p: Record<string, unknown>): void => {
+    for (const k of ['request_id', 'response_id']) if (str(p[k]).length > 255) bad(`${k} too long`)
+  }
 
   /** RequireTeamAdmin. */
   const admin = (c: Req): TeamActor => {
@@ -448,7 +480,8 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
     const strays = mockRecordsOf(STRAY.seed)
       .slice(0, 12)
       .map((r, i) => {
-        const raw = teamRow({ ...r, id: 900000 + i + 1, request_id: `req_svc_${String(i + 1).padStart(4, '0')}`, api_key: null, api_key_id: 9900 + (i % 2) }, STRAY_MEMBER)
+        // its client sends X-Client-Request-Id: the gateway stores the id as client:<uuid>
+        const raw = teamRow({ ...r, id: 900000 + i + 1, request_id: `client:5e1f0000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, api_key: null, api_key_id: 9900 + (i % 2) }, STRAY_MEMBER)
         return platformRow({ ...raw, member_id: 0, member_email: '', member_display_name: '', member_status: '', team_id: 0, team_code: '', team_name: '' }, r, i, STRAY.userId, STRAY.email, 0)
       })
     return [...members, ...strays]
@@ -485,6 +518,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p[k] !== undefined && !/^[1-9]\d*$/.test(str(p[k]))) bad(`invalid ${k}`)
       }
       if (p.stream !== undefined && !['0', '1', 'true', 'false'].includes(str(p.stream))) bad('invalid stream')
+      idLengths(p)
       const size = Math.min(p.page_size ? Number(p.page_size) : 20, 100)
       const cur = p.cursor ? decodeCursor(str(p.cursor), asc) : null
       if (p.cursor && !cur) fail(400, 'GATEX_INVALID_CURSOR', 'invalid cursor')
@@ -497,7 +531,8 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p.api_key_id && r.api_key_id !== Number(p.api_key_id)) return false
         if (p.group_id && r.group_id !== Number(p.group_id)) return false
         if (p.model && r.model !== str(p.model).trim()) return false
-        if (p.request_id && r.request_id !== str(p.request_id).trim()) return false
+        if (!requestMatches(r, p.request_id)) return false
+        if (!responseMatches(r, p.response_id)) return false
         if (p.stream !== undefined && effectiveStream(r) !== truthy(p.stream)) return false
         if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false
         return true
@@ -521,6 +556,27 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         page_size: size,
         ...(truthy(p.with_total) ? { total } : {})
       }
+    },
+    /**
+     * The response id and status of the caller's own calls, by request id (the upstream list 我的 reads carries
+     * neither). Comma-separated, de-duplicated, at most 100, each at most 255 characters (else 400); a bare id or
+     * `client:<id>`, echoed as sent. An id that is not one of the caller's calls is left out of the answer; an own
+     * call GateX did not observe comes back with nulls.
+     */
+    'GET /gatex/team/me/usage-extras': (c): { items: UsageExtras[] } => {
+      const a = ctx.actor(c)
+      // repeated `request_ids=`, each value also split on commas (as GateX's handler does)
+      const raw = (c.params as Record<string, unknown> | undefined)?.request_ids
+      const ids = [...new Set((Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).flatMap((v) => str(v).split(',')).map((s) => s.trim()).filter(Boolean))]
+      if (!ids.length) bad('request_ids is required')
+      if (ids.length > USAGE_EXTRAS_MAX) bad(`at most ${USAGE_EXTRAS_MAX} request ids`)
+      if (ids.some((id) => id.length > 255)) bad('request id too long')
+      const own = mockRecordsOf(a.memberId)
+      const items = ids.flatMap((id) => {
+        const r = own.find((x) => requestMatches(x, id))
+        return r ? [{ ...responseOf(r), request_id: id }] : []
+      })
+      return { items }
     },
     'GET /gatex/team/usage-records/:id': (c): TeamUsageRecordRaw => {
       const a = admin(c)
@@ -623,7 +679,9 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         return { n, lo, hi }
       })
       if (p.request_type !== undefined && !['unknown', 'sync', 'stream', 'ws_v2', 'cyber', 'live'].includes(str(p.request_type))) bad('invalid request_type')
+      if (p.stream !== undefined && !['0', '1', 'true', 'false'].includes(str(p.stream))) bad('invalid stream')
       if (p.billing_mode !== undefined && !['token', 'per_request', 'image', 'video'].includes(str(p.billing_mode))) bad('invalid filter')
+      idLengths(p)
       const ip = str(p.client_ip).trim()
       if (ip && !/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]+:[0-9a-fA-F:.]*)$/.test(ip)) bad('invalid client_ip')
       const size = Math.min(p.page_size ? Number(p.page_size) || 20 : 20, 100)
@@ -646,8 +704,10 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p.account_id !== undefined && r.account_id !== Number(p.account_id)) return false
         if (p.group_id !== undefined && r.group_id !== Number(p.group_id)) return false
         if (p.model && r.model !== str(p.model).trim()) return false
-        if (p.request_id && r.request_id !== str(p.request_id).trim()) return false
+        if (!requestMatches(r, p.request_id)) return false
+        if (!responseMatches(r, p.response_id)) return false
         if (ip && r.ip_address !== ip) return false
+        if (p.stream !== undefined && effectiveStream(r) !== truthy(p.stream)) return false
         if (p.request_type !== undefined && r.request_type !== str(p.request_type)) return false
         if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false
         if (p.billing_mode !== undefined && (r.billing_mode || 'token') !== str(p.billing_mode)) return false

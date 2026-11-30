@@ -27,6 +27,52 @@ export function renderPayload(payload: unknown): string | null {
   return String(payload)
 }
 
+/**
+ * The most characters a body block puts on screen. A stored body can be some 20 MB; text that size in the DOM (and
+ * re-indented first) stalls the tab, so a block shows at most this much of it. Copy and download still hand out the
+ * whole body.
+ */
+export const BODY_DISPLAY_LIMIT = 1024 * 1024
+
+/** `s` cut to at most `n` characters, never in the middle of a surrogate pair. */
+export function head(s: string, n: number): string {
+  if (s.length <= n) return s
+  const code = s.charCodeAt(n - 1)
+  return s.slice(0, code >= 0xd800 && code <= 0xdbff ? n - 1 : n)
+}
+
+/**
+ * The bytes `s` takes in UTF-8, counted without encoding it (a body can be some 20 MB; TextEncoder would allocate up
+ * to three times that). A lone surrogate counts as the three bytes of the U+FFFD it is encoded as.
+ */
+export function utf8Length(s: string): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
+}
+
+/**
+ * renderPayload of a body, bounded: at most `limit` characters of the view, and whether that is all of it. A JSON
+ * document is re-indented only as far as the view goes (the rest of a large one is never walked), anything else is
+ * its first `limit` characters as stored.
+ */
+export function renderPayloadBounded(payload: string | null | undefined, limit = BODY_DISPLAY_LIMIT): { text: string | null; clipped: boolean } {
+  if (payload === null || payload === undefined) return { text: null, clipped: false }
+  const text = payload.trim()
+  if (!text) return { text: null, clipped: false }
+  const json = formatJsonPrefix(text, limit)
+  if (json) return { text: json.out, clipped: json.clipped }
+  return { text: head(text, limit), clipped: text.length > limit }
+}
+
 /** Stored headers in name order (Go writes a map in key order too; this keeps a mock or an old document the same). */
 export function sortedHeaders(headers: Record<string, string> | null | undefined): Record<string, string> {
   return Object.fromEntries(Object.entries(headers ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
@@ -45,9 +91,25 @@ const MAX_DEPTH = 200
  * stays repeated, and a string keeps its escapes. Only the whitespace between tokens is replaced.
  */
 export function formatJson(text: string): string | null {
+  return formatJsonPrefix(text, Infinity)?.out ?? null
+}
+
+/** Thrown inside formatJsonPrefix once the output is long enough. */
+const FULL = Symbol('full')
+
+/**
+ * formatJson, stopping as soon as the output passes `maxOut` characters: then the first `maxOut` characters of the
+ * re-indented text, `clipped` (whether the rest is valid JSON is not known, and not looked at). `null` when the text
+ * is not JSON as far as it was read.
+ */
+export function formatJsonPrefix(text: string, maxOut: number): { out: string; clipped: boolean } | null {
   const s = text
   let i = 0
   let out = ''
+  const put = (part: string): void => {
+    out += part
+    if (out.length > maxOut) throw FULL
+  }
   const skip = (): void => {
     WHITESPACE.lastIndex = i
     WHITESPACE.test(s)
@@ -63,7 +125,7 @@ export function formatJson(text: string): string | null {
       const c = s[i]
       if (c === '"') {
         i++
-        out += s.slice(start, i)
+        put(s.slice(start, i))
         return true
       }
       if (c < ' ') return false
@@ -86,7 +148,7 @@ export function formatJson(text: string): string | null {
   function literal(): boolean {
     for (const word of ['true', 'false', 'null']) {
       if (s.startsWith(word, i)) {
-        out += word
+        put(word)
         i += word.length
         return true
       }
@@ -94,7 +156,7 @@ export function formatJson(text: string): string | null {
     NUMBER.lastIndex = i
     const m = NUMBER.exec(s)
     if (!m || m[0] === '') return false
-    out += m[0]
+    put(m[0])
     i = NUMBER.lastIndex
     return true
   }
@@ -110,37 +172,42 @@ export function formatJson(text: string): string | null {
     skip()
     if (s[i] === close) {
       i++
-      out += c + close
+      put(c + close)
       return true
     }
-    out += `${c}\n`
+    put(`${c}\n`)
     for (;;) {
-      out += pad(depth + 1)
+      put(pad(depth + 1))
       skip()
       if (c === '{') {
         if (s[i] !== '"' || !string()) return false
         skip()
         if (s[i] !== ':') return false
         i++
-        out += ': '
+        put(': ')
       }
       if (!value(depth + 1)) return false
       skip()
       if (s[i] === ',') {
         i++
-        out += ',\n'
+        put(',\n')
         continue
       }
       if (s[i] !== close) return false
       i++
-      out += `\n${pad(depth)}${close}`
+      put(`\n${pad(depth)}${close}`)
       return true
     }
   }
 
-  skip()
-  if (s[i] !== '{' && s[i] !== '[') return null
-  if (!value(0)) return null
-  skip()
-  return i === s.length ? out : null
+  try {
+    skip()
+    if (s[i] !== '{' && s[i] !== '[') return null
+    if (!value(0)) return null
+    skip()
+    return i === s.length ? { out, clipped: false } : null
+  } catch (e) {
+    if (e === FULL) return { out: head(out, maxOut), clipped: true }
+    throw e
+  }
 }

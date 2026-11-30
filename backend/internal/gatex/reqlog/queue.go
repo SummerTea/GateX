@@ -50,6 +50,10 @@ type Stats struct {
 	InflightBytes int64 // body bytes currently held by requests and the queue
 	Queued        int   // documents waiting in the queue
 	CircuitOpen   bool
+
+	// The response ids and statuses written to PostgreSQL (ResponseStore).
+	ResponseIDsWritten uint64
+	ResponseIDsDropped uint64
 }
 
 type counters struct {
@@ -62,6 +66,9 @@ type Service struct {
 	cfg Config
 	tun tuning
 	log *slog.Logger
+	// sink receives the response id and status of every identified request
+	// (nil: none are recorded). Set before the tap is installed.
+	sink ResponseSink
 
 	q        chan *document
 	inflight atomic.Int64 // bytes reserved against cfg.InflightBudgetBytes
@@ -144,7 +151,7 @@ func (s *Service) Stop(ctx context.Context) {
 
 // Stats returns the counters.
 func (s *Service) Stats() Stats {
-	return Stats{
+	st := Stats{
 		Enqueued:       s.stats.enqueued.Load(),
 		DroppedFull:    s.stats.droppedFull.Load(),
 		DroppedCircuit: s.stats.droppedCircuit.Load(),
@@ -156,6 +163,11 @@ func (s *Service) Stats() Stats {
 		Queued:         len(s.q),
 		CircuitOpen:    s.circuitIsOpen(),
 	}
+	if rs, ok := s.sink.(interface{ Stats() ResponseStats }); ok {
+		r := rs.Stats()
+		st.ResponseIDsWritten, st.ResponseIDsDropped = r.Written, r.Dropped
+	}
+	return st
 }
 
 // reserve takes n bytes of the in-flight budget; false means it is exhausted.

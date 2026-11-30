@@ -175,6 +175,9 @@ const (
 	omitMultipart = "multipart"
 	omitBudget    = "budget"
 	omitRoute     = "route"
+	// omitTooLarge: the document could not be made to fit maxDocumentBytes
+	// (only its metadata would be larger).
+	omitTooLarge = "too_large"
 )
 
 // classifyContentType maps a Content-Type value to a body class.

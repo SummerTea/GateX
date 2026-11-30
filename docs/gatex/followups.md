@@ -104,15 +104,23 @@
 | `es.number_of_replicas` | 不设 | 写进索引模板的副本数，0 到 10。不设时模板不带这个设置，用 ES 的默认值 1。单节点 ES 设 `0`。`manage_template` 关闭时无效 |
 | `index_pattern` | `sub2api-gateway-body-log-{yyyy.mm}` | AIStack 的按月索引：小写前缀（以 `-` 结尾）加 `{yyyy.mm}`，月份取文档 `@timestamp` 的 UTC 月份 |
 | `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
-| `max_request_bytes` | `262144` | 请求正文保留上限 |
-| `max_response_bytes` | `262144` | 响应正文开头保留上限；流式响应另留最后 16 KB |
-| `inflight_budget_bytes` | `67108864` | 采集中和排队中的正文总内存上限，超出时该请求不留正文 |
+| `max_request_bytes` | `20971520`（20 MB） | 请求正文保留上限，与 AIStack 的 `gateway.body_log.max_entry_mb: 20` 一致。硬上限 32 MB，配得更大按 32 MB |
+| `max_response_bytes` | `20971520`（20 MB） | 响应正文开头保留上限；流式响应另留最后 16 KB。硬上限 32 MB |
+| `inflight_budget_bytes` | `268435456`（256 MB） | 采集中和排队中的正文总内存上限，超出时该请求不留正文。默认能同时容纳约 6 个两份正文都满 20 MB 的请求；正文按实际到达的字节占用，普通请求远用不到。硬上限 4 GB |
 | `flush_interval` | `1s` | 批量写入间隔 |
-| `bulk_max_bytes` | `4194304` | 单次批量写入大小上限 |
+| `bulk_max_bytes` | `4194304` | 单次批量写入大小上限（64 KB 到 64 MB）。单个文档比它大时，先把已攒的批次发掉，这个文档单独一个请求发出，不丢 |
 | `capture_errors` | `true` | 关闭后不记录状态码 ≥ 400 的请求 |
 | `team_admin_read` | `true` | 团队管理员能否查看范围内成员的请求体。关闭后只有本人和平台管理员能看 |
 
 旧的 `index_prefix`（按天建的 `gatex-reqlog-YYYY.MM.DD`）不再使用：配了会在启动时告警并被忽略。旧的按天索引不再读取，运维确认不需要后可以直接删掉（`DELETE /gatex-reqlog-*`）。
+
+正文上限为什么这样定（2026-11-30，原来是 256 KB / 硬上限 8 MB，没有记录理由）：
+
+- 预览上的真实请求里，智能体会话一次带 16 万 token 的上下文，请求正文 500 KB 以上，256 KB 会被截断。默认值改成 AIStack 的 20 MB。
+- 一个文档同时带请求和响应两份正文，经过 JSON 转义后至少要放进一次 `_bulk` 请求，而 ES 默认 `http.max_content_length` 是 100 MB。硬上限 32 MB：两份都满是 64 MB 原文，给转义和元数据留三分之一。
+- 转义最坏能把一个字节变成 6 个（控制字符、非法 UTF-8），所以写入时还有一道兜底：编码后的文档超过 90 MB，就按超出的字节数从大的那份正文末尾截掉（截掉的原文字节数至少等于减少的编码字节数，一次就够），并标记截断；元数据本身就超过 90 MB 时两份正文都不存，`body_omitted_reason` 为 `too_large`。所以单个 `_bulk` 请求永远不超过 90 MB。运维如果把 ES 的 `http.max_content_length` 调得比 100 MB 小，大文档会被 ES 拒收（计入 `rejected`）。
+- 写入超时随请求大小放宽：10 秒加上按每秒 4 MB 传完所需的时间（90 MB 的文档约多给 22.5 秒），大文档不会因为固定的 10 秒被当成 ES 挂了而暂停采集。
+- 读取时接受的应答上限是 min(6 × 两份正文上限, 90 MB) + 1 MB；读取超时仍是 5 秒。
 
 ### 写入（与 AIStack 的差别只在通道）
 
@@ -120,7 +128,7 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 
 - 索引：`index_pattern` 的按月索引，按请求完成时间（UTC）分月。
 - 文档 `_id` 是**不带前缀的客户端请求号**（`ops_error_logs.client_request_id`；`usage_logs.request_id` 是 `client:` 加它）。
-- 字段（AIStack 的字段名）：`@timestamp` / `created_at`（完成时间）、`started_at`、`client_request_id`、`request_id`（服务端请求号，即响应头 `X-Request-Id`）、`user_id`、`api_key_id`、`group_id`、`account_id`、`platform`、`method`、`path`、`model`、`requested_model`、`upstream_model`、`status_code`、`stream`、`client_aborted`、`duration_ms`、`request_header`、`response_header`（对象）、`request_content_type`、`request_body`、`request_body_bytes`、`request_body_truncated`、`response_body`、`response_body_bytes`、`response_body_truncated`，以及 GateX 多出的 `response_body_tail`（截断的流式响应最后 16 KB）、`path_truncated`、`body_omitted_reason`。
+- 字段（AIStack 的字段名）：`@timestamp` / `created_at`（完成时间）、`started_at`、`client_request_id`、`request_id`（服务端请求号，即响应头 `X-Request-Id`）、`user_id`、`api_key_id`、`group_id`、`account_id`、`platform`、`method`、`path`、`model`、`requested_model`、`upstream_model`、`status_code`、`response_id`（发给客户端的应答里的 id，见下文「响应 ID 与状态码」；没有时不写这个字段）、`stream`、`client_aborted`、`duration_ms`、`request_header`、`response_header`（对象）、`request_content_type`、`request_body`、`request_body_bytes`、`request_body_truncated`、`response_body`、`response_body_bytes`、`response_body_truncated`，以及 GateX 多出的 `response_body_tail`（截断的流式响应最后 16 KB）、`path_truncated`、`body_omitted_reason`。
 - token 和费用不写进 ES，以 PostgreSQL 为准。
 - 索引模板（`es.manage_template` 打开时）：名字是 `gatex-` 加前缀（默认 `gatex-sub2api-gateway-body-log`），匹配 `前缀*`，优先级 200，`dynamic: false`；请求号、模型、平台是 keyword，各种 id 是 long，正文 `index: false`，请求头/响应头 `enabled: false`（只存不索引）。同一个集群里如果已有别的管道给同样的索引建了同优先级的模板，ES 会拒绝 GateX 的模板（日志里能看到），这时关掉 `manage_template`，用已有的映射。
 
@@ -129,7 +137,7 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 - 由配置开关控制，默认关闭。关闭时网关链路与上游完全一致。
 - 只记录带 API Key 的 HTTP 请求，成功和失败的都记（`capture_errors`）。WebSocket、视频、音频、实时语音、独立联网搜索的用量记录没有对应的请求详情。
 - 正文原样保存，不做脱敏；请求头只保留白名单（内容类型、`user-agent`、`anthropic-*`、`openai-beta`、`x-stainless-*` 等），任何凭据类请求头都不写，读出时再过一遍白名单。
-- 请求和响应正文各保留 256 KB，超出截断并标记；二进制和 multipart 正文只记大小和类型。
+- 请求和响应正文各保留 20 MB（与 AIStack 一致），超出截断并标记；二进制和 multipart 正文只记大小和类型。
 - 支持 Elasticsearch 7.8+、8.x 和 OpenSearch；认证用 Basic 或 API Key。默认不走代理。
 - ES 出问题不影响网关：写入超时一次（10 秒）就暂停采集 30 秒，期间的请求不记录，只计数。
 
@@ -149,7 +157,7 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 3. 团队管理员：记录的账号是自己范围内（本团队和下级团队）的成员，且 `team_admin_read` 为开。上游管理员角色的账号对团队管理员不可见，与用量记录列表一致。
 4. 其余一律 404，返回内容和"记录不存在"完全一样。没有归属用户的失败请求（没通过鉴权的）只有平台管理员能看到它"没有详情"。
 
-返回字段（AIStack `AdminUsageBodyData` 的字段名）：`client_request_id`、`request_id`、`created_at`、`started_at`、`duration_ms`、`method`、`path`、`path_truncated`、`status_code`、`stream`、`client_aborted`、`model`、`request_header`、`response_header`、`request_content_type`、`request_body_bytes`、`request_body`、`request_body_truncated`、`response_body_bytes`、`response_body`、`response_body_truncated`、`response_body_tail`、`body_omitted_reason`。正文原样返回字符串，流式响应由前端拼装。上游账号和上游模型不经这里返回（行上能不能看由用量记录自己的规则决定）。
+返回字段（AIStack `AdminUsageBodyData` 的字段名）：`client_request_id`、`request_id`、`created_at`、`started_at`、`duration_ms`、`method`、`path`、`path_truncated`、`status_code`、`response_id`（没有时为空串）、`stream`、`client_aborted`、`model`、`request_header`、`response_header`、`request_content_type`、`request_body_bytes`、`request_body`、`request_body_truncated`、`response_body_bytes`、`response_body`、`response_body_truncated`、`response_body_tail`、`body_omitted_reason`。正文原样返回字符串，流式响应由前端拼装。上游账号和上游模型不经这里返回（行上能不能看由用量记录自己的规则决定）。
 
 错误：
 
@@ -168,7 +176,25 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 
 界面用的标记：`GET /api/v1/gatex/team/context` 的 `request_log: {enabled, can_read_team}`。`enabled` 表示功能已开且可读；`can_read_team` 表示调用者能看别人的请求体（平台管理员，或 `team_admin_read` 打开时的团队管理员）。自己的请求体只要 `enabled` 就能看。
 
-运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`、`queued`、`circuit_open`。计数从进程启动算起，重启清零。
+运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`、`queued`、`circuit_open`，以及响应 ID 表的 `response_ids_written`、`response_ids_dropped`。计数从进程启动算起，重启清零。
+
+### 响应 ID 与状态码（调用明细的列和筛选）
+
+与 AIStack 调用明细的「响应 ID」一致：发给客户端的应答里带的 id，Chat Completions 的 `chatcmpl-…`、Anthropic 的 `msg_…`、Responses 的 `resp_…`、Gemini 的 `responseId`。
+
+- 怎么取：请求体日志的网关旁路在写给客户端的字节上边转发边解析（`backend/internal/gatex/reqlog/response_id.go`，移植自 AIStack 的 `internal/pkg/responseid`，规则和预算相同）。普通 JSON 取顶层 `id`，没有再取顶层 `responseId`；SSE 按完整事件判断：`response.*` 取 `response.id`（没有再取顶层 `response_id`），`message_start` 取 `message.id`，不带类型的事件取 `responseId` 或 chat completion（chunk）的顶层 `id`，第一个取到的为准。SSE 的 `id:` 行、输出项和工具调用的 id 一律不取。值超过 1 KB、嵌套超过 64 层就当没有。取的是协议转换之后真正发给客户端的那个 id，不是被重试掉或转换掉的上游 id。压缩过的应答、二进制应答和 `/v1/live` 这类不存正文的路由不解析。JSON 应答拿到顶层 `id` 后就不再往下解析。
+- 状态码：网关写给客户端的 HTTP 状态（gin 的 ResponseWriter），是实测值。用量记录基本是成功的请求（上游在转发成功后才写 `usage_logs`），但流式请求开始后中途失败也是 200，个别情况可能不是 2xx，所以照实返回，不推断。
+- 存在哪：GateX 自己的表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`），键是 `usage_logs.request_id` 的形式（`client:` 加客户端请求号），另存 `api_key_id`、`response_id`（没有为 NULL）、`status_code`、完成时间。网关旁路把每个带 API Key 的请求交给一个异步批量写入器（队列 8192、每 500 毫秒或 500 条写一次，满了丢弃并计数，不阻塞网关）。不论文档本身怎样（ES 不可用、内存预算用尽、路由不存正文、`capture_errors` 关闭），这一行都照写。每 6 小时删掉比 `usage_logs` 最老一行还早一天以上的行，跟着用量记录的保留期走。ES 文档里也写 `response_id`（keyword）。
+- 列表：`GET /api/v1/gatex/team/teams/:id/usage-records`、`GET /api/v1/gatex/team/usage-records/:id`、`GET /api/v1/gatex/admin/usage-records` 的每一行多了 `response_id: string | null` 和 `status_code: number | null`。两个都是 null 表示这次调用没被观察到（请求体日志没开、WebSocket、强制 id 形式的用量行）；只有 `response_id` 是 null 表示应答里没有 id（比如错误应答）。与表里 `request_id` 相同但 `api_key_id` 不同的行不会连上。
+- 筛选：两个列表都接受 `response_id`，不区分大小写的子串匹配（`ILIKE '%…%'`，`%`、`_`、`\` 按字面匹配），空串等于不筛，最长 255 个字符。先在 `gatex_response_ids` 上按 pg_trgm 的 GIN 索引（`idx_gatex_response_ids_response_id_trgm`）找出匹配的请求号（再限定在查询时间段前后各一天），再用上游的 `idx_usage_logs_request_id_api_key_unique` 连回用量行。实测（30 天、每天 1.35 万条，共 40.5 万行）：8 个字符的片段第一页约 5–8 毫秒（计划是 trigram 位图扫描 + 唯一索引嵌套循环，约 2 毫秒）；整条 id 约 25–30 毫秒；`chatcmpl` 这种几乎全中的片段走 `created_at` 倒序扫描，第一页约 8 毫秒，带总数的第一页约 350 毫秒。pg_trgm 装不上时迁移跳过这个索引，筛选照常可用，只是扫整张表。测量代码 `backend/internal/gatex/usage/response_id_measure_test.go`（`GATEX_MEASURE=1`）。
+- 与 AIStack 的差别：AIStack 当前的调用明细按响应 ID 是精确匹配（它的运维文档写明片段不匹配），GateX 按约定做子串匹配。
+
+已知限制：
+
+- 只有请求体日志打开时才记录。没开时两个字段都是 null。
+- 「我的调用」列表用的是上游原样的 `GET /api/v1/usage`，没有这两个字段，也不能按响应 ID 筛选（要加得改上游的 handler 和仓储，本次没做）。
+- 进程崩溃时队列里还没写出的行会丢；请求结束到可查之间有最多约半秒延迟。
+- 已经存在的月索引没有 `response_id` 的映射（`dynamic: false`），这个字段照样存进 `_source`，只是不能在 ES 里按它查；GateX 不在 ES 里查它。下个月的新索引带映射。
 
 ### 清理（与 AIStack 的调用日志清理一致）
 

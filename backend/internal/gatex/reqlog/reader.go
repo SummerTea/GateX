@@ -21,15 +21,15 @@ var (
 	ErrUnavailable = errors.New("reqlog: Elasticsearch is unavailable")
 )
 
-// maxFetchBytes bounds what Fetch reads of an answer whatever the configured
-// body caps are.
-const maxFetchBytes = 128 << 20
+// fetchEnvelopeBytes is what an answer may hold beyond the document itself.
+const fetchEnvelopeBytes = 1 << 20
 
 // fetchLimit is the largest answer Fetch accepts: one document with full bodies
-// (JSON escaping can cost up to six bytes per byte) plus the envelope.
+// (JSON escaping can cost up to six bytes per byte) plus the envelope, and
+// never more than the largest document the writer sends (maxDocumentBytes).
 func (s *Service) fetchLimit() int64 {
 	doc := int64(s.cfg.MaxRequestBytes) + int64(s.cfg.MaxResponseBytes) + tailBytes
-	return min(6*doc+(1<<20), maxFetchBytes)
+	return min(6*doc, int64(maxDocumentBytes)) + fetchEnvelopeBytes
 }
 
 // plausibleDocumentID: a client request id is normally a UUID the gateway

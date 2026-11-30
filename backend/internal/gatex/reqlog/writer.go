@@ -22,10 +22,21 @@ const (
 	bulkPath = "/_bulk?filter_path=errors,items.*.status,items.*.error.type,items.*.error.reason"
 	// maxESResponseBytes bounds what is read of an Elasticsearch response.
 	maxESResponseBytes = 8 << 20
+	// bulkBytesPerSecond is the slowest transfer a bulk request is given time
+	// for beyond tuning.httpTimeout: a 90 MB document gets about 22 seconds
+	// more, an ordinary batch nothing noticeable.
+	bulkBytesPerSecond = 4 << 20
 	timeLayout         = "2006-01-02T15:04:05.000Z"
 	// indexMonthLayout fills the {yyyy.mm} of the index pattern.
 	indexMonthLayout = "2006.01"
 )
+
+// maxDocumentBytes bounds one encoded document (its two NDJSON lines). A
+// document larger than bulk_max_bytes is sent alone, so this is also the
+// largest bulk request: below Elasticsearch's default http.max_content_length
+// (100 MB), whatever the escaping of the bodies costs (see fitDocument). It is
+// a variable only so tests can shrink it.
+var maxDocumentBytes = 90 << 20
 
 // indexPrefix is the index pattern without its month placeholder.
 func (c *Config) indexPrefix() string { return strings.TrimSuffix(c.IndexPattern, monthPlaceholder) }
@@ -112,7 +123,7 @@ func (s *Service) newRequest(ctx context.Context, method, path string, body []by
 // post sends one request. The error and the returned values never contain the
 // request body or credentials.
 func (s *Service) post(method, path string, body []byte, contentType string) (status int, respBody []byte, retryAfter time.Duration, err error) {
-	ctx, cancel := context.WithTimeout(s.runCtx, s.tun.httpTimeout)
+	ctx, cancel := context.WithTimeout(s.runCtx, s.requestTimeout(len(body)))
 	defer cancel()
 	req, err := s.newRequest(ctx, method, path, body, contentType)
 	if err != nil {
@@ -128,6 +139,12 @@ func (s *Service) post(method, path string, body []byte, contentType string) (st
 		return resp.StatusCode, nil, 0, err
 	}
 	return resp.StatusCode, respBody, parseRetryAfter(resp.Header.Get("Retry-After")), nil
+}
+
+// requestTimeout bounds a request with a body of n bytes: the fixed timeout,
+// plus the time n bytes take at bulkBytesPerSecond.
+func (s *Service) requestTimeout(n int) time.Duration {
+	return s.tun.httpTimeout + time.Duration(int64(n)*int64(time.Second)/bulkBytesPerSecond)
 }
 
 // parseRetryAfter reads a Retry-After value (seconds or an HTTP date).
@@ -269,6 +286,7 @@ func indexTemplate(pattern string) map[string]any {
 					"requested_model":         keyword,
 					"upstream_model":          keyword,
 					"status_code":             map[string]any{"type": "integer"},
+					"response_id":             keyword,
 					"stream":                  boolean,
 					"client_aborted":          boolean,
 					"duration_ms":             long,
@@ -345,9 +363,12 @@ type Document struct {
 	RequestedModel string `json:"requested_model,omitempty"`
 	UpstreamModel  string `json:"upstream_model,omitempty"`
 	StatusCode     int    `json:"status_code"`
-	Stream         bool   `json:"stream"`
-	ClientAborted  bool   `json:"client_aborted"`
-	DurationMS     int64  `json:"duration_ms"`
+	// ResponseID is the id the answer written to the client carried
+	// (response_id.go); absent when it carried none.
+	ResponseID    string `json:"response_id,omitempty"`
+	Stream        bool   `json:"stream"`
+	ClientAborted bool   `json:"client_aborted"`
+	DurationMS    int64  `json:"duration_ms"`
 	// RequestHeader and ResponseHeader are objects, as AIStack stores them.
 	RequestHeader         HeaderMap `json:"request_header,omitempty"`
 	ResponseHeader        HeaderMap `json:"response_header,omitempty"`
@@ -414,6 +435,7 @@ func (s *Service) encode(d *document) ([]byte, error) {
 		RequestedModel:        d.requestedModel,
 		UpstreamModel:         d.upstreamModel,
 		StatusCode:            d.status,
+		ResponseID:            d.responseID,
 		Stream:                d.stream,
 		ClientAborted:         d.clientAborted,
 		DurationMS:            d.completedAt.Sub(d.startedAt).Milliseconds(),
@@ -462,19 +484,60 @@ func (s *Service) encode(d *document) ([]byte, error) {
 		}
 	}
 
+	action := bulkAction{Index: bulkActionMeta{Index: s.indexOf(completed), ID: d.id}}
+	lines, err := encodeLines(action, &src)
+	if err != nil || len(lines) <= maxDocumentBytes {
+		return lines, err
+	}
+	return fitDocument(action, &src, len(lines))
+}
+
+// encodeLines writes the action and source lines of one document.
+func encodeLines(action bulkAction, src *Document) ([]byte, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(bulkAction{Index: bulkActionMeta{
-		Index: s.indexOf(completed),
-		ID:    d.id,
-	}}); err != nil {
+	if err := enc.Encode(action); err != nil {
 		return nil, err
 	}
 	if err := enc.Encode(src); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// fitDocument makes a document that encoded to size bytes, more than
+// maxDocumentBytes, fit: the bodies are cut (the larger first) by as many raw
+// bytes as the encoding is over, which takes at least as many encoded bytes
+// away whatever the escaping, and are marked truncated. If the metadata alone
+// would still not fit, the bodies are left out (body_omitted_reason
+// too_large).
+func fitDocument(action bulkAction, src *Document, size int) ([]byte, error) {
+	over := size - maxDocumentBytes
+	cut := func(body *string, flag *bool) {
+		if over <= 0 || *body == "" {
+			return
+		}
+		keep := max(len(*body)-over, 0)
+		kept, _ := cutText(*body, keep)
+		over -= len(*body) - len(kept)
+		*body, *flag = kept, true
+	}
+	if len(src.RequestBody) >= len(src.ResponseBody) {
+		cut(&src.RequestBody, &src.RequestBodyTruncated)
+		cut(&src.ResponseBody, &src.ResponseBodyTruncated)
+	} else {
+		cut(&src.ResponseBody, &src.ResponseBodyTruncated)
+		cut(&src.RequestBody, &src.RequestBodyTruncated)
+	}
+	lines, err := encodeLines(action, src)
+	if err != nil || len(lines) <= maxDocumentBytes {
+		return lines, err
+	}
+	src.RequestBody, src.ResponseBody, src.ResponseBodyTail = "", "", ""
+	src.RequestBodyTruncated, src.ResponseBodyTruncated = false, false
+	src.BodyOmittedReason = omitTooLarge
+	return encodeLines(action, src)
 }
 
 // add encodes d into the batch and flushes when the batch is full. The body

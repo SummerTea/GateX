@@ -114,10 +114,16 @@ type document struct {
 	respTail      []byte
 	respSniff     bool
 
-	omitted  string
-	cost     int64 // everything this document holds of the budget
-	respCost int64 // the part of cost held by the response buffers
+	responseID string
+	omitted    string
+	cost       int64 // everything this document holds of the budget
+	respCost   int64 // the part of cost held by the response buffers
 }
+
+// SetResponseSink makes the tap hand the response id and status of every
+// identified request to sink (see ResponseStore). It must be called before the
+// tap is installed.
+func (s *Service) SetResponseSink(sink ResponseSink) { s.sink = sink }
 
 // Tap wraps the first shared middleware of a gateway chain (ClientRequestID,
 // which runs the rest of the chain through c.Next): it tees the response while
@@ -131,17 +137,20 @@ func (s *Service) Tap(inner gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 		// Elasticsearch is down: do not buffer what would be dropped anyway.
-		if s.circuitIsOpen() {
+		// The response id is still read when a sink wants it (it costs no
+		// buffer).
+		circuit := s.circuitIsOpen()
+		if circuit && s.sink == nil {
 			inner(c)
 			if _, _, ok := s.loggable(c, c.Writer.Status()); ok {
 				s.stats.droppedCircuit.Add(1)
 			}
 			return
 		}
-		tee := &teeWriter{ResponseWriter: c.Writer, svc: s, limit: s.cfg.MaxResponseBytes}
+		tee := &teeWriter{ResponseWriter: c.Writer, svc: s, limit: s.cfg.MaxResponseBytes, noBody: circuit}
 		denied := bodyDeniedRoute(c.FullPath())
 		if denied {
-			tee.decided, tee.omitted = true, omitRoute
+			tee.noBody, tee.noID, tee.omitted = true, true, omitRoute
 		}
 		start := time.Now()
 		completed := false
@@ -154,7 +163,7 @@ func (s *Service) Tap(inner gin.HandlerFunc) gin.HandlerFunc {
 				tee.close().free(s)
 				return
 			}
-			s.finish(c, tee, start, denied)
+			s.finish(c, tee, start, denied, circuit)
 		}()
 		c.Writer = tee
 		inner(c)
@@ -162,17 +171,14 @@ func (s *Service) Tap(inner gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// loggable reports whether a finished request gets a document: it must be
-// authenticated, carry a client request id and pass the capture_errors switch.
-func (s *Service) loggable(c *gin.Context, status int) (*service.APIKey, string, bool) {
+// identify returns the API key and the client request id of a finished
+// request; both are needed for anything to be recorded.
+func (s *Service) identify(c *gin.Context) (*service.APIKey, string, bool) {
 	if c.Request == nil {
 		return nil, "", false
 	}
 	apiKey, ok := servermiddleware.GetAPIKeyFromContext(c)
 	if !ok || apiKey == nil {
-		return nil, "", false
-	}
-	if !s.cfg.CaptureErrors && status >= http.StatusBadRequest {
 		return nil, "", false
 	}
 	id, ok := DocumentID(c.Request.Context())
@@ -182,12 +188,37 @@ func (s *Service) loggable(c *gin.Context, status int) (*service.APIKey, string,
 	return apiKey, id, true
 }
 
-// finish builds and queues the document of a completed request.
-func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDenied bool) {
+// loggable reports whether a finished request gets a document: it must be
+// identified and pass the capture_errors switch.
+func (s *Service) loggable(c *gin.Context, status int) (*service.APIKey, string, bool) {
+	if !s.cfg.CaptureErrors && status >= http.StatusBadRequest {
+		return nil, "", false
+	}
+	return s.identify(c)
+}
+
+// finish records the response of a completed request and builds and queues
+// its document. circuit: Elasticsearch was unavailable when the request came
+// in, no body was buffered and the document is dropped.
+func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDenied, circuit bool) {
 	resp := tee.close()
 	status := tee.ResponseWriter.Status()
+	completedAt := time.Now()
+	if s.sink != nil {
+		// The response id and the status are metadata of the call, recorded
+		// whatever becomes of the document (capture_errors included).
+		if apiKey, id, ok := s.identify(c); ok {
+			s.sink.Record(ResponseRecord{RequestID: requestIDPrefix + id, APIKeyID: apiKey.ID,
+				ResponseID: resp.responseID, StatusCode: status, At: completedAt})
+		}
+	}
 	apiKey, id, ok := s.loggable(c, status)
 	if !ok {
+		resp.free(s)
+		return
+	}
+	if circuit {
+		s.stats.droppedCircuit.Add(1)
 		resp.free(s)
 		return
 	}
@@ -197,9 +228,10 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 		userID:      apiKey.UserID,
 		apiKeyID:    apiKey.ID,
 		startedAt:   start,
-		completedAt: time.Now(),
+		completedAt: completedAt,
 		method:      c.Request.Method,
 		status:      status,
+		responseID:  resp.responseID,
 		// A cancelled request context or a failed write means the client left.
 		clientAborted: c.Request.Context().Err() != nil || resp.writeFailed,
 		stream:        resp.stream,
@@ -228,7 +260,7 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 		d.path, d.pathTruncated = cutText(c.Request.URL.Path, maxPathBytes)
 	}
 	meta := int64(len(d.id) + len(d.serverRequestID) + len(d.platform) + len(d.model) + len(d.requestedModel) + len(d.upstreamModel) +
-		len(d.method) + len(d.path) + len(d.reqContentType) + reqHeaderBytes + respHeaderBytes)
+		len(d.method) + len(d.path) + len(d.reqContentType) + len(d.responseID) + reqHeaderBytes + respHeaderBytes)
 	if !s.reserve(meta) {
 		// Not even the metadata fits: the document is dropped.
 		if d.omitted != omitBudget {
@@ -345,17 +377,22 @@ func (s *Service) captureRequestBody(req *http.Request, d *document) {
 }
 
 // teeWriter copies what the handler writes into a bounded head buffer and,
-// for streams, a rolling tail. Every method of the wrapped writer is passed
-// through unchanged; only Write and WriteString are observed, after the
-// wrapped writer has taken the bytes.
+// for streams, a rolling tail, and reads the response id of what it writes.
+// Every method of the wrapped writer is passed through unchanged; only Write
+// and WriteString are observed, after the wrapped writer has taken the bytes.
 type teeWriter struct {
 	gin.ResponseWriter
 	svc   *Service
 	limit int
+	// noBody: nothing of the body is buffered (a denied route, or
+	// Elasticsearch unavailable); noID: the response id is not looked for.
+	noBody, noID bool
 
 	mu          sync.Mutex
 	closed      bool // the chain returned: later writes pass through unobserved
 	decided     bool // the response content type has been looked at
+	watchID     bool // the bytes go through rid
+	rid         responseIDObserver
 	capture     bool
 	stream      bool
 	sniff       bool
@@ -404,6 +441,9 @@ func observe[T []byte | string](w *teeWriter, p T, failed bool) {
 	w.total += int64(len(p))
 	if !w.decided {
 		w.decide()
+	}
+	if w.watchID {
+		observeResponseID(&w.rid, p, w.stream)
 	}
 	if !w.capture {
 		return
@@ -458,10 +498,19 @@ func (w *teeWriter) decide() {
 	contentType := h.Get("Content-Type")
 	w.stream = isEventStream(contentType)
 	if enc := strings.TrimSpace(h.Get("Content-Encoding")); enc != "" && !strings.EqualFold(enc, "identity") {
-		w.omitted = omitBinary
+		if w.omitted == "" {
+			w.omitted = omitBinary
+		}
 		return
 	}
-	switch classifyContentType(contentType) {
+	kind := classifyContentType(contentType)
+	// Only text can carry a response id (JSON or an event stream; an
+	// undeclared type is tried too, the observer gives up on anything else).
+	w.watchID = !w.noID && (kind == bodyText || kind == bodyUnknown)
+	if w.noBody {
+		return
+	}
+	switch kind {
 	case bodyText:
 		w.capture = true
 	case bodyUnknown:
@@ -508,6 +557,7 @@ type captured struct {
 	truncated   bool
 	writeFailed bool
 	omitted     string
+	responseID  string
 }
 
 func (r captured) free(s *Service) { s.release(r.reserved) }
@@ -524,6 +574,9 @@ func (w *teeWriter) close() captured {
 	out := captured{
 		head: w.head, total: w.total, reserved: w.reserved, stream: w.stream, sniff: w.sniff,
 		truncated: w.truncated, writeFailed: w.writeFailed, omitted: w.omitted,
+	}
+	if w.watchID {
+		out.responseID = w.rid.finish()
 	}
 	if w.tail != nil {
 		// Linearise the ring; the window keeps its budget until it is encoded.

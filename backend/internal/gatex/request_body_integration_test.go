@@ -342,7 +342,7 @@ func TestRequestBodyWhoMayRead(t *testing.T) {
 	// AIStack's field names (AdminUsageBodyData).
 	require.ElementsMatch(t, []string{
 		"client_request_id", "request_id", "created_at", "started_at", "duration_ms", "method", "path", "path_truncated", "status_code",
-		"stream", "client_aborted", "model", "request_header", "response_header", "request_content_type",
+		"response_id", "stream", "client_aborted", "model", "request_header", "response_header", "request_content_type",
 		"request_body_bytes", "request_body", "request_body_truncated",
 		"response_body_bytes", "response_body", "response_body_truncated", "response_body_tail", "body_omitted_reason",
 	}, keys)
@@ -686,7 +686,7 @@ func TestRequestLogStatsEndpoint(t *testing.T) {
 		keys = append(keys, k)
 	}
 	require.ElementsMatch(t, []string{"enabled", "enqueued", "dropped_full", "dropped_circuit", "dropped_budget", "written", "rejected",
-		"failed_batches", "inflight_bytes", "queued", "circuit_open"}, keys)
+		"failed_batches", "inflight_bytes", "queued", "circuit_open", "response_ids_written", "response_ids_dropped"}, keys)
 	require.Equal(t, true, stats["enabled"])
 	require.Equal(t, false, stats["circuit_open"])
 	require.EqualValues(t, 0, stats["enqueued"])

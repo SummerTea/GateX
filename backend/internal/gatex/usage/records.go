@@ -62,11 +62,14 @@ var (
 
 // RecordFilter narrows a record listing; zero values match everything.
 type RecordFilter struct {
-	MemberID    int64
-	APIKeyID    int64
-	GroupID     int64
-	Model       string // the requested model, exact
-	RequestID   string // exact
+	MemberID  int64
+	APIKeyID  int64
+	GroupID   int64
+	Model     string // the requested model, exact
+	RequestID string // exact
+	// ResponseID matches a case-insensitive part of the recorded response id
+	// (gatex_response_ids).
+	ResponseID  string
 	Stream      *bool
 	BillingType *int8
 }
@@ -120,6 +123,15 @@ type Record struct {
 	IPAddress    *string `json:"ip_address"`
 	UserAgent    *string `json:"user_agent"`
 
+	// ResponseID is the id the answer written to the client carried
+	// (chatcmpl-…, msg_…, resp_…) and StatusCode the HTTP status it was
+	// answered with, as the request log's gateway tap saw them
+	// (gatex_response_ids). Both are nil when the call was not observed (the
+	// request log was off, a WebSocket call, a usage row of another id form);
+	// ResponseID alone is nil when the answer carried none.
+	ResponseID *string `json:"response_id"`
+	StatusCode *int    `json:"status_code"`
+
 	// The membership the row belongs to. MemberID is 0 only if the member row
 	// vanished between the two reads.
 	MemberID          int64  `json:"member_id"`
@@ -166,17 +178,23 @@ COALESCE(ul.total_cost, 0), COALESCE(ul.actual_cost, 0), COALESCE(ul.rate_multip
 COALESCE(ul.billing_type, 0), ul.billing_mode, COALESCE(ul.request_type, 0), COALESCE(ul.stream, FALSE), COALESCE(ul.openai_ws_mode, FALSE),
 ul.duration_ms, ul.first_token_ms, ul.ip_address, ul.user_agent`
 
+// recordJoins: the key and group names, and the response the call got (one
+// primary-key lookup per row; the api_key_id must agree as well).
 const recordJoins = `
 LEFT JOIN api_keys k ON k.id = r.api_key_id
-LEFT JOIN groups g ON g.id = r.group_id`
+LEFT JOIN groups g ON g.id = r.group_id
+LEFT JOIN gatex_response_ids x ON x.request_id = r.request_id AND x.api_key_id = r.api_key_id`
 
-// scanRecord scans recordCols, the key and group names and then `extra`.
+// recordNames are the columns of recordJoins, selected after r.*.
+const recordNames = `COALESCE(k.name, ''), COALESCE(g.name, ''), x.response_id, x.status_code`
+
+// scanRecord scans recordCols, recordNames and then `extra`.
 func scanRecord(rows *sql.Rows, r *Record, extra ...any) error {
 	return scanRecordView(rows, r, nil, extra...)
 }
 
 // scanRecordView scans recordCols, then `mid` (the view's own columns of r.*,
-// see recordView), the key and group names and then `extra`.
+// see recordView), recordNames and then `extra`.
 func scanRecordView(rows *sql.Rows, r *Record, mid []any, extra ...any) error {
 	var (
 		tier, endpoint, mode, ip, ua     sql.NullString
@@ -185,13 +203,15 @@ func scanRecordView(rows *sql.Rows, r *Record, mid []any, extra ...any) error {
 		stream, ws                       bool
 		billing                          int64
 		keyName, groupName               string
+		respID                           sql.NullString
+		status                           sql.NullInt64
 		in, out, cacheCreate, cacheReads int64
 	)
 	dst := append([]any{&r.ID, &r.nativeUserID, &r.APIKeyID, &r.RequestID, &r.CreatedAt, &r.Model,
 		&tier, &endpoint, &group, &in, &out, &cacheCreate, &cacheReads,
 		&r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost, &r.TotalCost, &r.ActualCost, &r.RateMultiplier,
 		&billing, &mode, &reqType, &stream, &ws, &dur, &first, &ip, &ua}, mid...)
-	dst = append(append(dst, &keyName, &groupName), extra...)
+	dst = append(append(dst, &keyName, &groupName, &respID, &status), extra...)
 	if err := rows.Scan(dst...); err != nil {
 		return err
 	}
@@ -210,6 +230,11 @@ func scanRecordView(rows *sql.Rows, r *Record, mid []any, extra ...any) error {
 	r.ServiceTier, r.InboundEndpoint, r.BillingMode, r.IPAddress, r.UserAgent = str(tier), str(endpoint), str(mode), str(ip), str(ua)
 	r.GroupID, r.DurationMs, r.FirstTokenMs = num(group), num(dur), num(first)
 	r.APIKeyName, r.GroupName = keyName, groupName
+	r.ResponseID = str(respID)
+	if status.Valid {
+		code := int(status.Int64)
+		r.StatusCode = &code
+	}
 	r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens = in, out, cacheCreate, cacheReads
 	r.TotalTokens = in + out + cacheCreate + cacheReads
 	r.BillingType = int8(billing)
@@ -316,6 +341,15 @@ func (f RecordFilter) where(start, end time.Time) (string, []any) {
 	if f.RequestID != "" {
 		add(`ul.request_id`, f.RequestID)
 	}
+	if f.ResponseID != "" {
+		// Uncorrelated: the matching responses are found once (the trigram
+		// index of gatex_0016, bounded to the range with a day of slack: the
+		// tap's completion time and the usage row's created_at are taken a
+		// moment apart), then joined to the rows by request_id.
+		args = append(args, "%"+likeEscape(f.ResponseID)+"%")
+		cond += ` AND (ul.request_id, ul.api_key_id) IN (SELECT x.request_id, x.api_key_id FROM gatex_response_ids x
+  WHERE x.response_id ILIKE $` + strconv.Itoa(len(args)) + ` AND x.created_at >= $2::timestamptz - INTERVAL '1 day' AND x.created_at < $3::timestamptz + INTERVAL '1 day')`
+	}
 	if f.Stream != nil {
 		add(streamExpr, *f.Stream)
 	}
@@ -323,6 +357,12 @@ func (f RecordFilter) where(start, end time.Time) (string, []any) {
 		add(`ul.billing_type`, int64(*f.BillingType))
 	}
 	return cond, args
+}
+
+// likeEscape makes v match itself literally inside a LIKE pattern (the
+// default escape character is the backslash).
+func likeEscape(v string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
 }
 
 // recordAlias names the columns of recordCols, in order.
@@ -412,7 +452,7 @@ CROSS JOIN LATERAL (
   WHERE ul.user_id = ANY($1::bigint[])` + cond + keyset + top + `
 ) `
 	}
-	return `SELECT r.*, COALESCE(k.name, ''), COALESCE(g.name, '')` + v.tail + `
+	return `SELECT r.*, ` + recordNames + v.tail + `
 ` + from + v.alias + v.joins + `
 ORDER BY r.created_at ` + order + `, r.id ` + order + ` LIMIT ` + n, args
 }
@@ -650,7 +690,7 @@ func (s *Service) countRecords(ctx context.Context, ids []int64, cond string, ar
 // upstream-admin row (the same predicate as store.ListOpts.ExcludeUpstreamAdmins).
 // A missing row and a row outside the scope are the same empty result of the
 // same statement.
-const recordScopeQuery = `SELECT r.*, COALESCE(k.name, ''), COALESCE(g.name, ''),
+const recordScopeQuery = `SELECT r.*, ` + recordNames + `,
        m.id, m.status, u.email, u.display_name, t.id, t.code, t.name
 FROM (SELECT ` + recordCols + ` FROM usage_logs ul WHERE ul.id = $1 LIMIT 1
 ) ` + recordAlias + `

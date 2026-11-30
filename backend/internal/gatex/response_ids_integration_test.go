@@ -1,0 +1,318 @@
+//go:build integration
+
+package gatex_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// callRow is the part of a list row these tests read.
+type callRow struct {
+	ID         int64   `json:"id"`
+	ResponseID *string `json:"response_id"`
+	StatusCode *int    `json:"status_code"`
+}
+
+type callPage struct {
+	Items []callRow `json:"items"`
+	Total *int64    `json:"total"`
+}
+
+func (p callPage) ids() []int64 {
+	out := []int64{}
+	for _, it := range p.Items {
+		out = append(out, it.ID)
+	}
+	return out
+}
+
+func (p callPage) byID(id int64) callRow {
+	for _, it := range p.Items {
+		if it.ID == id {
+			return it
+		}
+	}
+	return callRow{}
+}
+
+// respond records a response of a usage row directly (what the tap writes).
+func respond(t *testing.T, e *env, usageID int64, responseID any, status int) {
+	t.Helper()
+	_, err := e.db.Exec(`INSERT INTO gatex_response_ids (request_id, api_key_id, response_id, status_code, created_at)
+SELECT request_id, api_key_id, $2, $3, created_at FROM usage_logs WHERE id = $1`, usageID, responseID, status)
+	require.NoError(t, err)
+}
+
+// TestResponseIDsOnCallLists: the team list, the platform list and the team
+// detail carry response_id and status_code, null when unknown, and filter on a
+// case-insensitive part of the response id.
+func TestResponseIDsOnCallLists(t *testing.T) {
+	u := newUsageEnv(t)
+	a1 := u.seed(u.alice.NativeUserID, "claude-x", 100, 1.25, 3*time.Hour)
+	b1 := u.seed(u.bob.NativeUserID, "gpt-y", 200, 0.5, 2*time.Hour)
+	b2 := u.seed(u.bob.NativeUserID, "claude-x", 50, 0, time.Hour)
+	d1 := u.seed(u.dave.NativeUserID, "gpt-y", 30, 0.25, 30*time.Minute)
+	c1 := u.seed(u.carol.NativeUserID, "gpt-y", 1000, 9, 10*time.Minute)
+	respond(t, u.env, a1, "chatcmpl-AbcDEF_123", 200)
+	respond(t, u.env, b1, "msg_01XyZ%done", 200)
+	respond(t, u.env, b2, nil, 200) // the answer carried no id
+	respond(t, u.env, c1, "resp_carol_abc", 200)
+	// A record of the same request id but another key never joins.
+	_, err := u.db.Exec(`UPDATE gatex_response_ids SET api_key_id = api_key_id + 1000 WHERE request_id = (SELECT request_id FROM usage_logs WHERE id = $1)`, c1)
+	require.NoError(t, err)
+
+	team := func(query string) callPage {
+		t.Helper()
+		r := u.do("GET", fmt.Sprintf("%s/team/teams/%d/usage-records?%s&subtree=1&%s", base, u.alpha, u.rng, query), u.as.jwt, nil)
+		require.Equal(t, 200, r.Status, r.raw)
+		var p callPage
+		r.into(t, &p)
+		return p
+	}
+	platform := func(query string) callPage {
+		t.Helper()
+		r := u.do("GET", base+"/admin/usage-records?"+u.rng+"&"+query, u.adm.jwt, nil)
+		require.Equal(t, 200, r.Status, r.raw)
+		var p callPage
+		r.into(t, &p)
+		return p
+	}
+
+	// The fields: the recorded values; null where nothing was recorded.
+	for name, p := range map[string]callPage{"team": team(""), "platform": platform("")} {
+		require.Equal(t, "chatcmpl-AbcDEF_123", *p.byID(a1).ResponseID, name)
+		require.Equal(t, 200, *p.byID(a1).StatusCode, name)
+		require.Nil(t, p.byID(b2).ResponseID, name)
+		require.Equal(t, 200, *p.byID(b2).StatusCode, name)
+		require.Nil(t, p.byID(d1).ResponseID, name)
+		require.Nil(t, p.byID(d1).StatusCode, name, "never observed: no status is made up")
+	}
+	cr := platform("").byID(c1)
+	require.Nil(t, cr.ResponseID, "a record of another key is not this row's")
+	require.Nil(t, cr.StatusCode)
+
+	// The filter: a part of the id, any case; LIKE characters match themselves.
+	for query, want := range map[string][]int64{
+		"response_id=abcdef":                      {a1},
+		"response_id=ABCDEF_1":                    {a1},
+		"response_id=chatcmpl-":                   {a1},
+		"response_id=msg_01xyz":                   {b1},
+		"response_id=" + url.QueryEscape("%done"): {b1},
+		"response_id=" + url.QueryEscape("%"):     {b1},
+		"response_id=_":                           {b1, a1},
+		"response_id=" + url.QueryEscape(`\`):     {},
+		"response_id=resp_carol":                  {},
+		"response_id=nothing":                     {},
+		"response_id=abc&model=gpt-y":             {},
+		"response_id=_&with_total=1":              {b1, a1},
+	} {
+		require.Equal(t, want, team(query).ids(), "team: "+query)
+		require.Equal(t, want, platform(query).ids(), "platform: "+query)
+	}
+	// Empty is no filter.
+	require.Equal(t, []int64{d1, b2, b1, a1}, team("response_id=").ids())
+	require.Equal(t, []int64{c1, d1, b2, b1, a1}, platform("response_id=").ids())
+	require.EqualValues(t, 2, *team("response_id=_&with_total=1").Total, "the count applies the filter")
+	require.EqualValues(t, 2, *platform("response_id=_&with_total=1").Total)
+	// The platform list without a team: every user.
+	require.Equal(t, []int64{a1}, platform("response_id=AbC").ids())
+	require.Equal(t, []int64{b1}, platform(fmt.Sprintf("response_id=msg&user_id=%d", u.bob.NativeUserID)).ids())
+
+	// The team detail.
+	r := u.do("GET", fmt.Sprintf("%s/team/usage-records/%d", base, a1), u.as.jwt, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Equal(t, "chatcmpl-AbcDEF_123", r.field(t, "response_id"))
+	require.EqualValues(t, 200, r.field(t, "status_code"))
+	r = u.do("GET", fmt.Sprintf("%s/team/usage-records/%d", base, d1), u.as.jwt, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Nil(t, r.field(t, "response_id"))
+	require.Nil(t, r.field(t, "status_code"))
+
+	// Too long a filter is refused, like the other text filters.
+	long := strings.Repeat("x", 256)
+	for _, path := range []string{fmt.Sprintf("%s/team/teams/%d/usage-records?%s", base, u.alpha, u.rng), base + "/admin/usage-records?" + u.rng} {
+		bad := u.do("GET", path+"&response_id="+long, u.adm.jwt, nil)
+		require.Equal(t, 400, bad.Status, bad.raw)
+	}
+
+	// The filter is served by the trigram index (pg_trgm is available on the
+	// test server).
+	require.Equal(t, 1, u.count(`SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'gatex_response_ids' AND indexname = 'idx_gatex_response_ids_response_id_trgm'`))
+}
+
+// TestResponseIDsEndToEnd: calls through the tapped gateway chain land in
+// gatex_response_ids and show on the call lists with the id the client was
+// sent and the status it was answered with.
+func TestResponseIDsEndToEnd(t *testing.T) {
+	b := newBodyEnv(t, newBodyES(t), nil)
+	require.True(t, servermiddleware.GatexGatewayTapInstalled(), "the request log is on")
+	var key int64
+	require.NoError(t, b.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) VALUES ($1,'sk-e2e','e2e') RETURNING id`, b.mBob.NativeUserID).Scan(&key))
+
+	var mu sync.Mutex
+	ids := map[string]string{} // path -> client request id
+	gw := gin.New()
+	gw.Use(servermiddleware.GatexGatewayTap(servermiddleware.ClientRequestID()))
+	gw.Use(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: key, UserID: b.mBob.NativeUserID})
+		c.Next()
+	})
+	gw.Use(func(c *gin.Context) {
+		id, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string)
+		mu.Lock()
+		ids[c.Request.URL.Path] = id
+		mu.Unlock()
+		c.Next()
+	})
+	gw.POST("/v1/chat/completions", func(c *gin.Context) {
+		c.Data(200, "application/json", []byte(`{"id":"chatcmpl-E2Ejson","object":"chat.completion","choices":[]}`))
+	})
+	gw.POST("/v1/responses", func(c *gin.Context) {
+		c.Header("Content-Type", "text/event-stream")
+		_, _ = c.Writer.WriteString("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_E2Esse\"}}\n\n")
+		c.Writer.Flush()
+		_, _ = c.Writer.WriteString("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_E2Esse\"}}\n\n")
+	})
+	gw.POST("/v1/messages", func(c *gin.Context) {
+		c.Data(529, "application/json", []byte(`{"type":"error","error":{"type":"overloaded_error"}}`))
+	})
+	srv := httptest.NewServer(gw)
+	t.Cleanup(srv.Close)
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/messages"} {
+		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(`{"model":"m"}`))
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+	}
+	// The usage rows upstream writes for these calls ("client:" + the id).
+	rows := map[string]int64{}
+	for path, id := range ids {
+		var row int64
+		require.NoError(t, b.db.QueryRow(`INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, input_tokens, output_tokens, total_cost, actual_cost, request_type, stream, created_at)
+VALUES ($1,$2,$3,$4,'m',1,1,0.1,0.1,2,TRUE,NOW()) RETURNING id`, b.mBob.NativeUserID, key, b.acct, "client:"+id).Scan(&row))
+		rows[path] = row
+	}
+	require.Len(t, rows, 3)
+	require.Eventually(t, func() bool { return b.count(`SELECT COUNT(*) FROM gatex_response_ids`) == 3 }, 5*time.Second, 20*time.Millisecond,
+		"the records were not written")
+
+	rng := url.Values{"start": {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}, "end": {time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}}.Encode()
+	r := b.do("GET", fmt.Sprintf("%s/team/teams/%d/usage-records?%s", base, b.alpha, rng), b.alice.jwt, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	var p callPage
+	r.into(t, &p)
+	chat, sse, failed := p.byID(rows["/v1/chat/completions"]), p.byID(rows["/v1/responses"]), p.byID(rows["/v1/messages"])
+	require.Equal(t, "chatcmpl-E2Ejson", *chat.ResponseID)
+	require.Equal(t, 200, *chat.StatusCode)
+	require.Equal(t, "resp_E2Esse", *sse.ResponseID)
+	require.Equal(t, 200, *sse.StatusCode)
+	require.Nil(t, failed.ResponseID)
+	require.Equal(t, 529, *failed.StatusCode, "the status written to the client")
+
+	r = b.do("GET", base+"/admin/usage-records?"+rng+"&response_id=e2eSSE", b.adm.jwt, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	r.into(t, &p)
+	require.Equal(t, []int64{rows["/v1/responses"]}, p.ids())
+
+	st := b.do("GET", base+"/admin/request-log/stats", b.adm.jwt, nil)
+	require.EqualValues(t, 3, st.field(t, "response_ids_written"))
+	require.EqualValues(t, 0, st.field(t, "response_ids_dropped"))
+}
+
+// TestResponseStoreWritesAndPrunes: batches are written once per request id,
+// an empty response id is NULL, and the rows older than usage_logs are pruned.
+func TestResponseStoreWritesAndPrunes(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	st := reqlog.NewResponseStore(e.svcDB, nil)
+	st.Start()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	st.Record(reqlog.ResponseRecord{RequestID: "client:a", APIKeyID: 1, ResponseID: "chatcmpl-a", StatusCode: 200, At: at})
+	st.Record(reqlog.ResponseRecord{RequestID: "client:a", APIKeyID: 1, ResponseID: "chatcmpl-again", StatusCode: 500, At: at})
+	st.Record(reqlog.ResponseRecord{RequestID: "client:b", APIKeyID: 2, StatusCode: 404, At: at})
+	st.Record(reqlog.ResponseRecord{}) // no request id: ignored
+	require.Eventually(t, func() bool { return e.count(`SELECT COUNT(*) FROM gatex_response_ids`) == 2 }, 5*time.Second, 20*time.Millisecond)
+	var (
+		respID *string
+		status int
+		when   time.Time
+	)
+	require.NoError(t, e.db.QueryRow(`SELECT response_id, status_code, created_at FROM gatex_response_ids WHERE request_id = 'client:a'`).Scan(&respID, &status, &when))
+	require.Equal(t, "chatcmpl-a", *respID, "the first record of a request id stays")
+	require.Equal(t, 200, status)
+	require.True(t, when.Equal(at), "%v != %v", when, at)
+	require.NoError(t, e.db.QueryRow(`SELECT response_id, status_code FROM gatex_response_ids WHERE request_id = 'client:b'`).Scan(&respID, &status))
+	require.Nil(t, respID)
+	require.Equal(t, 404, status)
+	require.EqualValues(t, 3, st.Stats().Written)
+	require.Zero(t, st.Stats().Dropped)
+
+	// Pruning follows usage_logs: nothing while it is empty, then whatever is
+	// older than its oldest row minus a day.
+	_, err := e.db.Exec(`INSERT INTO gatex_response_ids (request_id, api_key_id, status_code, created_at) VALUES
+  ('client:old', 1, 200, NOW() - INTERVAL '40 days'), ('client:edge', 1, 200, NOW() - INTERVAL '30 days')`)
+	require.NoError(t, err)
+	n, err := st.Prune(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, n, "no usage rows: nothing is known to be gone")
+	var user, key, acct int64
+	require.NoError(t, e.db.QueryRow(`SELECT id FROM users ORDER BY id LIMIT 1`).Scan(&user))
+	require.NoError(t, e.db.QueryRow(`INSERT INTO api_keys (user_id, key, name) VALUES ($1,'sk-prune','p') RETURNING id`, user).Scan(&key))
+	require.NoError(t, e.db.QueryRow(`INSERT INTO accounts (name, platform, type) VALUES ('a','anthropic','oauth') RETURNING id`).Scan(&acct))
+	_, err = e.db.Exec(`INSERT INTO usage_logs (user_id, api_key_id, account_id, request_id, model, input_tokens, output_tokens, total_cost, actual_cost, created_at)
+VALUES ($1,$2,$3,'client:u','m',1,1,0,0,NOW() - INTERVAL '30 days' + INTERVAL '12 hours')`, user, key, acct)
+	require.NoError(t, err)
+	n, err = st.Prune(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.Zero(t, e.count(`SELECT COUNT(*) FROM gatex_response_ids WHERE request_id = 'client:old'`))
+	require.Equal(t, 1, e.count(`SELECT COUNT(*) FROM gatex_response_ids WHERE request_id = 'client:edge'`), "within a day of the oldest usage row")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st.Stop(ctx)
+	st.Stop(ctx)
+}
+
+// TestRequestBodyLargeBodiesOverHTTP: 1 MB bodies come back whole through the
+// read endpoint, with the response id.
+func TestRequestBodyLargeBodiesOverHTTP(t *testing.T) {
+	es := newBodyES(t)
+	b := newBodyEnv(t, es, func(c *reqlog.Config) { c.ReadTimeout = 5 * time.Second })
+	id, requestID := b.recorded(b.mBob.NativeUserID)
+	reqBody := `{"messages":[{"role":"user","content":"` + strings.Repeat(`ab\"c\n世`, (1<<20)/10) + `"}]}`
+	respBody := `{"id":"chatcmpl-big","choices":[{"message":{"content":"` + strings.Repeat(`yz\"\n界`, (1<<20)/9) + `"}}]}`
+	es.set(requestID, b.at, "request_body", reqBody)
+	es.set(requestID, b.at, "request_body_bytes", len(reqBody))
+	es.set(requestID, b.at, "request_body_truncated", false)
+	es.set(requestID, b.at, "response_body", respBody)
+	es.set(requestID, b.at, "response_body_bytes", len(respBody))
+	es.set(requestID, b.at, "response_body_truncated", false)
+	es.set(requestID, b.at, "response_id", "chatcmpl-big")
+	es.strip(requestID, b.at, "response_body_tail")
+
+	r := b.body(b.bob, id)
+	require.Equal(t, 200, r.Status, r.raw[:min(len(r.raw), 300)])
+	require.Equal(t, reqBody, r.field(t, "request_body"))
+	require.Equal(t, respBody, r.field(t, "response_body"))
+	require.Equal(t, false, r.field(t, "request_body_truncated"))
+	require.Equal(t, false, r.field(t, "response_body_truncated"))
+	require.EqualValues(t, len(reqBody), r.field(t, "request_body_bytes"))
+	require.Equal(t, "chatcmpl-big", r.field(t, "response_id"))
+	require.Greater(t, len(reqBody), 1<<20)
+	require.Greater(t, len(respBody), 1<<20)
+}

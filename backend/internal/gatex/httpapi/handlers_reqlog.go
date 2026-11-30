@@ -65,6 +65,7 @@ type callBodyDTO struct {
 	Path                  string            `json:"path"`
 	PathTruncated         bool              `json:"path_truncated"`
 	StatusCode            int               `json:"status_code"`
+	ResponseID            string            `json:"response_id"`
 	Stream                bool              `json:"stream"`
 	ClientAborted         bool              `json:"client_aborted"`
 	Model                 string            `json:"model"`
@@ -93,7 +94,7 @@ func toCallBodyDTO(d *reqlog.Document) callBodyDTO {
 	return callBodyDTO{
 		ClientRequestID: strings.TrimPrefix(d.ClientRequestID, "client:"), RequestID: d.RequestID,
 		CreatedAt: created, StartedAt: d.StartedAt, DurationMs: d.DurationMS,
-		Method: d.Method, Path: d.Path, PathTruncated: d.PathTruncated, StatusCode: d.StatusCode, Stream: d.Stream,
+		Method: d.Method, Path: d.Path, PathTruncated: d.PathTruncated, StatusCode: d.StatusCode, ResponseID: d.ResponseID, Stream: d.Stream,
 		ClientAborted: d.ClientAborted, Model: model,
 		// Defence in depth: the stored headers pass the write-side allowlist
 		// again, whatever put the document into the index.
@@ -257,6 +258,9 @@ type requestLogStatsDTO struct {
 	InflightBytes  int64  `json:"inflight_bytes"`
 	Queued         int    `json:"queued"`
 	CircuitOpen    bool   `json:"circuit_open"`
+	// The response ids and statuses of the call lists (gatex_response_ids).
+	ResponseIDsWritten uint64 `json:"response_ids_written"`
+	ResponseIDsDropped uint64 `json:"response_ids_dropped"`
 }
 
 func (a *API) requestLogStats(c *gin.Context) {
@@ -265,7 +269,8 @@ func (a *API) requestLogStats(c *gin.Context) {
 		if st, ok := a.d.RequestLogStats(); ok {
 			out = requestLogStatsDTO{Enabled: true, Enqueued: st.Enqueued, DroppedFull: st.DroppedFull, DroppedCircuit: st.DroppedCircuit,
 				DroppedBudget: st.DroppedBudget, Written: st.Written, Rejected: st.Rejected, FailedBatches: st.FailedBatches,
-				InflightBytes: st.InflightBytes, Queued: st.Queued, CircuitOpen: st.CircuitOpen}
+				InflightBytes: st.InflightBytes, Queued: st.Queued, CircuitOpen: st.CircuitOpen,
+				ResponseIDsWritten: st.ResponseIDsWritten, ResponseIDsDropped: st.ResponseIDsDropped}
 		}
 	}
 	response.Success(c, out)

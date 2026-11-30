@@ -89,6 +89,9 @@ func recordFilter(c *gin.Context) (f usage.RecordFilter, ok bool) {
 	if f.RequestID, ok = queryText(c, "request_id", 255); !ok {
 		return f, false
 	}
+	if f.ResponseID, ok = queryText(c, "response_id", 255); !ok {
+		return f, false
+	}
 	if c.Query("stream") != "" {
 		v, ok := queryBool(c, "stream")
 		if !ok {
@@ -191,6 +194,9 @@ func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool
 		return f, false
 	}
 	if f.RequestID, ok = queryText(c, "request_id", 255); !ok {
+		return f, false
+	}
+	if f.ResponseID, ok = queryText(c, "response_id", 255); !ok {
 		return f, false
 	}
 	if f.ClientIP, ok = queryText(c, "client_ip", 64); !ok {

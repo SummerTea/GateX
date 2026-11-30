@@ -150,6 +150,7 @@ func TestUsageRecordsOverHTTP(t *testing.T) {
 		"id", "request_id", "created_at", "model", "service_tier", "inbound_endpoint", "group_id", "group_name", "api_key_id", "api_key_name",
 		"input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "total_tokens",
 		"input_cost", "output_cost", "cache_creation_cost", "cache_read_cost", "total_cost", "actual_cost", "rate_multiplier",
+		"image_input_tokens", "image_input_cost", "image_output_tokens", "image_output_cost",
 		"billing_type", "billing_mode", "request_type", "stream", "openai_ws_mode", "duration_ms", "first_token_ms", "ip_address", "user_agent",
 		"response_id", "status_code",
 		"member_id", "member_email", "member_display_name", "member_status", "team_id", "team_code", "team_name",
@@ -295,6 +296,67 @@ func TestUsageRecordsOverHTTP(t *testing.T) {
 	}
 	for _, id := range []string{"0", "abc", "-4"} {
 		require.Equal(t, 400, u.do("GET", base+"/team/usage-records/"+id, u.as.jwt, nil).Status, id)
+	}
+}
+
+// TestUsageRecordCostPartsAddUp: a row billed with image tokens answers its
+// image parts on the team list, the record and the platform list, and the cost
+// parts of every answer add up to total_cost (input + image_input + output +
+// image_output + cache_creation + cache_read); total_tokens stays upstream's
+// (image tokens are not in it).
+func TestUsageRecordCostPartsAddUp(t *testing.T) {
+	u := newUsageEnv(t)
+	img := u.seed(u.bob.NativeUserID, "gpt-image-x", 100, 0, time.Hour)
+	plain := u.seed(u.bob.NativeUserID, "claude-x", 200, 0.5, 2*time.Hour)
+	_, err := u.db.Exec(`UPDATE usage_logs SET input_cost = 0.01, output_cost = 0.02, cache_creation_cost = 0.0025, cache_read_cost = 0.0005,
+  cache_creation_tokens = 7, cache_read_tokens = 3,
+  image_input_tokens = 1500, image_input_cost = 0.125, image_output_tokens = 4160, image_output_cost = 0.25,
+  total_cost = 0.408, actual_cost = 0.408, billing_mode = 'image', image_count = 1, image_size = '1K' WHERE id = $1`, img)
+	require.NoError(t, err)
+	_, err = u.db.Exec(`UPDATE usage_logs SET input_cost = 0.2, output_cost = 0.3 WHERE id = $1`, plain)
+	require.NoError(t, err)
+
+	parts := []string{"input_cost", "image_input_cost", "output_cost", "image_output_cost", "cache_creation_cost", "cache_read_cost"}
+	check := func(what string, row map[string]any, image bool) {
+		t.Helper()
+		sum := 0.0
+		for _, k := range parts {
+			v, ok := row[k].(float64)
+			require.True(t, ok, "%s: %s in %v", what, k, row)
+			sum += v
+		}
+		require.InDelta(t, row["total_cost"], sum, 1e-9, "%s: the parts add up", what)
+		want := []any{0.0, 0.0, 0.0, 0.0}
+		if image {
+			want = []any{1500.0, 0.125, 4160.0, 0.25}
+			require.Equal(t, 0.408, row["total_cost"], what)
+			require.Equal(t, 120.0, row["total_tokens"], "%s: input + output + cache, as upstream", what)
+		}
+		require.Equal(t, want, []any{row["image_input_tokens"], row["image_input_cost"], row["image_output_tokens"], row["image_output_cost"]}, what)
+	}
+	rows := func(r *reply) map[int64]map[string]any {
+		t.Helper()
+		require.Equal(t, 200, r.Status, r.raw)
+		var page struct {
+			Items []map[string]any `json:"items"`
+		}
+		r.into(t, &page)
+		out := map[int64]map[string]any{}
+		for _, it := range page.Items {
+			out[int64(it["id"].(float64))] = it
+		}
+		return out
+	}
+	team := rows(u.do("GET", fmt.Sprintf("%s/team/teams/%d/usage-records?%s", base, u.alpha, u.rng), u.as.jwt, nil))
+	platform := rows(u.do("GET", base+"/admin/usage-records?"+u.rng, u.adm.jwt, nil))
+	for id, image := range map[int64]bool{img: true, plain: false} {
+		check("team list", team[id], image)
+		check("platform list", platform[id], image)
+		one := u.do("GET", fmt.Sprintf("%s/team/usage-records/%d", base, id), u.as.jwt, nil)
+		require.Equal(t, 200, one.Status, one.raw)
+		var rec map[string]any
+		one.into(t, &rec)
+		check("record", rec, image)
 	}
 }
 

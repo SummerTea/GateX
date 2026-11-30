@@ -110,6 +110,14 @@ type Record struct {
 	OutputCost        float64 `json:"output_cost"`
 	CacheCreationCost float64 `json:"cache_creation_cost"`
 	CacheReadCost     float64 `json:"cache_read_cost"`
+	// The image parts, split out of input and output by upstream's billing
+	// (migrations 089, 179): total_cost is input + image_input + output +
+	// image_output + cache_creation + cache_read. The tokens are not in
+	// total_tokens, as in upstream's UsageLog.TotalTokens.
+	ImageInputTokens  int64   `json:"image_input_tokens"`
+	ImageInputCost    float64 `json:"image_input_cost"`
+	ImageOutputTokens int64   `json:"image_output_tokens"`
+	ImageOutputCost   float64 `json:"image_output_cost"`
 	TotalCost         float64 `json:"total_cost"`
 	ActualCost        float64 `json:"actual_cost"`
 	RateMultiplier    float64 `json:"rate_multiplier"`
@@ -175,6 +183,7 @@ const recordCols = `ul.id, ul.user_id, ul.api_key_id, COALESCE(ul.request_id, ''
 ul.service_tier, ul.inbound_endpoint, ul.group_id,
 COALESCE(ul.input_tokens, 0), COALESCE(ul.output_tokens, 0), COALESCE(ul.cache_creation_tokens, 0), COALESCE(ul.cache_read_tokens, 0),
 COALESCE(ul.input_cost, 0), COALESCE(ul.output_cost, 0), COALESCE(ul.cache_creation_cost, 0), COALESCE(ul.cache_read_cost, 0),
+COALESCE(ul.image_input_tokens, 0), COALESCE(ul.image_input_cost, 0), COALESCE(ul.image_output_tokens, 0), COALESCE(ul.image_output_cost, 0),
 COALESCE(ul.total_cost, 0), COALESCE(ul.actual_cost, 0), COALESCE(ul.rate_multiplier, 1),
 COALESCE(ul.billing_type, 0), ul.billing_mode, COALESCE(ul.request_type, 0), COALESCE(ul.stream, FALSE), COALESCE(ul.openai_ws_mode, FALSE),
 ul.duration_ms, ul.first_token_ms, ul.ip_address, ul.user_agent`
@@ -210,7 +219,9 @@ func scanRecordView(rows *sql.Rows, r *Record, mid []any, extra ...any) error {
 	)
 	dst := append([]any{&r.ID, &r.nativeUserID, &r.APIKeyID, &r.RequestID, &r.CreatedAt, &r.Model,
 		&tier, &endpoint, &group, &in, &out, &cacheCreate, &cacheReads,
-		&r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost, &r.TotalCost, &r.ActualCost, &r.RateMultiplier,
+		&r.InputCost, &r.OutputCost, &r.CacheCreationCost, &r.CacheReadCost,
+		&r.ImageInputTokens, &r.ImageInputCost, &r.ImageOutputTokens, &r.ImageOutputCost,
+		&r.TotalCost, &r.ActualCost, &r.RateMultiplier,
 		&billing, &mode, &reqType, &stream, &ws, &dur, &first, &ip, &ua}, mid...)
 	dst = append(append(dst, &keyName, &groupName, &respID, &status), extra...)
 	if err := rows.Scan(dst...); err != nil {
@@ -377,7 +388,9 @@ func likeEscape(v string) string {
 // recordAlias names the columns of recordCols, in order.
 const recordAlias = `r(id, user_id, api_key_id, request_id, created_at, model, service_tier, inbound_endpoint, group_id,
     input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
-    input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier,
+    input_cost, output_cost, cache_creation_cost, cache_read_cost,
+    image_input_tokens, image_input_cost, image_output_tokens, image_output_cost,
+    total_cost, actual_cost, rate_multiplier,
     billing_type, billing_mode, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, ip_address, user_agent)`
 
 // lateralMaxIDs is the largest id list read with the per-id form of pageQuery.

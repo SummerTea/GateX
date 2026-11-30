@@ -89,6 +89,9 @@ func recordFilter(c *gin.Context) (f usage.RecordFilter, ok bool) {
 	if f.RequestID, ok = queryText(c, "request_id", 255); !ok {
 		return f, false
 	}
+	if f.ResponseID, ok = queryText(c, "response_id", 255); !ok {
+		return f, false
+	}
 	if c.Query("stream") != "" {
 		v, ok := queryBool(c, "stream")
 		if !ok {
@@ -155,6 +158,44 @@ func (a *API) usageRecords(c *gin.Context) {
 	response.Success(c, res)
 }
 
+// ownUsageExtras is GET /team/me/usage-extras?request_ids=a,b,c: the response
+// id and status of the caller's own usage rows, which upstream's GET /usage
+// (the caller's own list) does not carry, for one page of that list. Values
+// are comma-separated (the parameter may also repeat), bare or "client:" form;
+// a value naming no row of the caller is absent from items.
+func (a *API) ownUsageExtras(c *gin.Context) {
+	var ids []string
+	seen := map[string]bool{}
+	for _, raw := range c.QueryArray("request_ids") {
+		for _, v := range strings.Split(raw, ",") {
+			v = strings.TrimSpace(v)
+			if v == "" || seen[v] {
+				continue
+			}
+			if utf8.RuneCountInString(v) > 255 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+				failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid request_ids")
+				return
+			}
+			seen[v] = true
+			ids = append(ids, v)
+		}
+	}
+	switch {
+	case len(ids) == 0:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "request_ids is required")
+		return
+	case len(ids) > usage.MaxOwnExtrasIDs:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "at most "+strconv.Itoa(usage.MaxOwnExtrasIDs)+" request_ids")
+		return
+	}
+	items, err := a.d.Usage.OwnUsageExtras(c.Request.Context(), scopeOf(c).Detail.NativeUserID, ids)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, gin.H{"items": items})
+}
+
 // maxRangeBound caps a latency (ms) or token bound: anything larger matches
 // nothing a real row holds and only makes a bigger number.
 const maxRangeBound = int64(1) << 40
@@ -193,6 +234,9 @@ func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool
 	if f.RequestID, ok = queryText(c, "request_id", 255); !ok {
 		return f, false
 	}
+	if f.ResponseID, ok = queryText(c, "response_id", 255); !ok {
+		return f, false
+	}
 	if f.ClientIP, ok = queryText(c, "client_ip", 64); !ok {
 		return f, false
 	}
@@ -207,6 +251,13 @@ func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool
 			return f, false
 		}
 		f.RequestType = &rt
+	}
+	if c.Query("stream") != "" {
+		v, ok := queryBool(c, "stream")
+		if !ok {
+			return f, false
+		}
+		f.Stream = &v
 	}
 	if raw := c.Query("billing_type"); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 8)

@@ -40,7 +40,7 @@ type bodyES struct {
 	docs  map[string]map[string]any // "<index>|<client_request_id>" -> _source
 	calls []searchCall
 
-	mode    atomic.Value // "", "500", "hang"
+	mode    atomic.Value // "", "500", "hang", "slow"
 	release chan struct{}
 	once    sync.Once
 }
@@ -107,6 +107,15 @@ func (f *bodyES) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.mu.Unlock()
+	if f.mode.CompareAndSwap("slow", "") {
+		// Once: half the answer, a pause, the rest (a read in progress).
+		raw, _ := json.Marshal(out)
+		_, _ = w.Write(raw[:len(raw)/2])
+		w.(http.Flusher).Flush()
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write(raw[len(raw)/2:])
+		return
+	}
 	_ = json.NewEncoder(w).Encode(out)
 }
 
@@ -342,7 +351,7 @@ func TestRequestBodyWhoMayRead(t *testing.T) {
 	// AIStack's field names (AdminUsageBodyData).
 	require.ElementsMatch(t, []string{
 		"client_request_id", "request_id", "created_at", "started_at", "duration_ms", "method", "path", "path_truncated", "status_code",
-		"stream", "client_aborted", "model", "request_header", "response_header", "request_content_type",
+		"response_id", "stream", "client_aborted", "model", "request_header", "response_header", "request_content_type",
 		"request_body_bytes", "request_body", "request_body_truncated",
 		"response_body_bytes", "response_body", "response_body_truncated", "response_body_tail", "body_omitted_reason",
 	}, keys)
@@ -686,7 +695,7 @@ func TestRequestLogStatsEndpoint(t *testing.T) {
 		keys = append(keys, k)
 	}
 	require.ElementsMatch(t, []string{"enabled", "enqueued", "dropped_full", "dropped_circuit", "dropped_budget", "written", "rejected",
-		"failed_batches", "inflight_bytes", "queued", "circuit_open"}, keys)
+		"failed_batches", "inflight_bytes", "queued", "circuit_open", "response_ids_written", "response_ids_dropped"}, keys)
 	require.Equal(t, true, stats["enabled"])
 	require.Equal(t, false, stats["circuit_open"])
 	require.EqualValues(t, 0, stats["enqueued"])

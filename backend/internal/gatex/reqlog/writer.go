@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -22,10 +23,21 @@ const (
 	bulkPath = "/_bulk?filter_path=errors,items.*.status,items.*.error.type,items.*.error.reason"
 	// maxESResponseBytes bounds what is read of an Elasticsearch response.
 	maxESResponseBytes = 8 << 20
+	// bulkBytesPerSecond is the slowest transfer a bulk request is given time
+	// for beyond tuning.httpTimeout: a 90 MB document gets about 22 seconds
+	// more, an ordinary batch nothing noticeable.
+	bulkBytesPerSecond = 4 << 20
 	timeLayout         = "2006-01-02T15:04:05.000Z"
 	// indexMonthLayout fills the {yyyy.mm} of the index pattern.
 	indexMonthLayout = "2006.01"
 )
+
+// maxDocumentBytes bounds one encoded document (its two NDJSON lines). A
+// document larger than bulk_max_bytes is sent alone, so this is also the
+// largest bulk request: below Elasticsearch's default http.max_content_length
+// (100 MB), whatever the escaping of the bodies costs (see docPlan.fit). It is
+// a variable only so tests can shrink it.
+var maxDocumentBytes = 90 << 20
 
 // indexPrefix is the index pattern without its month placeholder.
 func (c *Config) indexPrefix() string { return strings.TrimSuffix(c.IndexPattern, monthPlaceholder) }
@@ -112,7 +124,7 @@ func (s *Service) newRequest(ctx context.Context, method, path string, body []by
 // post sends one request. The error and the returned values never contain the
 // request body or credentials.
 func (s *Service) post(method, path string, body []byte, contentType string) (status int, respBody []byte, retryAfter time.Duration, err error) {
-	ctx, cancel := context.WithTimeout(s.runCtx, s.tun.httpTimeout)
+	ctx, cancel := context.WithTimeout(s.runCtx, s.requestTimeout(len(body)))
 	defer cancel()
 	req, err := s.newRequest(ctx, method, path, body, contentType)
 	if err != nil {
@@ -128,6 +140,12 @@ func (s *Service) post(method, path string, body []byte, contentType string) (st
 		return resp.StatusCode, nil, 0, err
 	}
 	return resp.StatusCode, respBody, parseRetryAfter(resp.Header.Get("Retry-After")), nil
+}
+
+// requestTimeout bounds a request with a body of n bytes: the fixed timeout,
+// plus the time n bytes take at bulkBytesPerSecond.
+func (s *Service) requestTimeout(n int) time.Duration {
+	return s.tun.httpTimeout + time.Duration(int64(n)*int64(time.Second)/bulkBytesPerSecond)
 }
 
 // parseRetryAfter reads a Retry-After value (seconds or an HTTP date).
@@ -269,6 +287,7 @@ func indexTemplate(pattern string) map[string]any {
 					"requested_model":         keyword,
 					"upstream_model":          keyword,
 					"status_code":             map[string]any{"type": "integer"},
+					"response_id":             keyword,
 					"stream":                  boolean,
 					"client_aborted":          boolean,
 					"duration_ms":             long,
@@ -294,17 +313,27 @@ func indexTemplate(pattern string) map[string]any {
 type batch struct {
 	buf  []byte
 	ends []int
+	// held is what the batch holds of the encode budget: the encoded size of
+	// its documents (add charges it, reset hands it back).
+	held int64
+	// alone is the metadata (no bodies) of a document sent alone because it is
+	// at least bulk_max_bytes: what is sent in its place when Elasticsearch
+	// refuses it for its size (sendWithoutBodies).
+	alone *docPlan
 }
 
-// reset empties the batch. A buffer that one oversized document grew far past
-// limit (bulk_max_bytes) is given back instead of being kept for good.
-func (b *batch) reset(limit int) {
+// reset empties the batch and returns the budget it held. A buffer that one
+// oversized document grew far past limit (bulk_max_bytes) is given back
+// instead of being kept for good.
+func (b *batch) reset(limit int) (held int64) {
 	if cap(b.buf) > 2*limit {
 		b.buf = nil
 	} else {
 		b.buf = b.buf[:0]
 	}
 	b.ends = b.ends[:0]
+	held, b.held, b.alone = b.held, 0, nil
+	return held
 }
 
 type bulkAction struct {
@@ -345,9 +374,12 @@ type Document struct {
 	RequestedModel string `json:"requested_model,omitempty"`
 	UpstreamModel  string `json:"upstream_model,omitempty"`
 	StatusCode     int    `json:"status_code"`
-	Stream         bool   `json:"stream"`
-	ClientAborted  bool   `json:"client_aborted"`
-	DurationMS     int64  `json:"duration_ms"`
+	// ResponseID is the id the answer written to the client carried
+	// (response_id.go); absent when it carried none.
+	ResponseID    string `json:"response_id,omitempty"`
+	Stream        bool   `json:"stream"`
+	ClientAborted bool   `json:"client_aborted"`
+	DurationMS    int64  `json:"duration_ms"`
 	// RequestHeader and ResponseHeader are objects, as AIStack stores them.
 	RequestHeader         HeaderMap `json:"request_header,omitempty"`
 	ResponseHeader        HeaderMap `json:"response_header,omitempty"`
@@ -362,6 +394,9 @@ type Document struct {
 	// with ResponseBody).
 	ResponseBodyTail  string `json:"response_body_tail,omitempty"`
 	BodyOmittedReason string `json:"body_omitted_reason,omitempty"`
+
+	// hold is what a fetched document holds of the read budget (Release).
+	hold *readHold
 }
 
 // HeaderMap is a stored header object. Reading it accepts any JSON values (a
@@ -392,11 +427,154 @@ func (h *HeaderMap) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// encode writes the two NDJSON lines of d. Bodies are stored verbatim; a body
-// of undeclared type that is not UTF-8 text is omitted as binary.
+// docPlan is one document ready to be written: its action line, the metadata
+// of its source line (everything but the bodies, encoded by encoding/json) and
+// its bodies as the captured bytes, escaped only as they are written into the
+// batch (jsonbody.go). size is exactly what appendTo writes, known before any
+// body is encoded.
+type docPlan struct {
+	src    Document // the metadata; its body fields stay empty
+	action []byte   // the action line, newline included
+	meta   []byte   // the source line without its closing "}\n"
+	bodies [3]planBody
+}
+
+// planBody is one body member of the source line.
+type planBody struct {
+	key  string // the member name and the opening quote of the value
+	raw  []byte
+	size int // escapedLen(raw)
+}
+
+// The bodies of a docPlan, in the order they are written.
+const (
+	planRequest = iota
+	planResponse
+	planTail
+)
+
+// marshalLine encodes v as one NDJSON line (HTML characters left as they are).
+func marshalLine(v any) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// encodeMeta encodes the metadata again (after a flag changed).
+func (p *docPlan) encodeMeta() error {
+	line, err := marshalLine(&p.src)
+	if err != nil {
+		return err
+	}
+	// The bodies follow as further members: the closing "}\n" comes last.
+	p.meta = line[:len(line)-2]
+	return nil
+}
+
+// size is the exact length of what appendTo writes.
+func (p *docPlan) size() int {
+	n := len(p.action) + len(p.meta) + len("}\n")
+	for _, b := range p.bodies {
+		if len(b.raw) > 0 {
+			n += len(b.key) + b.size + len(`"`)
+		}
+	}
+	return n
+}
+
+// appendTo writes the two NDJSON lines of the document to dst.
+func (p *docPlan) appendTo(dst []byte) []byte {
+	dst = append(dst, p.action...)
+	dst = append(dst, p.meta...)
+	for _, b := range p.bodies {
+		if len(b.raw) == 0 {
+			continue
+		}
+		dst = append(dst, b.key...)
+		dst = appendEscaped(dst, b.raw)
+		dst = append(dst, '"')
+	}
+	return append(dst, '}', '\n')
+}
+
+// omitBodies leaves every body out, for reason.
+func (p *docPlan) omitBodies(reason string) error {
+	for i := range p.bodies {
+		p.bodies[i].raw, p.bodies[i].size = nil, 0
+	}
+	p.src.RequestBodyTruncated, p.src.ResponseBodyTruncated = false, false
+	p.src.BodyOmittedReason = reason
+	return p.encodeMeta()
+}
+
+// fit makes a document larger than maxDocumentBytes fit. The body whose
+// escaping is larger is cut first, by as many escaped bytes as the document is
+// over (to within one character), the other only when that is not enough. A
+// cut body keeps a prefix of the captured bytes that ends on a character
+// boundary (invalid bytes stay and are written as U+FFFD, as everywhere) and is
+// marked truncated; its _bytes field keeps the size the gateway saw. When the
+// metadata alone is too large, the bodies are left out (too_large).
+func (p *docPlan) fit() error {
+	over := p.size() - maxDocumentBytes
+	if over <= 0 {
+		return nil
+	}
+	order := [2]int{planRequest, planResponse}
+	if p.bodies[planResponse].size > p.bodies[planRequest].size {
+		order = [2]int{planResponse, planRequest}
+	}
+	for _, i := range order {
+		b := &p.bodies[i]
+		if over <= 0 || len(b.raw) == 0 {
+			continue
+		}
+		if b.size > over {
+			n, size := escapedPrefix(b.raw, b.size-over)
+			over -= b.size - size
+			b.raw, b.size = b.raw[:n], size
+		} else {
+			over -= len(b.key) + b.size + len(`"`)
+			b.raw, b.size = nil, 0
+		}
+		if i == planRequest {
+			p.src.RequestBodyTruncated = true
+		} else {
+			p.src.ResponseBodyTruncated = true
+		}
+	}
+	if err := p.encodeMeta(); err != nil {
+		return err
+	}
+	if p.size() <= maxDocumentBytes {
+		return nil
+	}
+	return p.omitBodies(omitTooLarge)
+}
+
+// encode writes the two NDJSON lines of d, made to fit maxDocumentBytes.
 func (s *Service) encode(d *document) ([]byte, error) {
+	p, err := s.plan(d)
+	if err == nil {
+		err = p.fit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p.appendTo(make([]byte, 0, p.size())), nil
+}
+
+// plan builds the docPlan of d. Bodies are stored verbatim: a body of
+// undeclared type that is not UTF-8 text is omitted as binary; one of a
+// declared text type is kept whatever it holds (invalid bytes are written as
+// U+FFFD, three bytes each).
+func (s *Service) plan(d *document) (*docPlan, error) {
 	completed := d.completedAt.UTC()
-	src := Document{
+	p := &docPlan{}
+	p.src = Document{
 		Timestamp:             completed.Format(timeLayout),
 		CreatedAt:             completed.Format(timeLayout),
 		StartedAt:             d.startedAt.UTC().Format(timeLayout),
@@ -414,6 +592,7 @@ func (s *Service) encode(d *document) ([]byte, error) {
 		RequestedModel:        d.requestedModel,
 		UpstreamModel:         d.upstreamModel,
 		StatusCode:            d.status,
+		ResponseID:            d.responseID,
 		Stream:                d.stream,
 		ClientAborted:         d.clientAborted,
 		DurationMS:            d.completedAt.Sub(d.startedAt).Milliseconds(),
@@ -426,73 +605,108 @@ func (s *Service) encode(d *document) ([]byte, error) {
 		ResponseBodyTruncated: d.respTruncated,
 		BodyOmittedReason:     d.omitted,
 	}
+	var req, resp, tail []byte
 	if len(d.reqBody) > 0 {
 		text, ok := textHead(d.reqBody, d.reqTruncated)
 		switch {
 		case ok:
-			src.RequestBody = text
+			req = text
 		case d.reqSniff:
-			src.RequestBodyTruncated = false
-			if src.BodyOmittedReason == "" {
-				src.BodyOmittedReason = omitBinary
+			p.src.RequestBodyTruncated = false
+			if p.src.BodyOmittedReason == "" {
+				p.src.BodyOmittedReason = omitBinary
 			}
 		default:
-			src.RequestBody = string(d.reqBody)
+			req = d.reqBody
 		}
 	}
 	if len(d.respBody) > 0 {
 		text, ok := textHead(d.respBody, d.respTruncated)
 		switch {
 		case ok:
-			src.ResponseBody = text
+			resp = text
 		case d.respSniff:
-			src.ResponseBodyTruncated = false
-			if src.BodyOmittedReason == "" {
-				src.BodyOmittedReason = omitBinary
+			p.src.ResponseBodyTruncated = false
+			if p.src.BodyOmittedReason == "" {
+				p.src.BodyOmittedReason = omitBinary
 			}
 		default:
-			src.ResponseBody = string(d.respBody)
+			resp = d.respBody
 		}
 		if len(d.respTail) > 0 && (ok || !d.respSniff) {
-			if tail, tailOK := textTail(d.respTail); tailOK {
-				src.ResponseBodyTail = tail
+			if t, tailOK := textTail(d.respTail); tailOK {
+				tail = t
 			} else if !d.respSniff {
-				src.ResponseBodyTail = string(d.respTail)
+				tail = d.respTail
 			}
 		}
 	}
-
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(bulkAction{Index: bulkActionMeta{
-		Index: s.indexOf(completed),
-		ID:    d.id,
-	}}); err != nil {
+	// The member names are the json tags of Document's body fields.
+	p.bodies = [3]planBody{
+		{key: `,"request_body":"`, raw: req},
+		{key: `,"response_body":"`, raw: resp},
+		{key: `,"response_body_tail":"`, raw: tail},
+	}
+	for i := range p.bodies {
+		p.bodies[i].size = escapedLen(p.bodies[i].raw)
+	}
+	var err error
+	if p.action, err = marshalLine(bulkAction{Index: bulkActionMeta{Index: s.indexOf(completed), ID: d.id}}); err != nil {
 		return nil, err
 	}
-	if err := enc.Encode(src); err != nil {
+	if err := p.encodeMeta(); err != nil {
 		return nil, err
 	}
-	return out.Bytes(), nil
+	return p, nil
 }
 
-// add encodes d into the batch and flushes when the batch is full. The body
-// buffers of d are released here: from now on its bytes count against
-// bulk_max_bytes, not against the in-flight budget.
+// add encodes d into the batch and flushes when the batch is full.
+//
+// Memory: the encoded document is written straight into the batch buffer
+// (growBuffer: a document sent alone gets exactly its size) and is charged to
+// the writer's encode budget before it is written; it stays charged until the
+// batch is sent (batch.reset). The raw bodies it is made of stay charged to
+// the in-flight budget until it is written, then are released. Should the
+// encode budget ever not hold it, it is written without bodies
+// (body_omitted_reason budget).
 func (s *Service) add(b *batch, d *document) {
-	lines, err := s.encode(d)
-	s.discard(d)
+	p, err := s.plan(d)
+	if err == nil {
+		err = p.fit()
+	}
 	if err != nil {
+		s.discard(d)
 		s.stats.rejected.Add(1)
 		s.warnRateLimited(&s.warnEncode, "gatex reqlog: encoding a document failed", "error", err)
 		return
 	}
-	if len(b.ends) > 0 && len(b.buf)+len(lines) > s.cfg.BulkMaxBytes {
+	size := p.size()
+	if len(b.ends) > 0 && len(b.buf)+size > s.cfg.BulkMaxBytes {
 		s.flush(b)
 	}
-	b.buf = append(b.buf, lines...)
+	if !s.reserveEncoded(int64(size)) {
+		s.stats.droppedBudget.Add(1)
+		if err := p.omitBodies(omitBudget); err != nil {
+			s.discard(d)
+			s.stats.rejected.Add(1)
+			return
+		}
+		size = p.size()
+		// Metadata only, which capture already bounded: always charged.
+		s.encoded.Add(int64(size))
+	}
+	b.held += int64(size)
+	b.buf = p.appendTo(growBuffer(b.buf, size, s.cfg.BulkMaxBytes))
 	b.ends = append(b.ends, len(b.buf))
+	s.discard(d)
+	if size >= s.cfg.BulkMaxBytes {
+		// Sent alone (the batch was flushed before it). Keep what could stand in
+		// for it, without the bodies: they belong to d, which is gone.
+		for i := range p.bodies {
+			p.bodies[i].raw = nil
+		}
+		b.alone = p
+	}
 	if len(b.buf) >= s.cfg.BulkMaxBytes {
 		s.flush(b)
 	}
@@ -531,13 +745,17 @@ func (s *Service) flush(b *batch) {
 	if n == 0 {
 		return
 	}
-	defer b.reset(s.cfg.BulkMaxBytes)
+	defer func() { s.encoded.Add(-b.reset(s.cfg.BulkMaxBytes)) }()
 	if s.circuitIsOpen() {
 		s.stats.droppedCircuit.Add(uint64(n))
 		return
 	}
-	resp, ok := s.sendBulk(b.buf, n, true)
-	if !ok {
+	resp, outcome := s.sendBulk(b.buf, n, true, b.alone != nil)
+	switch {
+	case outcome == bulkFailed:
+		return
+	case outcome == bulkRefused, b.alone != nil && refusedForSize(resp):
+		s.sendWithoutBodies(b.alone)
 		return
 	}
 	retry, _ := s.settle(resp, n, false)
@@ -550,16 +768,23 @@ func (s *Service) flush(b *batch) {
 		s.stats.rejected.Add(uint64(len(retry)))
 		return
 	}
-	var again []byte
-	for _, i := range retry {
-		start := 0
-		if i > 0 {
-			start = b.ends[i-1]
+	again := b.buf // every item: the batch as it is, no copy
+	if len(retry) < n {
+		again = nil
+		for _, i := range retry {
+			start := 0
+			if i > 0 {
+				start = b.ends[i-1]
+			}
+			again = append(again, b.buf[start:b.ends[i]]...)
 		}
-		again = append(again, b.buf[start:b.ends[i]]...)
 	}
-	resp, ok = s.sendBulk(again, len(retry), false)
-	if !ok {
+	resp, outcome = s.sendBulk(again, len(retry), false, b.alone != nil)
+	switch {
+	case outcome == bulkFailed:
+		return
+	case outcome == bulkRefused, b.alone != nil && refusedForSize(resp):
+		s.sendWithoutBodies(b.alone)
 		return
 	}
 	// Elasticsearch still pushes back on most of the batch: stop feeding it.
@@ -584,10 +809,60 @@ func isTimeout(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
+// sendWithoutBodies stands in for a document sent alone that Elasticsearch
+// refused for its size: it counts as rejected, and its metadata is sent once
+// more without the bodies (body_omitted_reason too_large), so the call keeps
+// its detail. That second request is an ordinary one: if it fails too,
+// Elasticsearch is in trouble and the usual failure handling applies.
+func (s *Service) sendWithoutBodies(p *docPlan) {
+	s.stats.rejected.Add(1)
+	s.warnRateLimited(&s.warnRejected, "gatex reqlog: Elasticsearch refused a large document (413/429); it is written again without its bodies")
+	if p == nil || p.omitBodies(omitTooLarge) != nil {
+		return
+	}
+	if resp, outcome := s.sendBulk(p.appendTo(nil), 1, true, false); outcome == bulkSent {
+		s.settle(resp, 1, true)
+	}
+}
+
+// refusedForSize reports the one item of a document sent alone answered 413
+// or 429: the request was accepted, but the node holding the primary refused
+// the document (its indexing pressure limit, on a cluster of several nodes).
+// Sent again with the same bytes it would be refused again, and counted as
+// Elasticsearch being overloaded.
+func refusedForSize(resp bulkResponse) bool {
+	item, ok := bulkItemAt(resp, 0)
+	return ok && (item.Status == http.StatusRequestEntityTooLarge || item.Status == http.StatusTooManyRequests)
+}
+
+// closedMidBody reports a request Elasticsearch cut off while it was still
+// being sent (a 413 answered before the body was read, then the connection
+// closed): the write fails with a broken pipe or a reset, unlike an
+// Elasticsearch that is down (refused connection) or hangs (timeout).
+func closedMidBody(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+}
+
+// bulkOutcome is how a bulk request ended.
+type bulkOutcome int
+
+const (
+	bulkSent    bulkOutcome = iota // answered 2xx: the items say the rest
+	bulkFailed                     // given up on: failed batch, circuit opened, queue dropped
+	bulkRefused                    // a document sent alone refused for its size (413/429)
+)
+
 // sendBulk posts one bulk body. A transport error, 429 or 5xx is retried with
 // backoff when retry is set; giving up counts a failed batch, opens the
-// circuit and drops what is queued.
-func (s *Service) sendBulk(body []byte, docs int, retry bool) (bulkResponse, bool) {
+// circuit and drops what is queued (bulkFailed).
+//
+// alone: the body is one document sent alone for its size. Elasticsearch
+// answering it 413 (larger than http.max_content_length) or 429 (its indexing
+// pressure limit), or cutting it off mid-body (closedMidBody), is about that
+// document, not about Elasticsearch's health: bulkRefused at once, no retry
+// with the same bytes, the circuit stays closed. (Its item answered 413/429 in
+// an accepted request is the same: flush, refusedForSize.)
+func (s *Service) sendBulk(body []byte, docs int, retry, alone bool) (bulkResponse, bulkOutcome) {
 	var (
 		status int
 		err    error
@@ -601,9 +876,12 @@ func (s *Service) sendBulk(body []byte, docs int, retry bool) (bulkResponse, boo
 		if err == nil && status/100 == 2 {
 			var resp bulkResponse
 			if err = json.Unmarshal(respBody, &resp); err == nil {
-				return resp, true
+				return resp, bulkSent
 			}
 			err = errors.New("unreadable bulk response")
+		}
+		if alone && (err == nil && (status == http.StatusRequestEntityTooLarge || status == http.StatusTooManyRequests) || closedMidBody(err)) {
+			return bulkResponse{}, bulkRefused
 		}
 		retryable := err != nil || status == http.StatusTooManyRequests || status >= 500
 		// A timeout is not retried: every retry of a hanging Elasticsearch
@@ -624,7 +902,7 @@ func (s *Service) sendBulk(body []byte, docs int, retry bool) (bulkResponse, boo
 		"status", status, "error", err, "documents", docs, "paused_for", s.tun.circuitOpen)
 	s.openCircuit(s.tun.circuitOpen)
 	s.dropQueued()
-	return bulkResponse{}, false
+	return bulkResponse{}, bulkFailed
 }
 
 // settle counts the per-item results of an accepted bulk request. It returns

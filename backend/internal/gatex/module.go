@@ -212,6 +212,9 @@ type Module struct {
 
 	// reqlog is the gateway request-body log; nil while the feature is off.
 	reqlog *reqlog.Service
+	// responses records the response id and status of every call while the
+	// request log runs (gatex_response_ids); nil otherwise.
+	responses *reqlog.ResponseStore
 	// retentionStore holds the body-log retention policy and round state (nil
 	// in unit tests without a database); retention runs the daily rounds while
 	// the request log is on.
@@ -647,6 +650,12 @@ func (m *Module) startRequestLog() {
 		m.log.Error("gatex: the request log is enabled but misconfigured; it stays off", "error", err)
 		return
 	}
+	if m.deps.DB != nil {
+		// The response id and status of every call, for the call lists.
+		m.responses = reqlog.NewResponseStore(m.deps.DB, m.log)
+		m.responses.Start()
+		svc.SetResponseSink(m.responses)
+	}
 	svc.Start()
 	servermiddleware.SetGatexGatewayTap(svc.Tap)
 	m.reqlog = svc
@@ -708,6 +717,8 @@ func (m *Module) stopRequestLog(ctx context.Context) {
 	servermiddleware.SetGatexGatewayTap(nil)
 	m.retention.Stop(ctx)
 	m.reqlog.Stop(ctx)
+	// After the tap: a request still in flight may hand over its record.
+	m.responses.Stop(ctx)
 }
 
 // RequestLogStats returns the request-log counters; ok is false while the

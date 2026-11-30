@@ -33,6 +33,9 @@ var (
 	ErrBodyNotRecorded = errors.New("gatex usage: no body was recorded for this request")
 	// ErrBodyUnavailable: the store of the bodies could not be read.
 	ErrBodyUnavailable = errors.New("gatex usage: the request log store is unavailable")
+	// ErrBodyBusy: other large bodies are being read (reqlog's read budget);
+	// try again shortly.
+	ErrBodyBusy = errors.New("gatex usage: too many large bodies are being read")
 )
 
 // Why RecordBody answered domain.ErrNotFound. The causes are for the server's
@@ -219,12 +222,16 @@ func authorizeBody(caller BodyCaller, access *BodyAccess, owner int64, inScope f
 	return nil
 }
 
-// fetchBody reads the document of docID and checks that it is the row's.
+// fetchBody reads the document of docID and checks that it is the row's. The
+// document it returns holds reqlog's read budget until the caller releases it
+// (reqlog.Document.Release).
 func (s *Service) fetchBody(ctx context.Context, access *BodyAccess, docID string, row *bodyRow, out *BodyRead) (*BodyRead, error) {
 	doc, err := access.Fetcher.Fetch(ctx, docID, row.createdAt)
 	switch {
 	case errors.Is(err, reqlog.ErrNotRecorded):
 		return nil, ErrBodyNotRecorded
+	case errors.Is(err, reqlog.ErrBusy):
+		return nil, ErrBodyBusy
 	case err != nil:
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -235,6 +242,7 @@ func (s *Service) fetchBody(ctx context.Context, access *BodyAccess, docID strin
 	// this row's body. An error row may have no key (apiKeyID 0): the user
 	// decides alone then.
 	if doc.UserID != row.userID || (row.apiKeyID > 0 && doc.APIKeyID != row.apiKeyID) {
+		doc.Release()
 		return nil, &bodyNotFound{BodyCauseMismatch}
 	}
 	out.Document = doc

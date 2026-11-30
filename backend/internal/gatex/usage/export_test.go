@@ -33,6 +33,10 @@ func PlatformPageQueryForTest(f PlatformRecordFilter, start, end time.Time, limi
 	return viewPageQuery(platformView, cond, args, nil, false, limit, formAll)
 }
 
+// OwnExtrasQueryForTest is OwnUsageExtras' query (arguments: the upstream user,
+// the request ids, the "client:" prefix), for plan checks.
+const OwnExtrasQueryForTest = ownExtrasQuery
+
 // SetTimeoutsForTest changes the query and count deadlines and returns a
 // function that restores them.
 func SetTimeoutsForTest(query, count time.Duration) func() {

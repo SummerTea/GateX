@@ -23,6 +23,9 @@
 //     bodyDeniedRoutes, are replaced by their size and body_omitted_reason.
 //   - Headers are an allowlist; credentials are never written.
 //   - Tokens and cost are not stored here: PostgreSQL is the source of truth.
+//   - The response id of the answer (response_id.go) is in the document, and,
+//     with the status the client was answered with, in PostgreSQL
+//     (response_store.go, gatex_response_ids) for the call lists.
 //
 // Retention: the platform administrator sets it on the 系统设置 page (on by
 // default, 7 days, like AIStack); every day at 02:00 Beijing time one GateX
@@ -126,15 +129,26 @@ const DefaultIndexPattern = "sub2api-gateway-body-log-{yyyy.mm}"
 // monthPlaceholder is the one placeholder of an index pattern.
 const monthPlaceholder = "{yyyy.mm}"
 
+// DefaultBodyCapBytes is the default per-body cap: AIStack's
+// gateway.body_log.max_entry_mb (20). Agent sessions send request bodies of
+// several hundred KB (160K-token prompts); 20 MB keeps them whole.
+const DefaultBodyCapBytes = 20 << 20
+
 // DefaultConfig is the configuration with nothing set: the feature is off.
 func DefaultConfig() Config {
 	return Config{
-		ES:                  ESConfig{ManageTemplate: true},
-		IndexPattern:        DefaultIndexPattern,
-		QueueSize:           2048,
-		MaxRequestBytes:     256 << 10,
-		MaxResponseBytes:    256 << 10,
-		InflightBudgetBytes: 64 << 20,
+		ES:               ESConfig{ManageTemplate: true},
+		IndexPattern:     DefaultIndexPattern,
+		QueueSize:        2048,
+		MaxRequestBytes:  DefaultBodyCapBytes,
+		MaxResponseBytes: DefaultBodyCapBytes,
+		// The raw bodies of requests in flight and queued, reserved as they
+		// arrive (ordinary traffic holds far less): six requests with both
+		// bodies at the default cap (40 MB each). The writer's encoded batch
+		// has a budget of its own (queue.go encodeBudget: at most
+		// max(bulk_max_bytes, 90 MB), so a captured document is never refused
+		// its bodies at encode time), and so have reads (reader.go readBudget).
+		InflightBudgetBytes: 256 << 20,
 		FlushInterval:       time.Second,
 		BulkMaxBytes:        4 << 20,
 		CaptureErrors:       true,
@@ -199,8 +213,15 @@ func LoadConfig(v *viper.Viper) Config {
 }
 
 // Limits a misconfiguration cannot exceed.
+//
+// maxBodyCapBytes: a document carries both bodies, JSON-escaped, and one
+// document is one bulk request at least, which Elasticsearch refuses above its
+// http.max_content_length (100 MB by default). Two bodies at 32 MB are 64 MB
+// raw and leave a third of the limit for escaping and metadata; a document
+// that still encodes larger than maxDocumentBytes has its bodies cut to fit
+// (writer.go docPlan.fit).
 const (
-	maxBodyCapBytes  = 8 << 20
+	maxBodyCapBytes  = 32 << 20
 	maxQueueSize     = 1 << 16
 	minBulkBytes     = 64 << 10
 	maxBulkBytes     = 64 << 20

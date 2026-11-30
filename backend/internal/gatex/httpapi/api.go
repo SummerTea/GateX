@@ -111,6 +111,8 @@ type API struct {
 	// Rate limit of the refused-body-read warning (handlers_reqlog.go).
 	bodyRefusalAt      atomic.Int64
 	bodyRefusalSkipped atomic.Int64
+	// Body reads in progress per caller (handlers_reqlog.go).
+	bodyReads bodyReadSlots
 
 	// dash caches the platform dashboard answers (handlers_dashboard.go).
 	dash dashboardCache
@@ -158,6 +160,8 @@ func (a *API) Register(r gin.IRouter) {
 	tm.GET("/error-records/:id/body", a.d.Heavy, a.errorRecordBody)
 	// The caller's own ledger: open to members too.
 	tm.GET("/me/transfers", a.ownTransfers)
+	// What GateX adds to the caller's own usage rows (upstream's GET /usage).
+	tm.GET("/me/usage-extras", a.ownUsageExtras)
 	mgr := tm.Group("", RequireTeamAdmin())
 	mgr.GET("/teams", a.listTeams)
 	mgr.POST("/teams", a.createTeam)

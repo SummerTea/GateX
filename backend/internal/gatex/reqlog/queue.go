@@ -44,12 +44,16 @@ type Stats struct {
 	DroppedCircuit uint64 // documents not captured or dropped while Elasticsearch was unavailable (open circuit, missing template)
 	DroppedBudget  uint64 // requests that lost their bodies, or their whole document, to an exhausted in-flight byte budget
 	Written        uint64 // documents acknowledged by Elasticsearch
-	Rejected       uint64 // documents Elasticsearch refused (4xx item, or 429/5xx item after its one retry)
+	Rejected       uint64 // documents Elasticsearch refused (4xx item, 429/5xx item after its one retry, or a document sent alone answered 413/429: its stand-in without bodies counts in Written)
 	FailedBatches  uint64 // bulk requests given up on; their documents are lost
 
 	InflightBytes int64 // body bytes currently held by requests and the queue
 	Queued        int   // documents waiting in the queue
 	CircuitOpen   bool
+
+	// The response ids and statuses written to PostgreSQL (ResponseStore).
+	ResponseIDsWritten uint64
+	ResponseIDsDropped uint64
 }
 
 type counters struct {
@@ -62,10 +66,17 @@ type Service struct {
 	cfg Config
 	tun tuning
 	log *slog.Logger
+	// sink receives the response id and status of every identified request
+	// (nil: none are recorded). Set before the tap is installed.
+	sink ResponseSink
 
 	q        chan *document
 	inflight atomic.Int64 // bytes reserved against cfg.InflightBudgetBytes
+	encoded  atomic.Int64 // bytes of encoded documents in the writer's batch (encodeBudget)
+	readHeld atomic.Int64 // bytes reserved against readBudget by reads in progress
 	stats    counters
+	// Bytes reserved against answerBudget by answers being written.
+	answerHeld atomic.Int64
 
 	circuitUntil atomic.Int64 // unix nanoseconds; enqueue drops before it
 	// Unix nanoseconds of the last warning of each rate-limited kind.
@@ -144,7 +155,7 @@ func (s *Service) Stop(ctx context.Context) {
 
 // Stats returns the counters.
 func (s *Service) Stats() Stats {
-	return Stats{
+	st := Stats{
 		Enqueued:       s.stats.enqueued.Load(),
 		DroppedFull:    s.stats.droppedFull.Load(),
 		DroppedCircuit: s.stats.droppedCircuit.Load(),
@@ -156,6 +167,11 @@ func (s *Service) Stats() Stats {
 		Queued:         len(s.q),
 		CircuitOpen:    s.circuitIsOpen(),
 	}
+	if rs, ok := s.sink.(interface{ Stats() ResponseStats }); ok {
+		r := rs.Stats()
+		st.ResponseIDsWritten, st.ResponseIDsDropped = r.Written, r.Dropped
+	}
+	return st
 }
 
 // reserve takes n bytes of the in-flight budget; false means it is exhausted.
@@ -174,6 +190,24 @@ func (s *Service) release(n int64) {
 	if n > 0 {
 		s.inflight.Add(-n)
 	}
+}
+
+// encodeBudget bounds the writer's encoded documents: one batch, which holds
+// at most bulk_max_bytes of documents or one document sent alone (at most
+// maxDocumentBytes). It is the writer's own, apart from the in-flight budget
+// capture draws on, so a document already captured is not refused its bodies
+// because the gateway captured more meanwhile. By the batch rule (add) it is
+// never exhausted; the check guards that rule.
+func (s *Service) encodeBudget() int64 { return int64(max(s.cfg.BulkMaxBytes, maxDocumentBytes)) }
+
+// reserveEncoded takes n bytes of the encode budget; false means it is
+// exhausted.
+func (s *Service) reserveEncoded(n int64) bool {
+	if s.encoded.Add(n) > s.encodeBudget() {
+		s.encoded.Add(-n)
+		return false
+	}
+	return true
 }
 
 func (s *Service) circuitIsOpen() bool {

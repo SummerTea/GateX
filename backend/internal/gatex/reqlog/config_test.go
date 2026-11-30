@@ -29,9 +29,11 @@ func TestLoadConfigDefaults(t *testing.T) {
 	require.False(t, c.Enabled, "off by default")
 	require.Equal(t, "sub2api-gateway-body-log-{yyyy.mm}", c.IndexPattern, "AIStack's default index")
 	require.Equal(t, 2048, c.QueueSize)
-	require.Equal(t, 262144, c.MaxRequestBytes)
-	require.Equal(t, 262144, c.MaxResponseBytes)
-	require.EqualValues(t, 67108864, c.InflightBudgetBytes)
+	require.Equal(t, 20971520, c.MaxRequestBytes, "AIStack's body_log.max_entry_mb: 20")
+	require.Equal(t, 20971520, c.MaxResponseBytes)
+	require.EqualValues(t, 268435456, c.InflightBudgetBytes)
+	one := int64(c.MaxRequestBytes) + int64(c.MaxResponseBytes) + tailBytes
+	require.GreaterOrEqual(t, c.InflightBudgetBytes/one, int64(6), "several full-size requests fit the default budget")
 	require.Equal(t, time.Second, c.FlushInterval)
 	require.Equal(t, 4194304, c.BulkMaxBytes)
 	require.True(t, c.CaptureErrors)
@@ -217,6 +219,18 @@ func TestValidateClampsSizes(t *testing.T) {
 	require.EqualValues(t, maxInflightBytes, c.InflightBudgetBytes, "an absurd budget is clamped")
 }
 
+// TestBodyCeilingFitsElasticsearch: two bodies at the ceiling, plus the tail,
+// stay under Elasticsearch's default http.max_content_length (100 MB) with a
+// third of it left for escaping, and the encoded-document bound is below it.
+func TestBodyCeilingFitsElasticsearch(t *testing.T) {
+	const esMaxContentLength = 100 << 20
+	raw := 2*maxBodyCapBytes + tailBytes
+	require.Less(t, raw, esMaxContentLength*2/3)
+	require.Less(t, maxDocumentBytes, esMaxContentLength)
+	require.Less(t, DefaultBodyCapBytes, maxBodyCapBytes)
+	require.LessOrEqual(t, maxBulkBytes, maxDocumentBytes, "a full batch is never larger than one document may be")
+}
+
 func TestRedactHeaders(t *testing.T) {
 	h := http.Header{}
 	for k, v := range map[string]string{
@@ -298,12 +312,12 @@ func TestTextHeadAndTail(t *testing.T) {
 	for cut := 0; cut <= len(whole); cut++ {
 		got, ok := textHead([]byte(whole[:cut]), true)
 		require.True(t, ok, cut)
-		require.True(t, strings.HasPrefix(whole, got), cut)
+		require.True(t, strings.HasPrefix(whole, string(got)), cut)
 		require.LessOrEqual(t, cut-len(got), 3, cut)
 
 		tail, ok := textTail([]byte(whole[cut:]))
 		require.True(t, ok, cut)
-		require.True(t, strings.HasSuffix(whole, tail), cut)
+		require.True(t, strings.HasSuffix(whole, string(tail)), cut)
 		require.LessOrEqual(t, len(whole)-cut-len(tail), 3, cut)
 	}
 	_, ok := textHead([]byte("h\xc3"), false)

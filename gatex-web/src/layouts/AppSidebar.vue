@@ -10,9 +10,9 @@
   >
     <!-- Collapsed (wide screens): the mark and the expand button only. -->
     <div :class="['flex h-sidebar-logo shrink-0 items-center gap-2 px-5', collapsed && 'md:flex-col md:justify-center md:gap-1 md:px-0']" data-test="sidebar-logo">
-      <RouterLink to="/" class="flex min-w-0 flex-1 items-center gap-2" :class="collapsed && 'md:flex-none'" aria-label="GateX">
-        <img src="/logo.svg" alt="" class="h-7 w-7 shrink-0" />
-        <span :class="['min-w-0 truncate text-xl font-bold tracking-tight text-ink-900', collapsed && 'md:hidden']">GateX</span>
+      <RouterLink to="/" class="flex min-w-0 flex-1 items-center gap-2" :class="collapsed && 'md:flex-none'" aria-label="AIStack">
+        <img src="/logo-aistack.png" alt="" class="h-7 w-7 shrink-0 object-contain" />
+        <span :class="['min-w-0 truncate text-xl font-bold tracking-tight text-ink-900', collapsed && 'md:hidden']">AIStack</span>
       </RouterLink>
       <button
         type="button"

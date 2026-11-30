@@ -288,6 +288,17 @@ func TestTapRecordsResponsesWithoutDocument(t *testing.T) {
 		require.Equal(t, "budget", d.str("body_omitted_reason"))
 		require.Equal(t, "chatcmpl-big", d.str("response_id"), "the id survives the dropped bodies")
 	})
+	t.Run("nothing written: no status", func(t *testing.T) {
+		_, _, sink, do := setup(t, nil, func(*gin.Context) {})
+		do("/v1/messages")
+		rec := sink.wait(t, 1)[0]
+		require.Zero(t, rec.StatusCode, "gin's default 200 was never answered by the chain")
+	})
+	t.Run("a status set without a body is kept", func(t *testing.T) {
+		_, _, sink, do := setup(t, nil, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		require.Equal(t, http.StatusNoContent, do("/v1/messages").status)
+		require.Equal(t, http.StatusNoContent, sink.wait(t, 1)[0].StatusCode)
+	})
 	t.Run("no key", func(t *testing.T) {
 		_, _, sink, do := setup(t, nil, jsonOK)
 		do("/nokey/x")
@@ -329,9 +340,9 @@ func TestLargeBodiesRoundTrip(t *testing.T) {
 	require.Equal(t, "chatcmpl-big", doc.ResponseID)
 }
 
-// TestFitDocument: a document whose escaped bodies would make it larger than
-// maxDocumentBytes is cut to fit, the larger body first; one whose metadata
-// alone is too large loses its bodies.
+// TestFitDocument: under maxDocumentBytes nothing changes; a document whose
+// metadata alone is too large loses its bodies. How bodies are cut to fit:
+// TestFitCutsTheMinimum.
 func TestFitDocument(t *testing.T) {
 	old := maxDocumentBytes
 	maxDocumentBytes = 64 << 10
@@ -342,30 +353,6 @@ func TestFitDocument(t *testing.T) {
 	doc := func(req, resp string) *document {
 		return &document{id: "fit", startedAt: now, completedAt: now, method: http.MethodPost, path: "/v1/messages", status: 200,
 			reqBody: []byte(req), reqBytes: int64(len(req)), respBody: []byte(resp), respBytes: int64(len(resp)), responseID: "msg_fit"}
-	}
-	// Control characters cost six bytes each once escaped: 20 KB raw is 120 KB.
-	heavy := strings.Repeat("\x01", 20<<10)
-	for name, d := range map[string]*document{
-		"request larger":  doc(heavy, strings.Repeat("\x02", 4<<10)),
-		"response larger": doc(`{"q":1}`, heavy),
-		"both large":      doc(heavy, heavy),
-	} {
-		t.Run(name, func(t *testing.T) {
-			lines, err := s.encode(d)
-			require.NoError(t, err)
-			require.LessOrEqual(t, len(lines), maxDocumentBytes)
-			got := parseBulk(t, lines)[0]
-			require.Equal(t, "msg_fit", got.str("response_id"))
-			require.Empty(t, got.str("body_omitted_reason"))
-			reqBody, respBody := got.str("request_body"), got.str("response_body")
-			require.True(t, strings.HasPrefix(string(d.reqBody), reqBody))
-			require.True(t, strings.HasPrefix(string(d.respBody), respBody))
-			require.Equal(t, len(reqBody) < len(d.reqBody), got.flag("request_body_truncated"))
-			require.Equal(t, len(respBody) < len(d.respBody), got.flag("response_body_truncated"))
-			require.True(t, got.flag("request_body_truncated") || got.flag("response_body_truncated"))
-			require.EqualValues(t, len(d.reqBody), got.num("request_body_bytes"), "the sizes keep the truth")
-			require.EqualValues(t, len(d.respBody), got.num("response_body_bytes"))
-		})
 	}
 	// Under the bound nothing changes.
 	small := doc(`{"q":1}`, `{"id":"x"}`)

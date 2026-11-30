@@ -262,7 +262,7 @@ func (s *Service) PlatformRecords(ctx context.Context, actorScopePath string, q 
 			return page, nil
 		}
 		form = formAny
-		if len(ids) <= lateralMaxIDs {
+		if perIDForm(len(ids), RecordFilter{ResponseID: q.Filter.ResponseID}) {
 			form = formLateral
 		}
 	}

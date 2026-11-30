@@ -5,7 +5,8 @@
 -- lists with a LEFT JOIN on usage_logs.request_id. request_id has the
 -- usage_logs form ("client:" + the client request id); response_id is the id
 -- the answer written to the client carried (chatcmpl-…, msg_…, resp_…), NULL
--- when it carried none; status_code is the HTTP status written to the client.
+-- when it carried none; status_code is the HTTP status written to the client,
+-- NULL when none was (nothing written before the chain returned).
 -- Rows older than the oldest usage_logs row are pruned by the writer.
 -- Immutable once released. Creates only a table of our own.
 
@@ -15,7 +16,7 @@ CREATE TABLE IF NOT EXISTS gatex_response_ids (
   request_id  TEXT        PRIMARY KEY,
   api_key_id  BIGINT      NOT NULL,
   response_id TEXT,
-  status_code INTEGER     NOT NULL,
+  status_code INTEGER,
   created_at  TIMESTAMPTZ NOT NULL
 );
 

@@ -106,7 +106,7 @@
 | `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
 | `max_request_bytes` | `20971520`（20 MB） | 请求正文保留上限，与 AIStack 的 `gateway.body_log.max_entry_mb: 20` 一致。硬上限 32 MB，配得更大按 32 MB |
 | `max_response_bytes` | `20971520`（20 MB） | 响应正文开头保留上限；流式响应另留最后 16 KB。硬上限 32 MB |
-| `inflight_budget_bytes` | `268435456`（256 MB） | 采集中和排队中的正文总内存上限，超出时该请求不留正文。默认能同时容纳约 6 个两份正文都满 20 MB 的请求；正文按实际到达的字节占用，普通请求远用不到。硬上限 4 GB |
+| `inflight_budget_bytes` | `268435456`（256 MB） | 请求体日志写入侧的总内存上限：采集中和排队中的原始正文，加上写入器批次里等着发出的编码后文档。超出时该请求不留正文（`body_omitted_reason` 为 `budget`）。两份正文都满 20 MB 的请求运行时占 40 MB，编码那一刻（一次只编码一个）还要再占它编码后的大小（普通文本约 40 MB，转义多的最多 90 MB）：默认能同时容纳 6 个这样的请求，或一个正在编码的加 3–4 个。正文按实际到达的字节占用，普通请求远用不到。预算之外写入器只多留一个不超过 2 × `bulk_max_bytes` 的批次缓冲。读取另有预算（见「读取」）。硬上限 4 GB |
 | `flush_interval` | `1s` | 批量写入间隔 |
 | `bulk_max_bytes` | `4194304` | 单次批量写入大小上限（64 KB 到 64 MB）。单个文档比它大时，先把已攒的批次发掉，这个文档单独一个请求发出，不丢 |
 | `capture_errors` | `true` | 关闭后不记录状态码 ≥ 400 的请求 |
@@ -118,9 +118,11 @@
 
 - 预览上的真实请求里，智能体会话一次带 16 万 token 的上下文，请求正文 500 KB 以上，256 KB 会被截断。默认值改成 AIStack 的 20 MB。
 - 一个文档同时带请求和响应两份正文，经过 JSON 转义后至少要放进一次 `_bulk` 请求，而 ES 默认 `http.max_content_length` 是 100 MB。硬上限 32 MB：两份都满是 64 MB 原文，给转义和元数据留三分之一。
-- 转义最坏能把一个字节变成 6 个（控制字符、非法 UTF-8），所以写入时还有一道兜底：编码后的文档超过 90 MB，就按超出的字节数从大的那份正文末尾截掉（截掉的原文字节数至少等于减少的编码字节数，一次就够），并标记截断；元数据本身就超过 90 MB 时两份正文都不存，`body_omitted_reason` 为 `too_large`。所以单个 `_bulk` 请求永远不超过 90 MB。运维如果把 ES 的 `http.max_content_length` 调得比 100 MB 小，大文档会被 ES 拒收（计入 `rejected`）。
+- 转义最坏能把一个字节变成 6 个（控制字符）；声明为文本但不是合法 UTF-8 的字节每个写成 U+FFFD（3 字节）。编码前就精确算出编码后的大小（正文直接从采到的字节转义写进批次缓冲，不先复制成字符串，也不经过 JSON 编码器的缓冲），先按这个大小占内存预算，占不到就不带正文写（`budget`）。编码后的文档超过 90 MB 时，先截编码后更大的那份正文，截掉的正好是超出的编码字节数（误差不超过一个字符），不够再截另一份；截的是采到的原始字节的前缀，停在字符边界上，非法字节照样保留并写成 U+FFFD，标记截断，`*_bytes` 仍是网关看到的大小。元数据本身就超过 90 MB 时正文都不存，`body_omitted_reason` 为 `too_large`。所以单个 `_bulk` 请求永远不超过 90 MB。
+- 单独发出的大文档（不小于 `bulk_max_bytes`）被 ES 整体回 413（比 `http.max_content_length` 大）或 429（超过 indexing pressure）时，只丢它的正文：不拿原样再试，计入 `rejected`，然后不带正文重发一次（`body_omitted_reason` 为 `too_large`，成功的同时计入 `written`），不算失败批次，不暂停采集。这次重发如果也失败，才按 ES 出问题处理。普通批次的 429/5xx 照旧重试，最后放弃并暂停采集。
 - 写入超时随请求大小放宽：10 秒加上按每秒 4 MB 传完所需的时间（90 MB 的文档约多给 22.5 秒），大文档不会因为固定的 10 秒被当成 ES 挂了而暂停采集。
-- 读取时接受的应答上限是 min(6 × 两份正文上限, 90 MB) + 1 MB；读取超时仍是 5 秒。
+- 读取时接受的应答上限是 min(6 × 两份正文上限, 90 MB) + 1 MB（默认 91 MB）。读取超时 5 秒起，再按应答已到和将到的字节数以每秒 4 MB 放宽（与写入一致；卡住不动的应答仍在 5 秒多一点后超时）。
+- 读取另有内存预算：每次读取按应答大小的 3 倍占用（应答本身、解出来的文档、详情接口再编码一遍），边读边占，详情接口把应答写完才归还；预算是 3 × 应答上限（默认约 273 MB），正好装下一个最大的读取，普通读取可以同时很多个。占不到的读取立刻失败，接口回 503 `GATEX_REQUEST_LOG_BUSY`（带 `Retry-After`），稍后重试即可。解析时直接解进文档结构，不再先复制一份原始 JSON。
 
 ### 写入（与 AIStack 的差别只在通道）
 
@@ -176,20 +178,20 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 
 界面用的标记：`GET /api/v1/gatex/team/context` 的 `request_log: {enabled, can_read_team}`。`enabled` 表示功能已开且可读；`can_read_team` 表示调用者能看别人的请求体（平台管理员，或 `team_admin_read` 打开时的团队管理员）。自己的请求体只要 `enabled` 就能看。
 
-运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`、`queued`、`circuit_open`，以及响应 ID 表的 `response_ids_written`、`response_ids_dropped`。计数从进程启动算起，重启清零。
+运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`（写入侧内存预算的占用：原始正文加批次里的编码后文档）、`queued`、`circuit_open`，以及响应 ID 表的 `response_ids_written`、`response_ids_dropped`。计数从进程启动算起，重启清零。
 
 ### 响应 ID 与状态码（调用明细的列和筛选）
 
 与 AIStack 调用明细的「响应 ID」一致：发给客户端的应答里带的 id，Chat Completions 的 `chatcmpl-…`、Anthropic 的 `msg_…`、Responses 的 `resp_…`、Gemini 的 `responseId`。
 
 - 怎么取：请求体日志的网关旁路在写给客户端的字节上边转发边解析（`backend/internal/gatex/reqlog/response_id.go`，移植自 AIStack 的 `internal/pkg/responseid`，规则和预算相同）。普通 JSON 取顶层 `id`，没有再取顶层 `responseId`；SSE 按完整事件判断：`response.*` 取 `response.id`（没有再取顶层 `response_id`），`message_start` 取 `message.id`，不带类型的事件取 `responseId` 或 chat completion（chunk）的顶层 `id`，第一个取到的为准。SSE 的 `id:` 行、输出项和工具调用的 id 一律不取。值超过 1 KB、嵌套超过 64 层就当没有。取的是协议转换之后真正发给客户端的那个 id，不是被重试掉或转换掉的上游 id。压缩过的应答、二进制应答和 `/v1/live` 这类不存正文的路由不解析。JSON 应答拿到顶层 `id` 后就不再往下解析。
-- 状态码：网关写给客户端的 HTTP 状态（gin 的 ResponseWriter），是实测值。用量记录基本是成功的请求（上游在转发成功后才写 `usage_logs`），但流式请求开始后中途失败也是 200，个别情况可能不是 2xx，所以照实返回，不推断。
-- 存在哪：GateX 自己的表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`），键是 `usage_logs.request_id` 的形式（`client:` 加客户端请求号），另存 `api_key_id`、`response_id`（没有为 NULL）、`status_code`、完成时间。网关旁路把每个带 API Key 的请求交给一个异步批量写入器（队列 8192、每 500 毫秒或 500 条写一次，满了丢弃并计数，不阻塞网关）。不论文档本身怎样（ES 不可用、内存预算用尽、路由不存正文、`capture_errors` 关闭），这一行都照写。保留期跟着用量记录走（不跟请求体日志的保留天数）：每 6 小时（启动 1 分钟后第一轮）删掉比 `usage_logs` 最老一行还早一天以上的行，每批 5000 行、每轮最多 100 批；`usage_logs` 为空时什么都不删。清理和写入器一起随请求体日志启停：关掉期间这张表不再增长，也不清理，重新打开后第一轮补上。ES 文档里也写 `response_id`（keyword）。
+- 状态码：网关写给客户端的 HTTP 状态（gin 的 ResponseWriter），是实测值。处理链返回时什么都没写出、状态还是 gin 默认的 200（通常是客户端已经走了），就记为 null，不当成 200；处理链设了别的状态但没写正文（如 204），gin 随后会照这个状态回，照记。用量记录基本是成功的请求（上游在转发成功后才写 `usage_logs`），但流式请求开始后中途失败也是 200，个别情况可能不是 2xx，所以照实返回，不推断。
+- 存在哪：GateX 自己的表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`），键是 `usage_logs.request_id` 的形式（`client:` 加客户端请求号），另存 `api_key_id`、`response_id`（没有为 NULL）、`status_code`（没有为 NULL）、完成时间。网关旁路把每个带 API Key 的请求交给一个异步批量写入器（队列 8192、每 500 毫秒或 500 条写一次，满了丢弃并计数，不阻塞网关）。不论文档本身怎样（ES 不可用、内存预算用尽、路由不存正文、`capture_errors` 关闭），这一行都照写。保留期跟着用量记录走（不跟请求体日志的保留天数）：删掉比 `usage_logs` 最老一行还早一天以上的行，`usage_logs` 为空时什么都不删。清理在自己的 goroutine 里跑，不会拖住写入：启动 1 分钟后第一轮，每轮按 5000 行一批从最老的删起，至少一批、最多跑 2 分钟；删完了 6 小时后再来，没删完 1 分钟后接着来，直到追上。实测（本机 PostgreSQL，40.5 万行里删 18.9 万行）约 50 毫秒一批、每秒 9.5–11 万行，一轮能删约一千万行，持续每秒数万次调用以下都追得上。清理和写入器一起随请求体日志启停：关掉期间这张表不再增长，也不清理，重新打开后第一轮补上。ES 文档里也写 `response_id`（keyword）。
 - 列表：`GET /api/v1/gatex/team/teams/:id/usage-records`、`GET /api/v1/gatex/team/usage-records/:id`、`GET /api/v1/gatex/admin/usage-records` 的每一行多了 `response_id: string | null` 和 `status_code: number | null`。两个都是 null 表示这次调用没被观察到（请求体日志没开、WebSocket、强制 id 形式的用量行）；只有 `response_id` 是 null 表示应答里没有 id（比如错误应答）。与表里 `request_id` 相同但 `api_key_id` 不同的行不会连上。
 - 「我的调用」（上游原样的 `GET /api/v1/usage`，不改上游）另取：`GET /api/v1/gatex/team/me/usage-extras?request_ids=a,b,c`，回 `{"items":[{"request_id","response_id","status_code"}]}`（外层是 GateX 通常的 `code/message/data` 包装）。和 `/team/me/transfers` 同一组守卫（JWT、后端模式、限流、团队身份），成员也能用，但只认调用者自己的上游用户（`usage_logs.user_id`）的行，团队管理员和平台管理员也一样；不是自己的、不存在的请求号直接不出现在 `items` 里，是自己的但没被观察到的两个字段为 null。请求号用逗号分隔（参数也可以重复写），裸号和 `client:` 形式都行，`request_id` 原样回显所传的值；去重后最多 100 个（一页），超过、为空、单个超过 255 个字符都是 400。每个值用 `idx_usage_logs_request_id_api_key_unique` 查两次（原样、加 `client:`），再按主键读 `gatex_response_ids`；40.5 万行时 100 个请求号约 1 毫秒（执行计划），接口端到端 5–18 毫秒。
 - 请求号筛选（GateX 的两个列表）：`request_id` 仍是精确匹配，但原样和加 `client:` 前缀两种都认（行里存的是 `client:<uuid>`，界面显示和复制的是裸 uuid），走同一个唯一索引（`request_id = ANY(两个值)`，约 0.3 毫秒）。
 - 平台列表 `GET /api/v1/gatex/admin/usage-records` 也接受 `stream=true|false`（`1`/`0` 同义），与团队列表同一个"实际是否流式"的判断；与 `request_type` 同时给时两个都生效。
-- 筛选：两个列表都接受 `response_id`，不区分大小写的子串匹配（`ILIKE '%…%'`，`%`、`_`、`\` 按字面匹配），空串等于不筛，最长 255 个字符。先在 `gatex_response_ids` 上按 pg_trgm 的 GIN 索引（`idx_gatex_response_ids_response_id_trgm`）找出匹配的请求号（再限定在查询时间段前后各一天），再用上游的 `idx_usage_logs_request_id_api_key_unique` 连回用量行。实测（30 天、每天 1.35 万条，共 40.5 万行）：8 个字符的片段第一页约 5–8 毫秒（计划是 trigram 位图扫描 + 唯一索引嵌套循环，约 2 毫秒）；整条 id 约 25–30 毫秒；`chatcmpl` 这种几乎全中的片段走 `created_at` 倒序扫描，第一页约 8 毫秒，带总数的第一页约 350 毫秒。pg_trgm 装不上时迁移跳过这个索引，筛选照常可用，只是扫整张表。测量代码 `backend/internal/gatex/usage/response_id_measure_test.go`（`GATEX_MEASURE=1`）。
+- 筛选：两个列表都接受 `response_id`，不区分大小写的子串匹配（`ILIKE '%…%'`，`%`、`_`、`\` 按字面匹配），空串等于不筛，最长 255 个字符。先在 `gatex_response_ids` 上按 pg_trgm 的 GIN 索引（`idx_gatex_response_ids_response_id_trgm`）找出匹配的请求号（再限定在查询时间段前后各一天），再用上游的 `idx_usage_logs_request_id_api_key_unique` 连回用量行。实测（30 天、每天 1.35 万条，共 40.5 万行）：8 个字符的片段第一页约 5–8 毫秒（计划是 trigram 位图扫描 + 唯一索引嵌套循环，约 2 毫秒）；整条 id 约 25–30 毫秒；`chatcmpl` 这种几乎全中的片段走 `created_at` 倒序扫描，第一页约 8 毫秒，带总数的第一页约 350 毫秒。团队列表（同一份数据，团队 20 个成员）：带响应 ID 筛选时不用"按成员分别取"的查询形式（那样 trigram 搜索要每个成员重复一次：整条 id 约 430 毫秒、8 个字符约 40 毫秒），一律走单次扫描，整条 id 约 28 毫秒、8 个字符约 8 毫秒、`chatcmpl` 约 7 毫秒。pg_trgm 装不上时迁移跳过这个索引，筛选照常可用，只是扫整张表。测量代码 `backend/internal/gatex/usage/response_id_measure_test.go`（`GATEX_MEASURE=1`）。
 - 与 AIStack 的差别：AIStack 当前的调用明细按响应 ID 是精确匹配（它的运维文档写明片段不匹配），GateX 按约定做子串匹配。
 
 已知限制：

@@ -388,6 +388,15 @@ const recordAlias = `r(id, user_id, api_key_id, request_id, created_at, model, s
 // a large share. It is a variable only so tests can run both forms.
 var lateralMaxIDs = 50
 
+// perIDForm reports whether a page over n ids uses the per-id form. Never with
+// a response id filter: inside the per-id form its trigram search would run
+// once per id (TestMeasureResponseIDFilter, 20 ids: a whole id 430 ms against
+// 28 ms, 8 characters 40 ms against 8 ms), while the single scan finds the few
+// matching responses once and joins them to the rows by request_id.
+func perIDForm(n int, f RecordFilter) bool {
+	return n <= lateralMaxIDs && f.ResponseID == ""
+}
+
 // recordView is what a page selects: the team view is recordCols and nothing
 // else; the platform view (platform_records.go) adds the serving account and
 // the upstream model inside r.* and the account and upstream user names after
@@ -498,7 +507,7 @@ func (s *Service) Records(ctx context.Context, actorScopePath string, platform b
 	page := &RecordPage{Items: []Record{}, PageSize: size}
 
 	cond, args := q.Filter.where(q.Start, q.End)
-	query, pageArgs := pageQuery(cond, args, cur, q.Asc, size+1, len(ids) <= lateralMaxIDs)
+	query, pageArgs := pageQuery(cond, args, cur, q.Asc, size+1, perIDForm(len(ids), q.Filter))
 
 	var rows []Record
 	err = s.readTx(ctx, queryTimeout, func(ctx context.Context, tx *sql.Tx) error {

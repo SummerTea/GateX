@@ -37,7 +37,7 @@ type ResponseRecord struct {
 	RequestID  string
 	APIKeyID   int64
 	ResponseID string // empty when the answer carried none
-	StatusCode int
+	StatusCode int    // 0 when no status was answered (stored as NULL)
 	At         time.Time
 }
 
@@ -61,24 +61,42 @@ type ResponseStore struct {
 	written, dropped atomic.Uint64
 	warnLast         atomic.Int64
 
-	flushEvery, pruneEvery, timeout time.Duration
-	batch                           int
+	flushEvery, timeout time.Duration
+	batch, pruneBatch   int
+	// The cleanup's schedule (pruneLoop): the first round, the gap after a
+	// round that caught up, the gap after one that ran out of time, and how
+	// long one round may run.
+	pruneFirst, pruneEvery, pruneBehind, pruneRound time.Duration
 
-	started  atomic.Bool
-	stopCh   chan struct{}
-	done     chan struct{}
-	stopOnce sync.Once
+	started   atomic.Bool
+	stopCh    chan struct{}
+	stopCtx   context.Context // cancelled at Stop: ends a running DELETE
+	cancel    context.CancelFunc
+	done      chan struct{} // the writer has returned
+	pruneDone chan struct{} // the cleanup has returned
+	stopOnce  sync.Once
 }
 
 // Default sizes of a ResponseStore.
+//
+// Cleanup capacity: a round deletes batches of responsePruneBatch rows (the
+// oldest first, by idx_gatex_response_ids_created_at) for at most
+// responsePruneRound; a round that ran out of time is followed by another
+// after responsePruneBehind, one that caught up by the next after
+// responsePruneEvery. Measured (TestMeasureResponseIDFilter, 405K rows, local
+// PostgreSQL): about 50 ms a batch, 95-110K rows a second, so a round clears
+// about ten million rows and a backlog shrinks by millions a minute; the table
+// only grows for good above tens of thousands of calls a second sustained.
 const (
-	responseQueueSize  = 8192
-	responseBatchSize  = 500
-	responseFlushEvery = 500 * time.Millisecond
-	responsePruneEvery = 6 * time.Hour
-	responseTimeout    = 5 * time.Second
-	responsePruneBatch = 5000
-	responsePruneMax   = 100 // batches per round
+	responseQueueSize   = 8192
+	responseBatchSize   = 500
+	responseFlushEvery  = 500 * time.Millisecond
+	responseTimeout     = 5 * time.Second
+	responsePruneBatch  = 5000
+	responsePruneFirst  = time.Minute
+	responsePruneEvery  = 6 * time.Hour
+	responsePruneBehind = time.Minute
+	responsePruneRound  = 2 * time.Minute
 )
 
 // NewResponseStore builds a stopped store; call Start.
@@ -86,9 +104,11 @@ func NewResponseStore(db *sql.DB, log *slog.Logger) *ResponseStore {
 	if log == nil {
 		log = slog.Default()
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &ResponseStore{db: db, log: log, q: make(chan ResponseRecord, responseQueueSize),
-		flushEvery: responseFlushEvery, pruneEvery: responsePruneEvery, timeout: responseTimeout, batch: responseBatchSize,
-		stopCh: make(chan struct{}), done: make(chan struct{})}
+		flushEvery: responseFlushEvery, timeout: responseTimeout, batch: responseBatchSize, pruneBatch: responsePruneBatch,
+		pruneFirst: responsePruneFirst, pruneEvery: responsePruneEvery, pruneBehind: responsePruneBehind, pruneRound: responsePruneRound,
+		stopCh: make(chan struct{}), stopCtx: ctx, cancel: cancel, done: make(chan struct{}), pruneDone: make(chan struct{})}
 }
 
 // Record queues r without blocking; a full queue drops it.
@@ -112,27 +132,36 @@ func (s *ResponseStore) Stats() ResponseStats {
 	return ResponseStats{Written: s.written.Load(), Dropped: s.dropped.Load()}
 }
 
-// Start runs the writer. It must be called at most once.
+// Start runs the writer and the cleanup, each in its own goroutine (a slow
+// cleanup never holds up the writes). It must be called at most once.
 func (s *ResponseStore) Start() {
 	if s.started.CompareAndSwap(false, true) {
 		go s.run()
+		go s.pruneLoop()
 	}
 }
 
-// Stop writes what is queued (bounded by the store's timeout) and waits for
-// the writer, at most until ctx is done. Safe on nil and more than once.
+// Stop writes what is queued (bounded by the store's timeout), ends a running
+// cleanup and waits for both, at most until ctx is done. Safe on nil and more
+// than once.
 func (s *ResponseStore) Stop(ctx context.Context) {
 	if s == nil {
 		return
 	}
-	s.stopOnce.Do(func() { close(s.stopCh) })
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+		s.cancel()
+	})
 	if !s.started.Load() {
 		return
 	}
-	select {
-	case <-s.done:
-	case <-ctx.Done():
-		s.log.Warn("gatex reqlog: the response id writer did not stop in time")
+	for _, ch := range []chan struct{}{s.done, s.pruneDone} {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			s.log.Warn("gatex reqlog: the response id writer did not stop in time")
+			return
+		}
 	}
 }
 
@@ -140,8 +169,6 @@ func (s *ResponseStore) run() {
 	defer close(s.done)
 	tick := time.NewTicker(s.flushEvery)
 	defer tick.Stop()
-	prune := time.NewTimer(time.Minute)
-	defer prune.Stop()
 	buf := make([]ResponseRecord, 0, s.batch)
 	for {
 		select {
@@ -157,9 +184,33 @@ func (s *ResponseStore) run() {
 		case <-tick.C:
 			s.flush(buf)
 			buf = buf[:0]
-		case <-prune.C:
-			s.prune()
-			prune.Reset(s.pruneEvery)
+		}
+	}
+}
+
+// pruneLoop runs the cleanup rounds until Stop.
+func (s *ResponseStore) pruneLoop() {
+	defer close(s.pruneDone)
+	wait := s.pruneFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-s.stopCh:
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		_, caughtUp, err := s.prune(s.stopCtx)
+		switch {
+		case s.stopCtx.Err() != nil:
+			return
+		case err != nil:
+			s.warn("gatex reqlog: pruning response ids failed", "error", err)
+			wait = s.pruneEvery
+		case !caughtUp:
+			wait = s.pruneBehind
+		default:
+			wait = s.pruneEvery
 		}
 	}
 }
@@ -185,7 +236,7 @@ func (s *ResponseStore) drain(buf []ResponseRecord) {
 
 // insertResponses writes a batch; a request id seen before keeps its row.
 const insertResponses = `INSERT INTO gatex_response_ids (request_id, api_key_id, response_id, status_code, created_at)
-SELECT r.request_id, r.api_key_id, NULLIF(r.response_id, ''), r.status_code, r.created_at
+SELECT r.request_id, r.api_key_id, NULLIF(r.response_id, ''), NULLIF(r.status_code, 0), r.created_at
 FROM unnest($1::text[], $2::bigint[], $3::text[], $4::int[], $5::timestamptz[])
   AS r(request_id, api_key_id, response_id, status_code, created_at)
 ON CONFLICT (request_id) DO NOTHING`
@@ -227,38 +278,41 @@ WHERE request_id IN (
   ORDER BY created_at
   LIMIT $1)`
 
-func (s *ResponseStore) prune() {
-	if _, err := s.Prune(context.Background()); err != nil {
-		s.warn("gatex reqlog: pruning response ids failed", "error", err)
-	}
+// Prune runs one round of the cleanup: the rows older than the oldest
+// usage_logs row (minus a day), in batches, for at most the round's time. It
+// returns how many rows it deleted.
+func (s *ResponseStore) Prune(ctx context.Context) (int64, error) {
+	n, _, err := s.prune(ctx)
+	return n, err
 }
 
-// Prune runs one round of the cleanup the writer runs every six hours: the
-// rows older than the oldest usage_logs row (minus a day), in batches, at most
-// responsePruneMax of them. It returns how many rows it deleted.
-func (s *ResponseStore) Prune(ctx context.Context) (int64, error) {
-	var total int64
-	for i := 0; i < responsePruneMax; i++ {
+// prune is one round: at least one batch, then more while the round's time
+// lasts. caughtUp is false when it stopped with rows left.
+func (s *ResponseStore) prune(ctx context.Context) (total int64, caughtUp bool, err error) {
+	until := time.Now().Add(s.pruneRound)
+	for {
 		select {
 		case <-s.stopCh:
-			return total, nil
+			return total, false, nil
 		case <-ctx.Done():
-			return total, ctx.Err()
+			return total, false, ctx.Err()
 		default:
 		}
 		bctx, cancel := context.WithTimeout(ctx, s.timeout)
-		res, err := s.db.ExecContext(bctx, pruneResponses, responsePruneBatch)
+		res, err := s.db.ExecContext(bctx, pruneResponses, s.pruneBatch)
 		cancel()
 		if err != nil {
-			return total, err
+			return total, false, err
 		}
 		n, _ := res.RowsAffected()
 		total += n
-		if n < responsePruneBatch {
-			return total, nil
+		if n < int64(s.pruneBatch) {
+			return total, true, nil
+		}
+		if !time.Now().Before(until) {
+			return total, false, nil
 		}
 	}
-	return total, nil
 }
 
 // warn logs at most one warning per 10 seconds.

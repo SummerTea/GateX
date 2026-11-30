@@ -224,9 +224,10 @@ func isEventStream(contentType string) bool {
 	return strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
 }
 
-// textHead returns b as text. A cut may have split the last rune: when cut is
-// set the incomplete tail is trimmed. ok is false when b is not UTF-8 text.
-func textHead(b []byte, cut bool) (string, bool) {
+// textHead returns the part of b that is text (a slice of b, not a copy). A cut
+// may have split the last rune: when cut is set the incomplete tail is
+// trimmed. ok is false when b is not UTF-8 text.
+func textHead(b []byte, cut bool) ([]byte, bool) {
 	if cut {
 		for i := 0; i < utf8.UTFMax-1 && len(b) > 0; i++ {
 			r, size := utf8.DecodeLastRune(b)
@@ -237,13 +238,13 @@ func textHead(b []byte, cut bool) (string, bool) {
 		}
 	}
 	if !utf8.Valid(b) {
-		return "", false
+		return nil, false
 	}
-	return string(b), true
+	return b, true
 }
 
 // textTail is textHead for a window that may start inside a rune.
-func textTail(b []byte) (string, bool) {
+func textTail(b []byte) ([]byte, bool) {
 	for i := 0; i < utf8.UTFMax-1 && len(b) > 0 && !utf8.RuneStart(b[0]); i++ {
 		b = b[1:]
 	}

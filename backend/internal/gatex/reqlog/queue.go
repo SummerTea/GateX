@@ -44,10 +44,10 @@ type Stats struct {
 	DroppedCircuit uint64 // documents not captured or dropped while Elasticsearch was unavailable (open circuit, missing template)
 	DroppedBudget  uint64 // requests that lost their bodies, or their whole document, to an exhausted in-flight byte budget
 	Written        uint64 // documents acknowledged by Elasticsearch
-	Rejected       uint64 // documents Elasticsearch refused (4xx item, or 429/5xx item after its one retry)
+	Rejected       uint64 // documents Elasticsearch refused (4xx item, 429/5xx item after its one retry, or a document sent alone answered 413/429: its stand-in without bodies counts in Written)
 	FailedBatches  uint64 // bulk requests given up on; their documents are lost
 
-	InflightBytes int64 // body bytes currently held by requests and the queue
+	InflightBytes int64 // bytes held against the in-flight budget: bodies of requests and the queue, encoded documents waiting in the writer's batch
 	Queued        int   // documents waiting in the queue
 	CircuitOpen   bool
 
@@ -72,6 +72,7 @@ type Service struct {
 
 	q        chan *document
 	inflight atomic.Int64 // bytes reserved against cfg.InflightBudgetBytes
+	readHeld atomic.Int64 // bytes reserved against readBudget by reads in progress
 	stats    counters
 
 	circuitUntil atomic.Int64 // unix nanoseconds; enqueue drops before it

@@ -116,6 +116,8 @@ func TestResponseIDsOnCallLists(t *testing.T) {
 		"response_id=" + url.QueryEscape("%done"): {b1},
 		"response_id=" + url.QueryEscape("%"):     {b1},
 		"response_id=_":                           {b1, a1},
+		"response_id=a_c":                         {}, // unescaped `_` would find the "Abc" of chatcmpl-AbcDEF_123
+		"response_id=f_1":                         {a1},
 		"response_id=" + url.QueryEscape(`\`):     {},
 		"response_id=resp_carol":                  {},
 		"response_id=nothing":                     {},
@@ -445,6 +447,33 @@ VALUES ($1,$2,$3,'client:u','m',1,1,0,0,NOW() - INTERVAL '30 days' + INTERVAL '1
 	defer cancel()
 	st.Stop(ctx)
 	st.Stop(ctx)
+}
+
+// TestRequestBodyReadsAreBudgeted: while a large read is in progress another
+// one that does not fit the read budget is answered 503 GATEX_REQUEST_LOG_BUSY
+// (with Retry-After); once the first answer is written the budget is back.
+func TestRequestBodyReadsAreBudgeted(t *testing.T) {
+	es := newBodyES(t)
+	// fetchLimit = 6 x (2 x 32 KB + 16 KB) + 1 MB, about 1.5 MB; the read
+	// budget is three times that, and a read of a 1.2 MB answer takes 3.6 MB.
+	b := newBodyEnv(t, es, func(c *reqlog.Config) {
+		c.MaxRequestBytes, c.MaxResponseBytes = 32<<10, 32<<10
+		c.ReadTimeout = 2 * time.Second
+	})
+	id, requestID := b.recorded(b.mBob.NativeUserID)
+	es.set(requestID, b.at, "request_body", strings.Repeat("q", 1200<<10))
+	es.mode.Store("slow")
+	first := make(chan *reply, 1)
+	go func() { first <- b.body(b.bob, id) }()
+	time.Sleep(150 * time.Millisecond) // the first read holds half its answer
+	busy := b.body(b.bob, id)
+	require.Equal(t, http.StatusServiceUnavailable, busy.Status, busy.raw)
+	require.Equal(t, "GATEX_REQUEST_LOG_BUSY", busy.Reason)
+	require.NotEmpty(t, busy.Header.Get("Retry-After"))
+	r := <-first
+	require.Equal(t, 200, r.Status, r.raw[:min(len(r.raw), 300)])
+	r = b.body(b.bob, id)
+	require.Equal(t, 200, r.Status, "the first read gave its budget back")
 }
 
 // TestRequestBodyLargeBodiesOverHTTP: 1 MB bodies come back whole through the

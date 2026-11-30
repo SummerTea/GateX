@@ -312,12 +312,12 @@ func TestTextHeadAndTail(t *testing.T) {
 	for cut := 0; cut <= len(whole); cut++ {
 		got, ok := textHead([]byte(whole[:cut]), true)
 		require.True(t, ok, cut)
-		require.True(t, strings.HasPrefix(whole, got), cut)
+		require.True(t, strings.HasPrefix(whole, string(got)), cut)
 		require.LessOrEqual(t, cut-len(got), 3, cut)
 
 		tail, ok := textTail([]byte(whole[cut:]))
 		require.True(t, ok, cut)
-		require.True(t, strings.HasSuffix(whole, tail), cut)
+		require.True(t, strings.HasSuffix(whole, string(tail)), cut)
 		require.LessOrEqual(t, len(whole)-cut-len(tail), 3, cut)
 	}
 	_, ok := textHead([]byte("h\xc3"), false)

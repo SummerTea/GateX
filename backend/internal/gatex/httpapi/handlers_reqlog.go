@@ -152,6 +152,8 @@ func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 		fail(c, err, nil)
 		return
 	}
+	// The document holds the read budget until its answer is written.
+	defer res.Document.Release()
 	if !a.auditBodyRead(c, sc, res, time.Since(started)) {
 		failReason(c, http.StatusServiceUnavailable, ReasonAuditFailed, "the read could not be audited; try again")
 		return

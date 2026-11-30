@@ -142,8 +142,16 @@ func DefaultConfig() Config {
 		QueueSize:        2048,
 		MaxRequestBytes:  DefaultBodyCapBytes,
 		MaxResponseBytes: DefaultBodyCapBytes,
-		// About six requests with both bodies at the default cap. Bytes are
-		// reserved as they arrive, so ordinary traffic holds far less.
+		// Everything the request log holds of bodies: the raw bodies of requests
+		// in flight and queued (reserved as they arrive, so ordinary traffic
+		// holds far less) and the encoded documents waiting in the writer's
+		// batch. A request with both bodies at the default cap holds 40 MB
+		// while it runs; while it is encoded (one at a time) it holds its
+		// escaped document too, 40 MB of text or up to maxDocumentBytes (90 MB)
+		// of escape-heavy bytes. So: six such requests in flight, or the one
+		// being encoded and three or four more. Beyond the budget the writer
+		// keeps at most a batch buffer of 2 x bulk_max_bytes between batches.
+		// Reads have a budget of their own (reader.go readBudget).
 		InflightBudgetBytes: 256 << 20,
 		FlushInterval:       time.Second,
 		BulkMaxBytes:        4 << 20,
@@ -215,7 +223,7 @@ func LoadConfig(v *viper.Viper) Config {
 // http.max_content_length (100 MB by default). Two bodies at 32 MB are 64 MB
 // raw and leave a third of the limit for escaping and metadata; a document
 // that still encodes larger than maxDocumentBytes has its bodies cut to fit
-// (writer.go fitDocument).
+// (writer.go docPlan.fit).
 const (
 	maxBodyCapBytes  = 32 << 20
 	maxQueueSize     = 1 << 16

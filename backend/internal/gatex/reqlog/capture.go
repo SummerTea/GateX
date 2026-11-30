@@ -206,10 +206,17 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 	completedAt := time.Now()
 	if s.sink != nil {
 		// The response id and the status are metadata of the call, recorded
-		// whatever becomes of the document (capture_errors included).
+		// whatever becomes of the document (capture_errors included). Nothing
+		// written yet and gin's default status: no status was answered (the
+		// client is usually gone), so none is recorded. A status the chain set
+		// without a body (c.Status(204)) is what gin sends after it: kept.
 		if apiKey, id, ok := s.identify(c); ok {
+			answered := status
+			if !tee.ResponseWriter.Written() && status == http.StatusOK {
+				answered = 0
+			}
 			s.sink.Record(ResponseRecord{RequestID: requestIDPrefix + id, APIKeyID: apiKey.ID,
-				ResponseID: resp.responseID, StatusCode: status, At: completedAt})
+				ResponseID: resp.responseID, StatusCode: answered, At: completedAt})
 		}
 	}
 	apiKey, id, ok := s.loggable(c, status)

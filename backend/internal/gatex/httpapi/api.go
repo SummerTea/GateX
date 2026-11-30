@@ -158,6 +158,8 @@ func (a *API) Register(r gin.IRouter) {
 	tm.GET("/error-records/:id/body", a.d.Heavy, a.errorRecordBody)
 	// The caller's own ledger: open to members too.
 	tm.GET("/me/transfers", a.ownTransfers)
+	// What GateX adds to the caller's own usage rows (upstream's GET /usage).
+	tm.GET("/me/usage-extras", a.ownUsageExtras)
 	mgr := tm.Group("", RequireTeamAdmin())
 	mgr.GET("/teams", a.listTeams)
 	mgr.POST("/teams", a.createTeam)

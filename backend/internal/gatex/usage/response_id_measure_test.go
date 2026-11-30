@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -73,4 +74,51 @@ SELECT request_id, api_key_id, 'chatcmpl-'||md5('r'||request_id), 200, created_a
 		}
 		require.NoError(t, qrows.Close())
 	}
+
+	// The own list's extras: a page of 100 of one user's request ids, bare (the
+	// lookup probes both forms).
+	var user int64
+	var ids []string
+	qrows, err := e.db.Query(`SELECT user_id, substr(request_id, 8) FROM usage_logs
+WHERE user_id = (SELECT user_id FROM usage_logs ORDER BY id LIMIT 1) ORDER BY created_at DESC LIMIT 100 OFFSET 500`)
+	require.NoError(t, err)
+	for qrows.Next() {
+		var id string
+		require.NoError(t, qrows.Scan(&user, &id))
+		ids = append(ids, id)
+	}
+	require.NoError(t, qrows.Close())
+	// The request id filter, bare (it matches the stored "client:" form).
+	for i := 0; i < 3; i++ {
+		began := time.Now()
+		p, err := e.svc.PlatformRecords(ctx, root.Path, usage.PlatformRecordQuery{Start: start, End: end, PageSize: 100, WithTotal: i == 0,
+			Filter: usage.PlatformRecordFilter{RequestID: ids[0]}})
+		require.NoError(t, err)
+		require.Len(t, p.Items, 1)
+		t.Logf("bare request id run %d: %s", i+1, time.Since(began).Round(time.Microsecond))
+	}
+	query, args := usage.PlatformPageQueryForTest(usage.PlatformRecordFilter{RequestID: ids[0]}, start, end, 101)
+	qrows, err = e.db.Query(`EXPLAIN (ANALYZE, COSTS OFF) `+query, args...)
+	require.NoError(t, err)
+	for qrows.Next() {
+		var l string
+		require.NoError(t, qrows.Scan(&l))
+		t.Log("EXPLAIN request id: " + l)
+	}
+	require.NoError(t, qrows.Close())
+	for i := 0; i < 3; i++ {
+		began := time.Now()
+		got, err := e.svc.OwnUsageExtras(ctx, user, ids)
+		require.NoError(t, err)
+		require.Len(t, got, 100)
+		t.Logf("own extras run %d: %s", i+1, time.Since(began).Round(time.Microsecond))
+	}
+	qrows, err = e.db.Query(`EXPLAIN (ANALYZE, COSTS OFF) `+usage.OwnExtrasQueryForTest, user, pq.Array(ids), "client:")
+	require.NoError(t, err)
+	for qrows.Next() {
+		var l string
+		require.NoError(t, qrows.Scan(&l))
+		t.Log("EXPLAIN own extras: " + l)
+	}
+	require.NoError(t, qrows.Close())
 }

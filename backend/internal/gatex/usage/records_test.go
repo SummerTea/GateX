@@ -258,7 +258,7 @@ func recordFieldsAndFilters(t *testing.T) {
 
 	r1 := e.put(rec{native: alice.NativeUserID, key: k1, at: t1, model: "billing-model", requested: "claude-x", reqID: "req-one",
 		in: 100, out: 10, cc: 5, cr: 1, cost: 2, group: g1, stream: true, reqType: 2, billing: 0})
-	r2 := e.put(rec{native: alice.NativeUserID, key: k1, at: t1.Add(time.Minute), model: "gpt-y", reqID: "req-two",
+	r2 := e.put(rec{native: alice.NativeUserID, key: k1, at: t1.Add(time.Minute), model: "gpt-y", reqID: "client:req-two",
 		group: g2, reqType: 1, billing: 1, cost: 1})
 	r3 := e.put(rec{native: bob.NativeUserID, key: k2, at: t1.Add(2 * time.Minute), model: "gpt-y", stream: true, reqType: 0}) // legacy row
 	r4 := e.put(rec{native: bob.NativeUserID, key: k2, at: t1.Add(3 * time.Minute), model: "claude-x", reqType: 3, group: g1})
@@ -283,6 +283,10 @@ func recordFieldsAndFilters(t *testing.T) {
 	require.Equal(t, []int64{r1}, list(usage.RecordFilter{RequestID: "req-one"}))
 	require.Empty(t, list(usage.RecordFilter{RequestID: "req-on"}), "exact match")
 	require.Empty(t, list(usage.RecordFilter{RequestID: "req-%"}))
+	require.Equal(t, []int64{r2}, list(usage.RecordFilter{RequestID: "req-two"}), "the bare id finds the client: form")
+	require.Equal(t, []int64{r2}, list(usage.RecordFilter{RequestID: "client:req-two"}))
+	require.Empty(t, list(usage.RecordFilter{RequestID: "client:req-one"}), "the prefix is only ever added")
+	require.Empty(t, list(usage.RecordFilter{RequestID: "req-tw"}), "still exact")
 	require.Equal(t, []int64{r1}, list(usage.RecordFilter{MemberID: alice.ID, GroupID: g1, Model: "claude-x", Stream: &yes, APIKeyID: k1}))
 	require.Empty(t, list(usage.RecordFilter{MemberID: alice.ID, APIKeyID: k2}))
 	// The range is part of every query.

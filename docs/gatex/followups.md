@@ -184,15 +184,18 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 
 - 怎么取：请求体日志的网关旁路在写给客户端的字节上边转发边解析（`backend/internal/gatex/reqlog/response_id.go`，移植自 AIStack 的 `internal/pkg/responseid`，规则和预算相同）。普通 JSON 取顶层 `id`，没有再取顶层 `responseId`；SSE 按完整事件判断：`response.*` 取 `response.id`（没有再取顶层 `response_id`），`message_start` 取 `message.id`，不带类型的事件取 `responseId` 或 chat completion（chunk）的顶层 `id`，第一个取到的为准。SSE 的 `id:` 行、输出项和工具调用的 id 一律不取。值超过 1 KB、嵌套超过 64 层就当没有。取的是协议转换之后真正发给客户端的那个 id，不是被重试掉或转换掉的上游 id。压缩过的应答、二进制应答和 `/v1/live` 这类不存正文的路由不解析。JSON 应答拿到顶层 `id` 后就不再往下解析。
 - 状态码：网关写给客户端的 HTTP 状态（gin 的 ResponseWriter），是实测值。用量记录基本是成功的请求（上游在转发成功后才写 `usage_logs`），但流式请求开始后中途失败也是 200，个别情况可能不是 2xx，所以照实返回，不推断。
-- 存在哪：GateX 自己的表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`），键是 `usage_logs.request_id` 的形式（`client:` 加客户端请求号），另存 `api_key_id`、`response_id`（没有为 NULL）、`status_code`、完成时间。网关旁路把每个带 API Key 的请求交给一个异步批量写入器（队列 8192、每 500 毫秒或 500 条写一次，满了丢弃并计数，不阻塞网关）。不论文档本身怎样（ES 不可用、内存预算用尽、路由不存正文、`capture_errors` 关闭），这一行都照写。每 6 小时删掉比 `usage_logs` 最老一行还早一天以上的行，跟着用量记录的保留期走。ES 文档里也写 `response_id`（keyword）。
+- 存在哪：GateX 自己的表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`），键是 `usage_logs.request_id` 的形式（`client:` 加客户端请求号），另存 `api_key_id`、`response_id`（没有为 NULL）、`status_code`、完成时间。网关旁路把每个带 API Key 的请求交给一个异步批量写入器（队列 8192、每 500 毫秒或 500 条写一次，满了丢弃并计数，不阻塞网关）。不论文档本身怎样（ES 不可用、内存预算用尽、路由不存正文、`capture_errors` 关闭），这一行都照写。保留期跟着用量记录走（不跟请求体日志的保留天数）：每 6 小时（启动 1 分钟后第一轮）删掉比 `usage_logs` 最老一行还早一天以上的行，每批 5000 行、每轮最多 100 批；`usage_logs` 为空时什么都不删。清理和写入器一起随请求体日志启停：关掉期间这张表不再增长，也不清理，重新打开后第一轮补上。ES 文档里也写 `response_id`（keyword）。
 - 列表：`GET /api/v1/gatex/team/teams/:id/usage-records`、`GET /api/v1/gatex/team/usage-records/:id`、`GET /api/v1/gatex/admin/usage-records` 的每一行多了 `response_id: string | null` 和 `status_code: number | null`。两个都是 null 表示这次调用没被观察到（请求体日志没开、WebSocket、强制 id 形式的用量行）；只有 `response_id` 是 null 表示应答里没有 id（比如错误应答）。与表里 `request_id` 相同但 `api_key_id` 不同的行不会连上。
+- 「我的调用」（上游原样的 `GET /api/v1/usage`，不改上游）另取：`GET /api/v1/gatex/team/me/usage-extras?request_ids=a,b,c`，回 `{"items":[{"request_id","response_id","status_code"}]}`（外层是 GateX 通常的 `code/message/data` 包装）。和 `/team/me/transfers` 同一组守卫（JWT、后端模式、限流、团队身份），成员也能用，但只认调用者自己的上游用户（`usage_logs.user_id`）的行，团队管理员和平台管理员也一样；不是自己的、不存在的请求号直接不出现在 `items` 里，是自己的但没被观察到的两个字段为 null。请求号用逗号分隔（参数也可以重复写），裸号和 `client:` 形式都行，`request_id` 原样回显所传的值；去重后最多 100 个（一页），超过、为空、单个超过 255 个字符都是 400。每个值用 `idx_usage_logs_request_id_api_key_unique` 查两次（原样、加 `client:`），再按主键读 `gatex_response_ids`；40.5 万行时 100 个请求号约 1 毫秒（执行计划），接口端到端 5–18 毫秒。
+- 请求号筛选（GateX 的两个列表）：`request_id` 仍是精确匹配，但原样和加 `client:` 前缀两种都认（行里存的是 `client:<uuid>`，界面显示和复制的是裸 uuid），走同一个唯一索引（`request_id = ANY(两个值)`，约 0.3 毫秒）。
+- 平台列表 `GET /api/v1/gatex/admin/usage-records` 也接受 `stream=true|false`（`1`/`0` 同义），与团队列表同一个"实际是否流式"的判断；与 `request_type` 同时给时两个都生效。
 - 筛选：两个列表都接受 `response_id`，不区分大小写的子串匹配（`ILIKE '%…%'`，`%`、`_`、`\` 按字面匹配），空串等于不筛，最长 255 个字符。先在 `gatex_response_ids` 上按 pg_trgm 的 GIN 索引（`idx_gatex_response_ids_response_id_trgm`）找出匹配的请求号（再限定在查询时间段前后各一天），再用上游的 `idx_usage_logs_request_id_api_key_unique` 连回用量行。实测（30 天、每天 1.35 万条，共 40.5 万行）：8 个字符的片段第一页约 5–8 毫秒（计划是 trigram 位图扫描 + 唯一索引嵌套循环，约 2 毫秒）；整条 id 约 25–30 毫秒；`chatcmpl` 这种几乎全中的片段走 `created_at` 倒序扫描，第一页约 8 毫秒，带总数的第一页约 350 毫秒。pg_trgm 装不上时迁移跳过这个索引，筛选照常可用，只是扫整张表。测量代码 `backend/internal/gatex/usage/response_id_measure_test.go`（`GATEX_MEASURE=1`）。
 - 与 AIStack 的差别：AIStack 当前的调用明细按响应 ID 是精确匹配（它的运维文档写明片段不匹配），GateX 按约定做子串匹配。
 
 已知限制：
 
-- 只有请求体日志打开时才记录。没开时两个字段都是 null。
-- 「我的调用」列表用的是上游原样的 `GET /api/v1/usage`，没有这两个字段，也不能按响应 ID 筛选（要加得改上游的 handler 和仓储，本次没做）。
+- 依赖请求体日志：只有 `gatex.request_log` 打开时网关旁路才在，才记录响应 ID 和状态码。没开时（以及打开之前的调用）两个字段都是 null，列表照常。
+- 「我的调用」的行本身不带这两个字段，前端要按页另调上面的 `usage-extras` 补上；这个列表也不能按响应 ID 筛选（要改上游的 handler 和仓储，没做）。按响应 ID 筛选只在团队列表和平台列表上有。
 - 进程崩溃时队列里还没写出的行会丢；请求结束到可查之间有最多约半秒延迟。
 - 已经存在的月索引没有 `response_id` 的映射（`dynamic: false`），这个字段照样存进 `_source`，只是不能在 ES 里按它查；GateX 不在 ES 里查它。下个月的新索引带映射。
 

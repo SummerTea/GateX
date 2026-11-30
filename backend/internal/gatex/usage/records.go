@@ -62,11 +62,12 @@ var (
 
 // RecordFilter narrows a record listing; zero values match everything.
 type RecordFilter struct {
-	MemberID  int64
-	APIKeyID  int64
-	GroupID   int64
-	Model     string // the requested model, exact
-	RequestID string // exact
+	MemberID int64
+	APIKeyID int64
+	GroupID  int64
+	Model    string // the requested model, exact
+	// RequestID matches exactly, as given or with requestIDPrefix in front.
+	RequestID string
 	// ResponseID matches a case-insensitive part of the recorded response id
 	// (gatex_response_ids).
 	ResponseID  string
@@ -339,7 +340,11 @@ func (f RecordFilter) where(start, end time.Time) (string, []any) {
 		add(modelExpr, f.Model)
 	}
 	if f.RequestID != "" {
-		add(`ul.request_id`, f.RequestID)
+		// A plainly forwarded request is stored as "client:" + the client's
+		// request id, and the lists show and copy the bare id: either form
+		// finds the row (both probe idx_usage_logs_request_id_api_key_unique).
+		args = append(args, f.RequestID, requestIDPrefix+f.RequestID)
+		cond += ` AND ul.request_id IN ($` + strconv.Itoa(len(args)-1) + `, $` + strconv.Itoa(len(args)) + `)`
 	}
 	if f.ResponseID != "" {
 		// Uncorrelated: the matching responses are found once (the trigram
@@ -358,6 +363,10 @@ func (f RecordFilter) where(start, end time.Time) (string, []any) {
 	}
 	return cond, args
 }
+
+// requestIDPrefix is what upstream puts in front of the client's request id for
+// a plainly forwarded request (usage_logs.request_id "client:<id>").
+const requestIDPrefix = "client:"
 
 // likeEscape makes v match itself literally inside a LIKE pattern (the
 // default escape character is the backslash).

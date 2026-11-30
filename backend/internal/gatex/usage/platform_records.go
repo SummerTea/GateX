@@ -35,10 +35,12 @@ import (
 //     upstream user, which the team view never selects.
 //
 // The filters that upstream's GET /admin/usage also has (user, key, account,
-// group, model, request id, request type, billing type and mode, upstream model
-// mismatch) keep upstream's semantics (repository/usage_log_repo*.go), so the
-// same filter means the same rows on both endpoints. The response id (a part
-// of it, any case) is GateX's own, shared with the team list.
+// group, model, request type, billing type and mode, upstream model mismatch)
+// keep upstream's semantics (repository/usage_log_repo*.go), so the same filter
+// means the same rows on both endpoints. GateX's own, shared with the team
+// list: the request id also matches with "client:" in front (the lists show the
+// bare id), the response id matches a part of it in any case, and stream is
+// the team list's effective stream flag.
 
 // PlatformRecordFilter narrows a platform listing; zero values match everything.
 type PlatformRecordFilter struct {
@@ -51,9 +53,12 @@ type PlatformRecordFilter struct {
 	AccountID int64
 	GroupID   int64
 	Model     string // the requested model, exact
-	RequestID string // exact
+	// RequestID: exact, bare or "client:" form (RecordFilter).
+	RequestID string
 	// ResponseID: a case-insensitive part of the response id (RecordFilter).
-	ResponseID  string
+	ResponseID string
+	// Stream is the team list's effective stream flag (RecordFilter).
+	Stream      *bool
 	RequestType *service.RequestType
 	BillingType *int8
 	// BillingMode is one of service.BillingMode*.
@@ -142,7 +147,7 @@ func (f PlatformRecordFilter) validate() error {
 // platform filters. Only fixed fragments are spliced.
 func (f PlatformRecordFilter) where(start, end time.Time) (string, []any) {
 	cond, args := RecordFilter{APIKeyID: f.APIKeyID, GroupID: f.GroupID, Model: f.Model, RequestID: f.RequestID, ResponseID: f.ResponseID,
-		BillingType: f.BillingType}.where(start, end)
+		Stream: f.Stream, BillingType: f.BillingType}.where(start, end)
 	next := func(v any) string {
 		args = append(args, v)
 		return `$` + strconv.Itoa(len(args))

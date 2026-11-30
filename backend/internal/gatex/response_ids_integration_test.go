@@ -156,6 +156,165 @@ func TestResponseIDsOnCallLists(t *testing.T) {
 	require.Equal(t, 1, u.count(`SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'gatex_response_ids' AND indexname = 'idx_gatex_response_ids_response_id_trgm'`))
 }
 
+// TestCallListRequestIDAndStreamFilters: on both lists the request id matches
+// exactly, as given or with "client:" in front (the lists show the bare id),
+// and stream narrows to the effective stream flag.
+func TestCallListRequestIDAndStreamFilters(t *testing.T) {
+	u := newUsageEnv(t)
+	a1 := u.seed(u.alice.NativeUserID, "claude-x", 100, 1.25, 3*time.Hour)
+	b1 := u.seed(u.bob.NativeUserID, "gpt-y", 200, 0.5, 2*time.Hour)
+	d1 := u.seed(u.dave.NativeUserID, "gpt-y", 30, 0.25, 30*time.Minute)
+	_, err := u.db.Exec(`UPDATE usage_logs SET request_id = 'client:5f0c-UUID-a1' WHERE id = $1`, a1)
+	require.NoError(t, err)
+	_, err = u.db.Exec(`UPDATE usage_logs SET request_type = 1, stream = FALSE WHERE id = $1`, b1) // sync
+	require.NoError(t, err)
+	var b1Req string
+	require.NoError(t, u.db.QueryRow(`SELECT request_id FROM usage_logs WHERE id = $1`, b1).Scan(&b1Req))
+
+	list := func(platform bool, query string) *reply {
+		t.Helper()
+		if platform {
+			return u.do("GET", base+"/admin/usage-records?"+u.rng+"&"+query, u.adm.jwt, nil)
+		}
+		return u.do("GET", fmt.Sprintf("%s/team/teams/%d/usage-records?%s&subtree=1&%s", base, u.alpha, u.rng, query), u.as.jwt, nil)
+	}
+	for _, platform := range []bool{false, true} {
+		name := map[bool]string{false: "team", true: "platform"}[platform]
+		for query, want := range map[string][]int64{
+			"request_id=5f0c-UUID-a1":                                     {a1},
+			"request_id=" + url.QueryEscape("client:5f0c-UUID-a1"):        {a1},
+			"request_id=" + b1Req:                                         {b1},
+			"request_id=" + url.QueryEscape("client:"+b1Req):              {},
+			"request_id=5f0c-UUID":                                        {},
+			"request_id=5f0c-uuid-a1":                                     {},
+			"request_id=" + url.QueryEscape("client:client:5f0c-UUID-a1"): {},
+			"request_id=5f0c-UUID-a1&model=gpt-y":                         {},
+			"request_id=5f0c-UUID-a1&with_total=1":                        {a1},
+			"stream=true":                                                 {d1, a1},
+			"stream=1":                                                    {d1, a1},
+			"stream=false":                                                {b1},
+			"stream=false&model=claude-x":                                 {},
+			"stream=":                                                     {d1, b1, a1},
+		} {
+			r := list(platform, query)
+			require.Equal(t, 200, r.Status, r.raw)
+			var p callPage
+			r.into(t, &p)
+			require.Equal(t, want, p.ids(), name+": "+query)
+		}
+		r := list(platform, "stream=maybe")
+		require.Equal(t, 400, r.Status, name+": "+r.raw)
+		r = list(platform, "stream=false&with_total=1")
+		require.Equal(t, 200, r.Status, r.raw)
+		var p callPage
+		r.into(t, &p)
+		require.EqualValues(t, 1, *p.Total, name+": the count applies stream")
+	}
+	// On the platform list stream and request_type go together (both apply).
+	for query, want := range map[string][]int64{
+		"request_type=sync&stream=false":   {b1},
+		"request_type=sync&stream=true":    {},
+		"request_type=stream&stream=true":  {d1, a1},
+		"request_type=stream&stream=false": {},
+	} {
+		r := list(true, query)
+		require.Equal(t, 200, r.Status, r.raw)
+		var p callPage
+		r.into(t, &p)
+		require.Equal(t, want, p.ids(), query)
+	}
+}
+
+// TestOwnUsageExtras: GET /team/me/usage-extras answers the response id and
+// status of the caller's own usage rows only (bare or "client:" request id),
+// null when unknown, and leaves every other value out.
+func TestOwnUsageExtras(t *testing.T) {
+	u := newUsageEnv(t)
+	a1 := u.seed(u.alice.NativeUserID, "claude-x", 100, 1.25, 3*time.Hour)
+	b1 := u.seed(u.bob.NativeUserID, "gpt-y", 200, 0.5, 2*time.Hour)
+	b2 := u.seed(u.bob.NativeUserID, "claude-x", 50, 0, time.Hour)
+	b3 := u.seed(u.bob.NativeUserID, "claude-x", 50, 0, 40*time.Minute)
+	c1 := u.seed(u.carol.NativeUserID, "gpt-y", 1000, 9, 10*time.Minute)
+	_, err := u.db.Exec(`UPDATE usage_logs SET request_id = 'client:9b1e-bob-3' WHERE id = $1`, b3)
+	require.NoError(t, err)
+	respond(t, u.env, a1, "chatcmpl-alice", 200)
+	respond(t, u.env, b1, "chatcmpl-Bob1", 200)
+	respond(t, u.env, b3, "msg_bob3", 529)
+	respond(t, u.env, c1, "resp_carol", 200)
+	// b2: never observed.
+	reqID := func(id int64) string {
+		var v string
+		require.NoError(t, u.db.QueryRow(`SELECT request_id FROM usage_logs WHERE id = $1`, id).Scan(&v))
+		return v
+	}
+	type extra struct {
+		RequestID  string  `json:"request_id"`
+		ResponseID *string `json:"response_id"`
+		StatusCode *int    `json:"status_code"`
+	}
+	ask := func(s *session, query string) (map[string]extra, *reply) {
+		t.Helper()
+		r := u.do("GET", base+"/team/me/usage-extras?"+query, s.jwt, nil)
+		if r.Status != 200 {
+			return nil, r
+		}
+		var body struct {
+			Items []extra `json:"items"`
+		}
+		r.into(t, &body)
+		out := map[string]extra{}
+		for _, it := range body.Items {
+			_, dup := out[it.RequestID]
+			require.False(t, dup, "one item per value: %s", it.RequestID)
+			out[it.RequestID] = it
+		}
+		return out, r
+	}
+	ids := strings.Join([]string{reqID(a1), reqID(b1), reqID(b2), "9b1e-bob-3", "client:9b1e-bob-3", reqID(c1), "no-such-id", reqID(b1)}, ",")
+
+	got, r := ask(u.bs, "request_ids="+url.QueryEscape(ids))
+	require.NotNil(t, got, r.raw)
+	require.Len(t, got, 4, "bob's own rows only: %v", got)
+	require.Equal(t, "chatcmpl-Bob1", *got[reqID(b1)].ResponseID)
+	require.Equal(t, 200, *got[reqID(b1)].StatusCode)
+	require.Contains(t, got, reqID(b2))
+	require.Nil(t, got[reqID(b2)].ResponseID, "never observed")
+	require.Nil(t, got[reqID(b2)].StatusCode, "no status is made up")
+	for _, v := range []string{"9b1e-bob-3", "client:9b1e-bob-3"} {
+		require.Equal(t, "msg_bob3", *got[v].ResponseID, v)
+		require.Equal(t, 529, *got[v].StatusCode, v)
+	}
+	// Repeated parameters work like the comma form.
+	got, r = ask(u.bs, "request_ids="+reqID(b1)+"&request_ids=9b1e-bob-3")
+	require.Len(t, got, 2, r.raw)
+
+	// Own rows only, whatever the role: a team admin or the platform admin
+	// asking for bob's rows gets nothing.
+	for _, s := range []*session{u.as, u.adm} {
+		got, r = ask(s, "request_ids="+url.QueryEscape(reqID(b1)+",9b1e-bob-3"))
+		require.NotNil(t, got, r.raw)
+		require.Empty(t, got)
+	}
+	got, r = ask(u.as, "request_ids="+reqID(a1))
+	require.Equal(t, "chatcmpl-alice", *got[reqID(a1)].ResponseID, r.raw)
+
+	// The cap is one page (100 values, duplicates counted once).
+	many := make([]string, 0, 101)
+	for i := 0; i < 100; i++ {
+		many = append(many, fmt.Sprintf("x-%d", i))
+	}
+	_, r = ask(u.bs, "request_ids="+url.QueryEscape(strings.Join(append(many, "x-0", " ", reqID(b1)), ",")))
+	require.Equal(t, 400, r.Status, "101 distinct values: "+r.raw)
+	got, r = ask(u.bs, "request_ids="+url.QueryEscape(strings.Join(append(many[:99], "x-0", reqID(b1)), ",")))
+	require.Len(t, got, 1, r.raw)
+	for _, query := range []string{"", "request_ids=", "request_ids=" + url.QueryEscape(" , "), "request_ids=" + strings.Repeat("y", 256)} {
+		_, r = ask(u.bs, query)
+		require.Equal(t, 400, r.Status, query+": "+r.raw)
+	}
+	r = u.do("GET", base+"/team/me/usage-extras?request_ids=x", "", nil)
+	require.Equal(t, 401, r.Status, r.raw)
+}
+
 // TestResponseIDsEndToEnd: calls through the tapped gateway chain land in
 // gatex_response_ids and show on the call lists with the id the client was
 // sent and the status it was answered with.

@@ -20,7 +20,7 @@ export const catalogApiErrors = {
   GATEX_MODEL_ACCOUNT_NOT_PROVIDER: '只有模型供应商的账号可以作为来源',
   GATEX_MODEL_SOURCE_NOT_IN_PROVIDER: '模型供应商的映射里没有这个编码：请先在模型供应商里添加该模型',
   GATEX_MODEL_ACCESS_CONFLICT: '这个编码与一个已发布、可见范围不同的编码互为变体，白名单无法区分',
-  GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 GateX 创建的，请先改名',
+  GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 AIStack 创建的，请先改名',
   // 模型授权 (S3)
   GATEX_GRANT_MODEL_NOT_FOUND: '模型不存在，或不在你可授权的范围内',
   GATEX_GRANT_MODEL_OPEN: '这个模型对所有人开放，请先把可用范围设为仅授权成员',

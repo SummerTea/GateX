@@ -42,7 +42,7 @@
           <GxTag v-if="g.subscription_type === 'subscription'" tone="brand">{{ t('usage.billing.subscription') }}</GxTag>
           <span class="text-body text-fg-muted tabular-nums" data-test="group-rate">{{ t('models.rate', { rate: rateOf(g) }) }}</span>
           <span v-if="g.peak_rate_enabled" class="text-body text-fg-muted tabular-nums" data-test="group-peak">{{ t('models.peak', { start: g.peak_start, end: g.peak_end, rate: g.peak_rate_multiplier }) }}</span>
-          <p v-if="g.description" class="w-full text-body text-fg-muted">{{ g.description }}</p>
+          <p v-if="g.description && !isCatalogOwnedNote(g.description)" class="w-full text-body text-fg-muted" data-test="group-desc">{{ g.description }}</p>
         </header>
         <GxDataTable :columns="columns" :data="g.rows" row-key="name">
           <template #cell-name="{ row }">
@@ -71,6 +71,13 @@ import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
 import { useSessionStore } from '@/stores/session'
 import { billingMode, effectiveRate, officialPerMillion, paidPerMillion, requestPrices, requestRate, tierLabel, tokenIntervals, usesIndependentMediaRate } from './plazaPricing'
+
+/**
+ * A group description that carries the catalog publish's ownership marker is an internal note of the
+ * administrators, not text for members. The same two checks as madeByGateX in
+ * backend/internal/gatex/catalog/publish.go (PublicMarker and legacyPublicMarker).
+ */
+const isCatalogOwnedNote = (description: string) => description.includes('[gatex:public-gateway]') || description.includes('由 GateX 发布对账维护')
 
 /**
  * 模型目录 (every role, read only): the groups the caller may use, with their models and what a call costs.

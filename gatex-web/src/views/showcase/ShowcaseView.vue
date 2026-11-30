@@ -1,7 +1,7 @@
 <template>
   <div class="mx-auto max-w-[1100px] space-y-8 px-6 py-8">
     <header>
-      <h1 class="text-[20px] font-semibold leading-7 text-fg">GateX 组件展示</h1>
+      <h1 class="text-[20px] font-semibold leading-7 text-fg">AIStack 组件展示</h1>
     </header>
 
     <section class="space-y-3">

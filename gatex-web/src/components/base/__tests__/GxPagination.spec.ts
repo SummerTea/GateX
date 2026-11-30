@@ -27,4 +27,21 @@ describe('GxPagination', () => {
     const w = mount(GxPagination, { props: { total: 100, page: 1 } })
     expect(w.find('nav button[aria-label="上一页"]').attributes('disabled')).toBeDefined()
   })
+
+  it('maxPage (a keyset list): the pages past it are shown but cannot be reached, by click, next or the jump', async () => {
+    const w = mount(GxPagination, { props: { total: 100, page: 2, maxPage: 3 } })
+    const page = (n: number) => w.find(`nav button[aria-label="跳转到第 ${n} 页"]`)
+    expect(page(3).attributes('disabled')).toBeUndefined()
+    expect(page(4).attributes('disabled')).toBeDefined()
+    expect(page(5).attributes('disabled')).toBeDefined()
+    await page(4).trigger('click')
+    expect(w.emitted('update:page')).toBeUndefined()
+    await w.find('nav button[aria-label="下一页"]').trigger('click')
+    expect(w.emitted('update:page')).toEqual([[3]])
+    await w.setProps({ page: 3 })
+    expect(w.find('nav button[aria-label="下一页"]').attributes('disabled')).toBeDefined()
+    // without it every page is open, as before
+    const free = mount(GxPagination, { props: { total: 100, page: 2 } })
+    expect(free.find('nav button[aria-label="跳转到第 5 页"]').attributes('disabled')).toBeUndefined()
+  })
 })

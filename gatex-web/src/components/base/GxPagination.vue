@@ -4,7 +4,7 @@
     <div class="flex flex-1 items-center justify-between sm:hidden">
       <GxButton size="sm" :disabled="page === 1" @click="goToPage(page - 1)">{{ t('pagination.previous') }}</GxButton>
       <span class="text-body text-ink-500">{{ t('pagination.pageOf', { page, total: totalPages }) }}</span>
-      <GxButton size="sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">{{ t('pagination.next') }}</GxButton>
+      <GxButton size="sm" :disabled="page >= reachable" @click="goToPage(page + 1)">{{ t('pagination.next') }}</GxButton>
     </div>
 
     <div class="hidden min-w-0 sm:block" data-test="pagination-total">{{ t('pagination.total', { total }) }}</div>
@@ -25,7 +25,7 @@
           v-for="(pageNum, index) in visiblePages"
           :key="`${pageNum}-${index}`"
           type="button"
-          :disabled="typeof pageNum !== 'number'"
+          :disabled="typeof pageNum !== 'number' || pageNum > reachable"
           :class="['gx-page-item', pageNum === page && 'is-active', typeof pageNum !== 'number' && 'is-ellipsis']"
           :aria-label="typeof pageNum === 'number' ? t('pagination.goToPage', { page: pageNum }) : undefined"
           :aria-current="pageNum === page ? 'page' : undefined"
@@ -36,7 +36,7 @@
 
         <button
           type="button"
-          :disabled="page >= totalPages"
+          :disabled="page >= reachable"
           :aria-label="t('pagination.next')"
           class="gx-page-item"
           @click="goToPage(page + 1)"
@@ -90,6 +90,11 @@ interface Props {
   pageSizeOptions?: number[]
   showPageSizeSelector?: boolean
   showJump?: boolean
+  /**
+   * The last page that can be reached from here (keyset paging: the pages already visited and the next one); the
+   * pages after it are shown but disabled. Unset = every page.
+   */
+  maxPage?: number
 }
 
 interface Emits {
@@ -107,6 +112,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
+const reachable = computed(() => (props.maxPage === undefined ? totalPages.value : Math.max(1, Math.min(totalPages.value, props.maxPage))))
 
 const pageSizeSelectOptions = computed(() => {
   const options = Array.from(new Set([...props.pageSizeOptions, normalizeTablePageSize(props.pageSize, props.pageSizeOptions)])).sort(
@@ -138,7 +144,7 @@ const visiblePages = computed(() => {
 })
 
 const goToPage = (newPage: number) => {
-  if (newPage >= 1 && newPage <= totalPages.value && newPage !== props.page) {
+  if (newPage >= 1 && newPage <= reachable.value && newPage !== props.page) {
     emit('update:page', newPage)
   }
 }
@@ -156,6 +162,6 @@ const submitJump = () => {
   const pageNum = Number.parseInt(value, 10)
   if (Number.isNaN(pageNum)) return
   jumpPage.value = ''
-  goToPage(Math.min(Math.max(pageNum, 1), totalPages.value))
+  goToPage(Math.min(Math.max(pageNum, 1), reachable.value))
 }
 </script>

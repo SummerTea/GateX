@@ -4,9 +4,11 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { LOSSY_JSON, setMockRequestLog } from '@/api/mock/teamUsageData'
+import { getUsageRecordBody } from '@/api/usageRecords'
 import { useSessionStore } from '@/stores/session'
+import { BODY_DISPLAY_LIMIT } from '../payload'
 import { $, $$, btn, click, spyConsole, waitFor } from '../../team/__tests__/helpers'
-import { cellsOf, openUsage, readBlob, tableRows } from './usageHelpers'
+import { openUsage, readBlob, tableRows } from './usageHelpers'
 
 vi.setConfig({ testTimeout: 20000 })
 
@@ -158,6 +160,38 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
     await waitFor(() => copied.length === 2)
     expect(copied[1].startsWith('{"model":"gpt-4o","stream":false,"messages":[')).toBe(true)
     expect(shown.replace(/\n\s*/g, '').replace(/": /g, '":')).toBe(copied[1])
+  })
+
+  it('a body of some MB: only its head is put on screen (indented within it), said so; copy and download are the whole body', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (s: string) => void copied.push(s)) } })
+    const blobs: Blob[] = []
+    URL.createObjectURL = vi.fn((b: Blob) => (blobs.push(b), 'blob:mock')) as never
+    URL.revokeObjectURL = vi.fn()
+    const realClick = HTMLElement.prototype.click
+    vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      if (!(this instanceof HTMLAnchorElement && this.download)) realClick.call(this)
+    })
+    await open()
+    // the record's own document, with a 3 MB request body
+    const stored = await getUsageRecordBody(4001)
+    const big = JSON.stringify({ model: 'gpt-4o', messages: Array.from({ length: 30_000 }, (_, i) => ({ role: 'user', content: `第 ${i} 条 ${'x'.repeat(80)}` })) })
+    setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 200, body: { code: 0, message: 'success', data: { ...stored, request_body: big, request_body_bytes: new TextEncoder().encode(big).length } }, times: 1 })
+    await detail(0)
+    const shown = payload('request-body')!
+    expect(shown.length).toBe(BODY_DISPLAY_LIMIT + '\n…'.length)
+    expect(shown.startsWith('{\n  "model": "gpt-4o",\n  "messages": [\n    {\n      "role": "user",')).toBe(true)
+    expect(shown.endsWith('\n…')).toBe(true)
+    expect(section('request-body')!.querySelector('[data-test=body-clipped]')!.textContent).toMatch(/^内容较大（[\d.]+ MB），这里只显示开头部分；复制和下载为完整内容。$/)
+    // a body of ordinary size is whole, with no note
+    expect(section('response-body')!.querySelector('[data-test=body-clipped]')).toBeNull()
+
+    click(section('request-body')!.querySelector('[data-test=copy-button]'))
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toBe(big)
+    click(section('request-body')!.querySelector('[data-test=body-download]'))
+    await waitFor(() => blobs.length === 1)
+    expect(await readBlob(blobs[0])).toBe(big)
   })
 
   it('a body is characters, never markup: <img onerror> and <b> stay text', async () => {
@@ -472,7 +506,8 @@ describe('usage detail: who has the body read (request_log of the team context)'
     expect($('[data-test=body-retry]')).toBeNull()
   })
 
-  const rowOf = (email: string) => tableRows().findIndex((r) => cellsOf(r)[1].includes(email))
+  // 用户名称 shows the name; the address is on hover (AIStack UserIdentityCell).
+  const rowOf = (email: string) => tableRows().findIndex((r) => r.querySelector('[data-col=user] [title]')?.getAttribute('title') === email)
 
   it('a team admin who may read the team: a member\'s record is read', async () => {
     const { session } = await open('alice@gatex.dev', '/usage/team')

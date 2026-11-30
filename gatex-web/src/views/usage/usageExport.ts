@@ -141,8 +141,8 @@ const localTime = (iso: string): string => {
 /** U+FEFF written as a code point: an editor or a tool that rewrites the source must not turn it into an invisible character. */
 const BOM = String.fromCodePoint(0xfeff)
 
-/** What an extra column writes: its header key and its cell(s). */
-const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
+/** What an extra column writes after the time: its header key and its cell(s). (`response` goes next to the request id.) */
+const EXTRA: Record<Exclude<UsageExtraColumn, 'response'>, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
   member: { head: ['member', 'memberEmail'], cells: (r) => [r.member ? memberLabel(r.member) : '', r.member?.email ?? ''] },
   team: { head: ['team'], cells: (r) => [r.team ? `${r.team.name}（${r.team.code}）` : ''] },
   // The person and team when GateX knows the upstream user, and always the upstream address. A row whose
@@ -156,16 +156,26 @@ const EXTRA: Record<UsageExtraColumn, { head: string[]; cells: (r: UsageRecord) 
 
 /**
  * The CSV text (UTF-8 BOM so spreadsheets read the Chinese headers), CRLF line ends. `columns` are the
- * source's extra columns (member / team / user / account), written after the time.
+ * source's extra columns: member / team / user / account written after the time, `response` (the response id and
+ * the status code) after the request id.
  */
 export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []): string {
   const t = (k: string) => i18n.global.t(`usage.csv.${k}`)
-  const head = ['time', ...columns.flatMap((c) => EXTRA[c].head), 'requestId', 'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'].map(t)
+  const extra = columns.filter((c): c is Exclude<UsageExtraColumn, 'response'> => c !== 'response')
+  const response = columns.includes('response')
+  const head = [
+    'time',
+    ...extra.flatMap((c) => EXTRA[c].head),
+    'requestId',
+    ...(response ? ['responseId', 'statusCode'] : []),
+    'model', 'key', 'group', 'kind', 'billing', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'
+  ].map(t)
   const lines = rows.map((r) =>
     [
       localTime(r.created_at),
-      ...columns.flatMap((c) => EXTRA[c].cells(r)),
+      ...extra.flatMap((c) => EXTRA[c].cells(r)),
       r.request_id,
+      ...(response ? [r.response_id ?? '', r.status_code ?? ''] : []),
       r.model,
       // Key names are stored html-escaped (entities.ts); the file gets the name as it was typed.
       r.api_key ? decodeEntities(r.api_key.name) : r.api_key_id,

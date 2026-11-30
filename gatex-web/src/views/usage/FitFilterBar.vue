@@ -31,6 +31,10 @@
         </span>
         <GxButton type="submit" variant="primary" :auto-insert-space="false" class="min-w-[72px]" data-test="qf-search">{{ t('house.filter.search') }}</GxButton>
       </div>
+      <!-- The page actions (AIStack extraActions: 导出) at the far right; the fields fit in what is left of the row. -->
+      <div v-if="$slots.extra" ref="extra" class="ml-2 flex shrink-0 items-center gap-2" data-test="fit-filter-extra">
+        <slot name="extra" />
+      </div>
     </div>
     <!-- In the flow, under the row: it pushes the table down instead of covering its header. -->
     <div
@@ -58,7 +62,8 @@ import { countVisible, type FitField } from './fitFilter'
  * rest in a 更多筛选 panel that opens under the row (in the flow, so the table moves down and its header stays in
  * view). The 更多筛选 button counts the applied filters it hides (`active` is set from the applied query, not the
  * draft). Fields edit a draft; only 搜索 (or Enter in a text field) applies it. Each field is the slot
- * `field-<key>`; fields carry no caption (the control names itself).
+ * `field-<key>`; fields carry no caption (the control names itself). The `extra` slot holds the page actions, at
+ * the far right of the row.
  */
 const props = defineProps<{ fields: FitField[] }>()
 const emit = defineEmits<{ (e: 'search'): void; (e: 'reset'): void }>()
@@ -67,6 +72,7 @@ const { t } = useI18n()
 const root = ref<HTMLElement | null>(null)
 const zone = ref<HTMLElement | null>(null)
 const actions = ref<HTMLElement | null>(null)
+const extra = ref<HTMLElement | null>(null)
 const expanded = ref(false)
 
 /** Before the first measurement (and without ResizeObserver): four tracks, the desktop default. */
@@ -95,6 +101,8 @@ onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
   observer = new ResizeObserver(measure)
   if (root.value) observer.observe(root.value)
+  // The page actions change width while they work (the export's progress): the fields get what is left.
+  if (extra.value) observer.observe(extra.value)
   measure()
 })
 

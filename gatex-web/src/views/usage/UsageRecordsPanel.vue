@@ -1,7 +1,12 @@
 <template>
   <div class="flex flex-col gap-4">
-    <!-- The filter bar of the list: it edits `list.filters` and calls search / apply / reset. -->
-    <slot name="filters" :list="list" />
+    <!--
+      The filter bar of the list: it edits `list.filters` and calls search / apply / reset. `exportAction` is the
+      export (导出, its progress and cancel): a page action, which the bar puts at the far right of its row.
+    -->
+    <slot name="filters" :list="list" :export-action="exportAction" />
+    <!-- A list without a filter bar keeps its export above the table. -->
+    <div v-if="!$slots.filters" class="flex items-center justify-end gap-2"><component :is="exportAction" /></div>
 
     <section v-if="source.stats" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-test="usage-stats">
       <template v-if="stats">
@@ -26,16 +31,6 @@
     </section>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-test="usage-table">
-      <div class="flex flex-wrap items-center justify-end gap-3 border-b border-border px-4 py-2">
-        <!-- What the list adds to its toolbar (the column settings of the platform list). -->
-        <slot name="toolbar" />
-        <span v-if="exporting" class="text-body text-fg-muted tabular-nums" role="status" data-test="export-progress">{{ progressText }}</span>
-        <GxButton v-if="exporting" size="sm" data-test="export-cancel" @click="cancelExport">{{ t('usage.export.cancel') }}</GxButton>
-        <GxButton v-else size="sm" :disabled="list.loading.value || list.items.value.length === 0" :title="list.items.value.length === 0 ? t('usage.export.empty') : undefined" data-test="export" @click="runExport">
-          <template #icon><GxIcon name="download" /></template>
-          {{ t('usage.export.button') }}
-        </GxButton>
-      </div>
       <p v-if="exportNote" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="export-note">{{ exportNote }}</p>
       <GxAlert v-if="partial" type="warning" banner class="px-4" data-test="export-partial">
         <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
@@ -43,17 +38,27 @@
       </GxAlert>
       <!-- The platform list could not read who its upstream users are: said, so the addresses are not taken for the whole truth. -->
       <p v-if="list.items.value.some((r) => r.whoFailed)" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-who-failed">{{ t('usage.resolveFailed') }}</p>
-      <!-- A list may bring its own table (slot `table`); the empty state stays the panel's. -->
-      <slot name="table" :list="list" :loading="initialLoading" :open-detail="openDetail" :empty="emptyState">
-        <UsageRecordsTable :rows="list.items.value" :loading="initialLoading" :columns="source.columns" @detail="openDetail">
-          <template #empty><component :is="emptyState" /></template>
-        </UsageRecordsTable>
-      </slot>
+      <UsageRecordsTable
+        :rows="list.items.value"
+        :loading="initialLoading"
+        :api="columns"
+        :order="list.sort.value.order"
+        @sort="(o) => list.setSort('created_at', o)"
+        @detail="openDetail"
+      >
+        <template #empty><component :is="emptyState" /></template>
+      </UsageRecordsTable>
+      <!--
+        AIStack's footer: 共 N 条, the pages, the page size. A keyset list reaches the pages it has visited and the next
+        one; without a count from the server it has only 上一页 / 下一页.
+      -->
       <GxPagination
-        v-if="source.paging === 'page' && list.total.value > 0"
+        v-if="list.total.value > 0 && (source.paging === 'page' || counted)"
         :total="list.total.value"
         :page="list.page.value"
         :page-size="list.pageSize.value"
+        :max-page="source.paging === 'cursor' ? list.page.value + (list.hasNext.value ? 1 : 0) : undefined"
+        data-test="usage-pagination"
         @update:page="list.setPage"
         @update:page-size="list.setPageSize"
       />
@@ -87,6 +92,7 @@ import { GxIcon, type GxIconName } from '@/components/icons'
 import type { FieldMap, FilterValues } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
 import { useSessionStore } from '@/stores/session'
+import { COLUMNS_STORAGE_KEYS, SCOPE_COLUMNS, useColumnSettings } from './platformColumns'
 import UsageDetailDrawer from './UsageDetailDrawer.vue'
 import UsageRecordsTable from './UsageRecordsTable.vue'
 import { collectUsageRows, downloadText, EXPORT_ROW_CAP, usageCsv } from './usageExport'
@@ -94,8 +100,9 @@ import { durationLabel, totalCost } from './usageLabels'
 import type { UsageSource, UsageSummary } from './usageSource'
 
 /**
- * A call list: stats strip, table, paging, CSV export and the detail drawer over a UsageSource. The list's
- * own filters (`fields`, also its URL keys) and filter bar (slot `filters`) come from the page.
+ * A call list: stats strip, table (the scope's columns, with 列设置), paging, CSV export and the detail drawer over
+ * a UsageSource. The list's own filters (`fields`, also its URL keys) and filter bar (slot `filters`) come from the
+ * page.
  */
 const props = withDefaults(
   defineProps<{
@@ -116,11 +123,18 @@ const list = useListPage({
   fields: props.fields,
   paging: props.source.paging,
   sort: { allowed: ['created_at'], default: { by: 'created_at', order: 'desc' } },
-  fetch: ({ page, pageSize, cursor, sort, filters, signal, fresh }) =>
-    props.source.list({ page, pageSize, cursor, sort: { by: sort.by, order: sort.order }, filters, signal, fresh })
+  fetch: async ({ page, pageSize, cursor, sort, filters, signal, fresh }) => {
+    const res = await props.source.list({ page, pageSize, cursor, sort: { by: sort.by, order: sort.order }, filters, signal, fresh })
+    // A keyset list knows its total only when the server counted the set.
+    return { ...res, extra: { counted: typeof res.total === 'number' } }
+  }
 })
 const initialLoading = computed(() => list.loading.value && list.items.value.length === 0)
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
+const counted = computed(() => list.extra.value?.counted === true)
+
+/** The table's columns: those the scope has data for, shown, ordered and sized as this browser keeps them. */
+const columns = useColumnSettings(COLUMNS_STORAGE_KEYS[props.source.scope], SCOPE_COLUMNS[props.source.scope])
 
 /*
  * ---- stats of the filtered range: refetched whenever the applied filters change ----
@@ -252,6 +266,24 @@ function downloadPartial(): void {
 function cancelExport(): void {
   exportController?.abort()
 }
+
+/** 导出 with its progress and cancel, for the filter bar to place (see the `filters` slot). */
+const exportAction = () =>
+  exporting.value
+    ? [
+        h('span', { class: 'text-body text-fg-muted tabular-nums', role: 'status', 'data-test': 'export-progress' }, progressText.value),
+        h(GxButton, { 'data-test': 'export-cancel', onClick: cancelExport }, () => t('usage.export.cancel'))
+      ]
+    : h(
+        GxButton,
+        {
+          disabled: list.loading.value || list.items.value.length === 0,
+          title: list.items.value.length === 0 ? t('usage.export.empty') : undefined,
+          'data-test': 'export',
+          onClick: runExport
+        },
+        { icon: () => h(GxIcon, { name: 'download' }), default: () => t('usage.export.button') }
+      )
 
 const icon = (name: GxIconName) => (_p: unknown, { attrs }: { attrs: Record<string, unknown> }) => h(GxIcon, { name, ...attrs })
 </script>

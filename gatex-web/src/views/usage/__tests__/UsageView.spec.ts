@@ -52,7 +52,10 @@ describe('UsageView: 调用明细', () => {
     expect(statsCalls()[0].params).toMatchObject({ start_date: range.from, end_date: range.to })
     expect(statsCalls()[0].params).not.toHaveProperty('page')
     expect(rows()).toHaveLength(20)
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '模型', '密钥', '类型', '计费', '输入 Token', '输出 Token', '缓存 Token', '费用', '耗时', '操作'])
+    // AIStack's columns less those upstream's own list has no data for (响应 ID, 模型供应商, 用户名称, 团队名称, 状态码)
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '请求 ID', 'API Key', '模型', '套餐', '计费类型', '客户 IP', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作'])
+    // the export is a page action at the far right of the filter row
+    expect($('[data-test=query-filter-extra] [data-test=export]')).not.toBeNull()
   })
 
   it('the stats strip shows requests, tokens (thousands separators), cost with currency and the average duration', async () => {

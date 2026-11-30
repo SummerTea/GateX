@@ -74,11 +74,24 @@ const ACCOUNTS = [
   { id: 2, name: 'anthropic-pool' }
 ]
 
+/**
+ * The response id and status the client got, as the server records them: the upstream's own id form per model
+ * family (`msg_…` Anthropic, `resp_…` OpenAI responses, `chatcmpl-…` chat). Every seventh row is an old one
+ * written before either was recorded (null).
+ */
+function responseOf(r: UsageRecord): { response_id: string | null; status_code: number | null } {
+  if (r.id % 7 === 6) return { response_id: null, status_code: null }
+  const n = String(r.id).padStart(8, '0')
+  const id = r.model.startsWith('claude') ? `msg_01Mock${n}` : r.model.startsWith('gemini') ? `resp_68mock${n}` : `chatcmpl-BMock${n}`
+  return { response_id: id, status_code: 200 }
+}
+
 /** The team shape of a generated record. */
 function teamRow(r: UsageRecord, m: MockUsageMember): TeamUsageRecordRaw {
   return {
     id: r.id,
     request_id: r.request_id,
+    ...responseOf(r),
     created_at: r.created_at,
     model: r.model,
     service_tier: r.service_tier ?? null,
@@ -186,6 +199,12 @@ function platformRow(raw: TeamUsageRecordRaw, r: UsageRecord, i: number, userId:
 
 /** usage.streamExpr: WebSocket rows count as streams. */
 const effectiveStream = (r: { stream: boolean; request_type: string }) => r.stream || r.request_type === 'ws_v2'
+
+/** The `response_id` filter of both lists: a case-insensitive part of the id; a row without one matches no value. */
+const responseMatches = (r: { response_id?: string | null }, raw: unknown): boolean => {
+  const want = str(raw).trim().toLowerCase()
+  return !want || (r.response_id ?? '').toLowerCase().includes(want)
+}
 
 const dayStart = (s: string): number => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : /^\d{4}-\d{2}-\d{2}T/.test(s) ? Date.parse(s) : NaN)
 
@@ -498,6 +517,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p.group_id && r.group_id !== Number(p.group_id)) return false
         if (p.model && r.model !== str(p.model).trim()) return false
         if (p.request_id && r.request_id !== str(p.request_id).trim()) return false
+        if (!responseMatches(r, p.response_id)) return false
         if (p.stream !== undefined && effectiveStream(r) !== truthy(p.stream)) return false
         if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false
         return true
@@ -647,6 +667,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p.group_id !== undefined && r.group_id !== Number(p.group_id)) return false
         if (p.model && r.model !== str(p.model).trim()) return false
         if (p.request_id && r.request_id !== str(p.request_id).trim()) return false
+        if (!responseMatches(r, p.response_id)) return false
         if (ip && r.ip_address !== ip) return false
         if (p.request_type !== undefined && r.request_type !== str(p.request_type)) return false
         if (p.billing_type !== undefined && r.billing_type !== Number(p.billing_type)) return false

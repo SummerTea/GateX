@@ -28,6 +28,44 @@ export function memberLabel(m: { display_name: string; email: string } | null | 
   return m ? m.display_name || m.email || '-' : '-'
 }
 
+/** What a list cell shows for a value it does not have (AIStack's em dash). */
+export const NONE = '—'
+
+/** AIStack displayTraceID: a request id without the `client:` prefix the gateway puts in front of the client's own. */
+export const traceId = (id: string | null | undefined): string => (id?.startsWith('client:') ? id.slice('client:'.length) : (id ?? ''))
+
+/** 余额计费 / 订阅计费 (AIStack billingTypeLabel); anything else is not known. */
+export function billingTypeLabel(r: Pick<UsageRecord, 'billing_type'>): string {
+  if (r.billing_type === 0) return i18n.global.t('usageAll.billingType.balance')
+  if (r.billing_type === 1) return i18n.global.t('usageAll.billingType.subscription')
+  return NONE
+}
+
+/** 套餐 (AIStack displayPackage): 按量计费 for a balance call, else the group the subscription is for (`#id` once it is gone). */
+export function packageLabel(r: Pick<UsageRecord, 'billing_type' | 'group' | 'group_id'>): string {
+  if (r.billing_type === 0) return i18n.global.t('usageAll.package.payg')
+  if (r.group?.name) return r.group.name
+  return r.group_id !== null && r.group_id !== undefined ? `#${r.group_id}` : NONE
+}
+
+/** The billing mode beyond the type (按 Token / 按次 / 图片 / 视频); a row without one is token billing. */
+export function modeLabel(r: Pick<UsageRecord, 'billing_mode'>): string {
+  const mode = r.billing_mode || 'token'
+  return label(`usage.mode.${mode}`, mode)
+}
+
+/** 模型供应商 (AIStack): the serving account's name, `供应商 #id` when it has none left, else not known. */
+export function providerLabel(r: Pick<UsageRecord, 'account'>): string {
+  if (!r.account) return NONE
+  return r.account.name?.trim() || i18n.global.t('usageAll.provider', { id: r.account.id })
+}
+
+/** 是 / 否 of the stream flag. */
+export const streamLabel = (r: Pick<UsageRecord, 'stream'>): string => i18n.global.t(r.stream ? 'usageAll.yes' : 'usageAll.no')
+
+/** AIStack's latency cells: `8291ms`, `-` when not recorded. */
+export const latencyLabel = (ms: number | null | undefined): string => (ms === null || ms === undefined || !Number.isFinite(ms) ? '-' : `${Math.round(ms)}ms`)
+
 /** `1.2 KB` / `340 字节`: the size of a stored body. */
 export function bytesLabel(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '-'

@@ -14,11 +14,13 @@ import {
 import { teamUsage } from '@/api/team'
 import { formatDate } from '@/components/house'
 import { i18n } from '@/i18n'
+import type { UsageScope } from './platformColumns'
 import {
   browserTimezone,
   effectiveInstants,
   effectiveRange,
   rangeDays,
+  requestIdParam,
   TEAM_RANGE_MAX_DAYS,
   toUsageParams,
   windowProblem,
@@ -55,8 +57,11 @@ export interface UsageSummary {
   members?: number
 }
 
-/** Columns a list adds to the call table, and fields it adds to the detail and the export. */
-export type UsageExtraColumn = 'member' | 'team' | 'user' | 'account'
+/**
+ * What a list adds to the export (and the detail) beyond the common fields: whose call it was (member / team /
+ * user), the serving account, and the response id with the status code (the GateX lists).
+ */
+export type UsageExtraColumn = 'member' | 'team' | 'user' | 'account' | 'response'
 
 /**
  * Where a call list gets its data. The panel, table, export and detail drawer know only this interface,
@@ -64,7 +69,12 @@ export type UsageExtraColumn = 'member' | 'team' | 'user' | 'account'
  * `V` is the value type of the list's filters (each list has its own filter bar and URL keys).
  */
 export interface UsageSource<V = UsageFilterValues> {
-  /** `page`: page numbers and an exact total; `cursor`: next/previous with `nextCursor`, total unknown. */
+  /** Whose calls these are: decides the table's columns and where their settings are kept (platformColumns.ts). */
+  scope: UsageScope
+  /**
+   * `page`: page numbers and an exact total; `cursor`: next/previous with `nextCursor`, and a total when the server
+   * counted one (it may not).
+   */
   paging: 'page' | 'cursor'
   list(q: UsageListQuery<V>): Promise<{ items: UsageRecord[]; total?: number; nextCursor?: string | null }>
   /**
@@ -76,7 +86,7 @@ export interface UsageSource<V = UsageFilterValues> {
   detail?(id: number, signal: AbortSignal): Promise<UsageRecord>
   /** Every row is a call of the signed-in member (the own list). */
   ownRecords?: boolean
-  /** Columns beyond the common ones. */
+  /** What the export writes beyond the common fields. */
   columns?: UsageExtraColumn[]
   /** The detail also names the upstream endpoint and model that served the call (platform administrator only). */
   showUpstream?: boolean
@@ -88,6 +98,7 @@ export interface UsageSource<V = UsageFilterValues> {
 
 /** The signed-in member's own records: upstream's user endpoints, page-number paging. */
 export const ownUsageSource: UsageSource<UsageFilterValues> = {
+  scope: 'mine',
   paging: 'page',
   ownRecords: true,
   maxPageSize: 1000,
@@ -126,7 +137,8 @@ export function toTeamRecordParams(f: TeamUsageFilterValues): TeamUsageRecordPar
     subtree: f.subtree || undefined,
     member_id: f.member ?? undefined,
     model: f.model.trim() || undefined,
-    request_id: f.request.trim() || undefined,
+    request_id: requestIdParam(f.request),
+    response_id: f.response.trim() || undefined,
     stream: streamOf(f.stream),
     billing_type: billingOf(f.billing)
   }
@@ -134,27 +146,34 @@ export function toTeamRecordParams(f: TeamUsageFilterValues): TeamUsageRecordPar
 
 /**
  * The records of a team (and, with 含下级, of its descendants): GateX's team endpoint, keyset cursor paging.
- * `ownTeamId` is the team used while the filter names none.
+ * `ownTeamId` is the team used while the filter names none. The count (`with_total`) is asked for on the first page
+ * of a query and kept while paging through it (the server may answer without one).
  *
  * The summary is GET /teams/:id/usage for the same team, subtree flag and range. That endpoint knows no
- * member, model, request-id, stream or billing filter, so with any of them set there is no summary (`null`).
+ * member, model, request-id, response-id, stream or billing filter, so with any of them set there is no summary (`null`).
  */
 export function teamUsageSource(ownTeamId: () => number): UsageSource<TeamUsageFilterValues> {
   const teamOf = (f: TeamUsageFilterValues): number => f.team ?? ownTeamId()
+  let counted: { query: string; total: number | undefined } | null = null
   return {
+    scope: 'team',
     paging: 'cursor',
     maxPageSize: 100,
-    columns: ['member', 'team'],
+    columns: ['member', 'team', 'response'],
     async list(q) {
+      const query = JSON.stringify(q.filters)
+      const first = q.cursor === null
       const res = await listTeamUsageRecords(
         teamOf(q.filters),
-        { ...toTeamRecordParams(q.filters), sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100) },
+        { ...toTeamRecordParams(q.filters), sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100), with_total: first || undefined },
         q.signal
       )
-      return { items: res.items.map(fromTeamRecord), nextCursor: res.has_more && res.next_cursor ? res.next_cursor : null }
+      if (first || counted?.query !== query) counted = { query, total: first ? res.total : undefined }
+      const total = counted.total
+      return { items: res.items.map(fromTeamRecord), nextCursor: res.has_more && res.next_cursor ? res.next_cursor : null, ...(total === undefined ? {} : { total }) }
     },
     async stats(f, signal) {
-      if (f.member !== null || f.model.trim() || f.request.trim() || f.stream !== '' || f.billing !== '') return null
+      if (f.member !== null || f.model.trim() || f.request.trim() || f.response.trim() || f.stream !== '' || f.billing !== '') return null
       const { from, to } = teamRange(f)
       const u = await teamUsage(teamOf(f), { start: from, end: to, subtree: f.subtree }, signal)
       return { requests: u.requests, tokens: u.total_tokens, cost: u.total_cost, members: u.member_count }
@@ -189,11 +208,15 @@ export function toPlatformParams(f: PlatformUsageFilterValues, now = new Date())
     user_id: optNum(f.user),
     api_key_id: optNum(f.key),
     account_id: optNum(f.account),
-    group_id: optNum(f.group),
+    // 套餐 is a subscription group: the same dimension as 分组 (the bar keeps one of the two).
+    group_id: optNum(f.package ?? f.group),
     model: f.model.trim() || undefined,
-    request_id: f.request.trim() || undefined,
+    request_id: requestIdParam(f.request),
+    response_id: f.response.trim() || undefined,
     client_ip: f.ip.trim() || undefined,
-    request_type: f.type || undefined,
+    // The platform list has no stream flag: 流式请求 is read as the request type (是 = stream, 否 = sync); the bar
+    // keeps one of 流式请求 and 请求类型.
+    request_type: f.type || (f.stream === '1' ? 'stream' : f.stream === '0' ? 'sync' : undefined),
     billing_type: billingOf(f.billing),
     billing_mode: f.mode || undefined,
     upstream_model_mismatch: f.mismatch === '' ? undefined : f.mismatch === '1',
@@ -223,10 +246,10 @@ export function toPlatformParams(f: PlatformUsageFilterValues, now = new Date())
 export function platformUsageSource(): UsageSource<PlatformUsageFilterValues> {
   let frozen: { query: string; now: Date; total: number | undefined } | null = null
   return {
+    scope: 'all',
     paging: 'cursor',
     maxPageSize: 100,
-    // What the export writes (the table is PlatformRecordsTable, with its own column settings).
-    columns: ['user', 'account'],
+    columns: ['user', 'account', 'response'],
     showUpstream: true,
     async list(q) {
       // The filters as applied, before the window is resolved: the key of the frozen instant and of the total

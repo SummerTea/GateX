@@ -88,6 +88,16 @@ describe('usageCsv', () => {
     expect(lines[2]).toContain('同步,订阅')
   })
 
+  it('a list that carries the response id writes it and the status after the request id; empty cells when absent', () => {
+    const text = usageCsv([row(1, { response_id: 'chatcmpl-abc', status_code: 200 }), row(2, { response_id: null, status_code: null })], ['response'])
+    const lines = text.trim().split('\r\n')
+    expect(lines[0].startsWith('时间,请求ID,响应ID,状态码,模型,密钥')).toBe(true) // trim() drops the BOM
+    expect(lines[1]).toContain(',req_1,chatcmpl-abc,200,gpt-4o,')
+    expect(lines[2]).toContain(',req_2,,,gpt-4o,')
+    // the own list has neither
+    expect(usageCsv([row(1, { response_id: 'x' })]).slice(1).startsWith('时间,请求ID,模型')).toBe(true)
+  })
+
   it('key names are written as typed (the backend stores them html-escaped), then quoted for CSV', () => {
     const text = usageCsv([row(1, { api_key: { id: 1, name: 'R&amp;D &lt;team&gt;' } }), row(2, { api_key: { id: 2, name: 'say &#34;hi&#34;, &#39;x&#39;' } })])
     const lines = text.trim().split('\r\n')
@@ -99,6 +109,7 @@ describe('usageCsv', () => {
 
 describe('collectUsageRows', () => {
   const paged = (total: number, size: number): UsageSource => ({
+    scope: 'mine',
     paging: 'page',
     range,
     maxPageSize: size,
@@ -133,6 +144,7 @@ describe('collectUsageRows', () => {
   it('follows cursors for a keyset source (total unknown) and respects the cap there too', async () => {
     const calls: Array<string | null> = []
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 100,
@@ -164,7 +176,7 @@ describe('collectUsageRows', () => {
     // Newest first, ids 10..1. Two new rows (12, 11) are recorded after page 1 was read: page 2 starts two rows early.
     const pages: Record<number, number[]> = { 1: [10, 9, 8, 7], 2: [8, 7, 6, 5], 3: [4, 3, 2, 1] }
     const totals: Record<number, number> = { 1: 10, 2: 12, 3: 12 }
-    const src: UsageSource = { paging: 'page', range, maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
+    const src: UsageSource = { scope: 'mine', paging: 'page', range, maxPageSize: 4, list: vi.fn(async (q) => ({ items: pages[q.page].map((id) => row(id)), total: totals[q.page] })) }
     const seen: Array<[number, number | null]> = []
     const res = await collectUsageRows(src, { ...filters }, { onProgress: (d, t) => seen.push([d, t]) })
     expect(res.rows.map((r) => r.id)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
@@ -176,6 +188,7 @@ describe('collectUsageRows', () => {
 
   it('a cursor source that repeats a row is de-duplicated too', async () => {
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 2,
@@ -194,6 +207,7 @@ describe('collectUsageRows: 429 (fake timers)', () => {
   function source(plan: Record<number, unknown[]>) {
     const calls: number[] = []
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'page',
       range,
       maxPageSize: 2,
@@ -291,6 +305,7 @@ describe('collectUsageRows: 429 (fake timers)', () => {
     const cursors: Array<string | null> = []
     let refusals = 1
     const src: UsageSource = {
+      scope: 'mine',
       paging: 'cursor',
       range,
       maxPageSize: 2,

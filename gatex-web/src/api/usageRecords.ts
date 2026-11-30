@@ -10,6 +10,13 @@ import type { PaginatedResponse } from './types'
 export interface UsageRecord {
   id: number
   request_id: string
+  /**
+   * The id of the upstream's answer as the client got it (`chatcmpl-…`, `msg_…`, `resp_…`). Only the GateX lists
+   * (team and platform) carry it; null / absent = not recorded.
+   */
+  response_id?: string | null
+  /** The HTTP status the client got; only the GateX lists carry it; null / absent = not recorded. */
+  status_code?: number | null
   api_key_id: number
   group_id: number | null
   model: string
@@ -192,6 +199,10 @@ export async function getUsageError(id: number, signal?: AbortSignal): Promise<U
 export interface TeamUsageRecordRaw {
   id: number
   request_id: string
+  /** The upstream response id returned to the client; null / absent = not recorded. */
+  response_id?: string | null
+  /** The HTTP status returned to the client; null / absent = not recorded. */
+  status_code?: number | null
   created_at: string
   model: string
   service_tier: string | null
@@ -254,6 +265,8 @@ export interface TeamUsageRecordParams {
   model?: string
   /** exact */
   request_id?: string
+  /** case-insensitive substring of the response id */
+  response_id?: string
   stream?: boolean
   billing_type?: number
   sort_order?: 'asc' | 'desc'
@@ -268,6 +281,8 @@ export function fromTeamRecord(r: TeamUsageRecordRaw): UsageRecord {
   return {
     id: r.id,
     request_id: r.request_id,
+    response_id: r.response_id ?? null,
+    status_code: r.status_code ?? null,
     api_key_id: r.api_key_id,
     group_id: r.group_id,
     model: r.model,
@@ -408,7 +423,10 @@ export interface PlatformUsageParams {
   account_id?: number
   group_id?: number
   model?: string
+  /** exact */
   request_id?: string
+  /** case-insensitive substring of the response id */
+  response_id?: string
   request_type?: string
   billing_type?: number
   billing_mode?: string

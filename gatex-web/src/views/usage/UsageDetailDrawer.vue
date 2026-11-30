@@ -27,7 +27,7 @@ import { formatDateTime, formatNumber } from '@/components/house'
 import { useCallBody } from './callBody'
 import CallBodySections from './CallBodySections.vue'
 import { callRequestModel } from './callStreamReply'
-import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'
+import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost, traceId } from './usageLabels'
 
 const props = defineProps<{
   show: boolean
@@ -83,8 +83,6 @@ onBeforeUnmount(() => controller?.abort())
 
 const shown = computed(() => (fresh.value && fresh.value.id === props.record?.id ? { ...props.record, ...fresh.value } : props.record))
 
-/** AIStack displayTraceID: the request id without the `client:` prefix the gateway puts in front of the client's own. */
-const traceId = (id: string | null | undefined): string => (id?.startsWith('client:') ? id.slice(7) : (id ?? ''))
 const title = computed(() => {
   const id = traceId(shown.value?.request_id)
   return id ? t('usage.detailTitleWithId', { id }) : t('usage.detailTitle')
@@ -112,10 +110,12 @@ const basic = computed<Item[]>(() => {
     basicField('ip', r.ip_address),
     ...(props.showUpstream ? [basicField('provider', r.account?.name), basicField('providerModel', r.upstream_model || r.model)] : []),
     basicField('model', r.model || b?.model || (b ? callRequestModel(b.request_body) : undefined)),
-    // What the stored response adds.
-    ...(b ? [basicField('status', b.status_code), ...(b.client_aborted ? [basicField('aborted', t('common.yes'))] : [])] : []),
+    // What the stored response adds (the status the list row carries until it is read).
+    ...(b || typeof r.status_code === 'number' ? [basicField('status', b?.status_code ?? r.status_code)] : []),
+    ...(b?.client_aborted ? [basicField('aborted', t('common.yes'))] : []),
     // Then every other fact of the record.
     field('requestId', r.request_id),
+    ...(r.response_id ? [field('responseId', r.response_id)] : []),
     field('time', formatDateTime(r.created_at)),
     ...(r.member ? [field('member', r.member.display_name ? `${memberLabel(r.member)}（${r.member.email}）` : memberLabel(r.member))] : []),
     // Own rows carry the caller's upstream user as well; naming it is only of use in the platform list.

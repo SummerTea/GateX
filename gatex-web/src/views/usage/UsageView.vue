@@ -14,8 +14,10 @@
     </template>
     <template v-else>
       <UsageRecordsPanel v-if="tab === 'calls'" key="mine" :source="ownUsageSource" :fields="usageFields">
-        <template #filters="{ list }">
-          <UsageFilterBar mode="calls" :filters="list.filters" :key-options="keyOptions" @search="list.search" @reset="list.reset()" @apply="(p) => list.apply(p)" @draft="(p) => Object.assign(list.filters, p)" />
+        <template #filters="{ list, exportAction }">
+          <UsageFilterBar mode="calls" :filters="list.filters" :key-options="keyOptions" @search="list.search" @reset="list.reset()" @apply="(p) => list.apply(p)" @draft="(p) => Object.assign(list.filters, p)">
+            <template #extra><component :is="exportAction" /></template>
+          </UsageFilterBar>
         </template>
       </UsageRecordsPanel>
       <UsageErrorsPanel v-else :key-options="keyOptions" />

@@ -79,9 +79,8 @@
     <template #field-status>
       <GxInput :model-value="`${t('usageAll.filter.status')}：200`" :aria-label="t('usageAll.filter.status')" :title="t('usageAll.filter.statusCalls')" disabled data-test="status-filter" />
     </template>
-    <!-- The platform list reads 流式请求 as the request type: picking it clears 请求类型, and the other way round. -->
     <template #field-stream>
-      <GxSelect :aria-label="t('usageAll.filter.stream')" :model-value="filters.stream || null" :options="streamOptions" :placeholder="t('usageAll.filter.stream')" :searchable="false" clearable data-test="stream-filter" @update:model-value="(v) => draft({ stream: choice<V['stream']>(v), type: '' })" />
+      <GxSelect :aria-label="t('usageAll.filter.stream')" :model-value="filters.stream || null" :options="streamOptions" :placeholder="t('usageAll.filter.stream')" :searchable="false" clearable data-test="stream-filter" @update:model-value="(v) => draft({ stream: choice<V['stream']>(v) })" />
     </template>
     <template #field-package>
       <GxSelect
@@ -122,7 +121,7 @@
       />
     </template>
     <template #field-type>
-      <GxSelect :aria-label="t('usageAll.filter.type')" :model-value="filters.type || null" :options="typeOptions" :placeholder="t('usageAll.filter.type')" :searchable="false" clearable data-test="type-filter" @update:model-value="(v) => draft({ type: choice<V['type']>(v), stream: '' })" />
+      <GxSelect :aria-label="t('usageAll.filter.type')" :model-value="filters.type || null" :options="typeOptions" :placeholder="t('usageAll.filter.type')" :searchable="false" clearable data-test="type-filter" @update:model-value="(v) => draft({ type: choice<V['type']>(v) })" />
     </template>
     <template #field-billing>
       <GxSelect :aria-label="t('usageAll.filter.billing')" :model-value="filters.billing || null" :options="billingOptions" :placeholder="t('usageAll.filter.billing')" :searchable="false" clearable data-test="billing-filter" @update:model-value="(v) => draft({ billing: choice<V['billing']>(v) })" />

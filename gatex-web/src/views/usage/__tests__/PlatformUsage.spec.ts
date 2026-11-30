@@ -6,7 +6,7 @@ import { listPlatformUsageRecords, type UsageRecord } from '@/api/usageRecords'
 import { collectUsageRows } from '../usageExport'
 import { countVisible } from '../fitFilter'
 import { COLUMNS_STORAGE_KEYS, defaultSettings, defaultWidth, moved, sanitise, SCOPE_COLUMNS, type UsageColumnKey } from '../platformColumns'
-import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, requestIdParam, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
+import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
 import { billingTypeLabel, latencyLabel, packageLabel, traceId } from '../usageLabels'
 import { platformUsageSource } from '../usageSource'
 import { $, $$, click, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -84,7 +84,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     const rows = tableRows().map(cellsOf)
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.every((c) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(c[col('时间')]))).toBe(true)
-    expect(rows.every((c) => /^req_/.test(c[col('请求 ID')]))).toBe(true)
+    expect(rows.every((c) => /^(req_|5e1f0000-)/.test(c[col('请求 ID')]))).toBe(true)
     // the response id and status as the server records them; an old row without them says —
     expect(rows.some((c) => /^(chatcmpl-|msg_|resp_)/.test(c[col('响应 ID')]))).toBe(true)
     expect(rows.some((c) => c[col('响应 ID')] === '—' && c[col('状态码')] === '—')).toBe(true)
@@ -109,10 +109,18 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
   })
 
   it('the ids are shown short with the whole on hover, and copied whole (the gateway\'s client: prefix dropped)', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (s: string) => void copied.push(s)) } })
     await open()
+    // a call stored under the client's id (client:<uuid>) shows and copies the bare uuid
+    const svc = tableRows().find((r) => r.querySelector('[data-test=request-id] [title]')!.getAttribute('title')!.startsWith('5e1f0000-'))!
+    expect(svc.querySelector('[data-col=request]')!.textContent).not.toContain('client:')
+    click(svc.querySelector('[data-test=copy-request]'))
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toMatch(/^5e1f0000-0000-4000-8000-\d{12}$/)
     const first = tableRows()[0]
     const request = first.querySelector('[data-test=request-id] [title]')!
-    expect(request.getAttribute('title')).toMatch(/^req_/)
+    expect(request.getAttribute('title')).toMatch(/^(req_|5e1f0000-)/)
     expect(request.className).toMatch(/\btruncate\b/)
     expect(first.querySelector('[data-test=copy-request]')!.getAttribute('aria-label')).toBe('复制请求 ID')
     const withResponse = tableRows().find((r) => r.querySelector('[data-test=response-id] [title]'))!
@@ -193,31 +201,35 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect((field('status-filter') as HTMLInputElement).disabled).toBe(true)
   })
 
-  it('响应 ID (a part of it), 套餐 and 流式请求 reach the server; a copied request id finds its call', async () => {
+  it('响应 ID (a part of it), 请求 ID (as typed), 套餐 and 流式请求 reach the server', async () => {
     await open()
     setInput(field('response-filter') as HTMLInputElement, ' Mock0000 ')
-    setInput(field('request-filter') as HTMLInputElement, '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')
+    setInput(field('request-filter') as HTMLInputElement, ' 9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b ')
     await pick('package-filter', 'OpenAI 订阅')
     await pick('stream-filter', '否')
     expect(calls()).toHaveLength(1)
     await search()
     await waitFor(() => calls().length === 2)
-    // 套餐 is a subscription group; the list has no stream flag, so 否 is the sync request type
-    expect(last()).toMatchObject({ response_id: 'Mock0000', request_id: 'client:9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b', group_id: 5, request_type: 'sync' })
+    // the bare id the list shows is sent as it is (the server also matches it as `client:` + it); 套餐 is a
+    // subscription group; 流式请求 is the list's stream flag
+    expect(last()).toMatchObject({ response_id: 'Mock0000', request_id: '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b', group_id: 5, stream: 'false' })
+    expect(last()).not.toHaveProperty('request_type')
     // the URL keeps what was typed (like 请求 ID); the request carries it trimmed
     expect(page.router.currentRoute.value.query).toMatchObject({ response: ' Mock0000 ', package: '5', stream: '0' })
-    // 请求类型 and 流式请求 say the same thing: picking one clears the other, and 分组 clears 套餐
+    // 请求类型 is a filter of its own beside 流式请求; 分组 clears 套餐 (the same dimension)
+    await pick('stream-filter', '是')
     await pick('type-filter', '流式')
     await pick('group-filter', 'Claude 标准')
     setInput(field('request-filter') as HTMLInputElement, '')
     await search()
     await waitFor(() => calls().length === 3)
-    expect(last()).toMatchObject({ response_id: 'Mock0000', group_id: 1, request_type: 'stream' })
+    expect(last()).toMatchObject({ response_id: 'Mock0000', group_id: 1, stream: 'true', request_type: 'stream' })
     expect(last()).not.toHaveProperty('request_id')
-    expect(page.router.currentRoute.value.query).not.toHaveProperty('stream')
+    expect(page.router.currentRoute.value.query).toMatchObject({ stream: '1', type: 'stream' })
     expect(page.router.currentRoute.value.query).not.toHaveProperty('package')
     await waitFor(() => field('usage-table').getAttribute('aria-busy') === 'false' && tableRows().length > 0)
     expect(tableRows().every((r) => r.querySelector('[data-col=response]')!.textContent!.toLowerCase().includes('mock0000'))).toBe(true)
+    expect(tableRows().every((r) => r.querySelector('[data-col=stream]')!.textContent!.trim() === '是')).toBe(true)
   })
 
   it('更多筛选 opens in the flow under the row, so the table header stays in view', async () => {
@@ -582,6 +594,18 @@ describe('the mock follows the server contract', () => {
     expect(img.items.every((r) => r.billing_mode === 'image' && r.image_count === 2)).toBe(true)
     const fast = await listPlatformUsageRecords({ ...window24(), first_token_max: 300, request_type: 'stream', page_size: 100 })
     expect(fast.items.every((r) => r.request_type === 'stream' && r.first_token_ms !== null && r.first_token_ms <= 300)).toBe(true)
+    // the stream flag (a WebSocket call counts as a stream)
+    const streamed = await listPlatformUsageRecords({ ...window24(), stream: true, page_size: 100 })
+    const plain = await listPlatformUsageRecords({ ...window24(), stream: false, page_size: 100 })
+    expect(streamed.items.length).toBeGreaterThan(0)
+    expect(plain.items.length).toBeGreaterThan(0)
+    expect(streamed.items.every((r) => r.stream || r.request_type === 'ws_v2')).toBe(true)
+    expect(plain.items.every((r) => !r.stream && r.request_type !== 'ws_v2')).toBe(true)
+    // the request id as stored, or the gateway's client: id of it (the bare id the list shows and copies)
+    const one = streamed.items[0]
+    expect((await listPlatformUsageRecords({ ...window24(), request_id: one.request_id })).items.map((r) => r.id)).toEqual([one.id])
+    const svc = 'client:5e1f0000-0000-4000-8000-000000000003'
+    for (const typed of [svc, svc.slice('client:'.length)]) expect((await listPlatformUsageRecords({ ...window24(), request_id: typed })).items.map((r) => r.request_id)).toEqual([svc])
     await expect(listPlatformUsageRecords({ ...window24(), tokens_min: 5, tokens_max: 1 })).rejects.toMatchObject({ status: 400 })
   })
 
@@ -689,9 +713,9 @@ describe('pure helpers', () => {
     const AISTACK = ['time', 'request', 'response', 'key', 'model', 'account', 'package', 'billing', 'user', 'team', 'ip', 'status', 'stream', 'ttft', 'duration', 'tokens', 'cost', 'actions']
     expect(shown()).toEqual(AISTACK)
     expect(shown(SCOPE_COLUMNS.all)).toEqual(AISTACK)
-    // a team administrator is not shown the serving account; the own list has no response id, status, person or team
+    // a team administrator is not shown the serving account; the own list names no person, team or serving account
     expect(shown(SCOPE_COLUMNS.team)).toEqual(AISTACK.filter((k) => k !== 'account'))
-    expect(shown(SCOPE_COLUMNS.mine)).toEqual(AISTACK.filter((k) => !['response', 'account', 'user', 'team', 'status'].includes(k)))
+    expect(shown(SCOPE_COLUMNS.mine)).toEqual(AISTACK.filter((k) => !['account', 'user', 'team'].includes(k)))
     // AIStack's widths (its table scrolls sideways rather than squeezing them)
     expect(AISTACK.map((k) => defaultWidth(k as UsageColumnKey))).toEqual([156, 196, 196, 116, 216, 156, 116, 76, 116, 136, 156, 66, 76, 96, 76, 216, 116, 64])
     expect(Object.values(COLUMNS_STORAGE_KEYS)).toEqual(['gatex.usage.platform.columns.v3', 'gatex.usage.team.columns.v1', 'gatex.usage.mine.columns.v1'])
@@ -701,11 +725,6 @@ describe('pure helpers', () => {
     expect(traceId('client:9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')).toBe('9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b')
     expect(traceId('local:abc')).toBe('local:abc')
     expect(traceId(null)).toBe('')
-    // what is typed: a bare uuid (as the list shows and copies it) is the stored client: id; anything else as typed
-    expect(requestIdParam(' 9F1C2A3B-4D5E-4F60-8A9B-0C1D2E3F4A5B ')).toBe('client:9F1C2A3B-4D5E-4F60-8A9B-0C1D2E3F4A5B')
-    expect(requestIdParam('client:abc')).toBe('client:abc')
-    expect(requestIdParam('req_x')).toBe('req_x')
-    expect(requestIdParam('  ')).toBeUndefined()
     expect([latencyLabel(8291), latencyLabel(9050.4), latencyLabel(0), latencyLabel(null), latencyLabel(undefined), latencyLabel(NaN)]).toEqual(['8291ms', '9050ms', '0ms', '-', '-', '-'])
     const r = { billing_type: 0, group_id: 4, group: { id: 4, name: 'Claude 订阅' } } as unknown as UsageRecord
     expect([packageLabel(r), billingTypeLabel(r)]).toEqual(['按量计费', '余额计费'])

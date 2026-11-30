@@ -58,20 +58,6 @@ const BILLING_VALUES = ['0', '1'] as const
 /** The longest response id the filter takes (AIStack's field limit). */
 export const RESPONSE_ID_MAX = 256
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/**
- * The request id a filter sends. A call is stored under the client's id with the gateway's `client:` prefix, and the
- * list shows and copies it without (AIStack displayTraceID); the server matches the whole id exactly. So a bare UUID,
- * the form the list hands out, is sent with the prefix; any other text (an id with its prefix, an upstream's own id)
- * as typed.
- */
-export function requestIdParam(v: string): string | undefined {
-  const id = v.trim()
-  if (!id) return undefined
-  return UUID.test(id) ? `client:${id}` : id
-}
-
 /**
  * The filters of the team list (GET /gatex/team/teams/:id/usage-records). `team` unset = the actor's own
  * team. `model` and `request` are exact matches on the server, `response` a part of the response id.

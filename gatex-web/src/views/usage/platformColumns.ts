@@ -40,13 +40,13 @@ const without = (...gone: UsageColumnKey[]): UsageColumnKey[] => ALL_KEYS.filter
 /**
  * The columns each scope has data for.
  * - 团队: no serving account and no upstream model (a team administrator never sees the upstream side).
- * - 我的: upstream's own usage endpoint (GET /usage) carries no response id or status code, and the rows are the
- *   viewer's own, so there is no person, team or serving account to name.
+ * - 我的: the rows are the viewer's own, so there is no person, team or serving account to name. The response id and
+ *   status code are looked up from GateX after each page (upstream's GET /usage carries neither).
  */
 export const SCOPE_COLUMNS: Record<UsageScope, UsageColumnKey[]> = {
   all: ALL_KEYS,
   team: without('account', 'upstream'),
-  mine: without('response', 'status', 'account', 'upstream', 'user', 'team')
+  mine: without('account', 'upstream', 'user', 'team')
 }
 
 /**

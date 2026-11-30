@@ -376,6 +376,24 @@ export interface CallBody {
   body_omitted_reason: string
 }
 
+/** What GateX records of one of the caller's own calls that upstream's GET /usage does not carry. */
+export interface UsageExtras {
+  request_id: string
+  response_id: string | null
+  status_code: number | null
+}
+
+/** The most request ids one GET /gatex/me/usage-extras takes. */
+export const USAGE_EXTRAS_MAX = 100
+
+/**
+ * The response id and status of the caller's own calls, by request id (at most USAGE_EXTRAS_MAX). An id that is not
+ * one of the caller's calls, or was made while the request log was off, is absent or has nulls.
+ */
+export async function getMyUsageExtras(requestIds: string[], signal?: AbortSignal): Promise<UsageExtras[]> {
+  return (await http.get<{ items: UsageExtras[] }>('/gatex/me/usage-extras', { params: { request_ids: requestIds.join(',') }, signal })).data.items ?? []
+}
+
 export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<CallBody> {
   return (await http.get<CallBody>(`/gatex/team/usage-records/${id}/body`, { signal })).data
 }
@@ -423,10 +441,12 @@ export interface PlatformUsageParams {
   account_id?: number
   group_id?: number
   model?: string
-  /** exact */
+  /** exact: the stored id, or `client:` + the value (the bare id the list shows) */
   request_id?: string
   /** case-insensitive substring of the response id */
   response_id?: string
+  /** WebSocket calls count as streams */
+  stream?: boolean
   request_type?: string
   billing_type?: number
   billing_mode?: string
@@ -472,6 +492,7 @@ export async function listPlatformUsageRecords(p: PlatformUsageParams, signal?: 
     ...p,
     subtree: p.subtree ? 1 : undefined,
     with_total: p.with_total ? 1 : undefined,
+    stream: p.stream === undefined ? undefined : p.stream ? 'true' : 'false',
     upstream_model_mismatch: p.upstream_model_mismatch === undefined ? undefined : p.upstream_model_mismatch ? 'true' : 'false'
   })
   return (await http.get<PlatformUsagePage>('/gatex/admin/usage-records', { params, signal })).data

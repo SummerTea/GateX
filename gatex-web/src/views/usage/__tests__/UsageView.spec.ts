@@ -5,8 +5,11 @@ import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { createKey, listKeys, updateKey } from '@/api/keys'
 import { setMockUserErrorView } from '@/api/mock/usageRecordsData'
+import type { UsageRecord } from '@/api/usageRecords'
 import UsageView from '../UsageView.vue'
 import { effectiveRange } from '../usageFilters'
+import { withUsageExtras } from '../usageSource'
+import { pagerNext } from './usageHelpers'
 import { $, $$, answered, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 20000 })
@@ -21,9 +24,9 @@ const errorCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url ===
 const labelFor = (text: string) => $$('label').find((l) => l.textContent!.trim() === text)!.getAttribute('for')!
 const search = () => click($('[data-test=qf-search]'))
 
-async function mount(url = '/usage', email = 'bob@gatex.dev') {
+async function mount(url = '/usage', email = 'bob@gatex.dev', setup?: () => Promise<void>) {
   cap = captureRequests()
-  const r = await mountView(UsageView, '/usage', email, 0, url)
+  const r = await mountView(UsageView, '/usage', email, 0, url, setup)
   await waitFor(() => rows().length > 0 || $$('[data-test=errors-table] tbody tr td').length > 0 || !!$('[data-test=list-empty], [data-test=list-no-results], [data-test=errors-disabled]'))
   await flushPromises()
   return r
@@ -52,10 +55,57 @@ describe('UsageView: 调用明细', () => {
     expect(statsCalls()[0].params).toMatchObject({ start_date: range.from, end_date: range.to })
     expect(statsCalls()[0].params).not.toHaveProperty('page')
     expect(rows()).toHaveLength(20)
-    // AIStack's columns less those upstream's own list has no data for (响应 ID, 模型供应商, 用户名称, 团队名称, 状态码)
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '请求 ID', 'API Key', '模型', '套餐', '计费类型', '客户 IP', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作'])
+    // AIStack's columns less the person, the team and the serving account (the rows are the viewer's own)
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '请求 ID', '响应 ID', 'API Key', '模型', '套餐', '计费类型', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作'])
     // the export is a page action at the far right of the filter row
     expect($('[data-test=query-filter-extra] [data-test=export]')).not.toBeNull()
+    // upstream's list cannot filter by either id: no such field here
+    expect($('[data-test=request-filter], [data-test=response-filter]')).toBeNull()
+  })
+
+  describe('响应 ID and 状态码: upstream\'s list has neither, GateX looks them up for each page', () => {
+    const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === '/gatex/me/usage-extras')
+    const col = (key: string) => rows().map((r) => r.querySelector(`[data-col=${key}]`)!.textContent!.replace(/\s+/g, ' ').trim())
+
+    it('one lookup per page, by the request ids of that page; a call recorded while the log was off says —', async () => {
+      await mount()
+      expect(extrasCalls()).toHaveLength(1)
+      const ids = String(extrasCalls()[0].params.request_ids).split(',')
+      expect(ids).toEqual(col('request'))
+      expect(col('response').some((x) => /^(chatcmpl-|msg_|resp_)/.test(x))).toBe(true)
+      expect(col('response').some((x) => x === '—')).toBe(true)
+      expect(col('status').every((x) => x === '200' || x === '—')).toBe(true)
+      expect(col('response').map((x, i) => (x === '—') === (col('status')[i] === '—')).every(Boolean)).toBe(true)
+      // the next page: one lookup of its own ids
+      click(pagerNext())
+      await waitFor(() => extrasCalls().length === 2 && listCalls().length === 2)
+      const next = String(extrasCalls()[1].params.request_ids).split(',')
+      expect(next).toHaveLength(20)
+      expect(next.some((id) => ids.includes(id))).toBe(false)
+    })
+
+    it('a lookup that fails leaves both columns —; the list itself is shown', async () => {
+      await mount('/usage', 'bob@gatex.dev', async () => setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+      expect(extrasCalls()).toHaveLength(1)
+      expect(rows()).toHaveLength(20)
+      expect($('[data-test=list-error]')).toBeNull()
+      expect(col('response').every((x) => x === '—')).toBe(true)
+      expect(col('status').every((x) => x === '—')).toBe(true)
+    })
+
+    it('a page of 1000 (the export) is looked up 100 ids a request, one after the other; what was answered before a failure is kept', async () => {
+      const page = Array.from({ length: 250 }, (_, i) => ({ id: i + 1, request_id: `req_4_${String(i + 1).padStart(4, '0')}` }) as UsageRecord)
+      await mount()
+      const before = extrasCalls().length
+      setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', times: 1 }) // the first batch passes
+      setMockFault({ method: 'GET', path: '/gatex/me/usage-extras', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+      const out = await withUsageExtras(page, new AbortController().signal)
+      const asked = extrasCalls().slice(before).map((c) => String(c.params.request_ids).split(','))
+      expect(asked.map((a) => a.length)).toEqual([100, 100]) // the second failed: no third
+      expect(out).toHaveLength(250)
+      expect(out.slice(0, 100).some((r) => r.response_id)).toBe(true)
+      expect(out.slice(100).every((r) => r.response_id === undefined)).toBe(true)
+    })
   })
 
   it('the stats strip shows requests, tokens (thousands separators), cost with currency and the average duration', async () => {

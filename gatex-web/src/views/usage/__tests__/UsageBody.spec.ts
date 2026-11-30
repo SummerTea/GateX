@@ -371,7 +371,8 @@ describe('usage detail: what the body endpoint can answer instead', () => {
     expect($('[data-test=body-retry]')).toBeNull()
     expect(sectionKeys()).toEqual([])
     expect(basic()).toContain('请求方法：POST') // AIStack's fallback while there is no stored request
-    expect(basicLabels()).not.toContain('状态码')
+    // no stored response to read it from: the status is the one GateX recorded for the row (looked up for 我的)
+    expect(basic()).toContain('状态码：200')
     expect(bodyCalls()).toHaveLength(1)
   })
 

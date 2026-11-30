@@ -4,11 +4,14 @@ import {
   getUsageStats,
   fromPlatformRecord,
   fromTeamRecord,
+  getMyUsageExtras,
   listPlatformUsageRecords,
   listTeamUsageRecords,
   listUsageRecords,
+  USAGE_EXTRAS_MAX,
   type PlatformUsageParams,
   type TeamUsageRecordParams,
+  type UsageExtras,
   type UsageRecord
 } from '@/api/usageRecords'
 import { teamUsage } from '@/api/team'
@@ -20,7 +23,6 @@ import {
   effectiveInstants,
   effectiveRange,
   rangeDays,
-  requestIdParam,
   TEAM_RANGE_MAX_DAYS,
   toUsageParams,
   windowProblem,
@@ -59,7 +61,8 @@ export interface UsageSummary {
 
 /**
  * What a list adds to the export (and the detail) beyond the common fields: whose call it was (member / team /
- * user), the serving account, and the response id with the status code (the GateX lists).
+ * user), the serving account, and the response id with the status code (GateX's lists carry it; the own list has
+ * it looked up, withUsageExtras).
  */
 export type UsageExtraColumn = 'member' | 'team' | 'user' | 'account' | 'response'
 
@@ -96,18 +99,42 @@ export interface UsageSource<V = UsageFilterValues> {
   range(filters: V): { from: string; to: string }
 }
 
-/** The signed-in member's own records: upstream's user endpoints, page-number paging. */
+/**
+ * The response id and status of own rows, which upstream's GET /usage does not carry: one GateX lookup per page read
+ * (the request ids of the page, de-duplicated, at most USAGE_EXTRAS_MAX a request, so an export page of 1000 is ten
+ * requests one after the other; never one per row). A failed lookup leaves the rows as they are (—), never the list.
+ */
+export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
+  const ids = [...new Set(items.map((r) => r.request_id).filter(Boolean))]
+  if (!ids.length) return items
+  const found = new Map<string, UsageExtras>()
+  try {
+    for (let i = 0; i < ids.length; i += USAGE_EXTRAS_MAX) {
+      for (const x of await getMyUsageExtras(ids.slice(i, i + USAGE_EXTRAS_MAX), signal)) found.set(x.request_id, x)
+    }
+  } catch (e) {
+    if (signal.aborted) throw e
+    // what was answered before the failure is kept
+  }
+  return items.map((r) => {
+    const x = found.get(r.request_id)
+    return x ? { ...r, response_id: x.response_id ?? null, status_code: x.status_code ?? null } : r
+  })
+}
+
+/** The signed-in member's own records: upstream's user endpoints, page-number paging; GateX adds the response id. */
 export const ownUsageSource: UsageSource<UsageFilterValues> = {
   scope: 'mine',
   paging: 'page',
   ownRecords: true,
   maxPageSize: 1000,
+  columns: ['response'],
   async list(q) {
     const res = await listUsageRecords(
       { ...toUsageParams(q.filters), page: q.page, page_size: q.pageSize, sort_by: q.sort.by, sort_order: q.sort.order },
       q.signal
     )
-    return { items: res.items, total: res.total }
+    return { items: await withUsageExtras(res.items, q.signal), total: res.total }
   },
   async stats(filters, signal) {
     const s = await getUsageStats(toUsageParams(filters), signal)
@@ -137,7 +164,8 @@ export function toTeamRecordParams(f: TeamUsageFilterValues): TeamUsageRecordPar
     subtree: f.subtree || undefined,
     member_id: f.member ?? undefined,
     model: f.model.trim() || undefined,
-    request_id: requestIdParam(f.request),
+    // as typed: the server matches the stored id or `client:` + it (the list shows the bare id)
+    request_id: f.request.trim() || undefined,
     response_id: f.response.trim() || undefined,
     stream: streamOf(f.stream),
     billing_type: billingOf(f.billing)
@@ -211,12 +239,11 @@ export function toPlatformParams(f: PlatformUsageFilterValues, now = new Date())
     // 套餐 is a subscription group: the same dimension as 分组 (the bar keeps one of the two).
     group_id: optNum(f.package ?? f.group),
     model: f.model.trim() || undefined,
-    request_id: requestIdParam(f.request),
+    request_id: f.request.trim() || undefined,
     response_id: f.response.trim() || undefined,
     client_ip: f.ip.trim() || undefined,
-    // The platform list has no stream flag: 流式请求 is read as the request type (是 = stream, 否 = sync); the bar
-    // keeps one of 流式请求 and 请求类型.
-    request_type: f.type || (f.stream === '1' ? 'stream' : f.stream === '0' ? 'sync' : undefined),
+    stream: streamOf(f.stream),
+    request_type: f.type || undefined,
     billing_type: billingOf(f.billing),
     billing_mode: f.mode || undefined,
     upstream_model_mismatch: f.mismatch === '' ? undefined : f.mismatch === '1',

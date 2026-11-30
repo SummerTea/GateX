@@ -94,7 +94,7 @@ describe('usageCsv', () => {
     expect(lines[0].startsWith('时间,请求ID,响应ID,状态码,模型,密钥')).toBe(true) // trim() drops the BOM
     expect(lines[1]).toContain(',req_1,chatcmpl-abc,200,gpt-4o,')
     expect(lines[2]).toContain(',req_2,,,gpt-4o,')
-    // the own list has neither
+    // a list that names no such column writes neither
     expect(usageCsv([row(1, { response_id: 'x' })]).slice(1).startsWith('时间,请求ID,模型')).toBe(true)
   })
 
@@ -425,7 +425,9 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
     expect(exportCalls).toHaveLength(1) // 57 rows fit one page of 1000
     expect(exportCalls[0].params).toMatchObject({ page: 1, page_size: 1000, sort_order: 'desc' })
     const text = await readBlob(blobs[0])
-    expect(text.startsWith('时间,请求ID')).toBe(true) // FileReader drops the BOM; usageCsv's own test pins it
+    // FileReader drops the BOM; usageCsv's own test pins it. The response id and status are GateX's lookup.
+    expect(text.startsWith('时间,请求ID,响应ID,状态码,模型')).toBe(true)
+    expect(text).toMatch(/,req_4_\d{4},(chatcmpl-|msg_|resp_)\w+,200,/)
     // header + every record of the default range (the mock spans a little more than seven days)
     const { total } = await listUsageRecords({ ...listCalls()[0].params, page: 1, page_size: 1 })
     expect(total).toBeGreaterThan(40)

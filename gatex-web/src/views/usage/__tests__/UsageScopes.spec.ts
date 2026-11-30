@@ -145,7 +145,7 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     })
   })
 
-  it('请求 ID and 响应 ID sit in the first row; the response id is a part of it, a copied (bare) request id finds its call', async () => {
+  it('请求 ID and 响应 ID sit in the first row; the response id is a part of it, the request id is sent as typed', async () => {
     await open('alice@gatex.dev', '/usage/team')
     expect($('[data-test=query-filter-more] [data-test=response-filter]')).toBeNull()
     setInput($<HTMLInputElement>('[data-test=response-filter]'), ' MOCK000110 ')
@@ -153,8 +153,8 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     const idle = () => $('[data-test=usage-table]')!.getAttribute('aria-busy') === 'false'
     click($('[data-test=qf-search]'))
     await waitFor(() => recordCalls().length === 2 && idle())
-    // the list shows and copies the id without the gateway's client: prefix; the server stores it with
-    expect(recordCalls()[1].params).toMatchObject({ response_id: 'MOCK000110', request_id: 'client:9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b' })
+    // the bare id the list shows and copies is sent as typed (the server also matches it as `client:` + it)
+    expect(recordCalls()[1].params).toMatchObject({ response_id: 'MOCK000110', request_id: '9f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b' })
     setInput($<HTMLInputElement>('[data-test=request-filter]'), '')
     click($('[data-test=qf-search]'))
     // (the rows of the answer, not those still on screen while it loads)

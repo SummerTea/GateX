@@ -109,6 +109,38 @@ describe('ModelCatalogView: the groups, their models and what a call costs', () 
     expect((window as unknown as { __plaza?: number }).__plaza).toBeUndefined()
   })
 
+  it('a group description with the catalog ownership marker (current or legacy wording) is not shown; a normal one is', async () => {
+    const group = (id: number, description: string) => ({
+      id,
+      name: `g${id}`,
+      description,
+      platform: 'openai',
+      subscription_type: 'standard',
+      rate_multiplier: 1,
+      peak_rate_enabled: false,
+      peak_start: '',
+      peak_end: '',
+      peak_rate_multiplier: 1,
+      is_exclusive: false,
+      image_rate_independent: false,
+      image_rate_multiplier: 1,
+      models: [{ name: `m${id}`, platform: 'openai', pricing: { billing_mode: 'token', input_price: 1e-6, output_price: 2e-6, cache_write_price: null, cache_read_price: null, per_request_price: null, intervals: [] }, official_pricing: null }]
+    })
+    await mount('bob@gatex.dev', () =>
+      setMockPlaza({
+        description: '',
+        groups: [
+          group(11, 'GateX 模型目录的公共分组，由 GateX 发布对账维护，请勿手工修改。[gatex:public-gateway]'),
+          group(12, 'GateX 模型目录的公共分组，由 GateX 发布对账维护，请勿手工修改。'),
+          group(13, '适合日常对话的分组')
+        ]
+      } as never)
+    )
+    expect($('[data-test=catalog-group-11] [data-test=group-desc]')).toBeNull()
+    expect($('[data-test=catalog-group-12] [data-test=group-desc]')).toBeNull()
+    expect($('[data-test=catalog-group-13] [data-test=group-desc]')!.textContent).toBe('适合日常对话的分组')
+  })
+
   it('searching filters the models on the page without another request; a group without a match is not shown', async () => {
     await mount('bob@gatex.dev')
     setInput($('[data-test=catalog-search] input') as HTMLInputElement, 'HAIKU')

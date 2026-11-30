@@ -59,6 +59,6 @@ export function installGuards(router: Router): void {
     return resolveAccess(to.meta, to.fullPath, accessState())
   })
   router.afterEach((to) => {
-    document.title = to.meta.titleKey ? `${i18n.global.t(to.meta.titleKey)} · GateX` : 'GateX'
+    document.title = to.meta.titleKey ? `${i18n.global.t(to.meta.titleKey)} · AIStack` : 'AIStack'
   })
 }

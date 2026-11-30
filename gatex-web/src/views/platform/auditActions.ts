@@ -19,9 +19,9 @@ const ACTIONS: Record<string, string> = {
   'admin.audit_log.clear': '清空审计日志',
 
   // GateX sign-in (/gatex/auth)
-  'gatex.auth.login.create': 'GateX 登录',
+  'gatex.auth.login.create': 'AIStack 登录',
   'gatex.auth.select_team.create': '进入团队',
-  'gatex.auth.logout.create': 'GateX 退出登录',
+  'gatex.auth.logout.create': 'AIStack 退出登录',
   'gatex.auth.change_password.create': '修改密码',
   'gatex.auth.me.update': '修改个人资料',
 

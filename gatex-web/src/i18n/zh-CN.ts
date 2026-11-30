@@ -1147,7 +1147,7 @@ export default {
         desc: {
           model_plaza: '开启后，成员可在模型目录中查看各分组的模型与价格',
           ops_monitoring: '开启后，运维监控显示吞吐、错误与延迟',
-          payment: '上游控制台的在线支付，GateX 没有对应的页面与开关',
+          payment: '上游控制台的在线支付，AIStack 没有对应的页面与开关',
           backend_mode: '开启后会拦截所有非管理员用户，须保持关闭'
         }
       },
@@ -1155,11 +1155,11 @@ export default {
       preflightSubtitle: '服务启动时检查的配置风险，出现时请按提示处理',
       preflightOk: '全部检查通过',
       reconcile: '对账',
-      reconcileSubtitle: '逐行比对 GateX 与上游，修复不一致的状态和分组',
+      reconcileSubtitle: '逐行比对 AIStack 与上游，修复不一致的状态和分组',
       containTampered: '同时隔离被篡改的管理员行',
       warn: {
         ACCESS_TOKEN_LIFETIME: '访问令牌有效期超过 15 分钟：退出登录、移除成员和停用团队无法立即收回已签发的令牌。请把 jwt.access_token_expire_minutes 设为 15 或更小。',
-        ACCESS_TOKEN_LIFETIME_EXCESSIVE: '访问令牌有效期超过 60 分钟：被撤销或移除的成员仍可使用数小时。这不是可接受的 GateX 配置。',
+        ACCESS_TOKEN_LIFETIME_EXCESSIVE: '访问令牌有效期超过 60 分钟：被撤销或移除的成员仍可使用数小时。这不是可接受的 AIStack 配置。',
         pool_unlimited: '数据库连接池没有上限：请在启动前限制连接池大小，系统才能据此推算同步并发。',
         pool_shrunk: '数据库连接池现在比同步并发所假定的更小，可能造成死锁。连接池大小必须在启动前确定。',
         projection_concurrency: '数据库连接池限制了向上游同步的并发数；需要更高吞吐时请调大连接池。',
@@ -1168,7 +1168,7 @@ export default {
         backend_mode: '已开启后端模式：它会拦截所有非管理员用户，团队成员账号将无法工作。请关闭。'
       },
       runReconcile: '运行对账',
-      reconcileMessage: '对账会逐行比对 GateX 与上游，并修复不一致的状态和分组。确定运行吗？',
+      reconcileMessage: '对账会逐行比对 AIStack 与上游，并修复不一致的状态和分组。确定运行吗？',
       reconcileContainMessage: '对账会修复不一致的状态和分组，并隔离被篡改的管理员行（降级、撤销登录状态、重置密码）。确定运行吗？'
     },
     reconcile: {
@@ -1202,7 +1202,7 @@ export default {
     team_member: '团队成员'
   },
   auth: {
-    loginTitle: '登录 GateX',
+    loginTitle: '登录 AIStack',
     email: '邮箱',
     password: '密码',
     login: '登录',
@@ -1236,7 +1236,7 @@ export default {
     waitSec: '{s} 秒',
     waitMinSec: '{m} 分 {s} 秒',
     welcome: '欢迎回来',
-    loginSubtitle: '登录以继续使用 GateX',
+    loginSubtitle: '登录以继续使用 AIStack',
     emailPlaceholder: '输入邮箱',
     optionsFailed: '登录配置加载失败，请稍后重试。',
     captchaRefreshFirst: '请刷新图形验证码后再登录',

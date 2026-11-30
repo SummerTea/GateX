@@ -115,13 +115,15 @@
           <span class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-caption tabular-nums">
             <span data-test="tokens-in"><span class="text-fg-muted">↑</span>{{ formatNumber(cacheUsage(row).total) }}</span>
             <span data-test="tokens-out"><span class="text-fg-muted">↓</span>{{ formatNumber(row.output_tokens) }}</span>
-            <GxTooltip width-class="w-64">
+            <!-- As wide as its longest line (命中率 with 9-digit counts is the longest), each line on one line; never wider
+                 than the screen. -->
+            <GxTooltip width-class="w-max max-w-[calc(100vw-16px)]">
               <template #trigger>
                 <span tabindex="0" role="img" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="tokenSummary(row)" data-test="tokens-info"><GxIcon name="infoCircle" size="14px" /></span>
               </template>
               <dl class="space-y-0.5 font-mono" data-test="tokens-breakdown">
                 <!-- The image tokens are already in the input and output above: set apart, for information. -->
-                <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4" :class="k === firstImageKey(row) && 'mt-1 border-t border-white/10 pt-1'"><dt class="text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd>{{ v }}</dd></div>
+                <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4" :class="k === firstImageKey(row) && 'mt-1 border-t border-white/10 pt-1'"><dt class="whitespace-nowrap text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd class="whitespace-nowrap">{{ v }}</dd></div>
               </dl>
             </GxTooltip>
           </span>

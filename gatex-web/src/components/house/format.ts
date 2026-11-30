@@ -67,3 +67,14 @@ export function formatCompact(n: number): string {
   }
   return `${v < 0 ? '-' : ''}${scaled.toFixed(1).replace(/\.0$/, '')}${UNITS[i][1]}`
 }
+
+/**
+ * A cache hit rate (percent 0–100, null: there was no input) as shown: one decimal; `0%` and `100%` only when exact
+ * (nothing read; nothing but reads), so a rate that rounds to either end shows `0.1%` or `99.9%`. '' for null.
+ */
+export function formatHitRate(percent: number | null): string {
+  if (percent === null || !Number.isFinite(percent)) return ''
+  if (percent <= 0) return '0%'
+  if (percent >= 100) return '100%'
+  return `${Math.min(99.9, Math.max(0.1, round1(percent))).toFixed(1)}%`
+}

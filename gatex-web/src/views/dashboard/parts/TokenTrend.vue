@@ -13,14 +13,15 @@ import { useI18n } from 'vue-i18n'
 import { GxSkeleton } from '@/components/base'
 import { LineChart } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
-import { CardHeader, formatCompact } from '@/components/house'
+import { CardHeader, formatCompact, formatHitRate } from '@/components/house'
 import { formatTokens, type TrendRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
 /**
  * Token 使用趋势: input, output and cache read per bucket (left axis) and the cache hit rate (right axis, dashed,
- * 0 to 100%). Input is what upstream records, without the cache; the hit rate is cache read / (input + cache).
+ * 0 to 100%). Input is all the input, cache included (uncached + cache write + cache read); the hit rate is
+ * cache read / input.
  */
 const props = defineProps<{ state: PanelView<TrendRow[]>; title: string; testId: string; /** Also the cache write line (the member's chart has it). */ cacheWrite?: boolean }>()
 const emit = defineEmits<{ (e: 'retry'): void }>()
@@ -31,11 +32,11 @@ const series = computed<ChartSeries[]>(() => {
   if (!rows.some((r) => r.totalTokens > 0)) return []
   const pick = (f: (r: TrendRow) => number) => rows.map((r) => ({ label: r.label, value: f(r) }))
   return [
-    { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.input), formatTick: formatTokens },
+    { key: 'input', label: t('dash.trend.input'), points: pick((r) => r.totalInput), formatTick: formatTokens },
     { key: 'output', label: t('dash.trend.output'), points: pick((r) => r.output) },
     ...(props.cacheWrite ? [{ key: 'cacheWrite', label: t('dash.trend.cacheWrite'), points: pick((r) => r.cacheCreation), colour: 2 }] : []),
     { key: 'cacheRead', label: t('dash.trend.cacheRead'), points: pick((r) => r.cacheRead), colour: 4 },
-    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: (v) => `${v.toFixed(1)}%`, formatTick: (v) => `${Math.round(v)}%` }
+    { key: 'hitRate', label: t('dash.trend.hitRate'), points: pick((r) => r.hitRate), axis: 'right', dashed: true, colour: 8, max: 100, formatValue: formatHitRate, formatTick: (v) => `${Math.round(v)}%` }
   ]
 })
 </script>

@@ -32,7 +32,7 @@
           <p v-if="cmp?.sequence" class="tabular-nums" data-test="dash-cmp-sequence">{{ cmp.sequence }}</p>
         </template>
       </GxStatCard>
-      <GxStatCard :title="t('dash.range.cacheHit')" :value="`${tokens.data.cacheHitRate.toFixed(1)}%`" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('databaseSeal')" icon-variant="success" data-test="dash-card-cache">
+      <GxStatCard :title="t('dash.range.cacheHit')" :value="formatHitRate(tokens.data.cacheHitRate)" :help="t('dash.range.cacheHitHelp')" :icon="iconOf('databaseSeal')" icon-variant="success" data-test="dash-card-cache">
         <template #hint>
           <p>{{ t('dash.range.cacheDetail', { read: formatCompact(tokens.data.cacheRead), input: formatCompact(tokens.data.totalInput) }) }}</p>
           <p v-if="cmp?.cache" class="tabular-nums" data-test="dash-cmp-cache">{{ cmp.cache }}</p>
@@ -58,7 +58,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { LatencySummary } from '@/api/dashboardAdmin'
 import { GxSkeleton, GxStatCard } from '@/components/base'
-import { formatCompact, formatNumber } from '@/components/house'
+import { formatCompact, formatHitRate, formatNumber } from '@/components/house'
 import { pairChangeHint, percentChangeHint, rateChangeHint } from '../dashboardCompare'
 import { DASH, latencyRows, msText, rateOfTpot, rateText, tpotText, type TokenTotals } from '../dashboardMetrics'
 import type { PreviousWindow } from '../dashboardRange'
@@ -105,8 +105,8 @@ const cmp = computed(() => {
 
 const tokenRows = computed(() => {
   const d = props.tokens.data
-  // The input without the cache, the cache (read and write), the output; they add up to the total, which is the headline.
-  return d ? [{ label: t('dash.range.input'), value: d.input }, { label: t('dash.range.cache'), value: d.cacheRead + d.cacheCreation }, { label: t('dash.range.output'), value: d.output }] : []
+  // The whole input (cache included) and the output; they add up to the total, which is the headline.
+  return d ? [{ label: t('dash.range.input'), value: d.totalInput }, { label: t('dash.range.output'), value: d.output }] : []
 })
 const sequence = computed(() => {
   const d = props.tokens.data

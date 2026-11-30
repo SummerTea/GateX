@@ -59,7 +59,7 @@ const cards = computed<Card[]>(() => {
   const lat = (key: string, title: string, icon: GxIconName, variant: Variant, f: (x: LatencySummary) => string): Card => ({ key, title, icon, variant, source: 'latency', state: props.latency, value: l ? f(l) : null })
   const list = [
     tok('requests', t('dash.drill.requests'), 'chartBar', 'brand', (x) => formatNumber(x.requests)),
-    tok('input', t('dash.drill.input'), 'arrowDown', 'success', (x) => formatCompact(x.input), t('dash.drill.inputHelp')),
+    tok('input', t('dash.drill.input'), 'arrowDown', 'success', (x) => formatCompact(x.totalInput), t('dash.drill.inputHelp')),
     tok('output', t('dash.drill.output'), 'arrowUp', 'warning', (x) => formatCompact(x.output)),
     tok('total', t('dash.drill.total'), 'grid', 'brand', (x) => formatCompact(x.total)),
     tok('rpm', t('dash.drill.rpm'), 'chartBar', 'brand', (x) => perMinute(x.rpm), t('dash.drill.rpmHelp')),

@@ -1,4 +1,5 @@
 import type { UsageRecord } from '@/api/usageRecords'
+import { formatHitRate } from '@/components/house/format'
 
 /**
  * The prompt cache of one call. GateX (sub2api) stores `input_tokens` WITHOUT the cache: an upstream prompt of
@@ -35,10 +36,4 @@ export const usedCache = (c: CacheUsage): boolean => c.read > 0 || c.write > 0
  * The hit rate as shown: one decimal; 0% and 100% only when exact (nothing read; nothing but reads), so a rate that
  * rounds to either end shows 0.1% or 99.9%. '' when there was no input.
  */
-export function hitRateText(c: CacheUsage): string {
-  if (c.ratio === null) return ''
-  if (c.read === 0) return '0%'
-  if (c.read === c.total) return '100%'
-  const shown = Math.min(99.9, Math.max(0.1, Math.round(c.ratio * 10) / 10))
-  return `${shown.toFixed(1)}%`
-}
+export const hitRateText = (c: CacheUsage): string => formatHitRate(c.ratio)

@@ -2,6 +2,11 @@
 
 ## ★★★★★★ 11-30 15:00（以本节为准）
 
+- **12-01 00:10 补记**：
+  - 团队范围调用明细缺「错误请求」页签（v1 规划漏列，不是回归），按用户要求记为 issue #3（字段范围、不受成员开关控制已定），未开工。
+  - 本地分支已清理：只剩 feat 和 main（main 快进到 origin/main），删了 44 个 wip/演练分支和对应工作树。其中 3 个带独有提交的废弃分支：`rehearsal/merge-upstream-main-328db26f4` `2adc62b19`、`wip/catalog-s3` `2425afa26`、`wip/s0-spike` `3d7c7ce7f`。远端分支没动。
+  - Logo 改为 AIStack：图标用 AIStack 的 favicon.png，文字用文本写「AIStack」，不用 AIStack 自带的 Logo 图（那张图写的是「AI Stack」，有空格）；侧边栏、登录页、favicon 都换了，删了 logo.svg。页面标题和「登录 GateX」文案没改。合并于 feat，未推送。
+
 - **18:40 补记**：用户要求仪表盘的「输入」改为含缓存（联网搜索/缓存存储附加费暂不做，用户说是小概率）→ 合并 `wip/dash-input`（`74190dd47`），只在本地 feat，未推送、未部署。
   - 所有仪表盘的「输入」= 未缓存输入 + 缓存命中 + 缓存写入，同调用明细。这推翻了原先照 AIStack 的「输入不含缓存」，`dashboardMetrics.ts` 头注释有记录。
   - 改到的地方：

@@ -2,10 +2,23 @@
 
 ## ★★★★★★ 11-30 15:00（以本节为准）
 
+- **18:40 补记**：用户要求仪表盘的「输入」改为含缓存（联网搜索/缓存存储附加费暂不做，用户说是小概率）→ 合并 `wip/dash-input`（`74190dd47`），只在本地 feat，未推送、未部署。
+  - 所有仪表盘的「输入」= 未缓存输入 + 缓存命中 + 缓存写入，同调用明细。这推翻了原先照 AIStack 的「输入不含缓存」，`dashboardMetrics.ts` 头注释有记录。
+  - 改到的地方：
+    - 区间卡分项只剩 输入 + 输出（= 合计），缓存卡写「缓存命中 X · 输入 Y」。
+    - Token 趋势与下钻趋势的输入线画总输入；「缓存读取」改称「缓存命中」。
+    - 个人仪表盘 Token 卡；下钻「输入 Token」卡。
+    - 南向标签「输入(含缓存读)」改为「输入」；后端 prompt_tokens 本来就是总输入。
+    - 团队仪表盘成员表：输入 Token 改为总输入，「缓存 Token」列换成「缓存命中率」。
+  - 命中率统一用 `components/house/format.ts` 的 `formatHitRate`：恰好为 0 或 100 时才显示 0% / 100%，其余夹在 0.1%–99.9%。用到的地方：仪表盘卡片、趋势提示、环比提示里的上期值、调用明细。
+  - 复验：vue-tsc、lint、vitest 127 文件 2210 全过；独立评审两轮，应修项都已改。
+  - 没改：模型价格页仍写「缓存读取」；南向命中率 `pctText` 低端仍显示 0.0%。
+  - 已知：GxDataTable 排序把空值（无输入的命中率）在降序时排最前。
+
 - **17:25 补记**：用户确认 → main 推到 `52870b182` 并部署公网预览（部署前备份 `backup-42d51573b-20261130.dump`）；deepseek-v4.1-flash-1017 缓存价按用户要求经模型目录对调并发布（命中 $0.02/M、写入 0），部署后新调用的缓存命中已计费、费用分项加得平。旧调用不重算。
 - **17:00 补记**：调用明细 Tokens 照用户的 newapi 设计显示缓存——第一行 `↑总输入 ↓输出`（usage_logs.input_tokens 不含缓存，已逐条核对后端各写入路径；总输入 = 输入 + 缓存命中 + 缓存写入），有缓存时加小条和「缓存 x% · 写入 n」，ⓘ 明细；抽屉加总输入/缓存命中率，「输入」改称「未缓存输入」；CSV 列 总输入/未缓存输入/缓存写入/缓存命中/输出（列位置变了）。后端 `wip/cost-image`：团队/全平台/详情返回 image_input/output_tokens/cost，费用各项与标准费用对得上（预览副本 1669 行带截图的调用原来对不上）。公共 GxTooltip 的键盘打开试过后撤回（会连带关掉弹窗），记在 followups。
   - 待用户决定：`channel_model_pricing` id 4（deepseek-v4.1-flash-1017）缓存命中价 0、缓存写入价 2e-8，疑似填反，6.89 亿缓存命中 token 按 $0 计费（公网预览同样）。
-  - 未做：仪表盘的「输入」仍是未缓存数、命中率用 toFixed(1)；联网搜索/缓存存储附加费没有分项；PlatformUsage「error type is on hover」测试负载下偶发失败。
+  - 未做：~~仪表盘的「输入」仍是未缓存数、命中率用 toFixed(1)~~（18:40 已改）；联网搜索/缓存存储附加费没有分项（用户 18:01：暂不改）；PlatformUsage「error type is on hover」测试负载下偶发失败。
 
 - **15:40 补记**：用户要求平台所有记录时间精确到秒 → 公共 `formatDateTime` 改成 `YYYY-MM-DD HH:mm:ss`（约 30 处跟着变；图表横轴、datetime-local 输入、「更新于」时钟保持分钟），顺手修了 PlatformUsage.spec 两条会被 `vi.waitFor` 推进假时钟的偶发测试（合并 `wip/time-seconds`）。vitest 2191、vue-tsc、lint 过；评审无应修项。**main 已快进到 `42d51573b` 并推送，公网预览已部署 `42d51573b`**（部署前库备份 `/opt/gatex-preview/backup-6cfa41570-20261130.dump`，`gatex_0016` 已应用，部署后真实请求已带响应 ID）。本地 walkenv/预览副本仍是 `2aab93bbb`（只差前端时间格式）。
 - **公网预览曾部署 main `6cfa41570` + ES**（11-30 11:00，compose 新增 es 服务，部署前库备份 `/opt/gatex-preview/backup-a6ec75968-20261130.dump`，详见 `GateX-preview-deploy/README.md`）。

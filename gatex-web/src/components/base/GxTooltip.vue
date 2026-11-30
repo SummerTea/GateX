@@ -44,18 +44,6 @@ function onLeave(event: MouseEvent) {
   closeTooltip()
 }
 
-// 键盘与指针一致：焦点进入触发区即打开，焦点移到触发区与提示框以外即关闭（Esc 也可关闭）。
-function onFocusIn() {
-  if (props.trigger !== 'hover') return
-  openTooltip()
-}
-
-function onFocusOut(event: FocusEvent) {
-  if (props.trigger !== 'hover') return
-  if (isInside(triggerRef.value, event.relatedTarget) || isInside(tooltipRef.value, event.relatedTarget)) return
-  closeTooltip()
-}
-
 function onTooltipLeave(event: MouseEvent) {
   if (props.trigger !== 'hover') return
   if (isInside(triggerRef.value, event.relatedTarget)) return
@@ -81,6 +69,7 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
+  if (props.trigger !== 'click') return
   if (event.key === 'Escape') {
     closeTooltip()
   }
@@ -127,8 +116,6 @@ onBeforeUnmount(detach)
     class="group relative ml-1 inline-flex items-center align-middle"
     @mouseenter="onEnter"
     @mouseleave="onLeave"
-    @focusin="onFocusIn"
-    @focusout="onFocusOut"
     @click="onClick"
   >
     <!-- Trigger Icon -->

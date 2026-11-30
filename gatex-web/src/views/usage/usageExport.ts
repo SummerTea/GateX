@@ -181,7 +181,8 @@ export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []):
     ...extra.flatMap((c) => EXTRA[c].head),
     'requestId',
     ...(response ? ['responseId', 'statusCode'] : []),
-    'model', 'key', 'group', 'kind', 'billing', 'totalInput', 'input', 'output', 'cacheCreate', 'cacheRead', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'
+    // the Token columns in the drawer's order: the input, its parts, then the output
+    'model', 'key', 'group', 'kind', 'billing', 'totalInput', 'input', 'cacheCreate', 'cacheRead', 'output', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'
   ].map(t)
   const lines = rows.map((r) => {
     // The stored input is the part outside the cache (cacheUsage.ts): 总输入 is it plus the cache read and written.
@@ -199,9 +200,9 @@ export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []):
       billingLabel(r),
       cache.total,
       cache.uncached,
-      r.output_tokens,
       cache.write,
       cache.read,
+      r.output_tokens,
       r.total_cost,
       r.actual_cost,
       r.rate_multiplier,

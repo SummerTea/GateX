@@ -180,7 +180,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     let cached = 0
     let written = 0
     for (const cell of cells) {
-      // the ⓘ reads out the split (an image with a name, so the name is announced) and opens it on focus
+      // the ⓘ reads out the split: an image with a name, reachable by Tab, so the name is announced
       const info = cell.querySelector<HTMLElement>('[data-test=tokens-info]')!
       expect(info.getAttribute('role')).toBe('img')
       expect(info.tabIndex).toBe(0)
@@ -213,13 +213,14 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(written).toBeGreaterThan(0)
     // as a card (below md) both lines sit at the right with the other values; in the table, at the left
     expect(cells[0].classList.contains('items-end') && cells[0].classList.contains('md:items-start')).toBe(true)
-    // the keyboard opens the split as the pointer does
+    // the split opens on hover (from the keyboard, the ⓘ's label reads it out)
     const visible = () => $$('[data-test=tokens-breakdown]').filter((d) => d.closest<HTMLElement>('[role=tooltip]')!.style.display !== 'none')
+    const wrapper = cells[0].querySelector<HTMLElement>('[data-test=tokens-info]')!.parentElement!
     expect(visible()).toHaveLength(0)
-    cells[0].querySelector<HTMLElement>('[data-test=tokens-info]')!.focus()
+    wrapper.dispatchEvent(new MouseEvent('mouseenter'))
     await flushPromises()
     expect(visible()).toHaveLength(1)
-    cells[0].querySelector<HTMLElement>('[data-test=tokens-info]')!.blur()
+    wrapper.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: document.body }))
     await flushPromises()
     expect(visible()).toHaveLength(0)
     const tokens = $('[data-test=tokens-breakdown]')!.textContent!.replace(/\s+/g, '')

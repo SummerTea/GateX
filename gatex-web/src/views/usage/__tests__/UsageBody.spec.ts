@@ -139,8 +139,12 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
   it('the cost and Token splits of the list name the image parts of a call that has them, and only then', async () => {
     await open()
     const shown = (test: string) => $$(`[data-test=${test}]`).filter((d) => d.closest<HTMLElement>('[role=tooltip]')!.style.display !== 'none')
+    // hovers one trigger (and leaves the one hovered before)
+    let hovered: HTMLElement | null = null
     const open$ = async (row: number, test: string) => {
-      tableRows()[row].querySelector<HTMLElement>(`[data-test=${test}]`)!.focus()
+      hovered?.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: document.body }))
+      hovered = tableRows()[row].querySelector<HTMLElement>(`[data-test=${test}]`)!.parentElement!
+      hovered.dispatchEvent(new MouseEvent('mouseenter'))
       await flushPromises()
     }
     const flatText = (e: Element) => e.textContent!.replace(/\s+/g, '')

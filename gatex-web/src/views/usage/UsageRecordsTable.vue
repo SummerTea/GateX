@@ -109,7 +109,7 @@
         <span v-else-if="c.key === 'duration'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.duration_ms) }}</span>
 
         <!-- All the input (the cache included) and the output; a call that used the cache adds its mix (命中 / 写入 /
-             未缓存) and its hit rate on a second line. The split is on hover and on focus (read out from the ⓘ's label).
+             未缓存) and its hit rate on a second line. The split is on hover; the ⓘ's label reads it out.
              As a card (below md) both lines sit at the right, with the other values. -->
         <span v-else-if="c.key === 'tokens'" class="flex min-w-0 flex-col items-end gap-0.5 md:items-start" data-test="tokens-cell">
           <span class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-caption tabular-nums">

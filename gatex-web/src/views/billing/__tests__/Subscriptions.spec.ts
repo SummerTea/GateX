@@ -103,7 +103,7 @@ describe('账单 & 充值 · 订阅', () => {
     expect(cell(openai, 'sub-monthly')).toBe('$20.25 / $150.00')
     // a lapsed subscription's expiry is flagged; a revoked one says since when
     expect(rowOf('Carol平台组', 'Claude 订阅').querySelector('[data-test=sub-expires]')!.className).toContain('text-danger-500')
-    expect(cell(rows()[1], 'sub-revoked-at')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 撤销$/)
+    expect(cell(rows()[1], 'sub-revoked-at')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 撤销$/)
     // the real e-mail and the synthetic one are never shown
     expect(document.body.textContent).not.toContain('@gatex.dev')
   })
@@ -224,7 +224,7 @@ describe('账单 & 充值 · 订阅', () => {
     const before = cell(row, 'sub-expires')
     click(row.querySelector('[data-test=sub-extend]'))
     await dialog()
-    expect(text('[data-test=extend-preview]')).toMatch(/^调整后到期：\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(text('[data-test=extend-preview]')).toMatch(/^调整后到期：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     setInput($('#sub-extend-days') as HTMLInputElement, '0')
     click($('[data-test=extend-save]'))
     await waitFor(() => $$('[role=dialog]').pop()!.textContent!.includes('天数需为 1 至 36500 的整数'))

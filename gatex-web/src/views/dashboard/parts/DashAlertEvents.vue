@@ -8,7 +8,7 @@
       <table class="gx-table min-w-[720px]" data-test="dash-alerts-table">
         <thead class="sticky top-0">
           <tr>
-            <th class="w-40 text-left">{{ t('dash.alerts.time') }}</th>
+            <th class="w-44 text-left">{{ t('dash.alerts.time') }}</th>
             <th class="w-44 text-left">{{ t('ops.alertSeverity') }}</th>
             <th class="w-44 text-left">{{ t('dash.alerts.rule') }}</th>
             <th class="text-left">{{ t('dash.alerts.title') }}</th>
@@ -17,7 +17,7 @@
         </thead>
         <tbody>
           <tr v-for="r in state.data" :key="r.event.id" data-test="dash-alert">
-            <td class="tabular-nums">{{ timeOf(r.event) }}</td>
+            <td class="whitespace-nowrap tabular-nums">{{ timeOf(r.event) }}</td>
             <td>
               <span class="flex flex-wrap items-center gap-1.5">
                 <GxTag :tone="severityTone(r.event.severity)" data-test="dash-alert-severity">{{ severityText(r.event.severity) }}</GxTag>
@@ -42,7 +42,7 @@ import { useI18n } from 'vue-i18n'
 import type { OpsAlertEvent } from '@/api/ops'
 import { GxSkeleton, GxTag, GxEmpty } from '@/components/base'
 import { getZone } from '@/utils/serverZone'
-import { inputText } from '@/utils/zoned'
+import { secondText } from '@/utils/zoned'
 import { lifeSeconds, severityText, severityTone, spanText } from '@/views/platform/ops/alerts'
 import type { AlertRow } from '../dashboardOps'
 import PanelError from '../PanelError.vue'
@@ -54,10 +54,10 @@ const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t, te } = useI18n()
 
 const statusText = (s: string): string => (te(`ops.alertStatus.${s}`) ? t(`ops.alertStatus.${s}`) : s)
-/** The time on the SERVER's wall clock, like every time of the dashboard. */
+/** The time on the SERVER's wall clock, like every time of the dashboard, to the second. */
 const timeOf = (e: OpsAlertEvent): string => {
   const ms = Date.parse(e.fired_at || e.created_at || '')
-  return Number.isNaN(ms) ? '-' : inputText(ms, getZone()).replace('T', ' ')
+  return Number.isNaN(ms) ? '-' : secondText(ms, getZone())
 }
 const lifeOf = (e: OpsAlertEvent): string => {
   const s = lifeSeconds(e)

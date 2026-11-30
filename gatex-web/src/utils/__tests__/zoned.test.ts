@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayText, inputText, isZone, offsetLabel, parseWall, wallOf, wallToMs } from '../zoned'
+import { dayText, inputText, isZone, offsetLabel, parseWall, secondText, wallOf, wallToMs } from '../zoned'
 
 describe('wall-clock time in a zone', () => {
   it('names the same instant on each zone\'s clock', () => {
@@ -9,6 +9,15 @@ describe('wall-clock time in a zone', () => {
     expect(inputText(t, 'Asia/Kolkata')).toBe('2026-11-21T00:00')
     expect(inputText(t, 'America/Los_Angeles')).toBe('2026-11-20T10:30')
     expect(dayText(t, 'Asia/Kathmandu')).toBe('2026-11-21')
+  })
+
+  it('a record time is to the second, on the zone\'s clock', () => {
+    const t = Date.UTC(2026, 10, 20, 18, 30, 7, 900)
+    expect(secondText(t, 'UTC')).toBe('2026-11-20 18:30:07')
+    expect(secondText(t, 'Asia/Kolkata')).toBe('2026-11-21 00:00:07')
+    expect(secondText(t, 'Asia/Kathmandu')).toBe('2026-11-21 00:15:07')
+    // before 1970 the second is counted the same way
+    expect(secondText(Date.UTC(1969, 11, 31, 23, 59, 58), 'UTC')).toBe('1969-12-31 23:59:58')
   })
 
   it('a wall time is one instant, and back (half-hour and quarter-hour zones included)', () => {

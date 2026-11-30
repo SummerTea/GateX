@@ -44,7 +44,7 @@
 
     <template v-for="c in columns" :key="`c-${c.key}`" #[`cell-${c.key}`]="{ row }">
       <div class="min-w-0 truncate" :style="widthStyle(c.key)" :data-col="c.key">
-        <span v-if="c.key === 'time'" class="whitespace-nowrap font-mono tabular-nums">{{ toSecond(row.created_at) }}</span>
+        <span v-if="c.key === 'time'" class="whitespace-nowrap font-mono tabular-nums">{{ formatDateTime(row.created_at) }}</span>
 
         <!-- AIStack CallTraceIDCell: the id cut short, the whole of it on hover and by the copy button. -->
         <span v-else-if="c.key === 'request' || c.key === 'response'" class="flex min-w-0 items-center gap-1" :data-test="`${c.key}-id`">
@@ -147,11 +147,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
 import { GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
-import { CopyButton, formatNumber, RowDetailButton } from '@/components/house'
+import { CopyButton, formatDateTime, formatNumber, RowDetailButton } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
-import { wallSeconds } from './usageFilters'
 import { billingTypeLabel, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
 
 /**
@@ -172,12 +171,6 @@ const columns = computed<Array<Column & { key: UsageColumnKey }>>(() =>
 )
 
 const upstreamShown = computed(() => props.api.state.order.includes('upstream') && !props.api.state.hidden.includes('upstream'))
-
-/** The call time to the second, local (the filter works to the second too). */
-const toSecond = (iso: string): string => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : wallSeconds(d).replace('T', ' ')
-}
 
 /** What the id cells show and copy: the request id without its `client:` prefix, the response id as it is. */
 const idOf = (r: UsageRecord, k: 'request' | 'response'): string => (k === 'request' ? traceId(r.request_id) : (r.response_id ?? '').trim())

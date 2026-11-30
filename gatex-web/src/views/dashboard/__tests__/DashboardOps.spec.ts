@@ -351,7 +351,8 @@ describe('仪表盘 · 运维面板: the server\'s zone', () => {
     expect($('[data-test=ops-throughput-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^11-21 00:00/)
     expect($('[data-test=ops-error-trend] [data-test=chart-hover]')!.getAttribute('title')).toMatch(/^11-21 00:00/)
     const row = $$('[data-test=dash-alert]').find((r) => r.textContent!.includes('zone alert'))!
-    expect(row.querySelector('td')!.textContent).toContain('2026-11-21 09:30')
+    // to the second, like every record time
+    expect(row.querySelector('td')!.textContent!.trim()).toBe('2026-11-21 09:30:00')
   })
 
   it('the day columns are the days of the server', async () => {

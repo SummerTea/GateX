@@ -1,5 +1,6 @@
 import type { UsageRecord } from '@/api/usageRecords'
 import { decodeEntities } from '@/components/house/entities'
+import { formatDateTime } from '@/components/house/format'
 import { i18n } from '@/i18n'
 import type { UsageExtraColumn, UsageSource } from './usageSource'
 import { billingLabel, kindLabel, memberLabel } from './usageLabels'
@@ -146,11 +147,8 @@ export function csvCell(v: string | number | null | undefined): string {
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
-const localTime = (iso: string): string => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
+/** The time of a record as the pages show it (to the second, local); a value that is not a time is written as it came. */
+const localTime = (iso: string): string => formatDateTime(iso) || iso
 
 /** U+FEFF written as a code point: an editor or a tool that rewrites the source must not turn it into an invisible character. */
 const BOM = String.fromCodePoint(0xfeff)

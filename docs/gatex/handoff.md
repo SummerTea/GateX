@@ -2,7 +2,8 @@
 
 ## ★★★★★★ 11-30 15:00（以本节为准）
 
-- **公网预览已部署 main `6cfa41570` + ES**（11-30 11:00，compose 新增 es 服务，部署前库备份 `/opt/gatex-preview/backup-a6ec75968-20261130.dump`，详见 `GateX-preview-deploy/README.md`）。
+- **15:40 补记**：用户要求平台所有记录时间精确到秒 → 公共 `formatDateTime` 改成 `YYYY-MM-DD HH:mm:ss`（约 30 处跟着变；图表横轴、datetime-local 输入、「更新于」时钟保持分钟），顺手修了 PlatformUsage.spec 两条会被 `vi.waitFor` 推进假时钟的偶发测试（合并 `wip/time-seconds`）。vitest 2191、vue-tsc、lint 过；评审无应修项。**main 已快进到 `42d51573b` 并推送，公网预览已部署 `42d51573b`**（部署前库备份 `/opt/gatex-preview/backup-6cfa41570-20261130.dump`，`gatex_0016` 已应用，部署后真实请求已带响应 ID）。本地 walkenv/预览副本仍是 `2aab93bbb`（只差前端时间格式）。
+- **公网预览曾部署 main `6cfa41570` + ES**（11-30 11:00，compose 新增 es 服务，部署前库备份 `/opt/gatex-preview/backup-a6ec75968-20261130.dump`，详见 `GateX-preview-deploy/README.md`）。
 - **调用明细对齐 AIStack，已合入 feat（只在本地，未推送，未部署）**，HEAD 为本节提交：
   - `wip/usage-list-align`（前端，12a2e5d95..39d065117）：全平台 18 列按 AIStack 顺序（时间｜请求 ID｜响应 ID｜API Key｜模型｜模型供应商｜套餐｜计费类型｜用户名称｜团队名称｜客户 IP｜状态码｜流式请求｜首 Token 延迟｜延迟｜Tokens｜费用｜操作），团队范围去掉模型供应商；第一行筛选 时间/请求 ID/响应 ID（部分匹配）/API Key，更多筛选浮层；分页「共 N 条」；详情每段最多渲染 1 MB；我的列表经 `GET /api/v1/gatex/team/me/usage-extras` 补响应 ID/状态码；列设置存储升到 v3（v2 只迁隐藏列和列宽）；手机宽度的范围切换修好。
   - `wip/reqlog-respid`（后端，f56108c17..74e8bf370）：请求体上限默认 20 MB（AIStack `max_entry_mb`），硬上限 32 MB，单文档编码上限 90 MB；采集预算 256 MB + 写入独立编码预算；单文档被 ES 413/429 或中途断连时去正文重发一次；读取有预算、每人 2 个、写出全局上限，满了 503 `GATEX_REQUEST_LOG_BUSY`；响应 ID 从写给客户端的字节里取（移植 AIStack），存 ES 和新表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`，pg_trgm 部分匹配，随 usage_logs 寿命清理），状态码只记真实写出的；请求 ID 筛选匹配 原值 或 `client:`+原值；全平台列表支持 `stream`。响应 ID/状态码只在开着 gatex.request_log 时记录。

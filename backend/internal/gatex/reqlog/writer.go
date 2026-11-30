@@ -248,7 +248,6 @@ func indexTemplate(pattern string) map[string]any {
 	return map[string]any{
 		"index_patterns": []string{pattern},
 		"priority":       200,
-		"_meta":          map[string]any{"managed_by": "gatex"},
 		"template": map[string]any{
 			"mappings": map[string]any{
 				"dynamic": false,

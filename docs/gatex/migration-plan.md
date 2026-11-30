@@ -17,7 +17,7 @@
 | 身份 | GateX 新增用户、团队、成员三张表；一个 GateX 用户在每个团队对应一行 sub2api 原生用户（`团队code-真实邮箱`）；只有平台管理员直接登录 sub2api 原生控制台 |
 | 管理员 | 暂定 `admin@aistack.gatex`，安装时内置顶级团队 |
 | 计费 | 用 GateX 原生的余额、订阅、兑换码、支付 |
-| 请求体日志 | 重新设计，不照搬 v1.1-tcl；以 request-id 为键写 ES，从用量记录点进去按 request-id 取详情 |
+| 请求体日志 | 重新设计，不照搬 v1.1-tcl；元数据在 PG，正文按 AIStack 的格式写 ES，从用量记录或失败请求点进去按请求号取详情 |
 | 调度定制 | MVP 之后再移植，只要 Default、权重、TTFT 三种调度 |
 | 数据迁移 | 要迁，MVP 完成后再定方案 |
 
@@ -68,10 +68,12 @@ GateX 用户（新表）  ──1:N──  GateX 成员（新表）  ──1:1�
 
 上游已经具备的：`usage_logs.request_id`（有索引，和 `api_key_id` 联合唯一）、`ClientRequestID` 中间件、提示词审计的快照采集（`internal/securityaudit/prompt_snapshot.go`）。
 
-方案：
-- 网关采集请求体和响应体，异步队列，用原生 `net/http` 调 `_bulk` 写 ES，文档 `_id` = request-id。不引入 ES 客户端库。
-- 默认关闭，开关在设置里；队列满了丢弃并计数，不阻塞网关。
-- 用量列表用上游现成的，行上加"查看详情"，后端拿这条记录的 request-id 去 ES 按 `_id` 取一条。ES 没开时不显示这个入口。
+方案（2026-11 改为与 AIStack 一致，细节见 `followups.md`「请求体日志（ES，AIStack 格式）」）：
+- 元数据仍在 PostgreSQL（`usage_logs`、`ops_error_logs`）；请求体和响应体写 ES，文档格式、按月索引 `sub2api-gateway-body-log-{yyyy.mm}`、字段名与 AIStack 的网关请求体日志相同。
+- 网关采集请求体和响应体，异步队列，用原生 `net/http` 调 `_bulk` 写 ES，文档 `_id` = 不带前缀的客户端请求号。不引入 ES 客户端库，也不需要 Filebeat。
+- 默认关闭，开关在配置里；队列满了丢弃并计数，不阻塞网关。
+- 用量记录和失败请求的"详情"都按请求号去 ES 查（AIStack 的查询方式），抽屉布局照 AIStack 的「调用详情」。ES 没开时不加载正文。
+- 保留期像 AIStack 一样内置：系统设置里设天数（默认 7），每天北京时间 02:00 清理。
 - 请求头里的凭据在写入前脱敏。
 - 采集优先复用上游的快照机制，不够用再加中间件。**[待核实：上游快照是否覆盖响应体和流式响应]**
 

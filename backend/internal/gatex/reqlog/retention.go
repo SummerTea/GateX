@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -301,16 +302,16 @@ func (s *Service) esJSON(ctx context.Context, method, path, opaque string, body,
 }
 
 // retentionIndices are the existing monthly indices of the pattern (names that
-// are exactly prefix + yyyy.mm). A closed one stops the round.
+// are exactly prefix + yyyy.mm). A closed one stops the round. AIStack resolves
+// them with _resolve/index (Elasticsearch 7.9+); _cat/indices answers the same
+// on every supported version and on OpenSearch.
 func (s *Service) retentionIndices(ctx context.Context) ([]string, error) {
-	var res struct {
-		Indices []struct {
-			Name       string   `json:"name"`
-			Attributes []string `json:"attributes"`
-		} `json:"indices"`
+	var res []struct {
+		Index  string `json:"index"`
+		Status string `json:"status"`
 	}
 	prefix := s.cfg.indexPrefix()
-	err := s.esJSON(ctx, http.MethodGet, "/_resolve/index/"+url.PathEscape(prefix+"*")+"?expand_wildcards=all", "", nil, &res)
+	err := s.esJSON(ctx, http.MethodGet, "/_cat/indices/"+url.PathEscape(prefix+"*")+"?format=json&h=index,status&expand_wildcards=all", "", nil, &res)
 	var se *esStatusError
 	if errors.As(err, &se) && se.status == http.StatusNotFound {
 		return nil, nil
@@ -319,21 +320,20 @@ func (s *Service) retentionIndices(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	var names []string
-	for _, idx := range res.Indices {
-		month, ok := strings.CutPrefix(idx.Name, prefix)
+	for _, idx := range res {
+		month, ok := strings.CutPrefix(idx.Index, prefix)
 		if !ok {
 			continue
 		}
 		if t, err := time.Parse(indexMonthLayout, month); err != nil || t.Format(indexMonthLayout) != month {
 			continue
 		}
-		for _, a := range idx.Attributes {
-			if a == "closed" {
-				return nil, fmt.Errorf("index %s is closed", idx.Name)
-			}
+		if idx.Status == "close" || idx.Status == "closed" {
+			return nil, fmt.Errorf("index %s is closed", idx.Index)
 		}
-		names = append(names, idx.Name)
+		names = append(names, idx.Index)
 	}
+	sort.Strings(names)
 	if len(names) > 1024 {
 		return nil, errors.New("too many request-log indices")
 	}

@@ -71,8 +71,8 @@ func (r *retentionES) serve(w http.ResponseWriter, req *http.Request, body []byt
 	w.Header().Set("Content-Type", "application/json")
 	p := req.URL.Path
 	switch {
-	case strings.HasPrefix(p, "/_resolve/index/"):
-		_ = json.NewEncoder(w).Encode(map[string]any{"indices": r.indices})
+	case strings.HasPrefix(p, "/_cat/indices/"):
+		_ = json.NewEncoder(w).Encode(r.indices)
 	case strings.HasSuffix(p, "/_field_caps"):
 		_ = json.NewEncoder(w).Encode(map[string]any{"fields": map[string]any{"@timestamp": map[string]any{r.tsType: map[string]any{}}}})
 	case strings.HasSuffix(p, "/_count"):
@@ -116,7 +116,7 @@ func at02(sec int) time.Time { return time.Date(2026, 11, 30, 2, 0, sec, 0, rete
 func monthIndices(names ...string) []map[string]any {
 	out := []map[string]any{}
 	for _, n := range names {
-		out = append(out, map[string]any{"name": n, "attributes": []string{"open"}})
+		out = append(out, map[string]any{"index": n, "status": "open"})
 	}
 	return out
 }
@@ -305,7 +305,7 @@ func TestRetentionOutcomes(t *testing.T) {
 		require.Equal(t, retentionMsgPollFailed, st.Error)
 	})
 	t.Run("a closed index stops the round before anything is deleted", func(t *testing.T) {
-		r := &retentionES{indices: []map[string]any{{"name": "sub2api-gateway-body-log-2026.11", "attributes": []string{"closed"}}}, tsType: "date"}
+		r := &retentionES{indices: []map[string]any{{"index": "sub2api-gateway-body-log-2026.11", "status": "close"}}, tsType: "date"}
 		w, store, _ := newRetentionCase(t, r, RetentionState{Enabled: true, Days: 7})
 		require.NoError(t, w.Tick(context.Background(), at02(1)))
 		st := store.state()

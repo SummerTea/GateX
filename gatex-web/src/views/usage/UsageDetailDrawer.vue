@@ -1,31 +1,33 @@
 <template>
-  <GxDrawer :show="show" :title="t('usage.detailTitle')" :width="720" @close="emit('close')">
-    <div v-if="shown" class="space-y-4" data-test="usage-detail-body">
-      <PageHeader v-if="bodyTabs" :tabs="tabs" :active-tab="tab" @update:active-tab="onTab" />
-      <template v-if="tab === 'overview'">
-        <GxAlert v-if="failed" type="warning" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</GxAlert>
-        <KeyValue label-width="112px" :items="overview" />
-        <KeyValue label-width="112px" :items="tokens" />
-        <KeyValue label-width="112px" :items="costs" />
-        <KeyValue label-width="112px" :items="client" />
-      </template>
-      <UsageBodyView v-else :part="tab" :state="body" @retry="loadBody" />
+  <GxDrawer :show="show" :title="title" :width="720" @close="emit('close')">
+    <div v-if="shown" class="space-y-6" data-test="usage-detail-body">
+      <GxAlert v-if="failed" type="warning" data-test="usage-detail-failed">{{ t('usage.detailFailed') }}</GxAlert>
+
+      <!-- AIStack 基本信息: a two-column grid of "label：value" on the canvas grey, then every other fact of the record. -->
+      <section data-test="call-basic">
+        <h3 class="mb-2 text-emphasis font-semibold text-fg">{{ t('usage.body.basic') }}</h3>
+        <div class="grid grid-cols-2 gap-4 rounded-md bg-canvas p-4 text-body" data-test="call-basic-grid">
+          <div v-for="item in basic" :key="item.key" class="min-w-0" :data-key="item.key" data-test="basic-item">
+            <span class="text-fg-muted">{{ item.label }}：</span><span class="break-words">{{ item.value }}</span>
+          </div>
+        </div>
+      </section>
+
+      <CallBodySections v-if="bodyAllowed" :state="body.state" @retry="body.retry" />
     </div>
   </GxDrawer>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import axios from 'axios'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { errorMessage } from '@/api/errors'
 import { getUsageRecordBody, type UsageRecord } from '@/api/usageRecords'
 import { GxAlert, GxDrawer } from '@/components/base'
-import { formatDateTime, formatNumber, KeyValue, PageHeader, type KeyValueItem, type PageTab } from '@/components/house'
-import UsageBodyView, { type BodyState } from './UsageBodyView.vue'
+import { formatDateTime, formatNumber } from '@/components/house'
+import { useCallBody } from './callBody'
+import CallBodySections from './CallBodySections.vue'
+import { callRequestModel } from './callStreamReply'
 import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost } from './usageLabels'
-
-type Tab = 'overview' | 'request' | 'response'
 
 const props = defineProps<{
   show: boolean
@@ -36,8 +38,8 @@ const props = defineProps<{
   /** Which upstream route and model served the call is the operator's business: off except in the platform list. */
   showUpstream?: boolean
   /**
-   * The viewer may ask for the stored request and response of this record: the 请求 / 响应 tabs are offered.
-   * Whether the server hands them out is its decision, per read.
+   * The viewer may ask for the stored request and response of this record: they are read when the drawer opens and
+   * shown under 基本信息. Whether the server hands them out is its decision, per read.
    */
   bodyAllowed?: boolean
 }>()
@@ -49,59 +51,23 @@ const fresh = ref<UsageRecord | null>(null)
 const failed = ref(false)
 let controller: AbortController | null = null
 
-const tab = ref<Tab>('overview')
-const bodyTabs = computed(() => props.bodyAllowed === true)
-const tabs = computed<PageTab[]>(() => [
-  { key: 'overview', label: t('usage.body.tab.overview') },
-  { key: 'request', label: t('usage.body.tab.request') },
-  { key: 'response', label: t('usage.body.tab.response') }
-])
-
 /*
  * ---- the stored request and response ----
- * Every successful read is written to the audit log with the reader's name, so nothing is fetched until a
- * body tab is opened, and one read serves both tabs for as long as this record stays open.
+ * Read when the drawer opens on a record (AIStack), only for a viewer who may read it; every successful read is
+ * written to the audit log with the reader's name. Closing the drawer or moving to another record drops it.
  */
-const emptyBody = (): BodyState => ({ status: 'idle', data: null, reason: '', message: '', retryAt: undefined })
-/** Longest wait a Retry-After can impose on the retry button. */
-const MAX_RETRY_WAIT_SECONDS = 300
-const body = reactive<BodyState>(emptyBody())
-let bodyController: AbortController | null = null
-
-async function loadBody(): Promise<void> {
-  const id = props.record?.id
-  if (id === undefined || body.status === 'loading') return
-  if (body.retryAt && Date.now() < body.retryAt) return
-  bodyController?.abort()
-  const mine = (bodyController = new AbortController())
-  Object.assign(body, emptyBody(), { status: 'loading' })
-  try {
-    const data = await getUsageRecordBody(id, mine.signal)
-    if (!mine.signal.aborted) Object.assign(body, { status: 'ok', data })
-  } catch (e) {
-    if (mine.signal.aborted || axios.isCancel(e)) return
-    const err = (e ?? {}) as { reason?: string; retry_after_seconds?: number }
-    const seconds = typeof err.retry_after_seconds === 'number' && err.retry_after_seconds > 0 ? Math.min(Math.ceil(err.retry_after_seconds), MAX_RETRY_WAIT_SECONDS) : 0
-    // The message goes through the shared mapper: a reason the app knows is said in its words, not the server's.
-    Object.assign(body, { status: 'error', reason: err.reason ?? '', message: errorMessage(e, t('usage.detailFailed')), retryAt: seconds > 0 ? Date.now() + seconds * 1000 : undefined })
-  }
-}
-
-function onTab(key: string): void {
-  tab.value = key === 'request' || key === 'response' ? key : 'overview'
-  if (tab.value !== 'overview' && body.status === 'idle') void loadBody()
-}
+const body = useCallBody()
 
 watch(
   () => [props.show, props.record?.id] as const,
   async ([open, id]) => {
     controller?.abort()
-    bodyController?.abort()
+    body.close()
     fresh.value = null
     failed.value = false
-    tab.value = 'overview'
-    Object.assign(body, emptyBody())
-    if (!open || id === undefined || !props.load) return
+    if (!open || id === undefined) return
+    if (props.bodyAllowed) body.open((signal) => getUsageRecordBody(id, signal))
+    if (!props.load) return
     controller = new AbortController()
     const mine = controller
     try {
@@ -113,65 +79,72 @@ watch(
   },
   { immediate: true }
 )
-onBeforeUnmount(() => {
-  controller?.abort()
-  bodyController?.abort()
-})
+onBeforeUnmount(() => controller?.abort())
 
 const shown = computed(() => (fresh.value && fresh.value.id === props.record?.id ? { ...props.record, ...fresh.value } : props.record))
 
-const text = (key: string, label: string, value: string | number | null | undefined): KeyValueItem => ({ key, label: t(`usage.field.${label}`), value: value === null || value === undefined || value === '' ? '-' : value })
+/** AIStack displayTraceID: the request id without the `client:` prefix the gateway puts in front of the client's own. */
+const traceId = (id: string | null | undefined): string => (id?.startsWith('client:') ? id.slice(7) : (id ?? ''))
+const title = computed(() => {
+  const id = traceId(shown.value?.request_id)
+  return id ? t('usage.detailTitleWithId', { id }) : t('usage.detailTitle')
+})
 
-const overview = computed<KeyValueItem[]>(() => {
+/* ---- 基本信息 ---- */
+interface Item {
+  key: string
+  label: string
+  value: string
+}
+const orDash = (value: string | number | null | undefined): string => (value === null || value === undefined || value === '' ? '-' : String(value))
+const field = (key: string, value: string | number | null | undefined): Item => ({ key, label: t(`usage.field.${key}`), value: orDash(value) })
+const basicField = (key: string, value: string | number | null | undefined): Item => ({ key, label: t(`usage.basic.${key}`), value: orDash(value) })
+
+const basic = computed<Item[]>(() => {
   const r = shown.value!
+  const b = body.state.status === 'ok' ? body.state.data : null
+  const team = r.team ? `${r.team.name}（${r.team.code}）` : props.showUpstream && r.who ? `${r.who.team_name}（${r.who.team_code}）` : ''
   return [
-    text('requestId', 'requestId', r.request_id),
-    text('time', 'time', formatDateTime(r.created_at)),
-    ...(r.member ? [text('member', 'member', r.member.display_name ? `${memberLabel(r.member)}（${r.member.email}）` : memberLabel(r.member))] : []),
-    ...(r.team ? [text('team', 'team', `${r.team.name}（${r.team.code}）`)] : []),
+    // AIStack's items, from what a GateX record has (the method and the path from the stored request once it is read).
+    basicField('url', r.inbound_endpoint || (b ? `${b.path}${b.path_truncated ? ' …' : ''}` : '')),
+    basicField('method', b?.method || 'POST'),
+    basicField('team', team),
+    basicField('ip', r.ip_address),
+    ...(props.showUpstream ? [basicField('provider', r.account?.name), basicField('providerModel', r.upstream_model || r.model)] : []),
+    basicField('model', r.model || b?.model || (b ? callRequestModel(b.request_body) : undefined)),
+    // What the stored response adds.
+    ...(b ? [basicField('status', b.status_code), ...(b.client_aborted ? [basicField('aborted', t('common.yes'))] : [])] : []),
+    // Then every other fact of the record.
+    field('requestId', r.request_id),
+    field('time', formatDateTime(r.created_at)),
+    ...(r.member ? [field('member', r.member.display_name ? `${memberLabel(r.member)}（${r.member.email}）` : memberLabel(r.member))] : []),
     // Own rows carry the caller's upstream user as well; naming it is only of use in the platform list.
-    // The platform list: the person and team behind the upstream user (when GateX knows them), then that user itself.
-    ...(props.showUpstream && r.who ? [text('who', 'who', r.who.name === r.who.email ? r.who.email : `${r.who.name}（${r.who.email}）`), text('whoTeam', 'team', `${r.who.team_name}（${r.who.team_code}）`)] : []),
-    ...(props.showUpstream && r.user ? [text('user', 'user', r.user.email)] : []),
-    text('model', 'model', r.model),
-    text('key', 'key', keyLabel(r)),
-    text('group', 'group', r.group?.name),
-    text('kind', 'kind', kindLabel(r)),
-    text('billing', 'billing', billingLabel(r)),
-    text('endpoint', 'endpoint', r.inbound_endpoint),
-    ...(props.showUpstream
-      ? [text('account', 'account', r.account?.name), text('upstreamModel', 'upstreamModel', r.upstream_model), text('upstreamEndpoint', 'upstreamEndpoint', r.upstream_endpoint)]
-      : []),
-    text('tier', 'tier', r.service_tier),
-    text('effort', 'effort', r.reasoning_effort)
+    // The platform list: the person behind the upstream user when it is not the member row above, then that user itself.
+    ...(props.showUpstream && r.who && !r.member ? [field('who', r.who.name === r.who.email ? r.who.email : `${r.who.name}（${r.who.email}）`)] : []),
+    ...(props.showUpstream && r.user ? [field('user', r.user.email)] : []),
+    field('key', keyLabel(r)),
+    field('group', r.group?.name),
+    field('kind', kindLabel(r)),
+    field('billing', billingLabel(r)),
+    ...(props.showUpstream ? [field('upstreamEndpoint', r.upstream_endpoint)] : []),
+    field('tier', r.service_tier),
+    field('effort', r.reasoning_effort),
+    field('input', formatNumber(r.input_tokens)),
+    field('output', formatNumber(r.output_tokens)),
+    field('cacheCreate', formatNumber(r.cache_creation_tokens)),
+    field('cacheRead', formatNumber(r.cache_read_tokens)),
+    ...(r.image_count > 0 ? [field('images', formatNumber(r.image_count))] : []),
+    field('firstToken', durationLabel(r.first_token_ms)),
+    field('duration', durationLabel(r.duration_ms)),
+    field('inputCost', rowCost(r.input_cost)),
+    field('outputCost', rowCost(r.output_cost)),
+    field('cacheCreateCost', rowCost(r.cache_creation_cost)),
+    field('cacheReadCost', rowCost(r.cache_read_cost)),
+    field('cost', rowCost(r.total_cost)),
+    field('rate', `${r.rate_multiplier}×`),
+    field('actualCost', rowCost(r.actual_cost)),
+    field('userAgent', r.user_agent),
+    field('session', r.session_id)
   ]
-})
-const tokens = computed<KeyValueItem[]>(() => {
-  const r = shown.value!
-  return [
-    text('input', 'input', formatNumber(r.input_tokens)),
-    text('output', 'output', formatNumber(r.output_tokens)),
-    text('cacheCreate', 'cacheCreate', formatNumber(r.cache_creation_tokens)),
-    text('cacheRead', 'cacheRead', formatNumber(r.cache_read_tokens)),
-    ...(r.image_count > 0 ? [text('images', 'images', formatNumber(r.image_count))] : []),
-    text('firstToken', 'firstToken', durationLabel(r.first_token_ms)),
-    text('duration', 'duration', durationLabel(r.duration_ms))
-  ]
-})
-const costs = computed<KeyValueItem[]>(() => {
-  const r = shown.value!
-  return [
-    text('inputCost', 'inputCost', rowCost(r.input_cost)),
-    text('outputCost', 'outputCost', rowCost(r.output_cost)),
-    text('cacheCreateCost', 'cacheCreateCost', rowCost(r.cache_creation_cost)),
-    text('cacheReadCost', 'cacheReadCost', rowCost(r.cache_read_cost)),
-    text('cost', 'cost', rowCost(r.total_cost)),
-    text('rate', 'rate', `${r.rate_multiplier}×`),
-    text('actualCost', 'actualCost', rowCost(r.actual_cost))
-  ]
-})
-const client = computed<KeyValueItem[]>(() => {
-  const r = shown.value!
-  return [text('ip', 'ip', r.ip_address), text('userAgent', 'userAgent', r.user_agent), text('session', 'session', r.session_id)]
 })
 </script>

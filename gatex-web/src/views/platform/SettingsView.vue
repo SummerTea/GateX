@@ -31,6 +31,9 @@
         </div>
       </div>
     </section>
+
+    <!-- AIStack puts 日志清理 on its settings page (ComputeSettings → CallLogRetentionSettings). -->
+    <RequestLogRetentionCard />
   </Page>
 </template>
 
@@ -44,6 +47,7 @@ import { CardHeader, Page } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'
+import RequestLogRetentionCard from './RequestLogRetentionCard.vue'
 
 /**
  * 系统设置 (platform administrator): the few upstream switches GateX needs now that the upstream console is

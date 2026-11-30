@@ -1,7 +1,8 @@
 /**
  * Mock of the usage reads beyond a member's own list:
  *  - team records, trend and model split (backend/internal/gatex/httpapi/handlers_usage.go, usage/records.go, trend.go);
- *  - the stored request / response of a record (handlers_reqlog.go, usage/body.go);
+ *  - the stored request / response of a usage record and of an error record (handlers_reqlog.go: usage.CallBody,
+ *    AIStack's body log document);
  *  - upstream's platform-wide admin usage log (handler/admin/usage_handler.go) with its user / key / account lookups.
  *
  * Every member row has the 57 generated records of usageRecordsData.ts; record id = member id * 1000 + n (n from 1).
@@ -16,15 +17,22 @@
  *   i === 13                       Anthropic stream, response truncated, with a tail
  *   i === 14                       a stream in no known event format
  *   i === 16                       body omitted (multipart)
+ *   i === 5                        OpenAI responses stream with a function call (arguments as deltas, no final output)
+ *   i === 21                       OpenAI chat stream with two tool calls (page 2 of a list)
  *   other sync rows                JSON request and response
- *   other stream rows              SSE: gpt-4o = OpenAI chat, claude = Anthropic messages, gemini = OpenAI responses
+ *   other stream rows              SSE: gpt-4o = OpenAI chat (with a usage chunk), claude = Anthropic messages
+ *                                  (thinking, then text), gemini = OpenAI responses (with the completed snapshot)
+ * The error records (`errorBodyOf`): a member's own failed requests (usageRecordsData.ts, id = member id * 1000 + n)
+ * have a body unless n - 1 is a multiple of 5 (NOT_RECORDED); of the ops rows (platformData.ts), the request errors
+ * have one except #55 (NOT_RECORDED), the upstream errors only #80 and #79 (the others: NO_DETAIL, no client request).
  * Every request body carries `<img src=x onerror=...>` in the user message, so a view that rendered HTML would show it.
  */
 import type { PaginatedResponse } from '../types'
-import type { AdminUsageRecord, PlatformUsagePage, PlatformUsageRecordRaw, RequestBody, TeamUsagePage, TeamUsageRecordRaw, UsageRecord, UsageStats } from '../usageRecords'
+import type { AdminUsageRecord, CallBody, PlatformUsagePage, PlatformUsageRecordRaw, TeamUsagePage, TeamUsageRecordRaw, UsageRecord, UsageStats } from '../usageRecords'
 import type { ModelUsage, TeamModels, TeamTrend, TrendBucket, UsageTotals } from '../team'
 import { mockAllUsageMembers, mockScopePath, mockUsageMember, mockUsageScope, type MockUsageMember, type TeamActor } from './teamData'
-import { mockRecordsOf } from './usageRecordsData'
+import { mockOpsErrorRow } from './platformData'
+import { mockErrorsOf, mockRecordsOf } from './usageRecordsData'
 import { keysOf } from './userData'
 
 export interface TeamUsageCtx {
@@ -198,82 +206,153 @@ function decodeCursor(raw: string, asc: boolean): { at: number; id: number } | n
 /** A response a JSON parser cannot round-trip: a 20-digit integer, a repeated key, `1.0`, an overflowing exponent. */
 export const LOSSY_JSON = '{"seed":12345678901234567890,"a":1,"a":2,"t":1.0,"x":1e400}'
 
+/** A stored document as the body endpoints answer it (usage.CallBody), with the parts a row does not set. */
+function callBody(p: { id: string; createdAt: string; durationMs: number; model: string; stream: boolean; request: string }, more: Partial<CallBody> = {}): CallBody {
+  return {
+    client_request_id: p.id.replace(/^client:/, ''),
+    request_id: `gw-${p.id.replace(/^client:/, '')}`,
+    created_at: p.createdAt,
+    started_at: new Date(Date.parse(p.createdAt) - p.durationMs).toISOString(),
+    duration_ms: p.durationMs,
+    method: 'POST',
+    path: '/v1/chat/completions',
+    path_truncated: false,
+    status_code: 200,
+    stream: p.stream,
+    client_aborted: false,
+    model: p.model,
+    // As the server stores them: an allowlist with lower-case names, never a credential.
+    request_header: { accept: '*/*', 'content-type': 'application/json', 'user-agent': 'mock-client/1.0' },
+    response_header: { 'content-type': p.stream ? 'text/event-stream' : 'application/json', 'x-request-id': `gw-${p.id.replace(/^client:/, '')}` },
+    request_content_type: 'application/json',
+    request_body_bytes: new TextEncoder().encode(p.request).length,
+    request_body: p.request,
+    request_body_truncated: false,
+    response_body_bytes: 0,
+    response_body: '',
+    response_body_truncated: false,
+    response_body_tail: '',
+    body_omitted_reason: '',
+    ...more
+  }
+}
+
+const bytesOf = (s: string): number => new TextEncoder().encode(s).length
+const sse = (events: string[]): string => `${events.join('\n\n')}\n\n`
+const data = (v: unknown): string => `data: ${JSON.stringify(v)}`
+const named = (event: string, v: unknown): string => `event: ${event}\n${data(v)}`
+
 /** The stored document of record `id` (see the table at the top). */
-function bodyOf(r: UsageRecord, fail: TeamUsageCtx['fail']): RequestBody {
+function bodyOf(r: UsageRecord, fail: TeamUsageCtx['fail']): CallBody {
   const i = (r.id - 1) % 1000
   if (r.request_type === 'ws_v2') fail(404, 'GATEX_REQUEST_LOG_NO_DETAIL', 'this kind of request has no stored detail')
   if (i % 10 === 9) fail(404, 'GATEX_REQUEST_LOG_NOT_RECORDED', 'no detail was recorded for this request')
   const stream = r.stream
   const request = JSON.stringify({ model: r.model, stream, messages: [{ role: 'user', content: `你好 <img src=x onerror=alert(1)> #${i}` }] })
-  const base: RequestBody = {
-    request_id: r.request_id,
-    started_at: new Date(Date.parse(r.created_at) - (r.duration_ms ?? 0)).toISOString(),
-    completed_at: r.created_at,
-    duration_ms: r.duration_ms ?? 0,
-    method: 'POST',
-    path: '/v1/chat/completions',
-    path_truncated: false,
-    status: 200,
-    stream,
-    client_aborted: false,
-    // As the server stores them: an allowlist with lower-case names, never a credential.
-    req_headers: { accept: '*/*', 'content-type': 'application/json', 'user-agent': 'mock-client/1.0' },
-    resp_headers: { 'content-type': stream ? 'text/event-stream' : 'application/json', 'x-request-id': r.request_id },
-    req_content_type: 'application/json',
-    req_bytes: request.length,
-    req_body: request,
-    req_truncated: false,
-    resp_bytes: 0,
-    resp_body: '',
-    resp_truncated: false,
-    resp_tail: '',
-    body_omitted_reason: ''
+  const base = callBody({ id: r.request_id, createdAt: r.created_at, durationMs: r.duration_ms ?? 0, model: r.model, stream, request })
+  const done = (resp: string, more: Partial<CallBody> = {}): CallBody => ({ ...base, response_body: resp, response_body_bytes: bytesOf(resp), ...more })
+  if (i === 16) {
+    // An upload: the request is not stored, the JSON answer is.
+    const resp = JSON.stringify({ id: `file-${r.id}`, object: 'file', status: 'processed' })
+    return done(resp, { request_body: '', request_body_bytes: 5 * 1024 * 1024, request_content_type: 'multipart/form-data', request_header: { ...base.request_header, 'content-type': 'multipart/form-data; boundary=x' }, body_omitted_reason: 'multipart' })
   }
-  const done = (resp: string, more: Partial<RequestBody> = {}): RequestBody => ({ ...base, resp_body: resp, resp_bytes: resp.length, ...more })
-  if (i === 16) return { ...base, req_body: '', req_bytes: 5 * 1024 * 1024, req_content_type: 'multipart/form-data', body_omitted_reason: 'multipart' }
   if (i === 12) return done(LOSSY_JSON)
-  if (i === 17) return done(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }), { status: 429, resp_headers: { 'content-type': 'application/json' } })
+  if (i === 17) return done(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }), { status_code: 429, response_header: { 'content-type': 'application/json' } })
   if (i === 18) {
-    const one = (content: string) => `data: ${JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content } }] })}`
-    return done(`${[one('没有'), one('类型头'), 'data: [DONE]'].join('\r\r')}\r\r`, { resp_headers: {} })
+    const one = (content: string, finish: string | null = null) => data({ object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content }, finish_reason: finish }] })
+    return done(`${[one('没有'), one('类型头', 'stop'), 'data: [DONE]'].join('\r\r')}\r\r`, { response_header: {} })
   }
   if (i === 10) {
-    const one = (index: number, content: string) => `data: ${JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index, delta: { content } }] })}`
-    return done(`${[one(1, '第二个'), one(0, '第一个'), one(1, '回答'), one(0, '回答'), 'data: [DONE]'].join('\n\n')}\n\n`)
+    const one = (index: number, content: string, finish: string | null = null) => data({ object: 'chat.completion.chunk', choices: [{ index, delta: { content }, finish_reason: finish }] })
+    return done(sse([one(1, '第二个'), one(0, '第一个'), one(1, '回答', 'stop'), one(0, '回答', 'stop'), 'data: [DONE]']))
   }
   if (!stream) {
     const resp = JSON.stringify({ id: `chatcmpl-${r.id}`, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: `回答 #${i} <b>不是标签</b>` }, finish_reason: 'stop' }], usage: { prompt_tokens: r.input_tokens, completion_tokens: r.output_tokens } })
-    if (i === 8) return done(resp, { req_body: request.slice(0, 40), req_truncated: true, req_bytes: 262144 + 1234 })
+    if (i === 8) return done(resp, { request_body: request.slice(0, 40), request_body_truncated: true, request_body_bytes: 262144 + 1234 })
     return done(resp)
   }
   const parts = ['你好', '，', `世界 #${i}`]
   if (i === 14) return done('data: hello\n\ndata: world\n\n')
   if (r.model.startsWith('claude')) {
     const events = [
-      `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_${r.id}`, role: 'assistant', model: r.model } })}`,
-      `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}`,
-      ...parts.map((text) => `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}`),
-      `event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}`,
-      `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}`
+      named('message_start', { type: 'message_start', message: { id: `msg_${r.id}`, type: 'message', role: 'assistant', model: r.model, content: [], stop_reason: null, usage: { input_tokens: r.input_tokens, output_tokens: 1 } } }),
+      named('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+      named('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '先打个招呼。' } }),
+      named('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig-mock' } }),
+      named('content_block_stop', { type: 'content_block_stop', index: 0 }),
+      named('content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+      ...parts.map((text) => named('content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } })),
+      named('content_block_stop', { type: 'content_block_stop', index: 1 }),
+      named('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: r.output_tokens } }),
+      named('message_stop', { type: 'message_stop' })
     ]
-    const full = `${events.join('\n\n')}\n\n`
+    const full = sse(events)
     if (i === 13) {
-      // Cut in the middle of the third delta: the head ends with an unreadable event, the tail is the stream's end.
+      // Cut in the middle of the third text delta: the head ends with an unreadable event, the tail is the stream's end.
       const cut = full.indexOf(parts[2]) - 30
-      return done(full.slice(0, cut), { resp_truncated: true, resp_bytes: 1024 * 1024 + 4096, resp_tail: `${events.slice(-2).join('\n\n')}\n\n` })
+      return done(full.slice(0, cut), { response_body_truncated: true, response_body_bytes: 1024 * 1024 + 4096, response_body_tail: sse(events.slice(-2)) })
     }
     return done(full)
   }
   if (r.model.startsWith('gemini')) {
-    const events = [
-      `event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: `resp_${r.id}` } })}`,
-      ...parts.map((delta) => `event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', output_index: 0, delta })}`),
-      `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: `resp_${r.id}`, status: 'completed' } })}`
-    ]
-    return done(`${events.join('\n\n')}\n\n`)
+    const id = `resp_${r.id}`
+    const usage = { input_tokens: r.input_tokens, output_tokens: r.output_tokens, total_tokens: r.input_tokens + r.output_tokens }
+    if (i === 5) {
+      // A function call: the arguments come as deltas, and the completion event has no output snapshot.
+      return done(
+        sse([
+          named('response.created', { type: 'response.created', response: { id, object: 'response', status: 'in_progress', model: r.model, output: [] } }),
+          named('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: `fc_${r.id}`, call_id: `call_${r.id}`, name: 'get_weather', arguments: '' } }),
+          named('response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"city":' }),
+          named('response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', output_index: 0, delta: '"上海"}' }),
+          named('response.completed', { type: 'response.completed', response: { id, object: 'response', status: 'completed', model: r.model, usage } })
+        ])
+      )
+    }
+    const message = { id: `msg_${r.id}`, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: parts.join(''), annotations: [] }] }
+    return done(
+      sse([
+        named('response.created', { type: 'response.created', response: { id, object: 'response', status: 'in_progress', model: r.model, output: [] } }),
+        named('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { ...message, status: 'in_progress', content: [] } }),
+        named('response.content_part.added', { type: 'response.content_part.added', output_index: 0, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } }),
+        ...parts.map((delta) => named('response.output_text.delta', { type: 'response.output_text.delta', item_id: message.id, output_index: 0, content_index: 0, delta })),
+        named('response.output_text.done', { type: 'response.output_text.done', item_id: message.id, output_index: 0, content_index: 0, text: parts.join('') }),
+        named('response.completed', { type: 'response.completed', response: { id, object: 'response', status: 'completed', model: r.model, output: [message], usage } })
+      ])
+    )
   }
-  const chunk = (delta: Record<string, unknown>, finish: string | null = null) => `data: ${JSON.stringify({ id: `chatcmpl-${r.id}`, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}`
-  return done(`${[chunk({ role: 'assistant' }), ...parts.map((content) => chunk({ content })), chunk({}, 'stop'), 'data: [DONE]'].join('\n\n')}\n\n`)
+  const meta = { id: `chatcmpl-${r.id}`, object: 'chat.completion.chunk', created: Math.floor(Date.parse(r.created_at) / 1000), model: r.model }
+  const chunk = (delta: Record<string, unknown>, finish: string | null = null) => data({ ...meta, choices: [{ index: 0, delta, finish_reason: finish }] })
+  const usage = data({ ...meta, choices: [], usage: { prompt_tokens: r.input_tokens, completion_tokens: r.output_tokens, total_tokens: r.input_tokens + r.output_tokens } })
+  if (i === 21) {
+    // Two tool calls, their arguments in pieces (the second call's first).
+    const call = (index: number, fn: Record<string, string>, id?: string) => ({ index, ...(id ? { id, type: 'function' } : {}), function: fn })
+    return done(
+      sse([
+        chunk({ role: 'assistant', content: null, tool_calls: [call(0, { name: 'get_weather', arguments: '' }, `call_${r.id}_a`), call(1, { name: 'get_time', arguments: '' }, `call_${r.id}_b`)] }),
+        chunk({ tool_calls: [call(1, { arguments: '{"tz":"Asia/Shanghai"}' })] }),
+        chunk({ tool_calls: [call(0, { arguments: '{"city":' })] }),
+        chunk({ tool_calls: [call(0, { arguments: '"上海"}' })] }),
+        chunk({}, 'tool_calls'),
+        usage,
+        'data: [DONE]'
+      ])
+    )
+  }
+  return done(sse([chunk({ role: 'assistant', content: '' }), ...parts.map((content) => chunk({ content })), chunk({}, 'stop'), usage, 'data: [DONE]']))
+}
+
+/**
+ * The stored document of a failed request (GET /gatex/team/error-records/:id/body): the request as sent and the
+ * error the client got. `stream` requests failed before the first event, so their answer is the JSON error too.
+ */
+function errorBodyOf(row: { id: number; created_at: string; model: string; status_code: number; stream: boolean; message: string; path?: string }): CallBody {
+  const request = JSON.stringify({ model: row.model, stream: row.stream, messages: [{ role: 'user', content: `出错的请求 #${row.id}` }] })
+  const resp = JSON.stringify({ error: { type: row.status_code === 429 ? 'rate_limit_error' : 'upstream_error', message: row.message } })
+  return callBody(
+    { id: `client:err-${row.id}`, createdAt: row.created_at, durationMs: 850, model: row.model, stream: row.stream, request },
+    { path: row.path ?? '/v1/chat/completions', status_code: row.status_code, response_header: { 'content-type': 'application/json', 'x-request-id': `gw-err-${row.id}` }, response_body: resp, response_body_bytes: bytesOf(resp) }
+  )
 }
 
 export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
@@ -451,7 +530,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
       return teamRow(r, m)
     },
     /** Open to every team identity; who may read which body is decided per record (usage.RecordBody). */
-    'GET /gatex/team/usage-records/:id/body': (c): RequestBody => {
+    'GET /gatex/team/usage-records/:id/body': (c): CallBody => {
       const a = ctx.actor(c)
       if (!requestLog.enabled) fail(404, 'GATEX_REQUEST_LOG_DISABLED', 'the request log is not enabled')
       const found = find(idIn(c, 'usage-records'))
@@ -461,6 +540,33 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
       const asTeamAdmin = a.role === 'team_admin' && requestLog.teamAdminRead && visible({ ...a, platform: false }, m)
       if (!a.platform && !own && !asTeamAdmin) fail(404, 'GATEX_NOT_FOUND', 'not found')
       return bodyOf(r, fail)
+    },
+    /**
+     * The failed request of an ops_error_logs row (a member's own error, or a request / upstream error of 运维监控).
+     * The platform admin reads any row; the owner of the request their own; a team admin a member's in scope while
+     * the operator allows it. Everyone else gets the 404 of a missing row.
+     */
+    'GET /gatex/team/error-records/:id/body': (c): CallBody => {
+      const a = ctx.actor(c)
+      if (!requestLog.enabled) fail(404, 'GATEX_REQUEST_LOG_DISABLED', 'the request log is not enabled')
+      const id = idIn(c, 'error-records')
+      const mayRead = (m: MockUsageMember | null): boolean =>
+        a.platform || (!!m && (m.member_id === a.memberId || (a.role === 'team_admin' && requestLog.teamAdminRead && visible({ ...a, platform: false }, m))))
+      const owner = mockUsageMember(Math.floor((id - 1) / 1000))
+      const own = owner ? mockErrorsOf(owner.member_id).find((e) => e.id === id) : undefined
+      if (owner && own) {
+        if (!mayRead(owner)) fail(404, 'GATEX_NOT_FOUND', 'not found')
+        if ((id - 1) % 5 === 0) fail(404, 'GATEX_REQUEST_LOG_NOT_RECORDED', 'no detail was recorded for this request')
+        return errorBodyOf(own)
+      }
+      const ops = mockOpsErrorRow(id)
+      if (!ops) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      const row = ops as NonNullable<typeof ops>
+      // The upstream user behind the row is a member row (native id = 1000 + member id) or no GateX member at all.
+      if (!mayRead(row.user_id ? mockUsageMember(row.user_id - 1000) : null)) fail(404, 'GATEX_NOT_FOUND', 'not found')
+      if (row.kind === 'upstream' && id !== 80 && id !== 79) fail(404, 'GATEX_REQUEST_LOG_NO_DETAIL', 'this error has no client request')
+      if (id === 55) fail(404, 'GATEX_REQUEST_LOG_NOT_RECORDED', 'no detail was recorded for this request')
+      return errorBodyOf({ ...row, stream: true, path: '/v1/messages' })
     },
     'GET /gatex/team/teams/:id/usage/trend': (c): TeamTrend => {
       const { rows } = scoped(c)

@@ -249,6 +249,14 @@ const upstreamErrors = (): Array<OpsRequestError & { excluded: boolean }> =>
     excluded: r.excluded
   }))
 
+/** An ops_error_logs row by id (request or upstream error), for the error-records body of teamUsageData.ts. */
+export function mockOpsErrorRow(id: number): (OpsRequestError & { kind: 'request' | 'upstream' }) | null {
+  const req = requestErrors().find((e) => e.id === id)
+  if (req) return { ...req, kind: 'request' }
+  const up = upstreamErrors().find((e) => e.id === id)
+  return up ? { ...up, kind: 'upstream' } : null
+}
+
 /** What the detail endpoints add to a row: the client's body, the upstream payloads, the model mapping. */
 const withDetail = <T extends OpsRequestError>(row: T): T & OpsErrorDetail => ({
   ...row,

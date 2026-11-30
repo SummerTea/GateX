@@ -313,43 +313,60 @@ export async function getTeamUsageRecord(id: number, signal?: AbortSignal): Prom
 }
 
 /* ------------------------------------------------------------------------------------------------
- * Stored request / response of one usage record (the request log): handlers_reqlog.go requestBodyDTO.
- * GET /gatex/team/usage-records/:id/body, `:id` = the usage record id. The owner of the request, a team
- * admin for members in scope (while the operator allows it) and the platform admin may read it; EVERY
- * successful read is written to the audit log, so it is fetched only when someone asks to see it.
+ * Stored request / response of one call (the request log, kept in Elasticsearch in AIStack's format):
+ * GET /gatex/team/usage-records/:id/body (`:id` = the usage record id) and
+ * GET /gatex/team/error-records/:id/body (`:id` = the ops_error_logs id: a row of /usage/errors or of
+ * /admin/ops/request-errors and /admin/ops/upstream-errors). The platform admin, the owner of the request and a
+ * team admin for members in scope (while `request_log.can_read_team`) may read it; everyone else gets the 404
+ * of a missing row. EVERY successful read is written to the audit log, so a body is fetched only when someone
+ * opens a detail drawer.
  * Errors: 404 GATEX_NOT_FOUND, 404 GATEX_REQUEST_LOG_DISABLED, 404 GATEX_REQUEST_LOG_NO_DETAIL,
  * 404 GATEX_REQUEST_LOG_NOT_RECORDED, 503 GATEX_REQUEST_LOG_UNAVAILABLE (Retry-After),
  * 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
  * ---------------------------------------------------------------------------------------------- */
-export interface RequestBody {
+export interface CallBody {
+  /** The id the gateway gave the request (bare UUID, no `client:` prefix). */
+  client_request_id: string
+  /** The server request id (X-Request-Id of the response), '' when unknown. */
   request_id: string
+  /** Completion time (RFC 3339, UTC, ms): AIStack's @timestamp / created_at. */
+  created_at: string
+  /** Start time (RFC 3339, UTC, ms). */
   started_at: string
-  completed_at: string
   duration_ms: number
   method: string
+  /** URL path only, no query. */
   path: string
   path_truncated: boolean
-  status: number
+  status_code: number
   stream: boolean
+  /** The client went away before the response was complete. */
   client_aborted: boolean
-  req_headers: Record<string, string>
-  resp_headers: Record<string, string>
-  req_content_type: string
-  /** Size on the wire; the stored `req_body` is shorter when `req_truncated`. */
-  req_bytes: number
-  req_body: string
-  req_truncated: boolean
-  resp_bytes: number
-  resp_body: string
-  resp_truncated: boolean
-  /** The last 16 KiB of a truncated stream; never contiguous with `resp_body`. */
-  resp_tail: string
-  /** '' | binary | multipart | budget | route */
+  /** The model the client asked for ('' when the gateway never read one). */
+  model: string
+  /** Allowlisted headers, lower-case names; credentials are never stored. Never null ({} when none). */
+  request_header: Record<string, string>
+  response_header: Record<string, string>
+  request_content_type: string
+  /** Size of the whole body; the stored `request_body` is shorter when `request_body_truncated`. */
+  request_body_bytes: number
+  request_body: string
+  request_body_truncated: boolean
+  response_body_bytes: number
+  response_body: string
+  response_body_truncated: boolean
+  /** The last 16 KiB of a truncated stream; NOT contiguous with `response_body`. '' otherwise. */
+  response_body_tail: string
+  /** '' | binary | multipart | budget | route: why a body is not stored. */
   body_omitted_reason: string
 }
 
-export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<RequestBody> {
-  return (await http.get<RequestBody>(`/gatex/team/usage-records/${id}/body`, { signal })).data
+export async function getUsageRecordBody(id: number, signal?: AbortSignal): Promise<CallBody> {
+  return (await http.get<CallBody>(`/gatex/team/usage-records/${id}/body`, { signal })).data
+}
+
+export async function getErrorRecordBody(id: number, signal?: AbortSignal): Promise<CallBody> {
+  return (await http.get<CallBody>(`/gatex/team/error-records/${id}/body`, { signal })).data
 }
 
 /* ------------------------------------------------------------------------------------------------

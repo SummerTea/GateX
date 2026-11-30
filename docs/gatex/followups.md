@@ -83,9 +83,9 @@
 - `FastPathCrashWindow` 用例未补：评审当时的调度描述不在仓库里，无法照原样重建。提交后崩溃的收敛已有 `TestDrainPendingConvergesAfterCrash` 和 `queue_test.go` 覆盖。
 - 前端待接：登录限流提示里显示等待秒数；腾讯验证码按 `region` 选 SDK（前端已支持该字段）。
 
-## 请求体日志（第一块）
+## 请求体日志（ES，AIStack 格式）
 
-网关请求和响应正文异步写入 Elasticsearch。第一块是采集和写入，第二块是读取接口（见下文"读取接口"）；页面还没做。代码在 `backend/internal/gatex/reqlog`。
+请求的元数据仍然在 PostgreSQL：计费请求在 `usage_logs`，失败请求在 `ops_error_logs`。请求体和响应体写进 Elasticsearch，文档格式、索引命名、查询方式和前台展示都与 AIStack 的网关请求体日志（`sub2api-gateway-body-log`）一致，两边按客户端请求号对上。代码在 `backend/internal/gatex/reqlog`。
 
 ### 配置
 
@@ -100,9 +100,9 @@
 | `es.tls_skip_verify` | `false` | 打开时启动会告警 |
 | `es.ca_file` | 空 | 自签 CA 的 PEM 文件 |
 | `es.proxy_url` | 空 | 只有这里配了才走代理；环境变量 `HTTP(S)_PROXY` 一律不用 |
-| `es.manage_template` | `true` | 关闭后 GateX 不写索引模板，映射由运维负责（正文字段不能被索引） |
+| `es.manage_template` | `true` | 关闭后 GateX 不写索引模板，映射由运维负责（正文字段不能被索引，`@timestamp` 必须是日期类型） |
 | `es.number_of_replicas` | 不设 | 写进索引模板的副本数，0 到 10。不设时模板不带这个设置，用 ES 的默认值 1。单节点 ES 设 `0`。`manage_template` 关闭时无效 |
-| `index_prefix` | `gatex-reqlog` | 按完成时间（UTC）写入 `<前缀>-YYYY.MM.DD` |
+| `index_pattern` | `sub2api-gateway-body-log-{yyyy.mm}` | AIStack 的按月索引：小写前缀（以 `-` 结尾）加 `{yyyy.mm}`，月份取文档 `@timestamp` 的 UTC 月份 |
 | `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
 | `max_request_bytes` | `262144` | 请求正文保留上限 |
 | `max_response_bytes` | `262144` | 响应正文开头保留上限；流式响应另留最后 16 KB |
@@ -112,38 +112,44 @@
 | `capture_errors` | `true` | 关闭后不记录状态码 ≥ 400 的请求 |
 | `team_admin_read` | `true` | 团队管理员能否查看范围内成员的请求体。关闭后只有本人和平台管理员能看 |
 
-### 已定的做法
+旧的 `index_prefix`（按天建的 `gatex-reqlog-YYYY.MM.DD`）不再使用：配了会在启动时告警并被忽略。旧的按天索引不再读取，运维确认不需要后可以直接删掉（`DELETE /gatex-reqlog-*`）。
+
+### 写入（与 AIStack 的差别只在通道）
+
+AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关进程异步直写（原生 `net/http` 调 `_bulk`），不需要部署 Filebeat。写进去的东西和 AIStack 一样：
+
+- 索引：`index_pattern` 的按月索引，按请求完成时间（UTC）分月。
+- 文档 `_id` 是**不带前缀的客户端请求号**（`ops_error_logs.client_request_id`；`usage_logs.request_id` 是 `client:` 加它）。
+- 字段（AIStack 的字段名）：`@timestamp` / `created_at`（完成时间）、`started_at`、`client_request_id`、`request_id`（服务端请求号，即响应头 `X-Request-Id`）、`user_id`、`api_key_id`、`group_id`、`account_id`、`platform`、`method`、`path`、`model`、`requested_model`、`upstream_model`、`status_code`、`stream`、`client_aborted`、`duration_ms`、`request_header`、`response_header`（对象）、`request_content_type`、`request_body`、`request_body_bytes`、`request_body_truncated`、`response_body`、`response_body_bytes`、`response_body_truncated`，以及 GateX 多出的 `response_body_tail`（截断的流式响应最后 16 KB）、`path_truncated`、`body_omitted_reason`。
+- token 和费用不写进 ES，以 PostgreSQL 为准。
+- 索引模板（`es.manage_template` 打开时）：名字是 `gatex-` 加前缀（默认 `gatex-sub2api-gateway-body-log`），匹配 `前缀*`，优先级 200，`dynamic: false`；请求号、模型、平台是 keyword，各种 id 是 long，正文 `index: false`，请求头/响应头 `enabled: false`（只存不索引）。同一个集群里如果已有别的管道给同样的索引建了同优先级的模板，ES 会拒绝 GateX 的模板（日志里能看到），这时关掉 `manage_template`，用已有的映射。
+
+已定的做法：
 
 - 由配置开关控制，默认关闭。关闭时网关链路与上游完全一致。
-- 只记录带 API Key 的 HTTP 请求。WebSocket、视频、音频、实时语音、独立联网搜索的用量记录没有对应的请求详情。
-- 正文原样保存，不做脱敏；请求头只保留白名单（内容类型、`user-agent`、`anthropic-*`、`openai-beta`、`x-stainless-*` 等），任何凭据类请求头都不写。
+- 只记录带 API Key 的 HTTP 请求，成功和失败的都记（`capture_errors`）。WebSocket、视频、音频、实时语音、独立联网搜索的用量记录没有对应的请求详情。
+- 正文原样保存，不做脱敏；请求头只保留白名单（内容类型、`user-agent`、`anthropic-*`、`openai-beta`、`x-stainless-*` 等），任何凭据类请求头都不写，读出时再过一遍白名单。
 - 请求和响应正文各保留 256 KB，超出截断并标记；二进制和 multipart 正文只记大小和类型。
-- 失败的请求也记录。
-- 保留期 30 天，由运维在 `<前缀>-*` 上配置 ILM（OpenSearch 为 ISM）策略，GateX 不创建。
-- 支持 Elasticsearch 7.8+、8.x 和 OpenSearch；认证用 Basic 或 API Key。
-- 默认不走代理。
+- 支持 Elasticsearch 7.8+、8.x 和 OpenSearch；认证用 Basic 或 API Key。默认不走代理。
 - ES 出问题不影响网关：写入超时一次（10 秒）就暂停采集 30 秒，期间的请求不记录，只计数。
 
-### 已知限制
+### 读取（按请求号查，与 AIStack 一致）
 
-- 进程崩溃时，队列里还没写出的文档会丢；正常停止时最多等 3 秒把队列写完。
-- 记录的请求正文是网关转发给处理器的那份，不是客户端发来的原始字节：压缩已解开，合成分组的模型名已改写成上游模型。
-- `/v1/live` 和 `/backend-api/codex/realtime/calls` 的正文一律不存（SDP 里有 ICE 凭据），只留元数据。
-- 文档 `_id` 是 `client:` 加请求号，只能和普通转发请求的用量记录对上；上面列的几类用量记录对不上。
-- 索引模板和读取用的 `_mget` 只在测试里用假的 ES 验证过，还没在真实的 ES 或 OpenSearch 上验证。
+查询和 AIStack 的 `esBodyLogQuery` 一样：在行的创建时间所在的月索引上 `_search`，`client_request_id` / `request_id`（及 `.keyword`）任一等于请求号，按 `@timestamp` 倒序取一条；行的时间离月界不到一天时把相邻的月索引也带上。索引不存在不算错误。请求号从 PostgreSQL 的那一行取，客户端传不进来；拿到的文档要再核对属于这一行（同一个 `user_id`，行上有 Key 时还要同一个 `api_key_id`），对不上按"不存在"处理。
 
-### 读取接口（第二块）
+两个入口，凭团队登录后的访问令牌调用，成员也能调，走重查询限流：
 
-`GET /api/v1/gatex/team/usage-records/:id/body`，`:id` 是用量记录的 id。文档号从这条用量记录里取，客户端传不进来。凭团队登录后的访问令牌调用，成员也能调；走重查询限流。
+- `GET /api/v1/gatex/team/usage-records/:id/body`：`:id` 是用量记录（`usage_logs.id`）。
+- `GET /api/v1/gatex/team/error-records/:id/body`：`:id` 是失败请求（`ops_error_logs.id`，就是上游 `/usage/errors` 和 `/admin/ops/request-errors`、`/upstream-errors` 列表里的 id）。以前失败请求的正文虽然写进了 ES 却查不回来，现在可以了。
 
-谁能看（按顺序判断）：
+谁能看（两个入口一样，按顺序判断）：
 
 1. 平台管理员：任何记录。
 2. 本人：记录属于调用者在当前团队的那个上游账号。同一个人在两个团队有两个账号，互相看不到。
 3. 团队管理员：记录的账号是自己范围内（本团队和下级团队）的成员，且 `team_admin_read` 为开。上游管理员角色的账号对团队管理员不可见，与用量记录列表一致。
-4. 其余一律 404，返回内容和"记录不存在"完全一样。
+4. 其余一律 404，返回内容和"记录不存在"完全一样。没有归属用户的失败请求（没通过鉴权的）只有平台管理员能看到它"没有详情"。
 
-返回字段：`request_id`、`started_at`、`completed_at`、`duration_ms`、`method`、`path`、`path_truncated`、`status`、`stream`、`client_aborted`、`req_headers`、`resp_headers`、`req_content_type`、`req_bytes`、`req_body`、`req_truncated`、`resp_bytes`、`resp_body`、`resp_truncated`、`resp_tail`、`body_omitted_reason`。正文原样返回字符串，流式响应不在服务端拼装，由前端在展示时处理。
+返回字段（AIStack `AdminUsageBodyData` 的字段名）：`client_request_id`、`request_id`、`created_at`、`started_at`、`duration_ms`、`method`、`path`、`path_truncated`、`status_code`、`stream`、`client_aborted`、`model`、`request_header`、`response_header`、`request_content_type`、`request_body_bytes`、`request_body`、`request_body_truncated`、`response_body_bytes`、`response_body`、`response_body_truncated`、`response_body_tail`、`body_omitted_reason`。正文原样返回字符串，流式响应由前端拼装。上游账号和上游模型不经这里返回（行上能不能看由用量记录自己的规则决定）。
 
 错误：
 
@@ -151,30 +157,38 @@
 |---|---|---|
 | 404 | `GATEX_NOT_FOUND` | 记录不存在、无权查看，或存储的文档不属于这条记录 |
 | 404 | `GATEX_REQUEST_LOG_DISABLED` | 功能没开 |
-| 404 | `GATEX_REQUEST_LOG_NO_DETAIL` | 这类请求没有详情（WebSocket、视频、音频、实时语音、独立联网搜索等） |
-| 404 | `GATEX_REQUEST_LOG_NOT_RECORDED` | 没有记录到（被丢弃、还没写入，或已过保留期） |
+| 404 | `GATEX_REQUEST_LOG_NO_DETAIL` | 这类请求没有详情（WebSocket、视频、音频、实时语音、独立联网搜索；没有请求号或归属用户的失败请求） |
+| 404 | `GATEX_REQUEST_LOG_NOT_RECORDED` | 没有记录到（被丢弃、刚写入还查不到——写入到可查约 2 秒，或已被清理） |
 | 503 | `GATEX_REQUEST_LOG_UNAVAILABLE` | ES 不可用或超时（5 秒），带 `Retry-After` |
 | 503 | `GATEX_REQUEST_LOG_AUDIT_FAILED` | 审计记录写不进去，正文不返回 |
 
 后三个 404 和 503 只对有权看这条记录的人返回，不会多透露什么。
 
-审计：每次成功查看在上游的审计日志表 `audit_logs` 里写一条，动作名 `gatex.usage_records.body.read`，在控制台的审计日志列表里能看到。记录操作者（账号、邮箱、角色、IP、UA）、时间，`extra` 里有用量记录 id、请求号、被查看者的账号 id、查看身份（`self` / `team_admin` / `platform`）和操作者的成员与团队。审计是同步写的，写失败就不返回正文。失败的查看不写审计。
+审计：每次成功查看在上游的审计日志表 `audit_logs` 里写一条，动作名 `gatex.usage_records.body.read`。记录操作者（账号、邮箱、角色、IP、UA）、时间；`extra` 里 `source` 是 `usage_record` 或 `error_record`，用量记录写 `usage_record_id` / `usage_request_id` / `usage_created_at`，失败请求写 `error_record_id` / `error_request_id` / `error_created_at`，另有被查看者的账号 id、查看身份（`self` / `team_admin` / `platform`）和操作者的成员与团队。审计是同步写的，写失败就不返回正文。失败的查看不写审计。前台一打开详情就加载正文（AIStack 的做法），所以每打开一次就是一条审计。
 
-界面用的标记：`GET /api/v1/gatex/team/context` 多了 `request_log: {enabled, can_read_team}`。`enabled` 表示功能已开且可读；`can_read_team` 表示调用者能看别人的请求体（平台管理员，或 `team_admin_read` 打开时的团队管理员）。自己的请求体只要 `enabled` 就能看。
+界面用的标记：`GET /api/v1/gatex/team/context` 的 `request_log: {enabled, can_read_team}`。`enabled` 表示功能已开且可读；`can_read_team` 表示调用者能看别人的请求体（平台管理员，或 `team_admin_read` 打开时的团队管理员）。自己的请求体只要 `enabled` 就能看。
 
 运行状态：`GET /api/v1/gatex/admin/request-log/stats`，仅平台管理员。返回 `enabled`、`enqueued`、`dropped_full`、`dropped_circuit`、`dropped_budget`、`written`、`rejected`、`failed_batches`、`inflight_bytes`、`queued`、`circuit_open`。计数从进程启动算起，重启清零。
 
-读取的限制：
+### 清理（与 AIStack 的调用日志清理一致）
 
-- 按用量记录的创建日期查前一天、当天、后一天三个日索引（UTC）。写入晚于这个范围的文档查不到。
+- 策略在 系统设置 →「日志清理」：自动清理开关（默认开）、日志保留时长（天，1–3650，默认 7）。接口 `GET/PUT /api/v1/gatex/admin/request-log/retention`（仅平台管理员；PUT 的 `enabled` 和 `retention_days` 都必填），存在 GateX 自己的表 `gatex_request_log_retention`（迁移 `gatex_0015_request_log_retention.sql`，一行）。
+- 每天北京时间 02:00（固定 UTC+8，与主机时区无关）执行一轮，只在 02:00 那一分钟内启动，错过不补跑。多实例时靠 PostgreSQL advisory 锁，同一时刻只有一个实例动手；每轮的开始时间存在表里，重启不会重跑。
+- 一轮的做法与 AIStack 相同：列出 `前缀*` 下名字正好是 `前缀 + yyyy.mm` 的索引（有关闭的索引就不做），确认 `@timestamp` 是日期类型并统计没有 `@timestamp` 的文档数（这些永远不会被删），然后对这些索引异步执行一次 `_delete_by_query`（`@timestamp < 现在 − 保留天数`，`conflicts=proceed`，限速每秒 1000 条），带 `X-Opaque-Id`；之后每 15 秒查一次任务，完成后把删除条数存下来。
+- 提交时网络断了、不知道任务建没建：下次检查按 `X-Opaque-Id` 在 `_tasks` 里找回。找不到或任务没了：本轮记为"结果无法确认"，第二天照常执行（重复删除过期文档没有副作用）。这一点与 AIStack 不同，AIStack 会暂停清理等人工核对。
+- 页面上能看到：运行中/等待下一轮/已关闭、最近开始、最近完成、最近成功、本轮清理截止时间、最近一轮删除条数、缺少日志时间的条数、错误说明。
+- 请求体日志没开时，策略照样能保存，开了以后生效。
+
+### 已知限制
+
+- 进程崩溃时，队列里还没写出的文档会丢；正常停止时最多等 3 秒把队列写完。
+- 记录的请求正文是网关转发给处理器的那份，不是客户端发来的原始字节：压缩已解开，合成分组的模型名已改写成上游模型。
+- `/v1/live` 和 `/backend-api/codex/realtime/calls` 的正文一律不存（SDP 里有 ICE 凭据），只留元数据。
+- 用量记录只有 `request_id` 是 `client:` 形式的（普通转发请求）才对得上文档；上面列的几类对不上。
+- `_search` 不是实时的：请求结束后大约 2 秒（写入批次 1 秒 + ES 刷新 1 秒）才能查到。
+- 索引模板、查询和清理只在测试里用假的 ES 验证过，还没在真实的 ES 或 OpenSearch 上验证。
 - 上游的审计服务没有注入到 GateX 模块里（要改 `wire.go` 和生成的 `wire_gen.go`），所以审计是直接按上游的表结构写 `audit_logs`。上游改这张表时这里要跟着改。
 - `can_read_team` 只反映权限，不代表功能已开，界面要同时看 `enabled`。
-
-### 还没做
-
-- 用量记录列表里的"查看详情"入口。
-- 详情页面（请求体抽屉、流式响应在前端拼装）。
-- 在真实的 ES 或 OpenSearch 上验证模板和读取。
 
 ## 2026-11-22 补充（B10–B13）
 
@@ -234,7 +248,7 @@
 ### 部署清单（追加）
 
 - `jwt.access_token_expire_minutes` 不超过 15。启动自检有两档告警：超过 15 分钟报 `ACCESS_TOKEN_LIFETIME`，超过 60 分钟再报一条更重的 `ACCESS_TOKEN_LIFETIME_EXCESSIVE`。这个键没配（≤ 0）时按 `jwt.expire_hour × 60` 算，上游默认 24 小时，两条都会报。登出、停用后旧访问令牌最长还能用这么久。
-- 请求体日志用单节点 Elasticsearch 时，配置 `gatex.request_log.es.number_of_replicas: 0`（或环境变量 `GATEX_REQUEST_LOG_ES_NUMBER_OF_REPLICAS=0`），改后重启。不设时模板不带副本设置，用 ES 的默认值 1，单节点上副本分配不出去，索引一直是黄色。这个设置只对写入模板之后新建的索引生效（按天建索引，即从下一天起）；已有的索引要运维手工改一次。30 天保留期由运维配 ILM 策略，GateX 不创建。
+- 请求体日志用单节点 Elasticsearch 时，配置 `gatex.request_log.es.number_of_replicas: 0`（或环境变量 `GATEX_REQUEST_LOG_ES_NUMBER_OF_REPLICAS=0`），改后重启。不设时模板不带副本设置，用 ES 的默认值 1，单节点上副本分配不出去，索引一直是黄色。这个设置只对写入模板之后新建的索引生效（按月建索引，即从下个月起）；已有的索引要运维手工改一次。保留期在 系统设置 →「日志清理」里设（默认 7 天），GateX 每天 02:00 自己清理，不需要 ILM。
 - 上游设置 `allow_user_view_error_requests`（默认关）控制上游接口 `GET /api/v1/usage/errors` 和 `/usage/errors/:id`：关闭时返回 403，读设置失败也按关闭处理。成员的"错误请求"页签用的就是这两个接口，要显示就得打开。
 - 上游设置 `model_plaza_enabled`（默认关）控制 `GET /api/v1/model-plaza`：关闭时返回 404，模型目录页拿不到数据。另有 `model_plaza_require_auth` 决定未登录能否访问。
 - 迁移 `gatex_0005` 在 `api_keys` 上建触发器时要短暂拿表锁，设了 5 秒 `lock_timeout`，被长事务挡住会直接失败，重跑即可。

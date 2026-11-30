@@ -4,6 +4,8 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { setMockFault } from '@/api/mock'
 import { setMockFlags } from '@/api/mock/adminData'
 import { mockFireAlert, mockResolveAlert, setMockOpsRealtime } from '@/api/mock/platformData'
+import { setMockRequestLog } from '@/api/mock/teamUsageData'
+import { useSessionStore } from '@/stores/session'
 import OpsView from '../OpsView.vue'
 import { $, $$, btn, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -435,6 +437,67 @@ describe('运维监控: 错误详情', () => {
     expect(text('[data-test=ops-detail-meta]')).toContain('anthropic-main')
     expect($('[data-test=ops-detail-related]')).toBeNull()
     expect(ops('request-errors/')).toHaveLength(0)
+  })
+
+  const bodyReads = (id?: number) => cap.calls.filter((c) => c.method === 'GET' && (id === undefined ? /^\/gatex\/team\/error-records\/\d+\/body$/.test(c.url) : c.url === `/gatex/team/error-records/${id}/body`))
+  const sectionKeys = () => $$('[data-test=ops-call-body] [data-test=call-section]').map((s) => s.getAttribute('data-section'))
+
+  it('under the details: the stored request and response of the call (the row id), read once as the drawer opens, in AIStack\'s order', async () => {
+    await openDetail()
+    await waitFor(() => sectionKeys().length > 0)
+    expect(bodyReads(60)).toHaveLength(1)
+    expect(sectionKeys()).toEqual(['request-header', 'request-body', 'response-header', 'response-body'])
+    expect($$('[data-test=ops-call-body] [data-test=section-title]').map((s) => s.textContent!.trim())).toEqual(['请求头 (Request Headers)', '请求参数 (Request Body)', '返回头 (Response Headers)', '返回参数 (Response Body)'])
+    // below the existing details (the payloads and the upstream calls behind the request)
+    await waitFor(() => $$('[data-test=ops-related]').length === 1)
+    const related = $('[data-test=ops-detail-related]')!
+    expect(related.compareDocumentPosition($('[data-test=ops-call-body]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect($('[data-test=ops-call-body] [data-section=request-body] [data-test=call-payload]')!.textContent).toContain('"model": "claude-sonnet-4-5"')
+    expect($('[data-test=ops-call-body] [data-section=response-body] [data-test=call-payload]')!.textContent).toContain('"message": "upstream answered an error"')
+    // the drawer closed and another row opened: another read, of that row
+    click($('[data-test=ops-error-detail]')!.closest('[role=dialog]')!.querySelector('button[aria-label]'))
+    await waitFor(() => !$('[data-test=ops-error-detail]'))
+    click($$('[data-test=ops-error-open]')[4])
+    await waitFor(() => !!$('[data-test=ops-call-body] [data-test=body-error]'))
+    expect(bodyReads(55)).toHaveLength(1)
+    expect($('[data-test=ops-call-body] [data-test=body-error]')!.getAttribute('data-reason')).toBe('GATEX_REQUEST_LOG_NOT_RECORDED')
+    expect(bodyReads()).toHaveLength(2)
+  })
+
+  it('a retry of the detail does not read the body again', async () => {
+    await mount()
+    click($('[data-test=ops-open-errors]'))
+    await waitFor(() => errorRows().length === 5)
+    setMockFault({ method: 'GET', path: '/admin/ops/request-errors/:id', status: 500, body: { code: 500, message: '详情暂不可用' }, times: 1 })
+    click($$('[data-test=ops-error-open]')[0])
+    await waitFor(() => !!$('[data-test=ops-detail-error]') && sectionKeys().length > 0)
+    click(btn('重试', $('[data-test=ops-detail-error]')!))
+    await waitFor(() => !!$('[data-test=ops-detail-meta]'))
+    expect(bodyReads()).toHaveLength(1)
+    expect(sectionKeys()).toHaveLength(4)
+  })
+
+  it('an upstream error with no client request behind it says so; with the request log off nothing is read', async () => {
+    await mount()
+    click($('[data-test=ops-open-upstream]'))
+    await waitFor(() => errorRows().length === 4)
+    click($$('[data-test=ops-error-open]')[2])
+    await waitFor(() => !!$('[data-test=ops-call-body] [data-test=body-error]'))
+    expect($('[data-test=ops-call-body] [data-test=body-error]')!.getAttribute('data-reason')).toBe('GATEX_REQUEST_LOG_NO_DETAIL')
+    expect($('[data-test=ops-call-body] [data-test=body-retry]')).toBeNull()
+    cleanup()
+    cap.stop()
+    await mount('/platform/ops', () => {
+      setMockRequestLog({ enabled: false })
+      void useSessionStore().refreshTeamContext()
+    })
+    await waitFor(() => useSessionStore().member?.request_log?.enabled === false)
+    click($('[data-test=ops-open-upstream]'))
+    await waitFor(() => errorRows().length === 4)
+    click($$('[data-test=ops-error-open]')[0])
+    await waitFor(() => !!$('[data-test=ops-detail-meta]'))
+    expect($('[data-test=ops-call-body]')).toBeNull()
+    expect(bodyReads()).toHaveLength(0)
   })
 
   it('a detail that cannot be read has its error and retry; failing upstream calls do not hide the detail', async () => {

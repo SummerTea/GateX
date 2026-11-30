@@ -102,6 +102,9 @@ function records(memberId: number): UsageRecord[] {
   })
 }
 
+/** The generated failed requests of a member row (the error-records body of teamUsageData.ts). */
+export const mockErrorsOf = (memberId: number): UsageErrorDetail[] => errors(memberId)
+
 /** The generated records of a member row (teamUsageData.ts builds the team and platform lists from them). */
 export const mockRecordsOf = (memberId: number): UsageRecord[] => records(memberId)
 

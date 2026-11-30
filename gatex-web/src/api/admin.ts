@@ -132,6 +132,49 @@ export async function containMember(memberId: number): Promise<ContainResult> {
   return (await http.post<ContainResult>(`${A}/members/${memberId}/contain`, {})).data
 }
 
+/* ---- request log retention (AIStack CallLogRetentionSettings) ---- */
+
+/**
+ * GET / PUT /gatex/admin/request-log/retention: the daily cleanup of the stored call bodies (Elasticsearch, every
+ * day at 02:00 Beijing time) and how its last round went. The settings and the summary come in one answer.
+ */
+export interface RequestLogRetention {
+  /** The request log (Elasticsearch) is enabled on this server; false: nothing to configure. */
+  available: boolean
+  enabled: boolean
+  /** 1..3650 */
+  retention_days: number
+  /** A cleanup round is in progress. */
+  running: boolean
+  /** The last round's outcome could not be confirmed. */
+  needs_attention: boolean
+  started_at: string | null
+  finished_at: string | null
+  last_success_at: string | null
+  /** Documents older than this were deleted in the last round. */
+  cutoff: string | null
+  /** Documents deleted by the last round. */
+  deleted: number
+  /** Documents without @timestamp (never deleted). */
+  missing_timestamp: number
+  /** '' or a short message for the operator. */
+  error: string
+  /** When the settings were last saved. */
+  updated_at: string | null
+}
+
+export const RETENTION_DAYS_MIN = 1
+export const RETENTION_DAYS_MAX = 3650
+
+export async function getRequestLogRetention(signal?: AbortSignal): Promise<RequestLogRetention> {
+  return (await http.get<RequestLogRetention>(`${A}/request-log/retention`, { signal })).data
+}
+
+/** 400 GATEX_INVALID_REQUEST when `retention_days` is not an integer in 1..3650. */
+export async function setRequestLogRetention(body: { enabled: boolean; retention_days: number }): Promise<RequestLogRetention> {
+  return (await http.put<RequestLogRetention>(`${A}/request-log/retention`, body)).data
+}
+
 /* ---- compliance (upstream /admin/compliance, outside the guard) ---- */
 
 export async function getComplianceStatus(signal?: AbortSignal): Promise<ComplianceStatus> {

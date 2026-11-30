@@ -80,6 +80,12 @@ type Deps struct {
 	// RequestLogStats returns the request-log counters; ok is false while the
 	// feature is off. Optional.
 	RequestLogStats func() (stats reqlog.Stats, ok bool)
+	// RequestLogEnabled reports whether the request log runs (the retention
+	// rounds with it). Optional: without it the request log counts as off.
+	RequestLogEnabled func() bool
+	// RequestLogRetention backs GET/PUT /admin/request-log/retention. Optional:
+	// without it the routes are not mounted.
+	RequestLogRetention reqlog.RetentionStore
 	// SystemSettings backs GET/PATCH /admin/settings. Optional: without it the
 	// routes are not mounted.
 	SystemSettings SystemSettings
@@ -149,6 +155,7 @@ func (a *API) Register(r gin.IRouter) {
 	// Open to every team identity, members included: who may read which body is
 	// decided per record (usage.Service.RecordBody), not by role.
 	tm.GET("/usage-records/:id/body", a.d.Heavy, a.usageRecordBody)
+	tm.GET("/error-records/:id/body", a.d.Heavy, a.errorRecordBody)
 	// The caller's own ledger: open to members too.
 	tm.GET("/me/transfers", a.ownTransfers)
 	mgr := tm.Group("", RequireTeamAdmin())
@@ -210,6 +217,10 @@ func (a *API) Register(r gin.IRouter) {
 	ad.POST("/pending/drain", a.drain)
 	ad.GET("/preflight", a.preflight)
 	ad.GET("/request-log/stats", a.requestLogStats)
+	if a.d.RequestLogRetention != nil {
+		ad.GET("/request-log/retention", a.getRequestLogRetention)
+		ad.PUT("/request-log/retention", a.putRequestLogRetention)
+	}
 	if a.d.SystemSettings != nil {
 		ad.GET("/settings", a.getSystemSettings)
 		ad.PATCH("/settings", a.patchSystemSettings)

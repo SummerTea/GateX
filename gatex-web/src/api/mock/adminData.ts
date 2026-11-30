@@ -24,6 +24,7 @@ import type {
   PreflightWarning,
   ReconcileReport
 } from '../types'
+import type { RequestLogRetention } from '../admin'
 
 export const MOCK_COMPLIANCE_PHRASE = '我已阅读、理解并同意 Sub2API 部署与运营合规承诺'
 export const MOCK_COMPLIANCE_VERSION = 'v2026.06.10'
@@ -112,7 +113,38 @@ export function setMockPreflight(list: PreflightWarning[]): void {
   warnings = list
 }
 
+/**
+ * The request log retention (GET / PUT /gatex/admin/request-log/retention): settings plus how the last round went.
+ * By default the store is on, the cleanup enabled with 7 days, and the last round finished an hour ago.
+ */
+const defaultRetention = (): RequestLogRetention => {
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString()
+  return {
+    available: true,
+    enabled: true,
+    retention_days: 7,
+    running: false,
+    needs_attention: false,
+    started_at: at(62),
+    finished_at: at(60),
+    last_success_at: at(60),
+    cutoff: new Date(Date.now() - 62 * 60000 - 7 * 86400000).toISOString(),
+    deleted: 12840,
+    missing_timestamp: 3,
+    error: '',
+    updated_at: at(3 * 1440)
+  }
+}
+let retention = defaultRetention()
+
+/** Test hook: what the retention endpoint reports (e.g. `available: false`, a running round, an error). */
+export function setMockRetention(patch: Partial<RequestLogRetention>): void {
+  retention = { ...retention, ...patch }
+}
+export const mockRetention = (): RequestLogRetention => ({ ...retention })
+
 export function resetAdminData(): void {
+  retention = defaultRetention()
   complianceRequired = false
   queue = { count: 3, oldest: 125 }
   tampered = true
@@ -256,6 +288,20 @@ export function adminRoutes(ctx: AdminCtx): Record<string, Handler> {
       const failed = attempted > 1 ? 1 : 0
       queue = { count: queue.count - (attempted - failed), oldest: queue.oldest }
       return { attempted, drained: attempted - failed, failed, remaining: queue.count, oldest_age_seconds: queue.count ? queue.oldest : 0 }
+    },
+    'GET /gatex/admin/request-log/retention': (c): RequestLogRetention => {
+      admin(c)
+      return { ...retention }
+    },
+    // retention_days must be an integer in 1..3650 (400 GATEX_INVALID_REQUEST otherwise).
+    'PUT /gatex/admin/request-log/retention': (c, raw): RequestLogRetention => {
+      admin(c)
+      const body = (raw ?? {}) as { enabled?: unknown; retention_days?: unknown }
+      const days = body.retention_days
+      if (typeof body.enabled !== 'boolean') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: enabled')
+      if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 3650) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'Invalid request: retention_days must be an integer from 1 to 3650')
+      retention = { ...retention, enabled: body.enabled as boolean, retention_days: days as number, updated_at: new Date().toISOString() }
+      return { ...retention }
     },
     'GET /gatex/admin/preflight': (c): PreflightWarning[] => {
       admin(c)

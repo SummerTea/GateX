@@ -22,12 +22,22 @@ const tailBytes = 16 << 10
 // the request context (service.resolveUsageBillingRequestID).
 const requestIDPrefix = "client:"
 
-// DocumentID returns the id of the document of the request carrying ctx:
-// "client:" + ClientRequestID, read from the same context key as upstream.
+// Gin context keys the gateway handlers set while serving a request
+// (handler/ops_error_logger.go: opsModelKey, opsAccountIDKey); the error log
+// reads the same keys. service.OpsUpstreamModelKey is exported.
+const (
+	ginKeyModel     = "ops_model"
+	ginKeyAccountID = "ops_account_id"
+)
+
+// DocumentID returns the id of the document of the request carrying ctx: the
+// bare ClientRequestID, read from the same context key as upstream. It is
+// ops_error_logs.client_request_id, and usage_logs.request_id is "client:" + it
+// (see UsageDocumentID).
 //
-// It equals usage_logs.request_id only for plain forwarded requests, where
-// upstream resolves the usage id from the request context. It does NOT match
-// the usage row of:
+// The usage row joins only for plain forwarded requests, where upstream
+// resolves the usage id from the request context. It does NOT join the usage
+// row of:
 //   - forced ids, which win over the context: standalone web search
 //     ("web_search:"), Grok video ("grok-video:"), Grok audio/TTS/STT
 //     ("grok_audio:"), Grok realtime ("grok_realtime:"), Gemini cached content;
@@ -45,19 +55,43 @@ func DocumentID(ctx context.Context) (string, bool) {
 	if id == "" {
 		return "", false
 	}
-	return requestIDPrefix + id, true
+	return id, true
+}
+
+// UsageDocumentID returns the document id of a usage row: its request_id
+// without the "client:" prefix. Rows with any other id form (forced ids, see
+// DocumentID) have no document.
+func UsageDocumentID(requestID string) (string, bool) {
+	id, ok := strings.CutPrefix(requestID, requestIDPrefix)
+	if !ok || strings.TrimSpace(id) == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// HasDocumentID reports whether a usage_logs.request_id can have a document at
+// all (see UsageDocumentID).
+func HasDocumentID(requestID string) bool {
+	_, ok := UsageDocumentID(requestID)
+	return ok
 }
 
 // document is one captured request. The body slices are owned by it; cost is
 // the in-flight budget held by its bodies and metadata until the writer has
 // encoded them.
 type document struct {
-	id          string
-	userID      int64
-	apiKeyID    int64
-	groupID     *int64
-	startedAt   time.Time
-	completedAt time.Time
+	id              string // the bare client request id
+	serverRequestID string // ctxkey.RequestID (X-Request-Id)
+	userID          int64
+	apiKeyID        int64
+	groupID         *int64
+	accountID       *int64
+	platform        string
+	model           string
+	requestedModel  string
+	upstreamModel   string
+	startedAt       time.Time
+	completedAt     time.Time
 
 	method        string
 	path          string
@@ -182,6 +216,7 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 		g := *apiKey.GroupID
 		d.groupID = &g
 	}
+	s.captureRouting(c, apiKey, d)
 
 	// Metadata is client controlled too: it is bounded and charged like bodies.
 	var reqHeaderBytes, respHeaderBytes int
@@ -192,7 +227,8 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 		// Path only: Gemini clients may pass the key as ?key=.
 		d.path, d.pathTruncated = cutText(c.Request.URL.Path, maxPathBytes)
 	}
-	meta := int64(len(d.id) + len(d.method) + len(d.path) + len(d.reqContentType) + reqHeaderBytes + respHeaderBytes)
+	meta := int64(len(d.id) + len(d.serverRequestID) + len(d.platform) + len(d.model) + len(d.requestedModel) + len(d.upstreamModel) +
+		len(d.method) + len(d.path) + len(d.reqContentType) + reqHeaderBytes + respHeaderBytes)
 	if !s.reserve(meta) {
 		// Not even the metadata fits: the document is dropped.
 		if d.omitted != omitBudget {
@@ -208,6 +244,59 @@ func (s *Service) finish(c *gin.Context, tee *teeWriter, start time.Time, bodyDe
 	}
 	s.captureRequestBody(c.Request, d)
 	s.enqueue(d)
+}
+
+// captureRouting reads what the gateway learnt while serving the request: the
+// server request id, the upstream account, the platform and the models. Every
+// value is bounded; an absent one stays empty.
+func (s *Service) captureRouting(c *gin.Context, apiKey *service.APIKey, d *document) {
+	ctx := c.Request.Context()
+	d.serverRequestID = ctxString(ctx, ctxkey.RequestID)
+	if v, ok := c.Get(ginKeyAccountID); ok {
+		if id, ok := v.(int64); ok && id > 0 {
+			d.accountID = &id
+		}
+	}
+	if d.accountID == nil {
+		if id, ok := ctx.Value(ctxkey.AccountID).(int64); ok && id > 0 {
+			d.accountID = &id
+		}
+	}
+	d.platform = ctxString(ctx, ctxkey.Platform)
+	if d.platform == "" && apiKey.Group != nil {
+		d.platform, _ = cutText(strings.TrimSpace(apiKey.Group.Platform), maxModelBytes)
+	}
+	d.model = ginString(c, ginKeyModel)
+	if d.model == "" {
+		d.model = ctxString(ctx, ctxkey.Model)
+	}
+	d.requestedModel = ctxString(ctx, ctxkey.RequestedPublicModel)
+	if d.requestedModel == "" {
+		d.requestedModel = d.model
+	}
+	d.upstreamModel = ginString(c, service.OpsUpstreamModelKey)
+	if d.upstreamModel == "" {
+		d.upstreamModel = ctxString(ctx, ctxkey.ResolvedUpstreamModel)
+	}
+}
+
+// maxModelBytes bounds a model, platform or request id copied into a document.
+const maxModelBytes = 256
+
+func ctxString(ctx context.Context, k ctxkey.Key) string {
+	v, _ := ctx.Value(k).(string)
+	v, _ = cutText(strings.TrimSpace(v), maxModelBytes)
+	return v
+}
+
+func ginString(c *gin.Context, k string) string {
+	v, ok := c.Get(k)
+	if !ok {
+		return ""
+	}
+	str, _ := v.(string)
+	str, _ = cutText(strings.TrimSpace(str), maxModelBytes)
+	return str
 }
 
 // captureRequestBody copies at most MaxRequestBytes of the request body. It

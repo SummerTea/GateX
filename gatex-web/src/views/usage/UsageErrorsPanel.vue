@@ -19,7 +19,7 @@
       <GxPagination v-if="list.total.value > 0" :total="list.total.value" :page="list.page.value" :page-size="list.pageSize.value" @update:page="list.setPage" @update:page-size="list.setPageSize" />
     </div>
 
-    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="lg" @close="drawer.open = false">
+    <GxDrawer :show="drawer.open" :title="t('usage.errorDetailTitle')" size="lg" @close="closeDetail">
       <div class="space-y-4" data-test="error-detail-body">
         <GxSkeleton v-if="drawer.loading" height="160px" />
         <p v-else-if="drawer.error" class="gx-form-error" data-test="error-detail-failed">{{ drawer.error }}</p>
@@ -30,6 +30,10 @@
             <pre class="max-h-[320px] overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-3 font-mono text-caption text-fg" data-test="error-body">{{ drawer.data.error_body }}</pre>
           </section>
         </template>
+        <!-- The stored request and response of the failed call (the request log), read when the drawer opens. -->
+        <div v-if="bodyShown" class="border-t border-border pt-4" data-test="error-call-body">
+          <CallBodySections :state="body.state" @retry="body.retry" />
+        </div>
       </div>
     </GxDrawer>
   </div>
@@ -39,15 +43,19 @@
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage } from '@/api/errors'
-import { getUsageError, isErrorViewDisabled, listUsageErrors, type UsageErrorDetail } from '@/api/usageRecords'
+import { getErrorRecordBody, getUsageError, isErrorViewDisabled, listUsageErrors, type UsageErrorDetail } from '@/api/usageRecords'
 import { GxDataTable, GxDrawer, GxPagination, GxSkeleton, GxTag, type Column } from '@/components/base'
 import { decodeEntities, formatDateTime, KeyValue, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { useListPage } from '@/composables/useListPage'
+import { useSessionStore } from '@/stores/session'
+import { useCallBody } from './callBody'
+import CallBodySections from './CallBodySections.vue'
 import UsageFilterBar from './UsageFilterBar.vue'
 import { errorFields, toErrorParams } from './usageFilters'
 
 defineProps<{ keyOptions: Array<{ value: number; label: string }> }>()
 const { t, te } = useI18n()
+const session = useSessionStore()
 
 /**
  * The administrator switched the error view off (allow_user_view_error_requests). UsageView hides this tab
@@ -97,9 +105,27 @@ function keyText(r: { key_name: string; key_deleted: boolean }): string {
 const drawer = reactive<{ open: boolean; loading: boolean; error: string; data: UsageErrorDetail | null }>({ open: false, loading: false, error: '', data: null })
 let seq = 0
 
+/*
+ * The stored request and response of the failed call (GET /gatex/team/error-records/:id/body, `:id` = this row's id),
+ * read as the drawer opens while the request log is on: these rows are the caller's own requests, which the server
+ * always lets them read. Every successful read is audited; closing the drawer drops it.
+ */
+const body = useCallBody()
+const bodyShown = ref(false)
+
+function closeDetail(): void {
+  seq++
+  drawer.open = false
+  bodyShown.value = false
+  body.close()
+}
+
 async function openDetail(id: number): Promise<void> {
   const mine = ++seq
   Object.assign(drawer, { open: true, loading: true, error: '', data: null })
+  bodyShown.value = session.member?.request_log?.enabled === true
+  if (bodyShown.value) body.open((signal) => getErrorRecordBody(id, signal))
+  else body.close()
   try {
     const data = await getUsageError(id)
     if (mine === seq) drawer.data = data

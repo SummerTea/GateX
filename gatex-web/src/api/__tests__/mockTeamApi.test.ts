@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as api from '../team'
 import { listUsers } from '../admin'
+import { getErrorRecordBody, getUsageRecordBody } from '../usageRecords'
 import { adminTransfers, ownTransfers } from '../billing'
 import { http } from '../http'
 import { loginAs } from '@/views/keys/__tests__/helpers'
@@ -319,5 +320,41 @@ describe('usage', () => {
     const r = await api.teamUsage(2, { start: '2026-11-01', end: '2026-11-30', subtree: true })
     expect(r.by_member.every((m) => m.email !== 'admin@gatex.dev')).toBe(true)
     await expectFail(api.teamUsage(1, { start: '2026-11-01', end: '2026-11-30' }), 404, 'GATEX_NOT_FOUND')
+  })
+})
+
+describe('stored bodies: usage.CallBody of a usage record and of an error record', () => {
+  const FIELDS = [
+    'client_request_id', 'request_id', 'created_at', 'started_at', 'duration_ms', 'method', 'path', 'path_truncated', 'status_code', 'stream', 'client_aborted', 'model',
+    'request_header', 'response_header', 'request_content_type', 'request_body_bytes', 'request_body', 'request_body_truncated',
+    'response_body_bytes', 'response_body', 'response_body_truncated', 'response_body_tail', 'body_omitted_reason'
+  ]
+
+  it('a usage record: exactly the fields of the contract (AIStack names), headers never null', async () => {
+    await bob()
+    const b = await getUsageRecordBody(4001)
+    expect(Object.keys(b).sort()).toEqual([...FIELDS].sort())
+    expect(b).toMatchObject({ client_request_id: 'req_4_0001', method: 'POST', status_code: 200, stream: false, model: 'gpt-4o', request_body_truncated: false })
+    expect(b.request_body_bytes).toBe(new TextEncoder().encode(b.request_body).length)
+    expect((await getUsageRecordBody(4019)).response_header).toEqual({}) // i = 18: no response headers stored
+  })
+
+  it('an error record: the owner and the platform admin read it; anyone else gets the 404 of a missing row', async () => {
+    await bob()
+    const own = await getErrorRecordBody(4002)
+    expect(Object.keys(own).sort()).toEqual([...FIELDS].sort())
+    expect(own.status_code).toBe(429)
+    await expectFail(getErrorRecordBody(4001), 404, 'GATEX_REQUEST_LOG_NOT_RECORDED')
+    await expectFail(getErrorRecordBody(2002), 404, 'GATEX_NOT_FOUND') // alice's
+    await expectFail(getErrorRecordBody(60), 404, 'GATEX_NOT_FOUND') // an ops row of alice's
+    await expectFail(getErrorRecordBody(999999), 404, 'GATEX_NOT_FOUND')
+    await alice(1) // team admin of 平台组 (bob's team), reading a member's while the operator allows it
+    expect((await getErrorRecordBody(4002)).request_body).toContain('#4002')
+    await expectFail(getErrorRecordBody(80), 404, 'GATEX_NOT_FOUND') // an upstream row with no member behind it
+    await admin()
+    expect((await getErrorRecordBody(60)).path).toBe('/v1/messages')
+    expect((await getErrorRecordBody(80)).client_request_id).toBe('err-80')
+    await expectFail(getErrorRecordBody(77), 404, 'GATEX_REQUEST_LOG_NO_DETAIL')
+    await expectFail(getErrorRecordBody(55), 404, 'GATEX_REQUEST_LOG_NOT_RECORDED')
   })
 })

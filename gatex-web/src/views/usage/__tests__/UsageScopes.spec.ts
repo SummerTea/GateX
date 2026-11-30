@@ -309,10 +309,10 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     click($('[data-test=usage-detail]'))
     await waitFor(() => page.get(/^\/gatex\/team\/usage-records\/\d+$/).length === 1)
     // the member and the team come with the answer: wait for them, not for the request
-    await waitFor(() => /团队研发中心（rd）/.test($('[data-test=usage-detail-body]')?.textContent ?? ''))
+    await waitFor(() => /团队名称：研发中心（rd）/.test($('[data-test=usage-detail-body]')?.textContent ?? ''))
     const text = $('[data-test=usage-detail-body]')!.textContent!
-    expect(text).toMatch(/成员(Alice（alice@gatex\.dev）|Dave（dave@gatex\.dev）)/)
-    expect(text).toContain('团队研发中心（rd）')
+    expect(text).toMatch(/成员：(Alice（alice@gatex\.dev）|Dave（dave@gatex\.dev）)/)
+    expect(text).toContain('团队名称：研发中心（rd）')
     expect(text).not.toContain('上游')
     expect(page.get(/^\/usage\/\d+$/)).toHaveLength(0)
   })

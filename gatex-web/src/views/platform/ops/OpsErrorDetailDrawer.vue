@@ -54,6 +54,11 @@
           </ul>
         </section>
       </template>
+
+      <!-- The stored request and response of the failed call (the request log), read when the drawer opens. -->
+      <div v-if="bodyShown" class="border-t border-border pt-4" data-test="ops-call-body">
+        <CallBodySections :state="body.state" @retry="body.retry" />
+      </div>
     </div>
     <template v-if="gatewayId" #footer>
       <RouterLink :to="usageLink" class="gx-btn gx-btn-md gx-btn-default" data-test="ops-detail-usage" @click="emit('close')">{{ t('ops.detail.toUsage') }}</RouterLink>
@@ -68,9 +73,13 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsError, listOpsRelatedUpstreamErrors, type OpsErrorDetail, type OpsErrorKind } from '@/api/ops'
+import { getErrorRecordBody } from '@/api/usageRecords'
 import { GxAlert, GxButton, GxDrawer, GxSkeleton, GxTag } from '@/components/base'
 import { CopyButton, formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
+import { useSessionStore } from '@/stores/session'
 import PanelError from '@/views/dashboard/PanelError.vue'
+import { useCallBody } from '@/views/usage/callBody'
+import CallBodySections from '@/views/usage/CallBodySections.vue'
 import { displayModel, hasModelMapping, payloadSections, pretty, rootCause, upstreamPreview } from './errorDetail'
 import PersonCell from './PersonCell.vue'
 import { useOpsPeople } from './people'
@@ -79,8 +88,10 @@ import { usageLinkOf } from './usageLink'
 /**
  * 错误详情 (read only): what the page knows of one failure: who and what, the root cause, the payloads the
  * client and the upstream returned (as kept: monospaced, indented when JSON), and for a request error the upstream
- * calls behind it, each with its own body to unfold. This is not the stored request body of 调用明细 (a
- * different feature with its own permission): from here a request id leads to the call list instead.
+ * calls behind it, each with its own body to unfold. Under them, while the request log is on, the stored request
+ * and response of the call as 调用明细 shows them (GET /gatex/team/error-records/:id/body with this row's id:
+ * request and upstream errors are both ops_error_logs rows), read when the drawer opens; every successful read
+ * is audited. A gateway request id also leads to the call list.
  */
 const props = defineProps<{ show: boolean; kind: OpsErrorKind; id: number | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'refused'): void }>()
@@ -187,6 +198,23 @@ function toggle(id: number): void {
   if (!next.delete(id)) next.add(id)
   opened.value = next
 }
+
+/*
+ * The stored request and response: one read per opened row, apart from the detail (a retry of the detail does not
+ * read the body again); the platform administrator may read any row's. Closing the drawer drops it.
+ */
+const session = useSessionStore()
+const body = useCallBody()
+const bodyShown = ref(false)
+watch(
+  () => [props.show, props.id] as const,
+  ([open, id]) => {
+    bodyShown.value = open && !!id && session.member?.request_log?.enabled === true
+    if (bodyShown.value && id) body.open((signal) => getErrorRecordBody(id, signal))
+    else body.close()
+  },
+  { immediate: true }
+)
 
 watch(() => [props.show, props.id, props.kind] as const, () => void load(), { immediate: true })
 onBeforeUnmount(() => controller?.abort())

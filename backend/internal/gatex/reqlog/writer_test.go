@@ -205,7 +205,7 @@ func TestWriterPartialItemFailures(t *testing.T) {
 	first, second := parseBulk(t, calls[0].body), parseBulk(t, calls[1].body)
 	require.Len(t, first, 4)
 	require.Len(t, second, 2)
-	require.Equal(t, []string{"client:b", "client:d"}, []string{second[0].id, second[1].id})
+	require.Equal(t, []string{"b", "d"}, []string{second[0].id, second[1].id})
 	require.Equal(t, first[1].src, second[0].src)
 
 	out := logs.String()
@@ -330,15 +330,16 @@ func TestStopReturnsWhileTemplateHangs(t *testing.T) {
 
 func TestIndexTemplate(t *testing.T) {
 	es := newFakeES(t)
-	s := newService(t, es, svcOpt{cfg: func(c *Config) { c.IndexPrefix = "acme-reqlog" }})
+	s := newService(t, es, svcOpt{cfg: func(c *Config) { c.IndexPattern = "acme-reqlog-{yyyy.mm}" }})
 	timedCall(t, okGateway(t, s))
 	d := es.waitDocs(1)[0]
-	require.True(t, strings.HasPrefix(d.index, "acme-reqlog-"))
+	require.Regexp(t, `^acme-reqlog-\d{4}\.\d{2}$`, d.index)
 
 	tmpl := es.templateCalls()
 	require.Len(t, tmpl, 1)
 	require.Equal(t, http.MethodPut, tmpl[0].method)
-	require.Equal(t, "/_index_template/acme-reqlog", tmpl[0].path)
+	// A name of GateX's own: a template another pipeline keeps is never overwritten.
+	require.Equal(t, "/_index_template/gatex-acme-reqlog", tmpl[0].path)
 	require.True(t, tmpl[0].at.Before(es.bulkCalls()[0].at), "the template comes before any document")
 
 	var body struct {
@@ -354,13 +355,19 @@ func TestIndexTemplate(t *testing.T) {
 	require.Equal(t, []string{"acme-reqlog-*"}, body.IndexPatterns)
 	require.Equal(t, false, body.Template.Mappings.Dynamic)
 	props := body.Template.Mappings.Properties
-	for _, k := range []string{"request_id", "user_id", "api_key_id", "group_id"} {
+	for _, k := range []string{"client_request_id", "request_id", "model", "requested_model", "upstream_model", "platform"} {
 		require.Equal(t, "keyword", props[k]["type"], k)
 	}
-	for _, k := range []string{"@timestamp", "started_at"} {
+	for _, k := range []string{"user_id", "api_key_id", "group_id", "account_id", "duration_ms", "request_body_bytes", "response_body_bytes"} {
+		require.Equal(t, "long", props[k]["type"], k)
+	}
+	for _, k := range []string{"@timestamp", "created_at", "started_at"} {
 		require.Equal(t, "date", props[k]["type"], k)
 	}
-	for _, k := range []string{"req_body", "resp_body", "resp_tail"} {
+	for _, k := range []string{"request_header", "response_header"} {
+		require.Equal(t, false, props[k]["enabled"], k)
+	}
+	for _, k := range []string{"request_body", "response_body", "response_body_tail"} {
 		require.Equal(t, "text", props[k]["type"], k)
 		require.Equal(t, false, props[k]["index"], k)
 	}
@@ -398,7 +405,7 @@ func TestIndexTemplateReplicas(t *testing.T) {
 		require.NoError(t, json.Unmarshal(tmpl[0].body, &body))
 		require.Equal(t, map[string]any{"index": map[string]any{"number_of_replicas": float64(n)}}, body.Template.Settings)
 		require.Equal(t, false, body.Template.Mappings.Dynamic, "the mapping is unchanged")
-		require.Contains(t, body.Template.Mappings.Properties, "req_body")
+		require.Contains(t, body.Template.Mappings.Properties, "request_body")
 	}
 	// The pure builder: nil sends nothing, and the two bodies differ only by the settings.
 	zero := 0
@@ -487,12 +494,12 @@ func TestBulkMaxBytesSplitsBatches(t *testing.T) {
 	require.EqualValues(t, 5, s.Stats().Written)
 }
 
-func TestEncodeIndexUsesCompletionUTCDate(t *testing.T) {
+func TestEncodeIndexUsesCompletionUTCMonth(t *testing.T) {
 	es := newFakeES(t)
 	s := newService(t, es, svcOpt{noStart: true})
 	east := time.FixedZone("east", 8*3600)
 	d := &document{
-		id:          "client:x\"quoted",
+		id:          "x\"quoted",
 		startedAt:   time.Date(2026, 1, 1, 0, 29, 58, 0, east),
 		completedAt: time.Date(2026, 1, 1, 0, 30, 0, 500e6, east),
 		reqBody:     []byte("h\xc3"), reqTruncated: true, reqBytes: 9,
@@ -502,14 +509,15 @@ func TestEncodeIndexUsesCompletionUTCDate(t *testing.T) {
 	require.NoError(t, err)
 	docs := parseBulk(t, lines)
 	require.Len(t, docs, 1)
-	require.Equal(t, "gatex-reqlog-2025.12.31", docs[0].index)
-	require.Equal(t, `client:x"quoted`, docs[0].id)
+	require.Equal(t, "sub2api-gateway-body-log-2025.12", docs[0].index)
+	require.Equal(t, `x"quoted`, docs[0].id)
+	require.Equal(t, `x"quoted`, docs[0].str("client_request_id"))
 	require.Equal(t, "2025-12-31T16:30:00.500Z", docs[0].str("@timestamp"))
 	require.Equal(t, "2025-12-31T16:29:58.000Z", docs[0].str("started_at"))
 	require.EqualValues(t, 2500, docs[0].num("duration_ms"))
 	// A cut may split a rune: the fragment is trimmed, the counters keep the truth.
-	require.Equal(t, "h", docs[0].str("req_body"))
-	require.Equal(t, "tail", docs[0].str("resp_tail"))
-	require.EqualValues(t, 9, docs[0].num("req_bytes"))
+	require.Equal(t, "h", docs[0].str("request_body"))
+	require.Equal(t, "tail", docs[0].str("response_body_tail"))
+	require.EqualValues(t, 9, docs[0].num("request_body_bytes"))
 	require.NotContains(t, docs[0].src, "group_id")
 }

@@ -58,8 +58,10 @@ type fakeES struct {
 	templates []esCall
 	onBulk    bulkReply
 	onTmpl    func(n int, w http.ResponseWriter, r *http.Request) bool
-	mget      []esCall
-	onMget    func(w http.ResponseWriter, r *http.Request, body []byte) bool
+	search    []esCall
+	onSearch  func(w http.ResponseWriter, r *http.Request, body []byte) bool
+	other     []esCall // every request the fake has no route for
+	onOther   func(w http.ResponseWriter, r *http.Request, body []byte) bool
 
 	release     chan struct{}
 	releaseOnce sync.Once
@@ -113,70 +115,108 @@ func (f *fakeES) serve(w http.ResponseWriter, r *http.Request) {
 		f.accepted = append(f.accepted, body)
 		f.mu.Unlock()
 		writeBulkItems(w, make([]int, bytes.Count(body, []byte("\n"))/2))
-	case r.URL.Path == "/_mget":
+	case strings.HasSuffix(r.URL.Path, "/_search"):
 		f.mu.Lock()
-		f.mget = append(f.mget, call)
-		fn := f.onMget
+		f.search = append(f.search, call)
+		fn := f.onSearch
 		f.mu.Unlock()
 		if fn != nil && fn(w, r, body) {
 			return
 		}
-		f.serveMget(w, body)
+		f.serveSearch(w, r, body)
 	default:
+		f.mu.Lock()
+		f.other = append(f.other, call)
+		fn := f.onOther
+		f.mu.Unlock()
+		if fn != nil && fn(w, r, body) {
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
 
-// serveMget answers _mget from the documents the fake accepted through _bulk,
-// like a real-time get would: an index nothing was written to does not exist.
-func (f *fakeES) serveMget(w http.ResponseWriter, body []byte) {
+// serveSearch answers AIStack's body-log lookup (a term on client_request_id
+// or request_id, newest first, size 1) from the documents the fake accepted
+// through _bulk. Missing indices are ignored, as ignore_unavailable asks.
+func (f *fakeES) serveSearch(w http.ResponseWriter, r *http.Request, body []byte) {
 	var req struct {
-		Docs []struct {
-			Index string `json:"_index"`
-			ID    string `json:"_id"`
-		} `json:"docs"`
+		Query struct {
+			Bool struct {
+				Should []map[string]map[string]string `json:"should"`
+			} `json:"bool"`
+		} `json:"query"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	stored := f.docs()
-	out := []map[string]any{}
-	for _, want := range req.Docs {
-		item := map[string]any{"_index": want.Index, "_id": want.ID}
-		indexExists := false
-		for _, d := range stored {
-			if d.index != want.Index {
-				continue
+	want := map[string]map[string]bool{}
+	for _, clause := range req.Query.Bool.Should {
+		for field, v := range clause["term"] {
+			if want[field] == nil {
+				want[field] = map[string]bool{}
 			}
-			indexExists = true
-			if d.id == want.ID {
-				item["found"], item["_source"] = true, d.src
-			}
+			want[field][v] = true
 		}
-		switch {
-		case item["found"] != nil:
-		case indexExists:
-			item["found"] = false
-		default:
-			item["error"] = map[string]any{"type": "index_not_found_exception", "reason": "no such index [" + want.Index + "]"}
-		}
-		out = append(out, item)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"docs": out})
+	indices := map[string]bool{}
+	for _, idx := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/_search"), ",") {
+		indices[idx] = true
+	}
+	var best *esDoc
+	for _, d := range f.docs() {
+		d := d
+		if !indices[d.index] {
+			continue
+		}
+		if !want["client_request_id"][d.str("client_request_id")] && !want["request_id"][d.str("request_id")] {
+			continue
+		}
+		if best == nil || d.str("@timestamp") > best.str("@timestamp") {
+			best = &d
+		}
+	}
+	hits := []map[string]any{}
+	if best != nil {
+		hits = append(hits, map[string]any{"_index": best.index, "_id": best.id, "_source": best.src})
+	}
+	searchHits(w, hits...)
 }
 
-func (f *fakeES) setMget(fn func(w http.ResponseWriter, r *http.Request, body []byte) bool) {
+// searchHits answers a _search with these hits (filter_path keeps only
+// _shards.failed and hits.hits._source; an empty list drops hits entirely).
+func searchHits(w http.ResponseWriter, hits ...map[string]any) {
+	out := map[string]any{"_shards": map[string]any{"failed": 0}}
+	if len(hits) > 0 {
+		out["hits"] = map[string]any{"hits": hits}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (f *fakeES) setSearch(fn func(w http.ResponseWriter, r *http.Request, body []byte) bool) {
 	f.mu.Lock()
-	f.onMget = fn
+	f.onSearch = fn
 	f.mu.Unlock()
 }
 
-func (f *fakeES) mgetCalls() []esCall {
+func (f *fakeES) setOther(fn func(w http.ResponseWriter, r *http.Request, body []byte) bool) {
+	f.mu.Lock()
+	f.onOther = fn
+	f.mu.Unlock()
+}
+
+func (f *fakeES) searchCalls() []esCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]esCall(nil), f.mget...)
+	return append([]esCall(nil), f.search...)
+}
+
+func (f *fakeES) otherCalls() []esCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]esCall(nil), f.other...)
 }
 
 // hang blocks until the fake is unblocked or the caller gives up.
@@ -343,7 +383,7 @@ func testDoc(t testing.TB, s *Service, id, body string) *document {
 	t.Helper()
 	require.True(t, s.reserve(int64(len(body))))
 	now := time.Now()
-	return &document{id: requestIDPrefix + id, userID: testUserID, apiKeyID: testAPIKeyID, startedAt: now, completedAt: now,
+	return &document{id: id, userID: testUserID, apiKeyID: testAPIKeyID, startedAt: now, completedAt: now,
 		method: http.MethodPost, path: "/v1/messages", status: http.StatusOK,
 		reqBody: []byte(body), reqBytes: int64(len(body)), cost: int64(len(body))}
 }

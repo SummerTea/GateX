@@ -23,8 +23,27 @@ const (
 	// maxESResponseBytes bounds what is read of an Elasticsearch response.
 	maxESResponseBytes = 8 << 20
 	timeLayout         = "2006-01-02T15:04:05.000Z"
-	indexDateLayout    = "2006.01.02"
+	// indexMonthLayout fills the {yyyy.mm} of the index pattern.
+	indexMonthLayout = "2006.01"
 )
+
+// indexPrefix is the index pattern without its month placeholder.
+func (c *Config) indexPrefix() string { return strings.TrimSuffix(c.IndexPattern, monthPlaceholder) }
+
+// indexOf is the monthly index of a document whose @timestamp is t.
+func (s *Service) indexOf(t time.Time) string {
+	return s.cfg.indexPrefix() + t.UTC().Format(indexMonthLayout)
+}
+
+// indexWildcard matches every monthly index of the pattern.
+func (s *Service) indexWildcard() string { return s.cfg.indexPrefix() + "*" }
+
+// templateName is the name GateX stores its index template under: a name of
+// its own, so a template another pipeline keeps for the same indices is never
+// overwritten.
+func (s *Service) templateName() string {
+	return "gatex-" + strings.TrimSuffix(s.cfg.indexPrefix(), "-")
+}
 
 // newHTTPClient builds the Elasticsearch client: plain net/http, no redirects.
 func newHTTPClient(es ESConfig) (*http.Client, error) {
@@ -174,7 +193,7 @@ func (s *Service) run() {
 // Without it bodies would be indexed by dynamic mapping, so nothing is written
 // before: while it fails the circuit is open and documents are dropped.
 func (s *Service) ensureTemplate() bool {
-	body, err := json.Marshal(templateBody(s.cfg.IndexPrefix, s.cfg.ES.NumberOfReplicas))
+	body, err := json.Marshal(templateBody(s.indexWildcard(), s.cfg.ES.NumberOfReplicas))
 	if err != nil {
 		s.log.Error("gatex reqlog: building the index template failed", "error", err)
 		return false
@@ -184,9 +203,9 @@ func (s *Service) ensureTemplate() bool {
 		if s.stopped.Load() {
 			return false
 		}
-		status, _, _, err := s.post(http.MethodPut, "/_index_template/"+s.cfg.IndexPrefix, body, "application/json")
+		status, _, _, err := s.post(http.MethodPut, "/_index_template/"+s.templateName(), body, "application/json")
 		if err == nil && status/100 == 2 {
-			s.log.Info("gatex reqlog: index template installed", "pattern", s.cfg.IndexPrefix+"-*")
+			s.log.Info("gatex reqlog: index template installed", "template", s.templateName(), "pattern", s.indexWildcard())
 			return true
 		}
 		s.log.Error("gatex reqlog: installing the index template failed; request logs are dropped until it succeeds",
@@ -204,8 +223,8 @@ func (s *Service) ensureTemplate() bool {
 // replicas nil the template carries no "settings" at all (Elasticsearch's
 // defaults apply); otherwise index.number_of_replicas is set, which is what a
 // single-node cluster needs (0) to keep its indices green.
-func templateBody(prefix string, replicas *int) map[string]any {
-	tmpl := indexTemplate(prefix)
+func templateBody(pattern string, replicas *int) map[string]any {
+	tmpl := indexTemplate(pattern)
 	if replicas != nil {
 		if inner, ok := tmpl["template"].(map[string]any); ok {
 			inner["settings"] = map[string]any{"index": map[string]any{"number_of_replicas": *replicas}}
@@ -214,9 +233,12 @@ func templateBody(prefix string, replicas *int) map[string]any {
 	return tmpl
 }
 
-// indexTemplate is the composable template of <prefix>-*: nothing is mapped
-// dynamically and bodies are stored but not indexed.
-func indexTemplate(prefix string) map[string]any {
+// indexTemplate is the composable template of the monthly indices (pattern is
+// the wildcard of the index pattern). The field names are AIStack's gateway
+// body log; nothing is mapped dynamically, ids are exact (term queries on
+// client_request_id / request_id), and bodies and headers are stored but not
+// indexed.
+func indexTemplate(pattern string) map[string]any {
 	keyword := map[string]any{"type": "keyword"}
 	date := map[string]any{"type": "date"}
 	long := map[string]any{"type": "long"}
@@ -224,36 +246,43 @@ func indexTemplate(prefix string) map[string]any {
 	body := map[string]any{"type": "text", "index": false}
 	headers := map[string]any{"type": "object", "enabled": false}
 	return map[string]any{
-		"index_patterns": []string{prefix + "-*"},
+		"index_patterns": []string{pattern},
 		"priority":       200,
 		"template": map[string]any{
 			"mappings": map[string]any{
 				"dynamic": false,
 				"properties": map[string]any{
-					"request_id":          keyword,
-					"user_id":             keyword,
-					"api_key_id":          keyword,
-					"group_id":            keyword,
-					"@timestamp":          date,
-					"started_at":          date,
-					"duration_ms":         long,
-					"method":              keyword,
-					"path":                keyword,
-					"path_truncated":      boolean,
-					"status":              map[string]any{"type": "integer"},
-					"stream":              boolean,
-					"client_aborted":      boolean,
-					"req_headers":         headers,
-					"resp_headers":        headers,
-					"req_content_type":    keyword,
-					"req_bytes":           long,
-					"req_body":            body,
-					"req_truncated":       boolean,
-					"resp_bytes":          long,
-					"resp_body":           body,
-					"resp_truncated":      boolean,
-					"resp_tail":           body,
-					"body_omitted_reason": keyword,
+					"@timestamp":              date,
+					"created_at":              date,
+					"started_at":              date,
+					"client_request_id":       keyword,
+					"request_id":              keyword,
+					"user_id":                 long,
+					"api_key_id":              long,
+					"group_id":                long,
+					"account_id":              long,
+					"platform":                keyword,
+					"method":                  keyword,
+					"path":                    keyword,
+					"path_truncated":          boolean,
+					"model":                   keyword,
+					"requested_model":         keyword,
+					"upstream_model":          keyword,
+					"status_code":             map[string]any{"type": "integer"},
+					"stream":                  boolean,
+					"client_aborted":          boolean,
+					"duration_ms":             long,
+					"request_header":          headers,
+					"response_header":         headers,
+					"request_content_type":    keyword,
+					"request_body":            body,
+					"request_body_bytes":      long,
+					"request_body_truncated":  boolean,
+					"response_body":           body,
+					"response_body_bytes":     long,
+					"response_body_truncated": boolean,
+					"response_body_tail":      body,
+					"body_omitted_reason":     keyword,
 				},
 			},
 		},
@@ -287,33 +316,80 @@ type bulkActionMeta struct {
 	ID    string `json:"_id"`
 }
 
-// Document is the stored document: what the writer indexes and the reader
-// returns. Headers are already allowlisted and bodies are verbatim.
+// Document is the stored document in AIStack's gateway body-log format: what
+// the writer indexes and the reader returns. Headers are already allowlisted
+// and bodies are verbatim. Tokens and cost are not here (PostgreSQL has them).
 type Document struct {
-	RequestID         string            `json:"request_id"`
-	UserID            int64             `json:"user_id"`
-	APIKeyID          int64             `json:"api_key_id"`
-	GroupID           *int64            `json:"group_id,omitempty"`
-	Timestamp         string            `json:"@timestamp"`
-	StartedAt         string            `json:"started_at"`
-	DurationMS        int64             `json:"duration_ms"`
-	Method            string            `json:"method"`
-	Path              string            `json:"path"`
-	PathTruncated     bool              `json:"path_truncated,omitempty"`
-	Status            int               `json:"status"`
-	Stream            bool              `json:"stream"`
-	ClientAborted     bool              `json:"client_aborted"`
-	ReqHeaders        map[string]string `json:"req_headers,omitempty"`
-	RespHeaders       map[string]string `json:"resp_headers,omitempty"`
-	ReqContentType    string            `json:"req_content_type,omitempty"`
-	ReqBytes          int64             `json:"req_bytes"`
-	ReqBody           string            `json:"req_body,omitempty"`
-	ReqTruncated      bool              `json:"req_truncated"`
-	RespBytes         int64             `json:"resp_bytes"`
-	RespBody          string            `json:"resp_body,omitempty"`
-	RespTruncated     bool              `json:"resp_truncated"`
-	RespTail          string            `json:"resp_tail,omitempty"`
-	BodyOmittedReason string            `json:"body_omitted_reason,omitempty"`
+	// Timestamp is the completion time; the month of the index is its month.
+	Timestamp string `json:"@timestamp"`
+	// CreatedAt equals Timestamp (AIStack's readers sort on either).
+	CreatedAt string `json:"created_at"`
+	StartedAt string `json:"started_at"`
+	// ClientRequestID is the bare client request id: the document id, and the
+	// join key of usage_logs.request_id ("client:" + it) and
+	// ops_error_logs.client_request_id.
+	ClientRequestID string `json:"client_request_id"`
+	// RequestID is the server request id (the X-Request-Id of the answer).
+	RequestID string `json:"request_id,omitempty"`
+	UserID    int64  `json:"user_id"`
+	APIKeyID  int64  `json:"api_key_id"`
+	GroupID   *int64 `json:"group_id,omitempty"`
+	// AccountID is the upstream account that served the request (the last one
+	// tried), when the gateway selected one.
+	AccountID      *int64 `json:"account_id,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	Method         string `json:"method"`
+	Path           string `json:"path"`
+	PathTruncated  bool   `json:"path_truncated,omitempty"`
+	Model          string `json:"model,omitempty"`
+	RequestedModel string `json:"requested_model,omitempty"`
+	UpstreamModel  string `json:"upstream_model,omitempty"`
+	StatusCode     int    `json:"status_code"`
+	Stream         bool   `json:"stream"`
+	ClientAborted  bool   `json:"client_aborted"`
+	DurationMS     int64  `json:"duration_ms"`
+	// RequestHeader and ResponseHeader are objects, as AIStack stores them.
+	RequestHeader         HeaderMap `json:"request_header,omitempty"`
+	ResponseHeader        HeaderMap `json:"response_header,omitempty"`
+	RequestContentType    string    `json:"request_content_type,omitempty"`
+	RequestBody           string    `json:"request_body,omitempty"`
+	RequestBodyBytes      int64     `json:"request_body_bytes"`
+	RequestBodyTruncated  bool      `json:"request_body_truncated"`
+	ResponseBody          string    `json:"response_body,omitempty"`
+	ResponseBodyBytes     int64     `json:"response_body_bytes"`
+	ResponseBodyTruncated bool      `json:"response_body_truncated"`
+	// ResponseBodyTail is the last 16 KiB of a truncated stream (not contiguous
+	// with ResponseBody).
+	ResponseBodyTail  string `json:"response_body_tail,omitempty"`
+	BodyOmittedReason string `json:"body_omitted_reason,omitempty"`
+}
+
+// HeaderMap is a stored header object. Reading it accepts any JSON values (a
+// document another pipeline wrote may hold numbers or lists) and keeps them as
+// their JSON text.
+type HeaderMap map[string]string
+
+// UnmarshalJSON reads an object of strings or of any other JSON values.
+func (h *HeaderMap) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		*h = nil
+		return nil
+	}
+	out := make(HeaderMap, len(raw))
+	for k, v := range raw {
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			out[k] = s
+			continue
+		}
+		out[k] = string(v)
+	}
+	*h = out
+	return nil
 }
 
 // encode writes the two NDJSON lines of d. Bodies are stored verbatim; a body
@@ -321,60 +397,67 @@ type Document struct {
 func (s *Service) encode(d *document) ([]byte, error) {
 	completed := d.completedAt.UTC()
 	src := Document{
-		RequestID:         d.id,
-		UserID:            d.userID,
-		APIKeyID:          d.apiKeyID,
-		GroupID:           d.groupID,
-		Timestamp:         completed.Format(timeLayout),
-		StartedAt:         d.startedAt.UTC().Format(timeLayout),
-		DurationMS:        d.completedAt.Sub(d.startedAt).Milliseconds(),
-		Method:            d.method,
-		Path:              d.path,
-		PathTruncated:     d.pathTruncated,
-		Status:            d.status,
-		Stream:            d.stream,
-		ClientAborted:     d.clientAborted,
-		ReqHeaders:        d.reqHeaders,
-		RespHeaders:       d.respHeaders,
-		ReqContentType:    d.reqContentType,
-		ReqBytes:          d.reqBytes,
-		ReqTruncated:      d.reqTruncated,
-		RespBytes:         d.respBytes,
-		RespTruncated:     d.respTruncated,
-		BodyOmittedReason: d.omitted,
+		Timestamp:             completed.Format(timeLayout),
+		CreatedAt:             completed.Format(timeLayout),
+		StartedAt:             d.startedAt.UTC().Format(timeLayout),
+		ClientRequestID:       d.id,
+		RequestID:             d.serverRequestID,
+		UserID:                d.userID,
+		APIKeyID:              d.apiKeyID,
+		GroupID:               d.groupID,
+		AccountID:             d.accountID,
+		Platform:              d.platform,
+		Method:                d.method,
+		Path:                  d.path,
+		PathTruncated:         d.pathTruncated,
+		Model:                 d.model,
+		RequestedModel:        d.requestedModel,
+		UpstreamModel:         d.upstreamModel,
+		StatusCode:            d.status,
+		Stream:                d.stream,
+		ClientAborted:         d.clientAborted,
+		DurationMS:            d.completedAt.Sub(d.startedAt).Milliseconds(),
+		RequestHeader:         d.reqHeaders,
+		ResponseHeader:        d.respHeaders,
+		RequestContentType:    d.reqContentType,
+		RequestBodyBytes:      d.reqBytes,
+		RequestBodyTruncated:  d.reqTruncated,
+		ResponseBodyBytes:     d.respBytes,
+		ResponseBodyTruncated: d.respTruncated,
+		BodyOmittedReason:     d.omitted,
 	}
 	if len(d.reqBody) > 0 {
 		text, ok := textHead(d.reqBody, d.reqTruncated)
 		switch {
 		case ok:
-			src.ReqBody = text
+			src.RequestBody = text
 		case d.reqSniff:
-			src.ReqTruncated = false
+			src.RequestBodyTruncated = false
 			if src.BodyOmittedReason == "" {
 				src.BodyOmittedReason = omitBinary
 			}
 		default:
-			src.ReqBody = string(d.reqBody)
+			src.RequestBody = string(d.reqBody)
 		}
 	}
 	if len(d.respBody) > 0 {
 		text, ok := textHead(d.respBody, d.respTruncated)
 		switch {
 		case ok:
-			src.RespBody = text
+			src.ResponseBody = text
 		case d.respSniff:
-			src.RespTruncated = false
+			src.ResponseBodyTruncated = false
 			if src.BodyOmittedReason == "" {
 				src.BodyOmittedReason = omitBinary
 			}
 		default:
-			src.RespBody = string(d.respBody)
+			src.ResponseBody = string(d.respBody)
 		}
 		if len(d.respTail) > 0 && (ok || !d.respSniff) {
 			if tail, tailOK := textTail(d.respTail); tailOK {
-				src.RespTail = tail
+				src.ResponseBodyTail = tail
 			} else if !d.respSniff {
-				src.RespTail = string(d.respTail)
+				src.ResponseBodyTail = string(d.respTail)
 			}
 		}
 	}
@@ -383,7 +466,7 @@ func (s *Service) encode(d *document) ([]byte, error) {
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(bulkAction{Index: bulkActionMeta{
-		Index: s.cfg.IndexPrefix + "-" + completed.Format(indexDateLayout),
+		Index: s.indexOf(completed),
 		ID:    d.id,
 	}}); err != nil {
 		return nil, err

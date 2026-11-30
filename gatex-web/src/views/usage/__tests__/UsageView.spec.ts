@@ -376,8 +376,7 @@ describe('UsageView: the key filter and key names', () => {
     const detail = $('[data-test=usage-detail-body]')!.textContent!
     expect(detail).toContain('R&D <team>')
     expect(detail).not.toMatch(/&amp;|&lt;/)
-    expect(detail).toContain('请求入口')
-    expect(detail).toContain('/v1/chat/completions')
+    expect(detail).toContain('请求URL：/v1/chat/completions')
     expect(detail).not.toContain('上游入口')
     expect(detail).not.toContain('/v1/responses')
   })

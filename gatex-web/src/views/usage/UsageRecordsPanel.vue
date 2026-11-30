@@ -169,9 +169,9 @@ function openDetail(row: UsageRecord): void {
 }
 
 /**
- * Whether the 请求 / 响应 tabs are offered (`request_log` of the team context). The request log must be
- * on. In the own list every row is the viewer's, which the server always lets them read. In the team and
- * platform lists the tabs are there for someone who may read other members' bodies (`can_read_team`), on
+ * Whether the detail drawer reads the stored request and response when it opens (`request_log` of the team
+ * context). The request log must be on. In the own list every row is the viewer's, which the server always lets
+ * them read. In the team and platform lists the body is read for someone who may read other members' bodies (`can_read_team`), on
  * every row; who may read which one is the server's decision per read, and its typed answer is shown.
  * (No guess from a row's member or user id: the own rows of upstream carry a `user` object too.)
  */

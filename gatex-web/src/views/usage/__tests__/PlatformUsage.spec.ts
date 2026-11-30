@@ -418,19 +418,21 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(stored()).toEqual({ model: 198, team: 116 })
   })
 
-  it('the detail drawer shows the upstream side (account, upstream model and endpoint) without a request', async () => {
+  it('the detail drawer shows the upstream side (account, upstream model and endpoint); its only request is the body read', async () => {
     await open('/usage/all?user=1004')
     const before = page.cap.calls.length
     click($('[data-test=usage-detail]'))
     await waitFor(() => !!$('[data-test=usage-detail-body]'))
     await flushPromises()
     const text = $('[data-test=usage-detail-body]')!.textContent!.replace(/\s+/g, ' ')
-    expect(text).toContain('Bob（bob@gatex.dev）')
-    expect(text).toContain('平台组（platform）')
+    expect(text).toContain('成员：Bob（bob@gatex.dev）')
+    expect(text).toContain('团队名称：平台组（platform）')
     expect(text).toContain('platform-bob@gatex.dev')
-    expect(text).toMatch(/上游账号 ?(openai-main|openai-limited|anthropic-pool|claude-max-oauth|gemini-labs)/)
-    expect(text).toContain('上游模型')
-    expect(page.cap.calls.slice(before).filter((c) => /usage-records/.test(c.url))).toHaveLength(0)
+    expect(text).toMatch(/模型供应商：(openai-main|openai-limited|anthropic-pool|claude-max-oauth|gemini-labs)/)
+    expect(text).toContain('供应商模型：')
+    expect(text).toContain('上游入口：')
+    const calls = page.cap.calls.slice(before).filter((c) => /usage-records/.test(c.url))
+    expect(calls.map((c) => c.url)).toEqual([expect.stringMatching(/^\/gatex\/team\/usage-records\/\d+\/body$/)])
   })
 
   it('the export walks the cursor and asks for the count once', async () => {

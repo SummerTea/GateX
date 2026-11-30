@@ -100,7 +100,7 @@ import { GxIcon } from '@/components/icons'
 import { CopyButton, formatDate, formatDateTime, KeyValue, Page, QueryField, QueryFilter, RowDetailButton, TableEmpty, type KeyValueItem } from '@/components/house'
 import { dateRangeField, enumField, textField } from '@/composables/listFields'
 import { useListPage } from '@/composables/useListPage'
-import { formatJson } from '@/views/usage/sse'
+import { formatJson } from '@/views/usage/payload'
 import { actionLabel, KNOWN_ACTIONS } from './auditActions'
 
 /**

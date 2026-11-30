@@ -44,8 +44,8 @@ func TestMetadataIsBoundedAndBudgeted(t *testing.T) {
 	require.Len(t, d.str("path"), maxPathBytes)
 	require.True(t, strings.HasPrefix(path, d.str("path")))
 	require.True(t, d.flag("path_truncated"))
-	require.Len(t, d.str("req_content_type"), maxHeaderValueBytes)
-	reqHeaders, _ := d.src["req_headers"].(map[string]any)
+	require.Len(t, d.str("request_content_type"), maxHeaderValueBytes)
+	reqHeaders, _ := d.src["request_header"].(map[string]any)
 	stainless := 0
 	for name, v := range reqHeaders {
 		require.LessOrEqual(t, len(name), maxHeaderNameBytes, name)
@@ -60,7 +60,7 @@ func TestMetadataIsBoundedAndBudgeted(t *testing.T) {
 	require.Contains(t, reqHeaders, "x-stainless-h15")
 	require.NotContains(t, reqHeaders, "x-stainless-h16")
 	require.Len(t, reqHeaders["user-agent"], maxHeaderValueBytes)
-	respHeaders, _ := d.src["resp_headers"].(map[string]any)
+	respHeaders, _ := d.src["response_header"].(map[string]any)
 	require.Len(t, respHeaders["x-request-id"], maxHeaderValueBytes)
 
 	// ~220 KB of path and headers came in; the document stays small.
@@ -301,14 +301,14 @@ func TestBodyDeniedRoutes(t *testing.T) {
 	docs := es.waitDocs(4)
 	for _, d := range docs[:3] {
 		require.Equal(t, "route", d.str("body_omitted_reason"), d.str("path"))
-		require.NotContains(t, d.src, "req_body")
-		require.NotContains(t, d.src, "resp_body")
-		require.EqualValues(t, len(answer), d.num("resp_bytes"))
-		require.Positive(t, d.num("req_bytes"))
-		require.EqualValues(t, http.StatusCreated, d.num("status"))
+		require.NotContains(t, d.src, "request_body")
+		require.NotContains(t, d.src, "response_body")
+		require.EqualValues(t, len(answer), d.num("response_body_bytes"))
+		require.Positive(t, d.num("request_body_bytes"))
+		require.EqualValues(t, http.StatusCreated, d.num("status_code"))
 	}
-	require.Equal(t, "visible", docs[3].str("req_body"))
-	require.Contains(t, docs[3].str("resp_body"), "CANARY-answer-pwd")
+	require.Equal(t, "visible", docs[3].str("request_body"))
+	require.Contains(t, docs[3].str("response_body"), "CANARY-answer-pwd")
 	for _, c := range es.bulkCalls() {
 		for _, d := range parseBulk(t, c.body) {
 			if d.str("path") != "/v1/messages" {

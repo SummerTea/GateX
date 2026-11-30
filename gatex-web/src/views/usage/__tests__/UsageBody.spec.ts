@@ -20,8 +20,16 @@ let con: ReturnType<typeof spyConsole>
 const BODY = /^\/gatex\/team\/usage-records\/\d+\/body$/
 const bodyCalls = () => page.get(BODY)
 const drawer = () => $('[data-test=usage-detail-body]')!
-const tabLabels = () => $$('[data-test=usage-detail-body] [role=tab]').map((b) => b.textContent!.trim())
-const text = () => $('[data-test=body-text]')?.textContent ?? null
+const drawerTitle = () => $('[role=dialog] .drawer-title')!.textContent!.trim()
+const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
+/** The blocks of the drawer in order, by key, and their headings. */
+const sectionKeys = () => $$('[data-test=usage-detail-body] [data-test=call-section]').map((s) => s.getAttribute('data-section'))
+const sectionTitles = () => $$('[data-test=usage-detail-body] [data-test=section-title]').map((s) => s.textContent!.trim())
+const section = (key: string) => $(`[data-test=usage-detail-body] [data-section=${key}]`)
+const payload = (key: string) => section(key)?.querySelector('[data-test=call-payload]')?.textContent ?? null
+/** 基本信息 as "label：value" items. */
+const basic = () => $$('[data-test=usage-detail-body] [data-test=basic-item]').map((i) => flat(i.textContent))
+const basicLabels = () => basic().map((s) => s.split('：')[0])
 
 async function open(email = 'bob@gatex.dev', url = '/usage', index = 0, setup?: () => void | Promise<void>) {
   page = await openUsage(email, url, index, setup)
@@ -29,25 +37,16 @@ async function open(email = 'bob@gatex.dev', url = '/usage', index = 0, setup?: 
   await flushPromises()
   return page
 }
-/** Opens the detail of row `i` of the list. */
+/** Opens the detail of row `i` of the list and waits for its body read (when there is one) to settle. */
 async function detail(i: number) {
   click($$('[data-test=usage-detail]')[i])
   await waitFor(() => !!$('[data-test=usage-detail-body]'))
+  await waitFor(() => !$('[data-test=call-body-loading]'))
   await flushPromises()
 }
-/** Opens a body tab and waits for the read to settle. */
-async function tab(key: 'request' | 'response' | 'overview') {
-  click($(`[data-test=usage-detail-body] #tab-${key}`))
-  await flushPromises()
-  if (key !== 'overview') await waitFor(() => !!$(`[data-test=body-${key}]`) && !$(`[data-test=body-${key}] .gx-skeleton`))
-  await flushPromises()
-}
-/** The 格式化 / 合并 / 原始 switch of the body on screen. */
-const modeLabels = () => $$('[data-test=body-view-mode] button').map((b) => b.textContent!.trim())
-const pressed = () => $('[data-test=body-view-mode] [aria-pressed=true]')?.textContent!.trim() ?? null
-async function mode(value: 'merged' | 'formatted' | 'raw') {
-  click($(`[data-test=body-view-mode] [data-value=${value}]`))
-  await flushPromises()
+async function closeDrawer() {
+  click($('[role=dialog] button[aria-label]')) // the close button of the drawer
+  await waitFor(() => !$('[data-test=usage-detail-body]'))
 }
 const fault = (status: number, reason: string, headers?: Record<string, string>, times = 1) =>
   setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status, body: { code: status, message: `server says ${reason}`, reason }, headers, times })
@@ -63,221 +62,240 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('usage detail: 概览 / 请求 / 响应', () => {
-  it('nothing is read until a body tab is opened, and one read serves both tabs', async () => {
+describe('usage detail: AIStack 调用详情 (基本信息, then the stored request and response)', () => {
+  it('a sync call: the title names the request, 基本信息 comes first, then 请求头 / 请求参数 / 返回头 / 返回参数 in that order', async () => {
     await open()
     await detail(0)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
-    await waitFor(() => page.get(/^\/usage\/\d+$/).length === 1) // the record itself is refreshed
-    expect(bodyCalls()).toHaveLength(0)
-    expect(drawer().textContent).toContain('请求 ID')
-
-    await tab('request')
+    expect(drawerTitle()).toBe('调用详情 - req_4_0001')
+    expect($<HTMLElement>('.drawer-panel')!.style.width).toBe('min(720px, 92vw)')
+    // the body is read once, as the drawer opens
     expect(bodyCalls()).toHaveLength(1)
     expect(bodyCalls()[0].url).toBe('/gatex/team/usage-records/4001/body')
-    await tab('response')
-    await tab('overview')
-    await tab('request')
-    expect(bodyCalls()).toHaveLength(1)
+    const body = drawer()
+    expect(body.firstElementChild!.getAttribute('data-test')).toBe('call-basic')
+    expect(flat(body.querySelector('[data-test=call-basic] h3')!.textContent)).toBe('基本信息')
+    expect(sectionKeys()).toEqual(['request-header', 'request-body', 'response-header', 'response-body'])
+    expect(sectionTitles()).toEqual(['请求头 (Request Headers)', '请求参数 (Request Body)', '返回头 (Response Headers)', '返回参数 (Response Body)'])
+    // the blocks come after 基本信息 in the document
+    expect(body.querySelector('[data-test=call-basic]')!.compareDocumentPosition(section('request-header')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('another record is another read; closing drops the document', async () => {
+  it('基本信息: AIStack\'s items (method from the stored request), then every fact of the record; no upstream side in the own list', async () => {
     await open()
     await detail(0)
-    await tab('request')
-    click($('[role=dialog] button[aria-label]')) // the close button of the drawer
-    await waitFor(() => !$('[data-test=usage-detail-body]'))
+    await waitFor(() => page.get(/^\/usage\/\d+$/).length === 1) // the record itself is refreshed
+    await flushPromises()
+    const items = basic()
+    expect(items.slice(0, 6)).toEqual(['请求URL：/v1/chat/completions', '请求方法：POST', '团队名称：-', '客户 IP：203.0.113.7', '请求模型：gpt-4o', '状态码：200'])
+    expect(basicLabels()).toEqual(
+      expect.arrayContaining(['请求 ID', '时间', '密钥', '分组', '请求类型', '计费', '输入 Token', '输出 Token', '缓存写入 Token', '缓存读取 Token', '首字耗时', '总耗时', '标准费用', '费率倍数', '实际费用', 'User-Agent', '会话 ID'])
+    )
+    expect(items).toContain('请求 ID：req_4_0001')
+    expect(basicLabels()).not.toContain('模型供应商')
+    expect(basicLabels()).not.toContain('供应商模型')
+    expect(basicLabels()).not.toContain('上游入口')
+    // AIStack's grid: two columns on the canvas grey
+    expect($('[data-test=call-basic-grid]')!.className).toContain('grid-cols-2')
+    expect($('[data-test=call-basic-grid]')!.className).toContain('bg-canvas')
+  })
+
+  it('请求头 / 返回头 are the stored headers as indented JSON, in name order and without a credential; 请求参数 is the JSON indented, with its size', async () => {
+    await open()
+    await detail(0)
+    expect(JSON.parse(payload('request-header')!)).toEqual({ accept: '*/*', 'content-type': 'application/json', 'user-agent': 'mock-client/1.0' })
+    expect(payload('request-header')).toBe('{\n  "accept": "*/*",\n  "content-type": "application/json",\n  "user-agent": "mock-client/1.0"\n}')
+    expect(Object.keys(JSON.parse(payload('response-header')!))).toEqual(['content-type', 'x-request-id'])
+    expect(payload('request-header')!.toLowerCase()).not.toMatch(/authorization|x-api-key|bearer/)
+    expect(payload('request-body')).toContain('{\n  "model": "gpt-4o",\n  "stream": false,\n  "messages": [')
+    expect(section('request-body')!.querySelector('[data-test=body-size]')!.textContent).toMatch(/^\d+ 字节$/)
+    expect(payload('response-body')).toContain('{\n  "id": "chatcmpl-4001",')
+    expect($('[data-test=body-truncated]')).toBeNull()
+    expect(section('request-body')!.querySelector('[data-test=copy-button]')).not.toBeNull()
+    expect(section('request-header')!.querySelector('[data-test=copy-button]')).toBeNull()
+    // AIStack's block: canvas grey (ink-50), rounded, monospaced, scrolling sideways
+    const pre = section('request-body')!.querySelector('[data-test=call-payload]')!
+    for (const c of ['bg-canvas', 'rounded-md', 'font-mono', 'overflow-x-auto']) expect(pre.className).toContain(c)
+  })
+
+  it('while the body is read: 正在加载调用详情 under 基本信息', async () => {
+    await open()
+    setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', delayMs: 400, times: 1 })
+    click($$('[data-test=usage-detail]')[0])
+    await waitFor(() => !!$('[data-test=call-body-loading]'))
+    expect($('[data-test=call-body-loading]')!.textContent).toBe('正在加载调用详情')
+    expect($('[data-test=call-basic]')).not.toBeNull()
+    await waitFor(() => !$('[data-test=call-body-loading]'))
+    expect(sectionKeys()).toHaveLength(4)
+  })
+
+  it('closing drops the document and aborts a read still in flight; another record is another read', async () => {
+    await open()
+    setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', delayMs: 400, times: 1 })
+    click($$('[data-test=usage-detail]')[0])
+    await waitFor(() => bodyCalls().length === 1)
+    await closeDrawer()
+    expect(bodyCalls()[0].signal!.aborted).toBe(true)
     await detail(4)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
-    expect($('[data-test=body-request]')).toBeNull() // back on 概览
-    expect(bodyCalls()).toHaveLength(1)
-    await tab('response')
     expect(bodyCalls()).toHaveLength(2)
     expect(bodyCalls()[1].url).toBe('/gatex/team/usage-records/4005/body')
+    expect(drawerTitle()).toBe('调用详情 - req_4_0005')
+    expect(payload('request-body')).toContain('#4')
+    expect(payload('request-body')).not.toContain('#0')
   })
 
-  it('请求: the line, the headers as a list and the JSON body indented, with its size', async () => {
-    await open()
-    await detail(0)
-    await tab('request')
-    const view = $('[data-test=body-request]')!
-    expect(view.textContent).toContain('POST /v1/chat/completions')
-    expect(view.textContent).toContain('application/json')
-    const heads = $$('[data-test=body-request] [data-test=body-headers] dt').map((d) => d.textContent!.trim())
-    expect(heads).toEqual(['accept', 'content-type', 'user-agent'])
-    expect($$('[data-test=body-request] [data-test=body-headers] dd').map((d) => d.textContent!.trim())).toContain('mock-client/1.0')
-    expect(text()).toContain('{\n  "model": "gpt-4o",\n  "stream": false,\n  "messages": [')
-    expect($('[data-test=body-size]')!.textContent).toMatch(/^\d+ 字节$/)
-    expect($('[data-test=body-truncated]')).toBeNull()
-    expect(modeLabels()).toEqual(['格式化', '原始'])
-    expect(pressed()).toBe('格式化')
-    expect(view.querySelector('[data-test=copy-button]')).not.toBeNull()
-  })
-
-  it('JSON is re-indented without changing a literal; 原始 is the stored text; copy is ALWAYS the stored text', async () => {
+  it('JSON is re-indented without changing a literal; copy is ALWAYS the stored text', async () => {
     const copied: string[] = []
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (s: string) => void copied.push(s)) } })
     await open()
     await detail(12)
-    await tab('response')
     // every literal as stored: the 20-digit integer, both "a" keys, 1.0, 1e400
-    expect(text()).toBe('{\n  "seed": 12345678901234567890,\n  "a": 1,\n  "a": 2,\n  "t": 1.0,\n  "x": 1e400\n}')
-    expect(text()!.replace(/\s+/g, '')).toBe(LOSSY_JSON)
-    click($('[data-test=body-response] [data-test=copy-button]'))
+    expect(payload('response-body')).toBe('{\n  "seed": 12345678901234567890,\n  "a": 1,\n  "a": 2,\n  "t": 1.0,\n  "x": 1e400\n}')
+    click(section('response-body')!.querySelector('[data-test=copy-button]'))
     await waitFor(() => copied.length === 1)
     expect(copied[0]).toBe(LOSSY_JSON) // not the indented view
-
-    await mode('raw')
-    expect(text()).toBe(LOSSY_JSON)
-    click($('[data-test=body-response] [data-test=copy-button]'))
+    const shown = payload('request-body')!
+    click(section('request-body')!.querySelector('[data-test=copy-button]'))
     await waitFor(() => copied.length === 2)
-    expect(copied[1]).toBe(LOSSY_JSON)
-
-    // the request side of the same record, formatted: copy is still the stored (compact) text
-    await tab('request')
-    expect(pressed()).toBe('格式化')
-    const shown = text()!
-    click($('[data-test=body-request] [data-test=copy-button]'))
-    await waitFor(() => copied.length === 3)
-    expect(copied[2]).not.toBe(shown)
-    expect(copied[2].startsWith('{"model":"gpt-4o","stream":false,"messages":[')).toBe(true)
-    expect(shown.replace(/\n\s*/g, '').replace(/": /g, '":')).toBe(copied[2])
-  })
-
-  it('a stream is recognised by the response Content-Type, not by the stream flag of the request', async () => {
-    await open()
-    // a streaming request answered with a JSON error: shown as JSON, with no "could not parse the stream" notice
-    await detail(17)
-    await tab('response')
-    expect($('[data-test=body-response]')!.textContent).toContain('状态码429')
-    expect($('[data-test=sse-fallback]')).toBeNull()
-    expect(modeLabels()).toEqual(['格式化', '原始'])
-    expect(text()).toBe('{\n  "type": "error",\n  "error": {\n    "type": "rate_limit_error",\n    "message": "slow down"\n  }\n}')
-    click($('[role=dialog] button[aria-label]'))
-    await waitFor(() => !$('[data-test=usage-detail-body]'))
-    // no Content-Type at all: the stream flag decides (and bare-CR line ends are read)
-    await detail(18)
-    await tab('response')
-    expect(modeLabels()).toEqual(['合并', '原始'])
-    expect(text()).toBe('没有类型头')
-  })
-
-  it('an OpenAI chat stream with two answers (n = 2): one block per choice, the first choice first', async () => {
-    await open()
-    await detail(10)
-    await tab('response')
-    expect($$('[data-test=body-response] [data-test=body-choice]').map((c) => c.textContent)).toEqual(['回答 1', '回答 2'])
-    expect($$('[data-test=body-response] [data-test=body-text]').map((c) => c.textContent)).toEqual(['第一个回答', '第二个回答'])
-    await mode('raw')
-    expect($$('[data-test=body-response] [data-test=body-text]')).toHaveLength(1)
-    expect($$('[data-test=body-response] [data-test=body-choice]')).toHaveLength(0)
-    expect(text()).toContain('"index":1')
+    expect(copied[1].startsWith('{"model":"gpt-4o","stream":false,"messages":[')).toBe(true)
+    expect(shown.replace(/\n\s*/g, '').replace(/": /g, '":')).toBe(copied[1])
   })
 
   it('a body is characters, never markup: <img onerror> and <b> stay text', async () => {
     await open()
     await detail(0)
-    await tab('request')
-    expect(text()).toContain('你好 <img src=x onerror=alert(1)> #0')
+    expect(payload('request-body')).toContain('你好 <img src=x onerror=alert(1)> #0')
     expect(document.querySelector('img[src=x]')).toBeNull()
-    expect($('[data-test=body-text]')!.children).toHaveLength(0)
-    expect($('[data-test=body-text]')!.innerHTML).toContain('&lt;img src=x onerror=alert(1)&gt;')
-    await tab('response')
-    expect(text()).toContain('"content": "回答 #0 <b>不是标签</b>"')
-    expect($('[data-test=body-response] b')).toBeNull()
-    expect($('[data-test=body-text]')!.children).toHaveLength(0)
+    expect(section('request-body')!.querySelector('[data-test=call-payload]')!.children).toHaveLength(0)
+    expect(section('request-body')!.querySelector('[data-test=call-payload]')!.innerHTML).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    expect(payload('response-body')).toContain('"content": "回答 #0 <b>不是标签</b>"')
+    expect(section('response-body')!.querySelector('b')).toBeNull()
   })
+})
 
-  it('响应 of a non-stream call: status, duration and the JSON indented', async () => {
+describe('usage detail: 拼接回复 of a streamed response (the port of AIStack assembleCallStreamReply)', () => {
+  /** The reassembled reply on screen, parsed back. */
+  const reply = () => JSON.parse(payload('stream-reply')!)
+
+  it('OpenAI chat completions: the block sits between 返回头 and 返回参数 and is the chat.completion object, with the usage', async () => {
     await open()
-    await detail(0)
-    await tab('response')
-    const view = $('[data-test=body-response]')!.textContent!
-    expect(view).toContain('状态码200')
-    expect(view).toContain('类型同步')
-    expect(view).toMatch(/耗时[\d.]+ (毫秒|秒)/)
-    expect(text()).toContain('{\n  "id": "chatcmpl-4001",')
-    expect($$('[data-test=body-response] [data-test=body-headers] dt').map((d) => d.textContent!.trim())).toEqual(['content-type', 'x-request-id'])
-    // no credential among the stored headers of either side
-    await tab('request')
-    expect($('[data-test=body-request] [data-test=body-headers]')!.textContent!.toLowerCase()).not.toMatch(/authorization|x-api-key|bearer/)
+    await detail(6)
+    expect(sectionKeys()).toEqual(['request-header', 'request-body', 'response-header', 'stream-reply', 'response-body'])
+    expect(sectionTitles()).toEqual(['请求头 (Request Headers)', '请求参数 (Request Body)', '返回头 (Response Headers)', '拼接回复', '返回参数 (Response Body)'])
+    const r = reply()
+    expect(r).toMatchObject({ id: 'chatcmpl-4007', object: 'chat.completion', model: 'gpt-4o', choices: [{ index: 0, message: { role: 'assistant', content: '你好，世界 #6' }, finish_reason: 'stop' }] })
+    expect(r.usage).toMatchObject({ prompt_tokens: expect.any(Number), completion_tokens: expect.any(Number) })
+    expect(section('stream-reply')!.querySelector('[data-test=reply-incomplete]')).toBeNull()
+    // AIStack: the reply block wraps; 返回参数 is the stored stream, as stored
+    expect(section('stream-reply')!.querySelector('[data-test=call-payload]')!.className).toContain('whitespace-pre-wrap')
+    expect(payload('response-body')).toContain('"object":"chat.completion.chunk"')
+    expect(payload('response-body')).toContain('data: [DONE]')
+    // the request of a stream is plain JSON
+    expect(payload('request-body')).toContain('"stream": true')
+    // no copy / download of the derived reply, only of what was stored
+    expect(section('stream-reply')!.querySelector('[data-test=copy-button]')).toBeNull()
   })
 
-  it.each([
-    ['Anthropic messages', 1, '你好，世界 #1', 'event: content_block_delta'],
-    ['OpenAI responses', 2, '你好，世界 #2', 'event: response.output_text.delta'],
-    ['OpenAI chat completions', 6, '你好，世界 #6', '"object":"chat.completion.chunk"']
-  ])('a streamed response (%s): 合并 is the text of the deltas, 原始 the events as stored', async (_n, row, merged, rawMark) => {
+  it('Anthropic messages: the message with its thinking block and its text block', async () => {
     await open()
-    await detail(row)
-    await tab('response')
-    expect(modeLabels()).toEqual(['合并', '原始'])
-    expect(pressed()).toBe('合并')
-    expect(text()).toBe(merged)
-    expect($('[data-test=sse-fallback]')).toBeNull()
-    expect($('[data-test=body-choice]')).toBeNull() // one answer: no caption
-    await mode('raw')
-    expect(pressed()).toBe('原始')
-    expect(text()).toContain(rawMark)
-    expect(text()).toContain('data: ')
-    await mode('merged')
-    expect(text()).toBe(merged)
-    // the request of a stream is plain JSON: its switch is 格式化 / 原始
-    await tab('request')
-    expect(modeLabels()).toEqual(['格式化', '原始'])
-    expect(text()).toContain('"stream": true')
+    await detail(1)
+    expect(reply()).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      id: 'msg_4002',
+      stop_reason: 'end_turn',
+      content: [
+        { type: 'thinking', thinking: '先打个招呼。', signature: 'sig-mock' },
+        { type: 'text', text: '你好，世界 #1' }
+      ]
+    })
+    expect(payload('response-body')).toContain('event: content_block_delta')
   })
 
-  it('a stream in no known format falls back to the stored text and says so', async () => {
+  it('OpenAI responses: the completed response object; a function call has its arguments joined', async () => {
     await open()
-    await detail(14)
-    await tab('response')
-    expect($('[data-test=sse-fallback]')!.textContent).toBe('未能按已知的流式格式解析，以下为原始内容。')
-    expect($('[data-test=body-view-mode]')).toBeNull()
-    expect(text()).toBe('data: hello\n\ndata: world\n\n')
+    await detail(2)
+    expect(reply()).toMatchObject({ object: 'response', id: 'resp_4003', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '你好，世界 #2' }] }] })
+    await closeDrawer()
+    await detail(5)
+    expect(reply().output).toEqual([{ type: 'function_call', id: 'fc_4006', call_id: 'call_4006', name: 'get_weather', arguments: '{"city":"上海"}' }])
+    expect(section('stream-reply')!.querySelector('[data-test=reply-incomplete]')).toBeNull()
   })
 
-  it('a truncated stream: the marker with the original size, the merged head, and the end as its own block', async () => {
+  it('OpenAI chat with n = 2: both choices, the first first', async () => {
+    await open()
+    await detail(10)
+    expect(reply().choices.map((c: { index: number; message: { content: string } }) => [c.index, c.message.content])).toEqual([
+      [0, '第一个回答'],
+      [1, '第二个回答']
+    ])
+  })
+
+  it('a cut-off stream: how much was stored, the reply marked incomplete, and the end as a block of its own', async () => {
     await open()
     await detail(13)
-    await tab('response')
-    expect($('[data-test=body-truncated]')!.textContent).toBe('已截断（原始大小 1.00 MB）')
-    expect($('[data-test=body-size]')!.textContent).toBe('1.00 MB')
-    expect(text()).toBe('你好，') // the third delta was cut off
+    expect($('[data-test=body-truncated]')!.textContent).toMatch(/^已截断：只保存了前 [\d.]+ (KB|字节)（原始大小 1\.00 MB）。$/)
+    expect(section('response-body')!.querySelector('[data-test=body-size]')!.textContent).toBe('1.00 MB')
+    expect(section('stream-reply')!.querySelector('[data-test=reply-incomplete]')!.textContent).toBe('回复可能不完整，请结合原始返回参数查看。')
+    expect(reply().content.at(-1)).toEqual({ type: 'text', text: '你好，' }) // the third delta was cut off
     const tail = $('[data-test=body-tail]')!
     expect(tail.textContent).toContain('event: message_stop')
-    expect(tail.previousElementSibling!.textContent).toBe('结尾')
-    // never spliced: the head block does not hold the tail, in either view
-    expect(text()).not.toContain('message_stop')
-    await mode('raw')
-    expect(text()).not.toContain('message_stop')
-    expect(text()).toContain('event: message_start')
-    expect($('[data-test=body-tail]')!.textContent).toContain('event: message_stop')
+    expect($('[data-test=body-tail-block] h4')!.textContent).toBe('返回参数结尾')
+    expect($('[data-test=body-tail-note]')!.textContent).toContain('与上方的返回参数不连续')
+    // never spliced: the stored head does not hold the tail, and the reply is built from the head only
+    expect(payload('response-body')).not.toContain('message_stop')
+    expect(payload('response-body')).toContain('event: message_start')
+    expect(payload('stream-reply')).not.toContain('end_turn')
   })
 
-  it('a truncated request: the marker, and the cut-off JSON shown as it is', async () => {
+  it('a stream in no known format: 拼接回复 says nothing could be assembled; 返回参数 is the stored text', async () => {
+    await open()
+    await detail(14)
+    expect(section('stream-reply')!.querySelector('[data-test=reply-empty]')!.textContent).toBe('未发现可拼接的回复')
+    expect(section('stream-reply')!.querySelector('[data-test=reply-incomplete]')).not.toBeNull()
+    expect(payload('stream-reply')).toBeNull()
+    expect(payload('response-body')).toBe('data: hello\n\ndata: world')
+  })
+
+  it('a streaming request answered with a JSON error has no 拼接回复: its 返回参数 is the JSON indented', async () => {
+    await open()
+    await detail(17)
+    expect(sectionKeys()).not.toContain('stream-reply')
+    expect(basic()).toContain('状态码：429')
+    expect(payload('response-body')).toBe('{\n  "type": "error",\n  "error": {\n    "type": "rate_limit_error",\n    "message": "slow down"\n  }\n}')
+  })
+
+  it('no response headers stored: 返回头 is 无数据; bare-CR line ends are read', async () => {
+    await open()
+    await detail(18)
+    expect(payload('response-header')).toBe('无数据')
+    expect(reply().choices[0].message.content).toBe('没有类型头')
+  })
+})
+
+describe('usage detail: what GateX adds to the blocks', () => {
+  it('a truncated request: the notice with what was kept, and the cut-off JSON shown as it is', async () => {
     await open()
     await detail(8)
-    await tab('request')
-    expect($('[data-test=body-truncated]')!.textContent).toBe('已截断（原始大小 257.2 KB）')
-    expect($('[data-test=body-view-mode]')).toBeNull() // a cut-off body has no formatted view
-    expect(text()).toBe('{"model":"gemini-2.5-pro","stream":false')
-    await tab('response')
-    expect($('[data-test=body-truncated]')).toBeNull()
+    expect(section('request-body')!.querySelector('[data-test=body-truncated]')!.textContent).toBe('已截断：只保存了前 40 字节（原始大小 257.2 KB）。')
+    expect(payload('request-body')).toBe('{"model":"gemini-2.5-pro","stream":false')
+    expect(section('response-body')!.querySelector('[data-test=body-truncated]')).toBeNull()
     expect($('[data-test=body-tail]')).toBeNull()
   })
 
-  it('an omitted body is explained in plain words', async () => {
+  it('an omitted body is explained in plain words, and has nothing to copy or download', async () => {
     await open()
     await detail(16)
-    await tab('request')
-    expect($('[data-test=body-omitted]')!.textContent).toBe('内容是表单上传（multipart），未保存。')
-    expect($('[data-test=body-text]')).toBeNull()
-    expect($('[data-test=body-download]')).toBeNull()
-    expect($('[data-test=body-request]')!.textContent).toContain('multipart/form-data')
+    const req = section('request-body')!
+    expect(req.querySelector('[data-test=body-omitted]')!.textContent).toBe('内容是表单上传（multipart），未保存。')
+    expect(req.querySelector('[data-test=call-payload]')).toBeNull()
+    expect(req.querySelector('[data-test=body-download]')).toBeNull()
+    expect(req.querySelector('[data-test=body-size]')!.textContent).toBe('5.00 MB')
+    expect(payload('request-header')).toContain('multipart/form-data')
+    // the response of the same call was kept
+    expect(section('response-body')!.querySelector('[data-test=body-download]')).not.toBeNull()
   })
 
-  it('download hands out the body as stored (not the indented view), named after the request', async () => {
+  it('download hands out the body as stored (not the indented view), named after the request; the tail follows a marked line', async () => {
     const blobs: Blob[] = []
     const names: string[] = []
     URL.createObjectURL = vi.fn((b: Blob) => (blobs.push(b), 'blob:mock')) as never
@@ -289,20 +307,17 @@ describe('usage detail: 概览 / 请求 / 响应', () => {
     })
     await open()
     await detail(13)
-    await tab('request')
-    click($('[data-test=body-request] [data-test=body-download]'))
+    click(section('request-body')!.querySelector('[data-test=body-download]'))
     await waitFor(() => blobs.length === 1)
     expect(names[0]).toBe('req_4_0014-request.txt')
     expect(await readBlob(blobs[0])).toBe('{"model":"claude-sonnet-4","stream":true,"messages":[{"role":"user","content":"你好 <img src=x onerror=alert(1)> #13"}]}')
     expect(blobs[0].type).toContain('text/plain')
 
-    await tab('response')
-    click($('[data-test=body-response] [data-test=body-download]'))
+    click(section('response-body')!.querySelector('[data-test=body-download]'))
     await waitFor(() => blobs.length === 2)
     expect(names[1]).toBe('req_4_0014-response.txt')
     const file = await readBlob(blobs[1])
     expect(file.startsWith('event: message_start')).toBe(true)
-    // the tail comes after a line that says the body was cut
     const [head, tail] = file.split('\n\n----- 已截断，以下为结尾部分 -----\n')
     expect(head).not.toContain('message_stop')
     expect(tail).toContain('event: message_stop')
@@ -311,27 +326,26 @@ describe('usage detail: 概览 / 请求 / 响应', () => {
 })
 
 describe('usage detail: what the body endpoint can answer instead', () => {
-  const message = () => $('[data-test=body-error] p')?.textContent!.replace(/\s+/g, ' ').trim()
+  const message = () => flat($('[data-test=body-error] p')?.textContent)
   const reason = () => $('[data-test=body-error]')!.getAttribute('data-reason')
 
-  it('a kind of request that has no detail (WebSocket): said so, nothing to retry', async () => {
+  it('a kind of request that has no detail (WebSocket): said so under 基本信息, nothing to retry', async () => {
     await open()
     await detail(3)
-    await tab('request')
     expect(reason()).toBe('GATEX_REQUEST_LOG_NO_DETAIL')
     expect(message()).toBe('这类请求不保存请求内容。')
     expect($('[data-test=body-retry]')).toBeNull()
-    await tab('response')
-    expect(message()).toBe('这类请求不保存请求内容。')
-    expect(bodyCalls()).toHaveLength(1) // a final answer is not asked for twice
+    expect(sectionKeys()).toEqual([])
+    expect(basic()).toContain('请求方法：POST') // AIStack's fallback while there is no stored request
+    expect(basicLabels()).not.toContain('状态码')
+    expect(bodyCalls()).toHaveLength(1)
   })
 
   it('nothing was recorded for this request', async () => {
     await open()
     await detail(9)
-    await tab('response')
     expect(reason()).toBe('GATEX_REQUEST_LOG_NOT_RECORDED')
-    expect(message()).toBe('这次请求没有保存内容（可能未被采集，或已过保存期）。')
+    expect(message()).toBe('这次请求没有保存内容（可能未被采集、尚未写入，或已过保留期被清理）。')
     expect($('[data-test=body-retry]')).toBeNull()
   })
 
@@ -340,23 +354,21 @@ describe('usage detail: what the body endpoint can answer instead', () => {
     ['GATEX_REQUEST_LOG_DISABLED', '请求内容记录未开启。']
   ])('404 %s', async (code, textWanted) => {
     await open()
-    await detail(0)
     fault(404, code)
-    await tab('request')
+    await detail(0)
     expect(reason()).toBe(code)
     expect(message()).toBe(textWanted)
     expect($('[data-test=body-retry]')).toBeNull()
-    expect($('[data-test=body-text]')).toBeNull()
+    expect($('[data-test=call-payload]')).toBeNull()
   })
 
   it('503 GATEX_REQUEST_LOG_UNAVAILABLE: retry stays off until Retry-After has passed, with the countdown as the reason', async () => {
     await open()
-    await detail(0)
     fault(503, 'GATEX_REQUEST_LOG_UNAVAILABLE', { 'retry-after': '7' })
     // Only the clock and the interval are faked: requests and the test's own polling keep real timers.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     try {
-      await tab('request')
+      await detail(0)
       const retry = () => $('[data-test=body-retry]') as HTMLButtonElement
       const waitText = () => $('[data-test=body-retry-wait]')?.textContent ?? null
       expect(reason()).toBe('GATEX_REQUEST_LOG_UNAVAILABLE')
@@ -377,9 +389,9 @@ describe('usage detail: what the body endpoint can answer instead', () => {
       expect(waitText()).toBeNull()
       expect(retry().disabled).toBe(false)
       click(retry())
-      await waitFor(() => !!$('[data-test=body-text]'))
+      await waitFor(() => !!$('[data-test=call-payload]'))
       expect(bodyCalls()).toHaveLength(2)
-      expect(text()).toContain('"model": "gpt-4o"')
+      expect(payload('request-body')).toContain('"model": "gpt-4o"')
     } finally {
       vi.useRealTimers()
     }
@@ -387,81 +399,73 @@ describe('usage detail: what the body endpoint can answer instead', () => {
 
   it('503 without a Retry-After can be retried at once', async () => {
     await open()
-    await detail(0)
     fault(503, 'GATEX_REQUEST_LOG_UNAVAILABLE')
-    await tab('request')
+    await detail(0)
     expect(($('[data-test=body-retry]') as HTMLButtonElement).disabled).toBe(false)
     expect($('[data-test=body-retry-wait]')).toBeNull()
   })
 
   it('a reason this view has no text for goes through the shared error mapper, not the server\'s English', async () => {
     await open()
-    await detail(0)
     fault(503, 'GATEX_UNAVAILABLE')
-    await tab('request')
+    await detail(0)
     expect(message()).toBe('团队系统暂不可用，请稍后重试')
     expect($('[data-test=body-error]')!.textContent).not.toContain('server says')
-    click($('[role=dialog] button[aria-label]'))
-    await waitFor(() => !$('[data-test=usage-detail-body]'))
-    await detail(0)
+    await closeDrawer()
     setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 429, body: { code: 429, message: 'rate limit exceeded' }, times: 1 })
-    await tab('response')
+    await detail(0)
     expect(message()).toBe('请求过于频繁，请稍后再试')
   })
 
   it('503 GATEX_REQUEST_LOG_AUDIT_FAILED: the body was withheld because the read could not be audited', async () => {
     await open()
-    await detail(0)
     fault(503, 'GATEX_REQUEST_LOG_AUDIT_FAILED')
-    await tab('response')
+    await detail(0)
     expect(message()).toBe('这次查看未能写入审计记录，内容没有返回，请重试。')
-    expect($('[data-test=body-text]')).toBeNull()
+    expect($('[data-test=call-payload]')).toBeNull()
     click(btn('重试', $('[data-test=body-error]')!))
-    await waitFor(() => !!$('[data-test=body-text]'))
+    await waitFor(() => !!$('[data-test=call-payload]'))
     expect(bodyCalls()).toHaveLength(2)
   })
 
   it('an answer without a reason shows the server message and can be retried', async () => {
     await open()
-    await detail(0)
     setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 500, body: { code: 500, message: 'upstream exploded' }, times: 1 })
-    await tab('request')
+    await detail(0)
     expect(message()).toBe('upstream exploded')
     expect($('[data-test=body-retry]')).not.toBeNull()
   })
 })
 
-describe('usage detail: who is offered the body tabs (request_log of the team context)', () => {
+describe('usage detail: who has the body read (request_log of the team context)', () => {
   /** The operator's switches, picked up the way the app does: with the next read of the team context. */
   const switches = async (patch: Parameters<typeof setMockRequestLog>[0]) => {
     setMockRequestLog(patch)
     await useSessionStore().refreshTeamContext()
   }
 
-  it('request log off: no tabs, and nothing is ever asked', async () => {
+  it('request log off: 基本信息 only, and nothing is ever asked', async () => {
     const { session } = await open('bob@gatex.dev', '/usage', 0, () => switches({ enabled: false }))
     expect(session.member!.request_log).toEqual({ enabled: false, can_read_team: false })
     await detail(0)
-    expect(tabLabels()).toEqual([])
-    expect(drawer().textContent).toContain('请求 ID')
+    expect($('[data-test=call-body]')).toBeNull()
+    expect(basic()).toContain('请求 ID：req_4_0001')
     expect(bodyCalls()).toHaveLength(0)
   })
 
-  it('a member: own records have the tabs (can_read_team is false, and is not needed)', async () => {
+  it('a member: own records are read (can_read_team is false, and is not needed)', async () => {
     const { session } = await open()
     expect(session.member!.request_log).toEqual({ enabled: true, can_read_team: false })
     await detail(0)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
+    expect(bodyCalls()).toHaveLength(1)
+    expect(sectionKeys()).toHaveLength(4)
   })
 
-  it('the tabs follow the capability, not a guess about whose row it is: a refusal is the server\'s typed answer', async () => {
-    // A platform row of someone else, opened by the platform admin: offered, asked once, and the 404 is shown as such.
+  it('the read follows the capability, not a guess about whose row it is: a refusal is the server\'s typed answer', async () => {
+    // A platform row of someone else, opened by the platform admin: asked once, and the 404 is shown as such.
     await open('admin@gatex.dev', '/usage/all')
-    await detail(0)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
-    expect(bodyCalls()).toHaveLength(0)
     fault(404, 'GATEX_NOT_FOUND')
-    await tab('request')
+    await detail(0)
     expect(bodyCalls()).toHaveLength(1)
     expect($('[data-test=body-error]')!.getAttribute('data-reason')).toBe('GATEX_NOT_FOUND')
     expect($('[data-test=body-error] p')!.textContent).toBe('记录不存在，或你无权查看它的请求内容。')
@@ -470,51 +474,85 @@ describe('usage detail: who is offered the body tabs (request_log of the team co
 
   const rowOf = (email: string) => tableRows().findIndex((r) => cellsOf(r)[1].includes(email))
 
-  it('a team admin who may read the team: a member\'s record has the tabs and the read goes through', async () => {
+  it('a team admin who may read the team: a member\'s record is read', async () => {
     const { session } = await open('alice@gatex.dev', '/usage/team')
     expect(session.member!.request_log).toEqual({ enabled: true, can_read_team: true })
     await detail(rowOf('dave@gatex.dev'))
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
-    expect(bodyCalls()).toHaveLength(0)
-    await tab('request')
     expect(bodyCalls()).toHaveLength(1)
     expect(bodyCalls()[0].url).toMatch(/^\/gatex\/team\/usage-records\/110\d\d\/body$/)
-    expect(text()).toContain('"model"')
+    expect(payload('request-body')).toContain('"model"')
   })
 
-  it('a team admin while the operator has team reading off: no tabs in the team list and no request; the own list keeps them', async () => {
+  it('a team admin while the operator has team reading off: no read in the team list; the own list reads', async () => {
     const { session, router } = await open('alice@gatex.dev', '/usage/team', 0, () => switches({ teamAdminRead: false }))
     expect(session.member!.request_log).toEqual({ enabled: true, can_read_team: false })
     // another member's row
     await detail(rowOf('dave@gatex.dev'))
-    expect(tabLabels()).toEqual([])
-    expect($('#tab-request')).toBeNull()
-    expect(drawer().textContent).toContain('请求 ID')
-    click($('[role=dialog] button[aria-label]'))
-    await waitFor(() => !$('[data-test=usage-detail-body]'))
+    expect($('[data-test=call-body]')).toBeNull()
+    expect(basicLabels()).toContain('请求 ID')
+    await closeDrawer()
     // the admin's own row in the team list: the same (their own calls are read under 我的)
     await detail(rowOf('alice@gatex.dev'))
-    expect(tabLabels()).toEqual([])
-    click($('[role=dialog] button[aria-label]'))
-    await waitFor(() => !$('[data-test=usage-detail-body]'))
+    expect($('[data-test=call-body]')).toBeNull()
+    await closeDrawer()
     expect(bodyCalls()).toHaveLength(0)
 
     await router.push('/usage')
     await waitFor(() => page.get(/^\/usage$/).length === 1 && tableRows().length > 0)
     await detail(0)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
-    await tab('request')
     expect(bodyCalls()).toHaveLength(1)
     expect(bodyCalls()[0].url).toMatch(/^\/gatex\/team\/usage-records\/20\d\d\/body$/)
-    expect(text()).toContain('"model"')
+    expect(payload('request-body')).toContain('"model"')
   })
 
-  it('the platform admin in the platform-wide list: tabs on every row; the typed answer of the read is shown', async () => {
+  it('the platform admin in the platform-wide list: 基本信息 has the upstream side; the read\'s typed answer is shown', async () => {
     await open('admin@gatex.dev', '/usage/all')
-    await detail(0)
-    expect(tabLabels()).toEqual(['概览', '请求', '响应'])
     fault(404, 'GATEX_REQUEST_LOG_NOT_RECORDED')
-    await tab('request')
+    await detail(0)
+    expect(basicLabels()).toEqual(expect.arrayContaining(['模型供应商', '供应商模型', '上游用户', '上游入口']))
     expect($('[data-test=body-error]')!.textContent).toContain('这次请求没有保存内容')
+  })
+})
+
+describe('错误请求: the stored request and response under the error detail', () => {
+  const ERR_BODY = /^\/gatex\/team\/error-records\/\d+\/body$/
+  async function openError(i: number) {
+    click($$('[data-test=error-detail]')[i])
+    await waitFor(() => !!$('[data-test=error-detail-body] [data-test=key-value]'))
+    await waitFor(() => !$('[data-test=call-body-loading]'))
+    await flushPromises()
+  }
+
+  it('read as the drawer opens with the row id, below the error detail, in AIStack\'s order', async () => {
+    page = await openUsage('bob@gatex.dev', '/usage?tab=errors')
+    await waitFor(() => $$('[data-test=error-detail]').length > 0)
+    await openError(1)
+    const calls = page.get(ERR_BODY)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('/gatex/team/error-records/4002/body')
+    const body = $('[data-test=error-call-body]')!
+    // after the error detail
+    expect($('[data-test=error-detail-body] [data-test=key-value]')!.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect($$('[data-test=error-call-body] [data-test=call-section]').map((s) => s.getAttribute('data-section'))).toEqual(['request-header', 'request-body', 'response-header', 'response-body'])
+    expect(body.querySelector('[data-section=request-body] [data-test=call-payload]')!.textContent).toContain('出错的请求 #4002')
+    expect(body.querySelector('[data-section=response-body] [data-test=call-payload]')!.textContent).toContain('"error": {')
+    // closing drops it; another row is another read
+    click($('[role=dialog] button[aria-label]'))
+    await waitFor(() => !$('[data-test=error-detail-body]'))
+    await openError(0)
+    expect(page.get(ERR_BODY)).toHaveLength(2)
+    expect($('[data-test=error-call-body] [data-test=body-error]')!.getAttribute('data-reason')).toBe('GATEX_REQUEST_LOG_NOT_RECORDED')
+    expect($('[data-test=error-detail-body] [data-test=key-value]')).not.toBeNull()
+  })
+
+  it('request log off: the error detail only, and no read', async () => {
+    page = await openUsage('bob@gatex.dev', '/usage?tab=errors', 0, async () => {
+      setMockRequestLog({ enabled: false })
+      await useSessionStore().refreshTeamContext()
+    })
+    await waitFor(() => $$('[data-test=error-detail]').length > 0)
+    await openError(1)
+    expect($('[data-test=error-call-body]')).toBeNull()
+    expect(page.get(ERR_BODY)).toHaveLength(0)
   })
 })

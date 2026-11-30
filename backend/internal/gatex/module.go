@@ -212,6 +212,11 @@ type Module struct {
 
 	// reqlog is the gateway request-body log; nil while the feature is off.
 	reqlog *reqlog.Service
+	// retentionStore holds the body-log retention policy and round state (nil
+	// in unit tests without a database); retention runs the daily rounds while
+	// the request log is on.
+	retentionStore reqlog.RetentionStore
+	retention      *reqlog.Retention
 
 	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
 	sysSettings *syssettings.Service
@@ -351,11 +356,15 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 			m.Providers.SetModelFetcher(d.ModelFetcher)
 		}
 	}
+	if d.DB != nil {
+		m.retentionStore = reqlog.NewRetentionStore(d.DB)
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
-		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, SystemSettings: sys, Catalog: m.Catalog,
+		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, RequestLogEnabled: m.requestLogEnabled,
+		RequestLogRetention: m.retentionStore, SystemSettings: sys, Catalog: m.Catalog,
 		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
@@ -643,8 +652,15 @@ func (m *Module) startRequestLog() {
 	m.reqlog = svc
 	// The reader uses the writer's Elasticsearch client and settings.
 	m.setBodyAccess(svc, cfg.TeamAdminRead)
-	m.log.Info("gatex: request log enabled", "index_prefix", cfg.IndexPrefix, "team_admin_read", cfg.TeamAdminRead)
+	if m.retentionStore != nil {
+		m.retention = svc.NewRetention(m.retentionStore)
+		m.retention.Start()
+	}
+	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "team_admin_read", cfg.TeamAdminRead)
 }
+
+// requestLogEnabled reports whether the request log runs.
+func (m *Module) requestLogEnabled() bool { return m != nil && m.reqlog != nil }
 
 // startRateLimits loads the rate-limit policies and installs the gateway's
 // limiter. In simple mode upstream skips every billing-eligibility check (its
@@ -690,6 +706,7 @@ func (m *Module) stopRequestLog(ctx context.Context) {
 		return
 	}
 	servermiddleware.SetGatexGatewayTap(nil)
+	m.retention.Stop(ctx)
 	m.reqlog.Stop(ctx)
 }
 

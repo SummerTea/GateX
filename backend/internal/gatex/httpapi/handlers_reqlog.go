@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -48,53 +50,82 @@ func (a *API) requestLogCaps(sc Scope) requestLogCaps {
 	return requestLogCaps{Enabled: enabled, CanReadTeam: sc.Platform || (teamAdmin && teamAdminRead)}
 }
 
-// requestBodyDTO is the stored document of one request. Bodies are returned
-// exactly as stored; streams are not assembled here.
-type requestBodyDTO struct {
-	RequestID         string            `json:"request_id"`
-	StartedAt         string            `json:"started_at"`
-	CompletedAt       string            `json:"completed_at"`
-	DurationMs        int64             `json:"duration_ms"`
-	Method            string            `json:"method"`
-	Path              string            `json:"path"`
-	PathTruncated     bool              `json:"path_truncated"`
-	Status            int               `json:"status"`
-	Stream            bool              `json:"stream"`
-	ClientAborted     bool              `json:"client_aborted"`
-	ReqHeaders        map[string]string `json:"req_headers"`
-	RespHeaders       map[string]string `json:"resp_headers"`
-	ReqContentType    string            `json:"req_content_type"`
-	ReqBytes          int64             `json:"req_bytes"`
-	ReqBody           string            `json:"req_body"`
-	ReqTruncated      bool              `json:"req_truncated"`
-	RespBytes         int64             `json:"resp_bytes"`
-	RespBody          string            `json:"resp_body"`
-	RespTruncated     bool              `json:"resp_truncated"`
-	RespTail          string            `json:"resp_tail"`
-	BodyOmittedReason string            `json:"body_omitted_reason"`
+// callBodyDTO is the stored document of one request, in AIStack's field names
+// (AdminUsageBodyData: client_request_id, request_header, request_body, ...).
+// Bodies are returned exactly as stored; streams are not assembled here. The
+// upstream account and models of the document are not handed out: the row in
+// PostgreSQL says what the caller may see of them.
+type callBodyDTO struct {
+	ClientRequestID       string            `json:"client_request_id"`
+	RequestID             string            `json:"request_id"`
+	CreatedAt             string            `json:"created_at"`
+	StartedAt             string            `json:"started_at"`
+	DurationMs            int64             `json:"duration_ms"`
+	Method                string            `json:"method"`
+	Path                  string            `json:"path"`
+	PathTruncated         bool              `json:"path_truncated"`
+	StatusCode            int               `json:"status_code"`
+	Stream                bool              `json:"stream"`
+	ClientAborted         bool              `json:"client_aborted"`
+	Model                 string            `json:"model"`
+	RequestHeader         map[string]string `json:"request_header"`
+	ResponseHeader        map[string]string `json:"response_header"`
+	RequestContentType    string            `json:"request_content_type"`
+	RequestBodyBytes      int64             `json:"request_body_bytes"`
+	RequestBody           string            `json:"request_body"`
+	RequestBodyTruncated  bool              `json:"request_body_truncated"`
+	ResponseBodyBytes     int64             `json:"response_body_bytes"`
+	ResponseBody          string            `json:"response_body"`
+	ResponseBodyTruncated bool              `json:"response_body_truncated"`
+	ResponseBodyTail      string            `json:"response_body_tail"`
+	BodyOmittedReason     string            `json:"body_omitted_reason"`
 }
 
-func toRequestBodyDTO(d *reqlog.Document) requestBodyDTO {
-	out := requestBodyDTO{
-		RequestID: d.RequestID, StartedAt: d.StartedAt, CompletedAt: d.Timestamp, DurationMs: d.DurationMS,
-		Method: d.Method, Path: d.Path, PathTruncated: d.PathTruncated, Status: d.Status, Stream: d.Stream, ClientAborted: d.ClientAborted,
+func toCallBodyDTO(d *reqlog.Document) callBodyDTO {
+	created := d.Timestamp
+	if created == "" {
+		created = d.CreatedAt
+	}
+	model := d.RequestedModel
+	if model == "" {
+		model = d.Model
+	}
+	return callBodyDTO{
+		ClientRequestID: strings.TrimPrefix(d.ClientRequestID, "client:"), RequestID: d.RequestID,
+		CreatedAt: created, StartedAt: d.StartedAt, DurationMs: d.DurationMS,
+		Method: d.Method, Path: d.Path, PathTruncated: d.PathTruncated, StatusCode: d.StatusCode, Stream: d.Stream,
+		ClientAborted: d.ClientAborted, Model: model,
 		// Defence in depth: the stored headers pass the write-side allowlist
 		// again, whatever put the document into the index.
-		ReqHeaders:     reqlog.FilterStoredHeaders(d.ReqHeaders, false),
-		RespHeaders:    reqlog.FilterStoredHeaders(d.RespHeaders, true),
-		ReqContentType: d.ReqContentType,
-		ReqBytes:       d.ReqBytes, ReqBody: d.ReqBody, ReqTruncated: d.ReqTruncated,
-		RespBytes: d.RespBytes, RespBody: d.RespBody, RespTruncated: d.RespTruncated, RespTail: d.RespTail,
-		BodyOmittedReason: d.BodyOmittedReason,
+		RequestHeader:      reqlog.FilterStoredHeaders(d.RequestHeader, false),
+		ResponseHeader:     reqlog.FilterStoredHeaders(d.ResponseHeader, true),
+		RequestContentType: d.RequestContentType,
+		RequestBodyBytes:   d.RequestBodyBytes, RequestBody: d.RequestBody, RequestBodyTruncated: d.RequestBodyTruncated,
+		ResponseBodyBytes: d.ResponseBodyBytes, ResponseBody: d.ResponseBody, ResponseBodyTruncated: d.ResponseBodyTruncated,
+		ResponseBodyTail: d.ResponseBodyTail, BodyOmittedReason: d.BodyOmittedReason,
 	}
-	return out
 }
+
+// bodyReader is usage.Service.RecordBody or usage.Service.ErrorBody.
+type bodyReader func(ctx context.Context, caller usage.BodyCaller, id int64) (*usage.BodyRead, error)
 
 // usageRecordBody serves GET /team/usage-records/:id/body. :id is the id of
 // the usage row; the document id is taken from that row, never from the
 // client. Who may read is decided by usage.Service.RecordBody. A body is only
 // handed out after its audit entry exists.
 func (a *API) usageRecordBody(c *gin.Context) {
+	a.serveBody(c, usage.BodySourceUsage, a.d.Usage.RecordBody)
+}
+
+// errorRecordBody serves GET /team/error-records/:id/body. :id is the id of an
+// ops_error_logs row (a failed request, as upstream's /usage/errors and
+// /admin/ops/request-errors list them); the document id is that row's
+// client_request_id. Same rule and audit as usageRecordBody.
+func (a *API) errorRecordBody(c *gin.Context) {
+	a.serveBody(c, usage.BodySourceError, a.d.Usage.ErrorBody)
+}
+
+func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 	started := time.Now()
 	id, ok := pathID(c, "id")
 	if !ok {
@@ -111,10 +142,10 @@ func (a *API) usageRecordBody(c *gin.Context) {
 		TeamAdmin:    sc.Detail.Role == domain.RoleTeamAdmin,
 		NativeUserID: sc.Detail.NativeUserID,
 	}
-	res, err := a.d.Usage.RecordBody(c.Request.Context(), caller, id)
+	res, err := read(c.Request.Context(), caller, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			a.warnBodyRefused(sc, id, usage.BodyNotFoundCause(err))
+			a.warnBodyRefused(sc, source, id, usage.BodyNotFoundCause(err))
 		}
 		// The client answer does not depend on the cause.
 		fail(c, err, nil)
@@ -124,7 +155,7 @@ func (a *API) usageRecordBody(c *gin.Context) {
 		failReason(c, http.StatusServiceUnavailable, ReasonAuditFailed, "the read could not be audited; try again")
 		return
 	}
-	response.Success(c, toRequestBodyDTO(res.Document))
+	response.Success(c, toCallBodyDTO(res.Document))
 }
 
 // bodyRefusalLogEvery is the shortest gap between two refusal warnings.
@@ -134,7 +165,7 @@ const bodyRefusalLogEvery = time.Second
 // an authenticated caller (missing record, no access, or a document that is
 // not the record's): someone walking ids shows up in the log. At most one line
 // per bodyRefusalLogEvery; the lines in between are counted in `suppressed`.
-func (a *API) warnBodyRefused(sc Scope, id int64, cause string) {
+func (a *API) warnBodyRefused(sc Scope, source string, id int64, cause string) {
 	now := time.Now().UnixNano()
 	prev := a.bodyRefusalAt.Load()
 	if prev != 0 && now-prev < int64(bodyRefusalLogEvery) || !a.bodyRefusalAt.CompareAndSwap(prev, now) {
@@ -143,7 +174,7 @@ func (a *API) warnBodyRefused(sc Scope, id int64, cause string) {
 	}
 	slog.Warn("gatex: request body read refused", "action", AuditActionRequestBodyRead,
 		"actor_user_id", sc.Detail.NativeUserID, "actor_member_id", sc.Detail.ID, "actor_team_id", sc.Detail.Team.ID,
-		"usage_record_id", id, "outcome", cause, "suppressed", a.bodyRefusalSkipped.Swap(0))
+		"source", source, "record_id", id, "outcome", cause, "suppressed", a.bodyRefusalSkipped.Swap(0))
 }
 
 // auditBodyRead records who read whose body: a structured log line always, and
@@ -154,8 +185,8 @@ func (a *API) auditBodyRead(c *gin.Context, sc Scope, res *usage.BodyRead, took 
 	actorEmail := c.GetString(middleware.ContextKeyAuthEmail)
 	slog.Info("gatex: request body read", "action", AuditActionRequestBodyRead,
 		"actor_user_id", sc.Detail.NativeUserID, "actor_member_id", sc.Detail.ID, "actor_team_id", sc.Detail.Team.ID,
-		"access", res.Access, "usage_record_id", res.RecordID, "subject_user_id", res.OwnerUserID,
-		"usage_request_id", res.RequestID, "request_id", requestID(c))
+		"access", res.Access, "source", res.Source, "record_id", res.RecordID, "subject_user_id", res.OwnerUserID,
+		"record_request_id", res.RequestID, "request_id", requestID(c))
 	if a.d.Audit == nil {
 		return true
 	}
@@ -178,28 +209,39 @@ func (a *API) auditBodyRead(c *gin.Context, sc Scope, res *usage.BodyRead, took 
 		UserAgent:        c.Request.UserAgent(),
 		StatusCode:       http.StatusOK,
 		LatencyMs:        took.Milliseconds(),
-		Extra: map[string]any{
-			// Same shape as upstream's entries (path parameters under "params").
-			// The id is the parsed one, never the raw path text.
-			"params":            map[string]string{"id": strconv.FormatInt(res.RecordID, 10)},
-			"usage_record_id":   res.RecordID,
-			"usage_request_id":  res.RequestID,
-			"usage_created_at":  res.CreatedAt.UTC().Format(time.RFC3339),
-			"subject_user_id":   res.OwnerUserID,
-			"subject_api_key":   res.APIKeyID,
-			"access":            res.Access,
-			"actor_member_id":   sc.Detail.ID,
-			"actor_team_id":     sc.Detail.Team.ID,
-			"actor_team_code":   sc.Detail.Team.Code,
-			"actor_gatex_email": sc.Detail.User.Email,
-		},
+		Extra:            bodyAuditExtra(sc, res),
 	}
 	if err := a.d.Audit.InsertAuditLog(c.Request.Context(), entry); err != nil {
-		slog.Error("gatex: request body read NOT audited; the body is withheld", "usage_record_id", res.RecordID,
+		slog.Error("gatex: request body read NOT audited; the body is withheld", "source", res.Source, "record_id", res.RecordID,
 			"actor_user_id", sc.Detail.NativeUserID, "request_id", requestID(c), "error", err)
 		return false
 	}
 	return true
+}
+
+// bodyAuditExtra is the extra of a body-read audit entry. A usage row keeps the
+// usage_* keys; an error row has the error_* ones.
+func bodyAuditExtra(sc Scope, res *usage.BodyRead) map[string]any {
+	prefix := "usage"
+	if res.Source == usage.BodySourceError {
+		prefix = "error"
+	}
+	return map[string]any{
+		// Same shape as upstream's entries (path parameters under "params").
+		// The id is the parsed one, never the raw path text.
+		"params":               map[string]string{"id": strconv.FormatInt(res.RecordID, 10)},
+		"source":               res.Source,
+		prefix + "_record_id":  res.RecordID,
+		prefix + "_request_id": res.RequestID,
+		prefix + "_created_at": res.CreatedAt.UTC().Format(time.RFC3339),
+		"subject_user_id":      res.OwnerUserID,
+		"subject_api_key":      res.APIKeyID,
+		"access":               res.Access,
+		"actor_member_id":      sc.Detail.ID,
+		"actor_team_id":        sc.Detail.Team.ID,
+		"actor_team_code":      sc.Detail.Team.Code,
+		"actor_gatex_email":    sc.Detail.User.Email,
+	}
 }
 
 // requestLogStatsDTO is GET /admin/request-log/stats.
@@ -227,4 +269,88 @@ func (a *API) requestLogStats(c *gin.Context) {
 		}
 	}
 	response.Success(c, out)
+}
+
+// AuditActionRetentionUpdate is the audit action of PUT /admin/request-log/retention.
+const AuditActionRetentionUpdate = "gatex.request_log.retention.update"
+
+// requestLogRetentionDTO is GET and PUT /admin/request-log/retention: the
+// policy and the state of the last cleanup round (AIStack's
+// CallLogRetentionStatus plus the policy).
+type requestLogRetentionDTO struct {
+	// Available: the request log is on, so the rounds run.
+	Available        bool       `json:"available"`
+	Enabled          bool       `json:"enabled"`
+	RetentionDays    int        `json:"retention_days"`
+	Running          bool       `json:"running"`
+	NeedsAttention   bool       `json:"needs_attention"`
+	StartedAt        *time.Time `json:"started_at"`
+	FinishedAt       *time.Time `json:"finished_at"`
+	LastSuccessAt    *time.Time `json:"last_success_at"`
+	Cutoff           *time.Time `json:"cutoff"`
+	Deleted          int64      `json:"deleted"`
+	MissingTimestamp int64      `json:"missing_timestamp"`
+	Error            string     `json:"error"`
+	UpdatedAt        *time.Time `json:"updated_at"`
+	// NextRunAt is the next 02:00 Beijing time (null while not available or off).
+	NextRunAt *time.Time `json:"next_run_at"`
+}
+
+func (a *API) retentionDTO(st reqlog.RetentionState) requestLogRetentionDTO {
+	available := a.d.RequestLogEnabled != nil && a.d.RequestLogEnabled()
+	out := requestLogRetentionDTO{
+		Available: available, Enabled: st.Enabled, RetentionDays: st.Days, Running: st.Running, NeedsAttention: st.NeedsAttention,
+		StartedAt: st.StartedAt, FinishedAt: st.FinishedAt, LastSuccessAt: st.LastSuccessAt, Cutoff: st.Cutoff,
+		Deleted: st.Deleted, MissingTimestamp: st.MissingTimestamp, Error: st.Error, UpdatedAt: st.UpdatedAt,
+	}
+	if available && st.Enabled {
+		next := reqlog.NextRetentionRun(time.Now())
+		out.NextRunAt = &next
+	}
+	return out
+}
+
+// getRequestLogRetention serves GET /admin/request-log/retention.
+func (a *API) getRequestLogRetention(c *gin.Context) {
+	st, err := a.d.RequestLogRetention.Read(c.Request.Context())
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	response.Success(c, a.retentionDTO(st))
+}
+
+type retentionInput struct {
+	Enabled       *bool            `json:"enabled"`
+	RetentionDays *json.RawMessage `json:"retention_days"`
+}
+
+// putRequestLogRetention serves PUT /admin/request-log/retention {enabled,
+// retention_days}: both are required; retention_days is a whole number of days
+// from 1 to 3650. The audit row comes from upstream's audit middleware on the
+// /admin group.
+func (a *API) putRequestLogRetention(c *gin.Context) {
+	var in retentionInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	if in.Enabled == nil || in.RetentionDays == nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "enabled and retention_days are required")
+		return
+	}
+	var days int
+	if err := json.Unmarshal(*in.RetentionDays, &days); err != nil || days < reqlog.MinRetentionDays || days > reqlog.MaxRetentionDays {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "retention_days must be a whole number from 1 to 3650")
+		return
+	}
+	middleware.SetAuditAction(c, AuditActionRetentionUpdate)
+	subject, _ := middleware.GetAuthSubjectFromContext(c)
+	st, err := a.d.RequestLogRetention.SetPolicy(c.Request.Context(), *in.Enabled, days, subject.UserID)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	slog.Info("gatex: request log retention updated", "audit", true, "action", AuditActionRetentionUpdate,
+		"actor_user_id", subject.UserID, "enabled", *in.Enabled, "retention_days", days, "request_id", requestID(c))
+	response.Success(c, a.retentionDTO(st))
 }

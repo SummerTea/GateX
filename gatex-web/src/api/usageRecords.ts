@@ -387,8 +387,8 @@ export interface UsageExtras {
 export const USAGE_EXTRAS_MAX = 100
 
 /**
- * The request of getMyUsageExtras: each id its own `request_ids=` (repeated, no brackets), so an id with a comma in it
- * stays one id.
+ * The request of getMyUsageExtras: each id its own `request_ids=` (repeated, no brackets). GateX also splits each
+ * value on commas, so an id with a comma in it would be read as two; request ids are uuids and have none.
  */
 export const usageExtrasRequest = (requestIds: string[]) => ({
   url: '/gatex/team/me/usage-extras',

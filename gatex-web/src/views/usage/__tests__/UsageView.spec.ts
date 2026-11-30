@@ -6,7 +6,7 @@ import { setMockFault } from '@/api/mock'
 import { createKey, listKeys, updateKey } from '@/api/keys'
 import { setMockUserErrorView } from '@/api/mock/usageRecordsData'
 import { http } from '@/api/http'
-import { usageExtrasRequest, type UsageRecord } from '@/api/usageRecords'
+import { getMyUsageExtras, usageExtrasRequest, type UsageRecord } from '@/api/usageRecords'
 import UsageView from '../UsageView.vue'
 import { effectiveRange } from '../usageFilters'
 import { withUsageExtras } from '../usageSource'
@@ -128,14 +128,40 @@ describe('UsageView: 调用明细', () => {
       expect(extrasCalls().length - again).toBe(2) // the second failed: no third
     })
 
-    it('an id with a comma in it stays one id: the ids are repeated request_ids=, not joined', () => {
-      const { url, ...config } = usageExtrasRequest(['req_a', 'client:b,c'])
+    it('a 429 in the middle keeps what was answered: the same map asks only for the ids left', async () => {
+      const page = Array.from({ length: 250 }, (_, i) => ({ id: i + 1, request_id: `req_4_${String(i + 1).padStart(4, '0')}` }) as UsageRecord)
+      await mount()
+      await waitFor(filled)
+      const answered = new Map<string, unknown>()
+      const before = extrasCalls().length
+      setMockFault({ method: 'GET', path: EXTRAS, times: 1 }) // ids 1-100 are answered
+      setMockFault({ method: 'GET', path: EXTRAS, status: 429, body: { code: 429, message: 'too many requests' }, times: 1 })
+      await expect(withUsageExtras(page, new AbortController().signal, answered)).rejects.toMatchObject({ status: 429 })
+      expect(answered.size).toBe(100)
+      const out = await withUsageExtras(page, new AbortController().signal, answered)
+      const asked = extrasCalls().slice(before).map((c) => c.params.request_ids as string[])
+      // 1-100, then 101-200 refused; again: 101-200 and 201-250, never 1-100 twice
+      expect(asked.map((a) => [a[0], a.length])).toEqual([
+        ['req_4_0001', 100],
+        ['req_4_0101', 100],
+        ['req_4_0101', 100],
+        ['req_4_0201', 50]
+      ])
+      expect(out.slice(0, 57).some((r) => r.response_id)).toBe(true)
+      expect(answered.size).toBe(250)
+    })
+
+    it('the ids go out as repeated request_ids=; the server splits each value on commas too (as GateX does)', async () => {
+      const { url, ...config } = usageExtrasRequest(['req_a', 'client:b'])
       const [path, query] = http.getUri({ url, ...config }).split('?')
       expect(path).toMatch(/\/gatex\/team\/me\/usage-extras$/)
       expect([...new URLSearchParams(query).entries()]).toEqual([
         ['request_ids', 'req_a'],
-        ['request_ids', 'client:b,c']
+        ['request_ids', 'client:b']
       ])
+      // a value with a comma is two ids to the server (request ids are uuids: none has one)
+      await mount()
+      expect((await getMyUsageExtras(['req_4_0001,req_4_0002'])).map((x) => x.request_id)).toEqual(['req_4_0001', 'req_4_0002'])
     })
   })
 

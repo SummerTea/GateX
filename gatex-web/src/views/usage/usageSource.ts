@@ -83,9 +83,11 @@ export interface UsageSource<V = UsageFilterValues> {
   /**
    * What the list endpoint does not carry, filled into rows already read (the own list: the response id and status,
    * withUsageExtras). The table shows the rows first and fills them in when this answers, the export waits for it.
-   * It throws when it could not (the error as it came, a 429 with its Retry-After included).
+   * It throws when it could not (the error as it came, a 429 with its Retry-After included). `answered` keeps what
+   * was answered before such a failure: the export hands the same map in again when it fills the page again after
+   * the wait, and only the rest is asked.
    */
-  enrich?(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]>
+  enrich?(items: UsageRecord[], signal: AbortSignal, answered?: Map<string, unknown>): Promise<UsageRecord[]>
   /**
    * Summary of the filtered range; absent = no stats strip. `null` = the summary endpoint cannot apply the
    * filters in use, so the strip says "not applicable" instead of showing numbers of a wider set.
@@ -109,18 +111,21 @@ export interface UsageSource<V = UsageFilterValues> {
  * The response id and status of own rows, which upstream's GET /usage does not carry: one GateX lookup per page read
  * (the request ids of the page, de-duplicated, at most USAGE_EXTRAS_MAX a request, so an export page of 1000 is ten
  * requests one after the other; never one per row). A failed request throws its error: the rows are then not filled
- * (the table says so, the export ends as an incomplete file or waits out a 429).
+ * (the table says so, the export ends as an incomplete file or waits out a 429). Every id of a request that was
+ * answered goes into `answered` (null when GateX has nothing for it), so a call with the same map asks only for the
+ * ids left: after a 429 at lookup 7 of 10, the export asks 7 to 10 again, not all ten.
  */
-export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
+export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal, answered: Map<string, unknown> = new Map()): Promise<UsageRecord[]> {
+  const known = answered as Map<string, UsageExtras | null>
   // an id the endpoint refuses (over 255 characters) would fail its whole batch: such a row just stays —
-  const ids = [...new Set(items.map((r) => r.request_id).filter((id) => id && id.length <= 255))]
-  if (!ids.length) return items
-  const found = new Map<string, UsageExtras>()
-  for (let i = 0; i < ids.length; i += USAGE_EXTRAS_MAX) {
-    for (const x of await getMyUsageExtras(ids.slice(i, i + USAGE_EXTRAS_MAX), signal)) found.set(x.request_id, x)
+  const left = [...new Set(items.map((r) => r.request_id).filter((id) => id && id.length <= 255 && !known.has(id)))]
+  for (let i = 0; i < left.length; i += USAGE_EXTRAS_MAX) {
+    const batch = left.slice(i, i + USAGE_EXTRAS_MAX)
+    const got = new Map((await getMyUsageExtras(batch, signal)).map((x) => [x.request_id, x]))
+    for (const id of batch) known.set(id, got.get(id) ?? null)
   }
   return items.map((r) => {
-    const x = found.get(r.request_id)
+    const x = known.get(r.request_id)
     return x ? { ...r, response_id: x.response_id ?? null, status_code: x.status_code ?? null } : r
   })
 }

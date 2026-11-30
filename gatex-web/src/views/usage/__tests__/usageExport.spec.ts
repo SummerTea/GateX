@@ -369,6 +369,8 @@ describe('collectUsageRows: a source that fills its rows afterwards (the own lis
   function source(plan: Record<number, unknown[]>, enrich?: UsageSource['enrich']) {
     const listed: number[] = []
     const filled: number[] = []
+    /** The `answered` map each filling was handed. */
+    const maps: Array<Map<string, unknown> | undefined> = []
     const src: UsageSource = {
       scope: 'mine',
       paging: 'page',
@@ -380,15 +382,18 @@ describe('collectUsageRows: a source that fills its rows afterwards (the own lis
       },
       enrich:
         enrich ??
-        (async (items) => {
+        (async (items, _signal, answered) => {
           const page = items[1].id / 2
           filled.push(page)
+          maps.push(answered)
+          // the first row is answered before the failure; a retry finds it in the map
+          if (!answered?.has(items[0].request_id)) answered?.set(items[0].request_id, true)
           const fail = plan[page]?.shift()
           if (fail) throw fail
           return items.map((r) => ({ ...r, response_id: `resp_${r.id}`, status_code: 200 }))
         })
     }
-    return { src, listed, filled }
+    return { src, listed, filled, maps }
   }
 
   it('every page is filled before it counts: no row of the file lacks them', async () => {
@@ -402,8 +407,8 @@ describe('collectUsageRows: a source that fills its rows afterwards (the own lis
     expect(usageCsv(res.rows, ['response']).split('\r\n')[1]).toContain(',req_1,resp_1,200,')
   })
 
-  it('a 429 of the filling waits Retry-After and fills the same page again, without reading it again', async () => {
-    const { src, listed, filled } = source({ 2: [limited(3)] })
+  it('a 429 of the filling waits Retry-After and fills the same page again, without reading it again, keeping what was answered', async () => {
+    const { src, listed, filled, maps } = source({ 2: [limited(3)] })
     const waits: number[] = []
     const run = collectUsageRows(src, { ...filters }, { onWait: (s) => waits.push(s) })
     await vi.advanceTimersByTimeAsync(0)
@@ -412,6 +417,10 @@ describe('collectUsageRows: a source that fills its rows afterwards (the own lis
     const res = await run
     expect(listed).toEqual([1, 2, 3])
     expect(filled).toEqual([1, 2, 2, 3])
+    // the retry of page 2 is handed the map of its first try (with its answer in it); each page starts a new one
+    expect(maps[2]).toBe(maps[1])
+    expect([...maps[2]!.keys()]).toEqual(['req_3'])
+    expect(new Set(maps).size).toBe(3)
     expect(res.partial).toBe(false)
     expect(res.rows.every((r) => r.response_id)).toBe(true)
   })

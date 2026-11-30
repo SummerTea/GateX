@@ -69,7 +69,8 @@ function waitSeconds(e: unknown): number {
  * - Offset pages shift while new calls are recorded, so a row can come back on the next page: rows are
  *   de-duplicated by id.
  * - A source that fills its rows afterwards (`enrich`: the own list's response id and status) fills each page before
- *   it counts as read: a file never has a page without them.
+ *   it counts as read: a file never has a page without them. A page filled again after a 429 keeps what its first
+ *   try was answered (`answered`): only the rest is asked.
  * - A 429 keeps what was read: the same page is read (or filled) again after the wait. When one page is refused
  *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason (its filling included), the
  *   result is `partial` with the `error` and the pages read before it (or the error is thrown when nothing was read).
@@ -90,14 +91,17 @@ export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, op
   type Page = Awaited<ReturnType<UsageSource<V>['list']>>
   /** A page read whose filling failed with a 429: filled again after the wait, not read again. */
   let unfilled: Page | null = null
+  /** What the filling of the page has been answered so far (handed in again on its retry). */
+  let answered = new Map<string, unknown>()
   while (more && rows.length < cap) {
     if (signal.aborted) throw cancelled()
     let res: Page
     try {
       res = unfilled ?? (await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal }))
       if (source.enrich) {
+        if (!unfilled) answered = new Map()
         unfilled = res
-        res = { ...res, items: await source.enrich(res.items, signal) }
+        res = { ...res, items: await source.enrich(res.items, signal, answered) }
         unfilled = null
       }
     } catch (e) {

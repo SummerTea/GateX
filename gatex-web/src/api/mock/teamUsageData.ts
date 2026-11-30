@@ -565,9 +565,9 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
      */
     'GET /gatex/team/me/usage-extras': (c): { items: UsageExtras[] } => {
       const a = ctx.actor(c)
-      // repeated `request_ids=` (one id each, a comma inside an id included)
+      // repeated `request_ids=`, each value also split on commas (as GateX's handler does)
       const raw = (c.params as Record<string, unknown> | undefined)?.request_ids
-      const ids = [...new Set((Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map((s) => str(s).trim()).filter(Boolean))]
+      const ids = [...new Set((Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).flatMap((v) => str(v).split(',')).map((s) => s.trim()).filter(Boolean))]
       if (!ids.length) bad('request_ids is required')
       if (ids.length > USAGE_EXTRAS_MAX) bad(`at most ${USAGE_EXTRAS_MAX} request ids`)
       if (ids.some((id) => id.length > 255)) bad('request id too long')

@@ -317,11 +317,11 @@ describe('登录页: the look', () => {
     wrapper.unmount()
   })
 
-  it('the layout is the brand on the left and the page on the right, GateX by name, with the three features', () => {
+  it('the layout is the brand on the left and the page on the right, AIStack by name, with the three features', () => {
     const wrapper = mount(AuthLayout, { slots: { default: '<p data-test="page">页面</p>' } })
     const brand = wrapper.find('[data-test=auth-brand]')
     expect(brand.exists()).toBe(true)
-    expect(brand.text()).toContain('GateX')
+    expect(brand.text()).toContain('AIStack')
     expect(brand.text()).not.toContain('AI Stack')
     expect(brand.findAll('li')).toHaveLength(3)
     expect(wrapper.find('[data-test=page]').exists()).toBe(true)

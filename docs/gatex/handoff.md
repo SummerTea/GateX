@@ -2,6 +2,10 @@
 
 ## ★★★★★★ 11-30 15:00（以本节为准）
 
+- **17:00 补记（本地 feat `04c2fd517`，未推送、未部署，等用户确认截图）**：调用明细 Tokens 照用户的 newapi 设计显示缓存——第一行 `↑总输入 ↓输出`（usage_logs.input_tokens 不含缓存，已逐条核对后端各写入路径；总输入 = 输入 + 缓存命中 + 缓存写入），有缓存时加小条和「缓存 x% · 写入 n」，ⓘ 明细；抽屉加总输入/缓存命中率，「输入」改称「未缓存输入」；CSV 列 总输入/未缓存输入/缓存写入/缓存命中/输出（列位置变了）。后端 `wip/cost-image`：团队/全平台/详情返回 image_input/output_tokens/cost，费用各项与标准费用对得上（预览副本 1669 行带截图的调用原来对不上）。公共 GxTooltip 的键盘打开试过后撤回（会连带关掉弹窗），记在 followups。
+  - 待用户决定：`channel_model_pricing` id 4（deepseek-v4.1-flash-1017）缓存命中价 0、缓存写入价 2e-8，疑似填反，6.89 亿缓存命中 token 按 $0 计费（公网预览同样）。
+  - 未做：仪表盘的「输入」仍是未缓存数、命中率用 toFixed(1)；联网搜索/缓存存储附加费没有分项；PlatformUsage「error type is on hover」测试负载下偶发失败。
+
 - **15:40 补记**：用户要求平台所有记录时间精确到秒 → 公共 `formatDateTime` 改成 `YYYY-MM-DD HH:mm:ss`（约 30 处跟着变；图表横轴、datetime-local 输入、「更新于」时钟保持分钟），顺手修了 PlatformUsage.spec 两条会被 `vi.waitFor` 推进假时钟的偶发测试（合并 `wip/time-seconds`）。vitest 2191、vue-tsc、lint 过；评审无应修项。**main 已快进到 `42d51573b` 并推送，公网预览已部署 `42d51573b`**（部署前库备份 `/opt/gatex-preview/backup-6cfa41570-20261130.dump`，`gatex_0016` 已应用，部署后真实请求已带响应 ID）。本地 walkenv/预览副本仍是 `2aab93bbb`（只差前端时间格式）。
 - **公网预览曾部署 main `6cfa41570` + ES**（11-30 11:00，compose 新增 es 服务，部署前库备份 `/opt/gatex-preview/backup-a6ec75968-20261130.dump`，详见 `GateX-preview-deploy/README.md`）。
 - **调用明细对齐 AIStack，已合入 feat（只在本地，未推送，未部署）**，HEAD 为本节提交：

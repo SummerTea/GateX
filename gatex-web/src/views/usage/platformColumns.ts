@@ -51,13 +51,24 @@ export const SCOPE_COLUMNS: Record<UsageScope, UsageColumnKey[]> = {
 
 /**
  * Where a list keeps its column settings. The version is part of the key: settings stored under an earlier default
- * set (the platform list's v1 and v2 had other columns) are not read back.
+ * set are read once through LEGACY_COLUMNS, not as they stand.
  */
 export const COLUMNS_STORAGE_KEYS: Record<UsageScope, string> = {
   all: 'gatex.usage.platform.columns.v3',
   team: 'gatex.usage.team.columns.v1',
   mine: 'gatex.usage.mine.columns.v1'
 }
+
+/**
+ * The platform list's earlier settings. v2 (the eight-column default set) is carried over once when v3 has nothing
+ * yet: what the user changed there (fromV2), then it is removed. v1 (the upstream side shown, wider than the window)
+ * is removed unread.
+ */
+const LEGACY_COLUMNS: Record<string, { v2: string; dropped: string[] }> = {
+  [COLUMNS_STORAGE_KEYS.all]: { v2: 'gatex.usage.platform.columns.v2', dropped: ['gatex.usage.platform.columns.v1'] }
+}
+const V2_ORDER: UsageColumnKey[] = ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions']
+const V2_HIDDEN: UsageColumnKey[] = ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'ip']
 
 export const COLUMN_MIN_WIDTH = 56
 export const COLUMN_MAX_WIDTH = 640
@@ -100,6 +111,36 @@ export function sanitise(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): Colum
   return { order: ['time', ...middle, 'actions'], hidden, widths }
 }
 
+/**
+ * v2 settings made v3 ones: only what the user changed against v2's defaults is carried, on the columns both sets
+ * have; everything else is v3's default (so a v2 default does not hide a column v3 shows). A column shown or hidden
+ * against v2's default stays so; a changed order of the shared columns is kept among them, in the places v3 gives
+ * them (the new columns stay where v3 puts them); a dragged width is kept.
+ */
+export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
+  const def = defaultSettings(keys)
+  if (!raw || typeof raw !== 'object') return def
+  const r = raw as Partial<Record<keyof ColumnSettings, unknown>>
+  const shared = (k: unknown): k is UsageColumnKey => typeof k === 'string' && V2_ORDER.includes(k as UsageColumnKey) && keys.includes(k as UsageColumnKey)
+
+  let hidden = def.hidden
+  if (Array.isArray(r.hidden)) {
+    const was = new Set(r.hidden.filter(shared))
+    hidden = keys.filter((k) => (shared(k) && was.has(k) !== V2_HIDDEN.includes(k) ? was.has(k) : def.hidden.includes(k)))
+  }
+
+  let order = def.order
+  if (Array.isArray(r.order)) {
+    const theirs = [...new Set(r.order.filter(shared))]
+    const untouched = V2_ORDER.filter((k) => theirs.includes(k))
+    if (theirs.some((k, i) => k !== untouched[i])) {
+      const queue = [...theirs]
+      order = def.order.map((k) => (theirs.includes(k) ? (queue.shift() as UsageColumnKey) : k))
+    }
+  }
+  return sanitise({ order, hidden, widths: r.widths }, keys)
+}
+
 /** Moves `key` to index `to` of the order; the fixed columns (first and last) never move and nothing passes them. */
 export function moved(order: UsageColumnKey[], key: UsageColumnKey, to: number): UsageColumnKey[] {
   if (isFixed(key)) return order
@@ -117,6 +158,22 @@ function read(storageKey: string): unknown {
   }
 }
 
+/** The stored settings of a list, its earlier ones carried over (and removed) the first time (LEGACY_COLUMNS). */
+function initialSettings(storageKey: string, keys: UsageColumnKey[]): ColumnSettings {
+  const current = read(storageKey)
+  const legacy = LEGACY_COLUMNS[storageKey]
+  if (!legacy) return sanitise(current, keys)
+  const old = current === null ? read(legacy.v2) : null
+  const state = current !== null ? sanitise(current, keys) : old !== null ? fromV2(old, keys) : defaultSettings(keys)
+  try {
+    if (old !== null) window.localStorage.setItem(storageKey, JSON.stringify(state))
+    for (const k of [legacy.v2, ...legacy.dropped]) window.localStorage.removeItem(k)
+  } catch {
+    /* storage not writable: read the same way next time */
+  }
+  return state
+}
+
 /**
  * The column settings of a list, kept in this browser (localStorage under `storageKey`): what is shown, in which
  * order and how wide, among the list's `keys`. Storage that cannot be read or written leaves the defaults working.
@@ -124,7 +181,7 @@ function read(storageKey: string): unknown {
  * ends (`save`).
  */
 export function useColumnSettings(storageKey: string, keys: UsageColumnKey[] = ALL_KEYS) {
-  const state = reactive<ColumnSettings>(sanitise(read(storageKey), keys))
+  const state = reactive<ColumnSettings>(initialSettings(storageKey, keys))
   function save(): void {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(state))

@@ -461,11 +461,16 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
 
   it('shows progress while paging and can be cancelled: no file, no further page', async () => {
     await open({ exportCap: 3000 })
+    const exportWidth = $('[data-test=export]')!.className.match(/\bw-\[\d+px\]/)?.[0]
+    expect(exportWidth).toBeTruthy()
     setMockFault({ method: 'GET', path: '/usage', delayMs: 300, times: 1 })
     click($('[data-test=export]'))
     await waitFor(() => !!$('[data-test=export-progress]') || !!$('[data-test=export-cancel]'))
     expect($('[data-test=export-cancel]')).not.toBeNull()
     expect(($('[data-test=export]'))).toBeNull() // the button is replaced while exporting
+    // ...by 取消导出 of the same width; the progress, whose text changes as it runs, is said in the table card
+    expect($('[data-test=export-cancel]')!.className).toContain(exportWidth)
+    expect($('[data-test=usage-table] [data-test=export-progress]')).not.toBeNull()
     click($('[data-test=export-cancel]'))
     await waitFor(() => useToast().toasts.value.some((x) => x.message === '导出已取消'))
     expect(blobs).toHaveLength(0)

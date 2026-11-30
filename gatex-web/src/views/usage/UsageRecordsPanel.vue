@@ -31,6 +31,8 @@
     </section>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" :class="refreshing && 'opacity-60'" :aria-busy="list.loading.value" data-test="usage-table">
+      <!-- The export's progress is said here, not beside its button: the filter row keeps its width while it runs. -->
+      <p v-if="exporting" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted tabular-nums" role="status" data-test="export-progress">{{ progressText }}</p>
       <p v-if="exportNote" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="export-note">{{ exportNote }}</p>
       <GxAlert v-if="partial" type="warning" banner class="px-4" data-test="export-partial">
         <span>{{ partial.rateLimited ? t('usage.export.partial', { n: formatNumber(partial.rows.length) }) : t('usage.export.partialError', { message: partial.message, n: formatNumber(partial.rows.length) }) }}</span>
@@ -58,6 +60,7 @@
         :page="list.page.value"
         :page-size="list.pageSize.value"
         :max-page="source.paging === 'cursor' ? list.page.value + (list.hasNext.value ? 1 : 0) : undefined"
+        :disabled="source.paging === 'cursor' && list.loading.value"
         data-test="usage-pagination"
         @update:page="list.setPage"
         @update:page-size="list.setPageSize"
@@ -267,16 +270,19 @@ function cancelExport(): void {
   exportController?.abort()
 }
 
-/** 导出 with its progress and cancel, for the filter bar to place (see the `filters` slot). */
+/**
+ * 导出, and 取消 in its place while it runs, for the filter bar to place (see the `filters` slot). Both take the same
+ * fixed width, so the filter row (which fits its fields to what is left) does not change while an export runs; the
+ * progress is said in the table card.
+ */
+const EXPORT_ACTION_CLASS = 'w-[112px]'
 const exportAction = () =>
   exporting.value
-    ? [
-        h('span', { class: 'text-body text-fg-muted tabular-nums', role: 'status', 'data-test': 'export-progress' }, progressText.value),
-        h(GxButton, { 'data-test': 'export-cancel', onClick: cancelExport }, () => t('usage.export.cancel'))
-      ]
+    ? h(GxButton, { class: EXPORT_ACTION_CLASS, title: progressText.value, 'data-test': 'export-cancel', onClick: cancelExport }, () => t('usage.export.cancel'))
     : h(
         GxButton,
         {
+          class: EXPORT_ACTION_CLASS,
           disabled: list.loading.value || list.items.value.length === 0,
           title: list.items.value.length === 0 ? t('usage.export.empty') : undefined,
           'data-test': 'export',

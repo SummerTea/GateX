@@ -1,4 +1,8 @@
 <template>
+  <!-- Below md GxDataTable shows cards, which draw no header: 列设置 sits above them instead. -->
+  <div v-if="!desktop" class="flex justify-end border-b border-border px-2 py-1" data-test="column-settings-bar">
+    <ColumnSettingsMenu :api="api" />
+  </div>
   <GxDataTable
     :columns="columns"
     :data="rows"
@@ -58,8 +62,8 @@
             v-if="!upstreamShown && row.upstream_model_mismatch === true"
             class="inline-flex shrink-0 text-warning-700"
             role="img"
-            :aria-label="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })"
-            :title="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })"
+            :aria-label="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })"
+            :title="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })"
             data-test="model-mismatch"
           ><GxIcon name="exclamationTriangle" size="14px" /></span>
         </span>
@@ -67,7 +71,7 @@
         <template v-else-if="c.key === 'upstream'">
           <span v-if="!row.upstream_model" class="text-fg-muted">{{ NONE }}</span>
           <!-- Marked by the stored flag the 模型映射 filter reads, so a marked row is one the filter finds. -->
-          <span v-else-if="row.upstream_model_mismatch === true" class="text-warning-700" :title="t('usageAll.mismatch', { model: row.upstream_response_model || '-' })" data-test="upstream-mismatch">{{ row.upstream_model }}</span>
+          <span v-else-if="row.upstream_model_mismatch === true" class="text-warning-700" :title="t('usageAll.mismatch', { model: row.upstream_response_model || NONE })" data-test="upstream-mismatch">{{ row.upstream_model }}</span>
           <span v-else class="text-fg-muted" :title="row.upstream_model">{{ row.upstream_model }}</span>
         </template>
 
@@ -101,7 +105,7 @@
         </template>
         <span v-else-if="c.key === 'stream'">{{ streamLabel(row) }}</span>
         <span v-else-if="c.key === 'kind'">{{ kindLabel(row) }}</span>
-        <span v-else-if="c.key === 'ttft'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.first_token_ms) }}</span>
+        <span v-else-if="c.key === 'ttft'" class="font-mono text-caption tabular-nums">{{ ttftLabel(row) }}</span>
         <span v-else-if="c.key === 'duration'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.duration_ms) }}</span>
 
         <span v-else-if="c.key === 'tokens'" class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-caption tabular-nums" data-test="tokens-cell">
@@ -139,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UsageRecord } from '@/api/usageRecords'
 import { GxDataTable, GxTag, GxTooltip, type Column } from '@/components/base'
@@ -148,7 +152,7 @@ import { GxIcon } from '@/components/icons'
 import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
 import { wallSeconds } from './usageFilters'
-import { billingTypeLabel, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId } from './usageLabels'
+import { billingTypeLabel, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
 
 /**
  * The call table of every scope (AIStack's call-details table): the columns the settings show, in their order and
@@ -185,8 +189,19 @@ function teamOf(r: UsageRecord): { name: string; status: string } | null {
   return null
 }
 
-/** Columns take their widths while there are rows; an empty table fits the box, so its message sits in view. */
-const sized = computed(() => props.rows.length > 0 || props.loading)
+/** GxDataTable's switch: a table from md up, cards below (its own media query). */
+const DESKTOP_QUERY = '(min-width: 768px)'
+const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_QUERY) : null
+const desktop = ref(media?.matches ?? true)
+const onMedia = (e: MediaQueryListEvent) => (desktop.value = e.matches)
+onMounted(() => media?.addEventListener?.('change', onMedia))
+onBeforeUnmount(() => media?.removeEventListener?.('change', onMedia))
+
+/**
+ * Columns take their widths while there are rows, in the table; an empty table fits the box, so its message sits
+ * in view, and a card fits the screen.
+ */
+const sized = computed(() => desktop.value && (props.rows.length > 0 || props.loading))
 const widthStyle = (k: UsageColumnKey) => {
   if (!sized.value) return {}
   const w = `${props.api.widthOf(k)}px`

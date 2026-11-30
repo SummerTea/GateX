@@ -175,15 +175,20 @@ export function toTeamRecordParams(f: TeamUsageFilterValues): TeamUsageRecordPar
 
 /**
  * The records of a team (and, with 含下级, of its descendants): GateX's team endpoint, keyset cursor paging.
- * `ownTeamId` is the team used while the filter names none. The count (`with_total`) is asked for on the first page
- * of a query and kept while paging through it (the server may answer without one).
+ * `ownTeamId` is the team used while the filter names none. The count (`with_total`, a count over the filtered set
+ * on top of the stats query) is asked for once per query: on its first page when the filters are new, when 搜索
+ * applies the same filters again, or when no count is held (the first load failed: its retry counts). A sort or
+ * page-size change, paging and the way back to page 1 keep the count held (the server may answer without one).
  *
  * The summary is GET /teams/:id/usage for the same team, subtree flag and range. That endpoint knows no
  * member, model, request-id, response-id, stream or billing filter, so with any of them set there is no summary (`null`).
  */
 export function teamUsageSource(ownTeamId: () => number): UsageSource<TeamUsageFilterValues> {
   const teamOf = (f: TeamUsageFilterValues): number => f.team ?? ownTeamId()
+  /** The count held, and for which filters (`undefined`: the server answered without one). */
   let counted: { query: string; total: number | undefined } | null = null
+  /** The sort and page size of the list's last applied query (the export's reads are not the list's). */
+  let shown = ''
   return {
     scope: 'team',
     paging: 'cursor',
@@ -191,14 +196,20 @@ export function teamUsageSource(ownTeamId: () => number): UsageSource<TeamUsageF
     columns: ['member', 'team', 'response'],
     async list(q) {
       const query = JSON.stringify(q.filters)
-      const first = q.cursor === null
+      const view = `${q.sort.order}|${q.pageSize}`
+      const held = counted?.query === query ? counted : null
+      // An applied query (`fresh`) with the sort and page size already shown is 搜索 / 重置 of the same filters;
+      // with others, a sort or page-size change, which leaves the count as it is.
+      const resorted = q.fresh === true && view !== shown
+      if (q.fresh) shown = view
+      const recount = q.cursor === null && (!held || (q.fresh === true && !resorted))
       const res = await listTeamUsageRecords(
         teamOf(q.filters),
-        { ...toTeamRecordParams(q.filters), sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100), with_total: first || undefined },
+        { ...toTeamRecordParams(q.filters), sort_order: q.sort.order, cursor: q.cursor ?? undefined, page_size: Math.min(q.pageSize, 100), with_total: recount || undefined },
         q.signal
       )
-      if (first || counted?.query !== query) counted = { query, total: first ? res.total : undefined }
-      const total = counted.total
+      if (recount) counted = { query, total: res.total }
+      const total = counted?.query === query ? counted.total : undefined
       return { items: res.items.map(fromTeamRecord), nextCursor: res.has_more && res.next_cursor ? res.next_cursor : null, ...(total === undefined ? {} : { total }) }
     },
     async stats(f, signal) {

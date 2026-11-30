@@ -229,6 +229,29 @@ describe('usage detail: 拼接回复 of a streamed response (the port of AIStack
     expect(section('stream-reply')!.querySelector('[data-test=copy-button]')).toBeNull()
   })
 
+  it('a reply longer than the view: its head, never half a character, marked as cut like a body', async () => {
+    await open()
+    const stored = await getUsageRecordBody(4007)
+    const chunk = (delta: object, finish: string | null) =>
+      `data: ${JSON.stringify({ id: 'chatcmpl-big', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+    const cuts: number[] = []
+    // one character more in front moves the cut by one: one of the two falls inside an emoji's surrogate pair
+    for (const lead of ['', 'a']) {
+      const body = chunk({ role: 'assistant', content: lead + '😀'.repeat(600_000) }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n'
+      setMockFault({ method: 'GET', path: '/gatex/team/usage-records/:id/body', status: 200, body: { code: 0, message: 'success', data: { ...stored, response_body: body, response_body_bytes: new TextEncoder().encode(body).length } }, times: 1 })
+      await detail(6)
+      const shown = payload('stream-reply')!
+      expect(shown.endsWith('\n…')).toBe(true)
+      const text = shown.slice(0, -'\n…'.length)
+      const last = text.charCodeAt(text.length - 1)
+      expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+      expect(section('stream-reply')!.querySelector('[data-test=body-clipped]')).not.toBeNull()
+      cuts.push(text.length)
+      await closeDrawer()
+    }
+    expect(cuts.sort((a, b) => a - b)).toEqual([BODY_DISPLAY_LIMIT - 1, BODY_DISPLAY_LIMIT])
+  })
+
   it('Anthropic messages: the message with its thinking block and its text block', async () => {
     await open()
     await detail(1)

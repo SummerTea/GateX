@@ -24,7 +24,7 @@
           <h3 class="mb-2 text-emphasis font-semibold text-fg"><span data-test="section-title">{{ s.title }}</span></h3>
           <p v-if="reply!.incomplete" class="mb-2 text-caption text-warning-600" data-test="reply-incomplete">{{ t('usage.body.replyIncomplete') }}</p>
           <p v-if="s.clipped" class="mb-2 text-caption text-fg-muted" data-test="body-clipped">{{ t('usage.body.clippedReply') }}</p>
-          <pre v-if="reply!.response" class="whitespace-pre-wrap break-words rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text }}</pre>
+          <pre v-if="reply!.response" class="whitespace-pre-wrap break-words rounded-md bg-canvas p-4 font-mono text-caption text-fg" data-test="call-payload">{{ s.text }}<template v-if="s.clipped">{{ '\n…' }}</template></pre>
           <p v-else class="text-body text-fg-muted" data-test="reply-empty">{{ t('usage.body.replyEmpty') }}</p>
         </template>
 
@@ -69,7 +69,7 @@ import { CopyButton } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import type { BodyState } from './callBody'
 import { assembleCallStreamReply } from './callStreamReply'
-import { BODY_DISPLAY_LIMIT, renderPayload, renderPayloadBounded, sortedHeaders } from './payload'
+import { BODY_DISPLAY_LIMIT, head, renderPayload, renderPayloadBounded, sortedHeaders, utf8Length } from './payload'
 import { downloadText } from './usageExport'
 import { bytesLabel } from './usageLabels'
 
@@ -141,10 +141,6 @@ interface Section {
   omitted: string
 }
 
-const encoder = new TextEncoder()
-/** Bytes the stored text takes (the server counts the body in bytes, not characters). */
-const utf8Length = (s: string): number => encoder.encode(s).length
-
 /**
  * The most of a streamed response the 拼接回复 is assembled from. Beyond it the reply is made from the first part
  * and marked incomplete, like a body the store cut off.
@@ -168,7 +164,7 @@ const reply = computed(() => {
   if (!b?.stream) return null
   const body = b.response_body ?? ''
   const cut = body.length > REPLY_INPUT_LIMIT
-  return assembleCallStreamReply(cut ? body.slice(0, REPLY_INPUT_LIMIT) : body, b.response_body_truncated || cut)
+  return assembleCallStreamReply(cut ? head(body, REPLY_INPUT_LIMIT) : body, b.response_body_truncated || cut)
 })
 
 const sections = computed<Section[]>(() => {
@@ -184,7 +180,7 @@ const sections = computed<Section[]>(() => {
   const r = reply.value
   // The reply is an object made from at most REPLY_INPUT_LIMIT of the stream; its view is bounded like a body's.
   const replyText = r ? renderPayload(r.response) : null
-  const replyView = { text: replyText === null ? null : replyText.slice(0, BODY_DISPLAY_LIMIT), clipped: (replyText?.length ?? 0) > BODY_DISPLAY_LIMIT }
+  const replyView = { text: replyText === null ? null : head(replyText, BODY_DISPLAY_LIMIT), clipped: (replyText?.length ?? 0) > BODY_DISPLAY_LIMIT }
   return [
     headers('request-header', t('usage.body.section.requestHeader'), b.request_header),
     body('request', t('usage.body.section.requestBody'), b.request_body ?? '', b.request_body_bytes, b.request_body_truncated === true),

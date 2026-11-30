@@ -108,10 +108,11 @@
         @update:model-value="(v) => draft({ account: num(v) })"
       />
     </template>
+    <!-- 套餐 and 分组 are one dimension (the group): with both in a URL 套餐 applies, so 分组 shows nothing picked. -->
     <template #field-group>
       <GxSelect
         :aria-label="t('usageAll.filter.group')"
-        :model-value="filters.group"
+        :model-value="filters.package === null ? filters.group : null"
         :options="groupOptions"
         :placeholder="t('usageAll.filter.group')"
         searchable="auto"
@@ -222,7 +223,7 @@ const fields = computed<FitField[]>(() => [
   { key: 'stream', active: f.value.stream !== '' },
   { key: 'package', active: f.value.package !== null },
   { key: 'account', active: f.value.account !== null },
-  { key: 'group', active: f.value.group !== null },
+  { key: 'group', active: f.value.group !== null && f.value.package === null },
   { key: 'type', active: f.value.type !== '' },
   { key: 'billing', active: f.value.billing !== '' },
   { key: 'mode', active: f.value.mode !== '' },

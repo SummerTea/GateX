@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BODY_DISPLAY_LIMIT, formatJson, formatJsonPrefix, renderPayload, renderPayloadBounded, sortedHeaders } from '../payload'
+import { BODY_DISPLAY_LIMIT, formatJson, formatJsonPrefix, head, renderPayload, renderPayloadBounded, sortedHeaders, utf8Length } from '../payload'
 
 describe('renderPayload (AIStack admin/call-details renderPayload)', () => {
   it('nothing, an empty or blank text and an object without a key are 无数据 (null)', () => {
@@ -155,5 +155,19 @@ describe('a large body is shown in part (renderPayloadBounded / formatJsonPrefix
     // a stream (not JSON) is cut the same way
     const sse = 'data: {"x":1}\n\n'.repeat(1_400_000)
     expect(renderPayloadBounded(sse)).toEqual({ text: sse.slice(0, BODY_DISPLAY_LIMIT), clipped: true })
+  })
+})
+
+describe('the size of a body and where it is cut', () => {
+  it('utf8Length counts the bytes TextEncoder would give, without encoding', () => {
+    const enc = new TextEncoder()
+    for (const s of ['', 'abc', 'é', '中文', '😀', 'a😀b中', '\ud83d', '\ude00x', '\ud83dx', 'x\ud83d', '{"k":"值 🙂"}'.repeat(50)]) expect([s, utf8Length(s)]).toEqual([s, enc.encode(s).length])
+  })
+
+  it('head never splits a surrogate pair', () => {
+    expect(head('ab😀', 3)).toBe('ab')
+    expect(head('ab😀', 4)).toBe('ab😀')
+    expect(head('abc', 2)).toBe('ab')
+    expect(head('abc', 9)).toBe('abc')
   })
 })

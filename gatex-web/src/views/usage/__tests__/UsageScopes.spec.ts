@@ -274,6 +274,38 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
     expect(totalCalls()).toHaveLength(1) // paging does not change the totals
   })
 
+  it('the count is asked once per query: the way back to page 1, a sort and a page size keep it; 搜索 and a filter change count again', async () => {
+    const { router } = await open('alice@gatex.dev', '/usage/team')
+    const idle = () => $('[data-test=usage-table]')!.getAttribute('aria-busy') === 'false'
+    const counted = () => recordCalls().map((c) => c.params.with_total === 1)
+    const shownTotal = () => $('[data-test=pagination-total]')?.textContent
+    const total = shownTotal()
+    expect(total).toMatch(/^共 \d+ 条$/)
+    click(pagerNext())
+    await waitFor(() => recordCalls().length === 2 && idle())
+    click(pagerPage(1)!)
+    await waitFor(() => recordCalls().length === 3 && idle())
+    // oldest first, and back
+    click($$('[data-test=usage-table] thead th')[0])
+    await waitFor(() => recordCalls().length === 4 && idle())
+    expect(recordCalls()[3].params.sort_order).toBe('asc')
+    click($$('[data-test=usage-table] thead th')[0])
+    await waitFor(() => recordCalls().length === 5 && idle())
+    // a page size (the URL key the page-size select writes)
+    await router.push({ query: { ...router.currentRoute.value.query, page_size: '50' } })
+    await waitFor(() => recordCalls().length === 6 && idle())
+    expect(recordCalls()[5].params.page_size).toBe(50)
+    expect(counted()).toEqual([true, false, false, false, false, false])
+    expect(shownTotal()).toBe(total)
+
+    click($('[data-test=qf-search]'))
+    await waitFor(() => recordCalls().length === 7 && idle())
+    setInput($<HTMLInputElement>('[data-test=request-filter]'), 'req_4_0002')
+    click($('[data-test=qf-search]'))
+    await waitFor(() => recordCalls().length === 8 && idle())
+    expect(counted().slice(6)).toEqual([true, true])
+  })
+
   it('a query that takes too long (503 GATEX_USAGE_QUERY_TIMEOUT) says to narrow the range or the filters, with retry', async () => {
     await open('alice@gatex.dev', '/usage/team?subtree=1', 0, () =>
       setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage-records', status: 503, body: { code: 503, message: 'the query took too long; narrow the time range or the filters', reason: 'GATEX_USAGE_QUERY_TIMEOUT' }, times: 1 })

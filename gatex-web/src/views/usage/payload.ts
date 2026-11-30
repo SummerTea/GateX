@@ -35,10 +35,28 @@ export function renderPayload(payload: unknown): string | null {
 export const BODY_DISPLAY_LIMIT = 1024 * 1024
 
 /** `s` cut to at most `n` characters, never in the middle of a surrogate pair. */
-function head(s: string, n: number): string {
+export function head(s: string, n: number): string {
   if (s.length <= n) return s
   const code = s.charCodeAt(n - 1)
   return s.slice(0, code >= 0xd800 && code <= 0xdbff ? n - 1 : n)
+}
+
+/**
+ * The bytes `s` takes in UTF-8, counted without encoding it (a body can be some 20 MB; TextEncoder would allocate up
+ * to three times that). A lone surrogate counts as the three bytes of the U+FFFD it is encoded as.
+ */
+export function utf8Length(s: string): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
 }
 
 /**

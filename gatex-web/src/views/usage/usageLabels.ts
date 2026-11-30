@@ -23,13 +23,13 @@ export function keyLabel(r: Pick<UsageRecord, 'api_key' | 'api_key_id'>): string
   return r.api_key ? decodeEntities(r.api_key.name) : `#${r.api_key_id}`
 }
 
-/** A member by name, else by e-mail; `-` when the member row is gone. */
-export function memberLabel(m: { display_name: string; email: string } | null | undefined): string {
-  return m ? m.display_name || m.email || '-' : '-'
-}
-
 /** What a list cell shows for a value it does not have (AIStack's em dash). */
 export const NONE = '—'
+
+/** A member by name, else by e-mail; — when the member row is gone. */
+export function memberLabel(m: { display_name: string; email: string } | null | undefined): string {
+  return m ? m.display_name || m.email || NONE : NONE
+}
 
 /** AIStack displayTraceID: a request id without the `client:` prefix the gateway puts in front of the client's own. */
 export const traceId = (id: string | null | undefined): string => (id?.startsWith('client:') ? id.slice('client:'.length) : (id ?? ''))
@@ -63,8 +63,11 @@ export function providerLabel(r: Pick<UsageRecord, 'account'>): string {
 /** 是 / 否 of the stream flag. */
 export const streamLabel = (r: Pick<UsageRecord, 'stream'>): string => i18n.global.t(r.stream ? 'usageAll.yes' : 'usageAll.no')
 
-/** AIStack's latency cells: `8291ms`, `-` when not recorded. */
-export const latencyLabel = (ms: number | null | undefined): string => (ms === null || ms === undefined || !Number.isFinite(ms) ? '-' : `${Math.round(ms)}ms`)
+/** AIStack's latency cells: `8291ms`, — when not recorded. */
+export const latencyLabel = (ms: number | null | undefined): string => (ms === null || ms === undefined || !Number.isFinite(ms) ? NONE : `${Math.round(ms)}ms`)
+
+/** 首 Token 延迟 (AIStack): `-` for a call that did not stream (there is no first token to wait for), else latencyLabel. */
+export const ttftLabel = (r: Pick<UsageRecord, 'stream' | 'first_token_ms'>): string => (r.stream ? latencyLabel(r.first_token_ms) : '-')
 
 /** `1.2 KB` / `340 字节`: the size of a stored body. */
 export function bytesLabel(n: number): string {

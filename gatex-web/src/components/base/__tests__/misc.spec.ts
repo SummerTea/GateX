@@ -40,6 +40,25 @@ describe('GxTooltip', () => {
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
     Object.defineProperty(window, 'scrollX', { value: 0, configurable: true })
   })
+
+  it('the keyboard opens it like the pointer: focus on the trigger shows it, focus leaving or Esc hides it', async () => {
+    const w = mountReal(GxTooltip, { props: { content: 'tip' }, slots: { trigger: '<span tabindex="0" data-test="tip-trigger">i</span>' } })
+    const tip = () => document.querySelector<HTMLElement>('[role="tooltip"]')!
+    const trigger = $('[data-test=tip-trigger]')!
+    trigger.focus()
+    await flush()
+    expect(tip().style.display).not.toBe('none')
+    trigger.blur()
+    await flush()
+    expect(tip().style.display).toBe('none')
+    trigger.focus()
+    await flush()
+    expect(tip().style.display).not.toBe('none')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flush()
+    expect(tip().style.display).toBe('none')
+    w.unmount()
+  })
 })
 
 describe('GxSkeleton', () => {

@@ -109,14 +109,15 @@
         <span v-else-if="c.key === 'duration'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.duration_ms) }}</span>
 
         <!-- All the input (the cache included) and the output; a call that used the cache adds its mix (命中 / 写入 /
-             未缓存) and its hit rate on a second line. The split is on hover. -->
-        <span v-else-if="c.key === 'tokens'" class="flex min-w-0 flex-col gap-0.5" data-test="tokens-cell">
+             未缓存) and its hit rate on a second line. The split is on hover and on focus (read out from the ⓘ's label).
+             As a card (below md) both lines sit at the right, with the other values. -->
+        <span v-else-if="c.key === 'tokens'" class="flex min-w-0 flex-col items-end gap-0.5 md:items-start" data-test="tokens-cell">
           <span class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-caption tabular-nums">
             <span data-test="tokens-in"><span class="text-fg-muted">↑</span>{{ formatNumber(cacheUsage(row).total) }}</span>
             <span data-test="tokens-out"><span class="text-fg-muted">↓</span>{{ formatNumber(row.output_tokens) }}</span>
             <GxTooltip width-class="w-64">
               <template #trigger>
-                <span tabindex="0" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="tokenSummary(row)" data-test="tokens-info"><GxIcon name="infoCircle" size="14px" /></span>
+                <span tabindex="0" role="img" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="tokenSummary(row)" data-test="tokens-info"><GxIcon name="infoCircle" size="14px" /></span>
               </template>
               <dl class="space-y-0.5 font-mono" data-test="tokens-breakdown">
                 <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4"><dt class="text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd>{{ v }}</dd></div>

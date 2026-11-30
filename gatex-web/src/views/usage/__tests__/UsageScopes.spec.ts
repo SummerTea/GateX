@@ -80,6 +80,11 @@ describe('调用明细: the scope switch per role', () => {
       ['团队', '/usage/team'],
       ['全平台', '/usage/all']
     ])
+    // AIStack's 120px items from sm up; below it each takes its content's width, so a phone holds all three
+    const items = $$('[data-test=usage-scope] [data-test=scope-item]').map((i) => i.className.split(/\s+/))
+    expect(items).toHaveLength(3)
+    for (const c of items) expect([c.includes('sm:min-w-[120px]'), c.includes('min-w-[120px]')]).toEqual([true, false])
+    expect($('[data-test=usage-scope]')!.className.split(/\s+/)).toContain('max-w-full')
     click($('[data-test=scope-all]'))
     await waitFor(() => platformCalls().length === 1)
     expect(router.currentRoute.value.path).toBe('/usage/all')

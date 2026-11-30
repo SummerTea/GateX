@@ -3,24 +3,32 @@
 // block or fail a gateway request: every overload or Elasticsearch failure ends
 // in a counted drop.
 //
+// The documents follow AIStack's gateway body log (sub2api-gateway-body-log):
+// the request metadata stays in PostgreSQL (usage_logs, ops_error_logs), the
+// bodies are here, joined by the client request id.
+//
 // What is stored
 //
 //   - One document per authenticated HTTP request on the gateway chains, in the
-//     daily index <index_prefix>-YYYY.MM.DD (completion date, UTC). WebSocket
-//     upgrades are not captured.
-//   - req_body is the body as the gateway forwarded it to the handler, not the
-//     bytes on the wire: a Content-Encoding is already decoded (req_bytes is
-//     the decoded size), a UTF-8 BOM is stripped, and for composite groups the
-//     model has already been rewritten to the upstream model.
+//     monthly index of index_pattern (default sub2api-gateway-body-log-{yyyy.mm},
+//     the month of the document's @timestamp in UTC). The document id is the
+//     bare client request id (usage_logs.request_id without "client:",
+//     ops_error_logs.client_request_id). WebSocket upgrades are not captured.
+//   - request_body is the body as the gateway forwarded it to the handler, not
+//     the bytes on the wire: a Content-Encoding is already decoded
+//     (request_body_bytes is the decoded size), a UTF-8 BOM is stripped, and for
+//     composite groups the model has already been rewritten to the upstream model.
 //   - Bodies are stored verbatim up to max_request_bytes / max_response_bytes;
 //     binary and multipart bodies, and every body of the routes in
 //     bodyDeniedRoutes, are replaced by their size and body_omitted_reason.
 //   - Headers are an allowlist; credentials are never written.
+//   - Tokens and cost are not stored here: PostgreSQL is the source of truth.
 //
-// Retention is not managed here. GateX creates no ILM/ISM policy: the operator
-// attaches one to <index_prefix>-* (30 days is the recommended retention). With
-// es.manage_template=false GateX does not PUT the index template either, and
-// the operator must provide a mapping that does not index the bodies.
+// Retention: the platform administrator sets it on the 系统设置 page (on by
+// default, 7 days, like AIStack); every day at 02:00 Beijing time one GateX
+// instance deletes the documents older than that (retention.go). With
+// es.manage_template=false GateX does not PUT the index template, and the
+// operator must provide a mapping that does not index the bodies.
 package reqlog
 
 import (
@@ -39,17 +47,20 @@ import (
 const (
 	keyPrefix = "gatex.request_log."
 
-	KeyEnabled             = keyPrefix + "enabled"
-	KeyESURL               = keyPrefix + "es.url"
-	KeyESUsername          = keyPrefix + "es.username"
-	KeyESPassword          = keyPrefix + "es.password"
-	KeyESAPIKey            = keyPrefix + "es.api_key"
-	KeyESTLSSkipVerify     = keyPrefix + "es.tls_skip_verify"
-	KeyESCAFile            = keyPrefix + "es.ca_file"
-	KeyESProxyURL          = keyPrefix + "es.proxy_url"
-	KeyESManageTemplate    = keyPrefix + "es.manage_template"
-	KeyESNumberOfReplicas  = keyPrefix + "es.number_of_replicas"
-	KeyIndexPrefix         = keyPrefix + "index_prefix"
+	KeyEnabled            = keyPrefix + "enabled"
+	KeyESURL              = keyPrefix + "es.url"
+	KeyESUsername         = keyPrefix + "es.username"
+	KeyESPassword         = keyPrefix + "es.password"
+	KeyESAPIKey           = keyPrefix + "es.api_key"
+	KeyESTLSSkipVerify    = keyPrefix + "es.tls_skip_verify"
+	KeyESCAFile           = keyPrefix + "es.ca_file"
+	KeyESProxyURL         = keyPrefix + "es.proxy_url"
+	KeyESManageTemplate   = keyPrefix + "es.manage_template"
+	KeyESNumberOfReplicas = keyPrefix + "es.number_of_replicas"
+	KeyIndexPattern       = keyPrefix + "index_pattern"
+	// KeyLegacyIndexPrefix is the daily-index prefix of earlier versions. It is
+	// no longer read: GateX writes and reads index_pattern only (see warnAtStartup).
+	KeyLegacyIndexPrefix   = keyPrefix + "index_prefix"
 	KeyQueueSize           = keyPrefix + "queue_size"
 	KeyMaxRequestBytes     = keyPrefix + "max_request_bytes"
 	KeyMaxResponseBytes    = keyPrefix + "max_response_bytes"
@@ -73,21 +84,24 @@ type ESConfig struct {
 	// prompts and credentials never travel through an egress proxy by accident.
 	ProxyURL string
 	// ManageTemplate (default true) lets GateX PUT the index template of
-	// <index_prefix>-*. When false the operator owns the mapping.
+	// index pattern. When false the operator owns the mapping.
 	ManageTemplate bool
 	// NumberOfReplicas, when set, is written to the index template as
 	// index.number_of_replicas. Nil (the default) sends no setting at all, so
 	// Elasticsearch's own default (1) applies. A single-node cluster needs 0, or
 	// its indices stay yellow. Ignored when ManageTemplate is false. It applies to
-	// indices created after the template is written (from the next day's index).
+	// indices created after the template is written (from the next month's index).
 	NumberOfReplicas *int
 }
 
 // Config is the request-log configuration. It holds credentials: never log it.
 type Config struct {
-	Enabled             bool
-	ES                  ESConfig
-	IndexPrefix         string
+	Enabled bool
+	ES      ESConfig
+	// IndexPattern names the index, AIStack's convention: a lowercase prefix
+	// ending in "-" and the placeholder {yyyy.mm}, the month of the document's
+	// @timestamp (UTC). Default sub2api-gateway-body-log-{yyyy.mm}.
+	IndexPattern        string
 	QueueSize           int
 	MaxRequestBytes     int
 	MaxResponseBytes    int
@@ -102,13 +116,21 @@ type Config struct {
 	// ReadTimeout bounds one document read (default 5s). It is not read from
 	// configuration; tests shorten it.
 	ReadTimeout time.Duration
+	// legacyPrefix: index_prefix is set (it is ignored; a warning says so).
+	legacyPrefix bool
 }
+
+// DefaultIndexPattern is AIStack's default body-log index pattern.
+const DefaultIndexPattern = "sub2api-gateway-body-log-{yyyy.mm}"
+
+// monthPlaceholder is the one placeholder of an index pattern.
+const monthPlaceholder = "{yyyy.mm}"
 
 // DefaultConfig is the configuration with nothing set: the feature is off.
 func DefaultConfig() Config {
 	return Config{
 		ES:                  ESConfig{ManageTemplate: true},
-		IndexPrefix:         "gatex-reqlog",
+		IndexPattern:        DefaultIndexPattern,
 		QueueSize:           2048,
 		MaxRequestBytes:     256 << 10,
 		MaxResponseBytes:    256 << 10,
@@ -145,9 +167,10 @@ func LoadConfig(v *viper.Viper) Config {
 		}
 		c.ES.NumberOfReplicas = &n
 	}
-	if v.IsSet(KeyIndexPrefix) {
-		c.IndexPrefix = strings.TrimSpace(v.GetString(KeyIndexPrefix))
+	if v.IsSet(KeyIndexPattern) {
+		c.IndexPattern = strings.TrimSpace(v.GetString(KeyIndexPattern))
 	}
+	c.legacyPrefix = v.IsSet(KeyLegacyIndexPrefix) && strings.TrimSpace(v.GetString(KeyLegacyIndexPrefix)) != ""
 	if v.IsSet(KeyQueueSize) {
 		c.QueueSize = v.GetInt(KeyQueueSize)
 	}
@@ -207,11 +230,11 @@ func (c *Config) validate() error {
 	if n := c.ES.NumberOfReplicas; n != nil && (*n < 0 || *n > maxReplicas) {
 		return fmt.Errorf("es.number_of_replicas must be a whole number between 0 and %d", maxReplicas)
 	}
-	if c.IndexPrefix == "" {
-		c.IndexPrefix = d.IndexPrefix
+	if c.IndexPattern == "" {
+		c.IndexPattern = d.IndexPattern
 	}
-	if !validIndexPrefix(c.IndexPrefix) {
-		return fmt.Errorf("index_prefix %q is not a valid index name prefix", c.IndexPrefix)
+	if !validIndexPattern(c.IndexPattern) {
+		return fmt.Errorf("index_pattern %q must be a lowercase prefix ending in \"-\" followed by %s", c.IndexPattern, monthPlaceholder)
 	}
 	c.QueueSize = clampInt(c.QueueSize, d.QueueSize, 1, maxQueueSize)
 	c.MaxRequestBytes = clampInt(c.MaxRequestBytes, d.MaxRequestBytes, 1, maxBodyCapBytes)
@@ -263,6 +286,13 @@ func clampInt(v, def, lo, hi int) int {
 		v = def
 	}
 	return min(max(v, lo), hi)
+}
+
+// validIndexPattern accepts AIStack's monthly patterns:
+// [a-z0-9][a-z0-9._-]*-{yyyy.mm} (the same rule as AIStack's retention).
+func validIndexPattern(p string) bool {
+	prefix, ok := strings.CutSuffix(p, monthPlaceholder)
+	return ok && strings.HasSuffix(prefix, "-") && validIndexPrefix(prefix)
 }
 
 // validIndexPrefix accepts lowercase index name prefixes: [a-z0-9][a-z0-9._-]*.

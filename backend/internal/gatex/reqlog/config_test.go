@@ -27,7 +27,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	c := LoadConfig(newViper())
 	require.Equal(t, DefaultConfig(), c)
 	require.False(t, c.Enabled, "off by default")
-	require.Equal(t, "gatex-reqlog", c.IndexPrefix)
+	require.Equal(t, "sub2api-gateway-body-log-{yyyy.mm}", c.IndexPattern, "AIStack's default index")
 	require.Equal(t, 2048, c.QueueSize)
 	require.Equal(t, 262144, c.MaxRequestBytes)
 	require.Equal(t, 262144, c.MaxResponseBytes)
@@ -81,7 +81,9 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	t.Setenv("GATEX_REQUEST_LOG_ES_CA_FILE", "/etc/ca.pem")
 	t.Setenv("GATEX_REQUEST_LOG_ES_PROXY_URL", " http://proxy.internal:3128/ ")
 	t.Setenv("GATEX_REQUEST_LOG_ES_MANAGE_TEMPLATE", "false")
-	t.Setenv("GATEX_REQUEST_LOG_INDEX_PREFIX", "acme")
+	t.Setenv("GATEX_REQUEST_LOG_INDEX_PATTERN", " acme-{yyyy.mm} ")
+	// The daily-index prefix of earlier versions is noticed (a warning) and ignored.
+	t.Setenv("GATEX_REQUEST_LOG_INDEX_PREFIX", "gatex-reqlog")
 	t.Setenv("GATEX_REQUEST_LOG_QUEUE_SIZE", "16")
 	t.Setenv("GATEX_REQUEST_LOG_MAX_REQUEST_BYTES", "1000")
 	t.Setenv("GATEX_REQUEST_LOG_MAX_RESPONSE_BYTES", "2000")
@@ -95,9 +97,9 @@ func TestLoadConfigFromEnv(t *testing.T) {
 		Enabled: true,
 		ES: ESConfig{URL: "https://es.internal:9200/", Username: "elastic", Password: "pw", APIKey: "key",
 			TLSSkipVerify: true, CAFile: "/etc/ca.pem", ProxyURL: "http://proxy.internal:3128/", ManageTemplate: false},
-		IndexPrefix: "acme", QueueSize: 16, MaxRequestBytes: 1000, MaxResponseBytes: 2000,
+		IndexPattern: "acme-{yyyy.mm}", QueueSize: 16, MaxRequestBytes: 1000, MaxResponseBytes: 2000,
 		InflightBudgetBytes: 3000, FlushInterval: 250 * time.Millisecond, BulkMaxBytes: 100000, CaptureErrors: false,
-		TeamAdminRead: true,
+		TeamAdminRead: true, legacyPrefix: true,
 	}, c)
 	require.NoError(t, c.validate())
 	require.Equal(t, "https://es.internal:9200", c.ES.URL, "the trailing slash is dropped")
@@ -178,11 +180,13 @@ func TestNewRefusesUnusableConfig(t *testing.T) {
 	c := DefaultConfig()
 	c.Enabled = true
 	c.ES.URL = "http://127.0.0.1:9200"
-	c.IndexPrefix = "Bad Prefix*"
-	_, err = New(c, nil)
-	require.ErrorContains(t, err, "index_prefix")
+	for _, bad := range []string{"Bad Prefix*", "acme", "acme-", "acme{yyyy.mm}", "acme-{yyyy.mm}-x", "-acme-{yyyy.mm}", "acme-{yyyy.mm.dd}"} {
+		c.IndexPattern = bad
+		_, err = New(c, nil)
+		require.ErrorContains(t, err, "index_pattern", bad)
+	}
 
-	c.IndexPrefix = ""
+	c.IndexPattern = ""
 	c.ES.CAFile = filepath.Join(t.TempDir(), "missing.pem")
 	_, err = New(c, nil)
 	require.ErrorContains(t, err, "es.ca_file")
@@ -200,7 +204,7 @@ func TestValidateClampsSizes(t *testing.T) {
 	require.NoError(t, c.validate())
 	d := DefaultConfig()
 	require.Equal(t, "http://127.0.0.1:9200/es", c.ES.URL, "a path prefix is kept")
-	require.Equal(t, d.IndexPrefix, c.IndexPrefix)
+	require.Equal(t, d.IndexPattern, c.IndexPattern)
 	require.Equal(t, d.QueueSize, c.QueueSize)
 	require.Equal(t, d.MaxRequestBytes, c.MaxRequestBytes)
 	require.Equal(t, maxBodyCapBytes, c.MaxResponseBytes)

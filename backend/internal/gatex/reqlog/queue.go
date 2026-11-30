@@ -251,6 +251,10 @@ func (s *Service) warnAtStartup() {
 	}
 	if !s.cfg.ES.ManageTemplate {
 		s.log.Warn("gatex reqlog: es.manage_template is off: the index template is not installed by GateX; make sure the mapping of the index pattern does not index bodies",
-			"pattern", s.cfg.IndexPrefix+"-*")
+			"pattern", s.indexWildcard())
+	}
+	if s.cfg.legacyPrefix {
+		s.log.Warn("gatex reqlog: index_prefix is no longer used: documents go to the monthly indices of index_pattern, and the old daily indices are not read; delete them when they are no longer needed",
+			"index_pattern", s.cfg.IndexPattern)
 	}
 }

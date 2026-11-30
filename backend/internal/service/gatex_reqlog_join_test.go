@@ -17,8 +17,9 @@ import (
 )
 
 // TestGatexRequestLogIDJoinsUsageRequestID pins the join key of the GateX
-// request log: for a plain forwarded request the document id computed by
-// reqlog equals what the real resolver writes to usage_logs.request_id.
+// request log: the document id is the bare client request id
+// (ops_error_logs.client_request_id), and for a plain forwarded request
+// "client:" + it is what the real resolver writes to usage_logs.request_id.
 func TestGatexRequestLogIDJoinsUsageRequestID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var ctx context.Context
@@ -33,12 +34,16 @@ func TestGatexRequestLogIDJoinsUsageRequestID(t *testing.T) {
 
 	docID, ok := reqlog.DocumentID(ctx)
 	require.True(t, ok)
-	require.Equal(t, "client:"+clientRequestID, docID)
+	require.Equal(t, clientRequestID, docID)
 
 	// Plain forward paths: no upstream id, or an ordinary upstream id. The
 	// context id wins and the usage row joins the document.
 	for _, upstream := range []string{"", "  ", "req_0123456789", "chatcmpl-abc"} {
-		require.Equal(t, docID, service.GatexResolveUsageBillingRequestID(ctx, upstream), "upstream id %q", upstream)
+		usageID := service.GatexResolveUsageBillingRequestID(ctx, upstream)
+		require.Equal(t, "client:"+docID, usageID, "upstream id %q", upstream)
+		joined, ok := reqlog.UsageDocumentID(usageID)
+		require.True(t, ok)
+		require.Equal(t, docID, joined)
 	}
 
 	// Forced ids win over the context: these usage rows have no document.
@@ -51,7 +56,8 @@ func TestGatexRequestLogIDJoinsUsageRequestID(t *testing.T) {
 	} {
 		got := service.GatexResolveUsageBillingRequestID(ctx, forced)
 		require.Equal(t, forced, got)
-		require.NotEqual(t, docID, got, forced)
+		_, ok := reqlog.UsageDocumentID(got)
+		require.False(t, ok, forced)
 	}
 
 	// No client request id in the context: reqlog writes no document at all.

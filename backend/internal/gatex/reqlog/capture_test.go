@@ -84,27 +84,29 @@ func TestCaptureJSONRoundTrip(t *testing.T) {
 	d := es.waitDocs(1)[0]
 	id, _ := ctxID.Load().(string)
 	require.NotEmpty(t, id)
-	// The id is the one the usage row gets: "client:" + ClientRequestID.
-	require.Equal(t, "client:"+id, d.id)
+	// The id is the bare ClientRequestID (ops_error_logs.client_request_id);
+	// the usage row gets "client:" + it.
+	require.Equal(t, id, d.id)
 	require.Equal(t, id, rep.header.Get("X-Client-Request-ID"))
-	require.Equal(t, d.id, d.str("request_id"))
+	require.Equal(t, d.id, d.str("client_request_id"))
+	require.Equal(t, d.str("@timestamp"), d.str("created_at"), "AIStack readers sort on either")
 
 	require.Equal(t, testUserID, d.num("user_id"))
 	require.Equal(t, testAPIKeyID, d.num("api_key_id"))
 	require.Equal(t, testGroupID, d.num("group_id"))
 	require.Equal(t, http.MethodPost, d.str("method"))
 	require.Equal(t, "/v1/messages", d.str("path"))
-	require.EqualValues(t, http.StatusOK, d.num("status"))
+	require.EqualValues(t, http.StatusOK, d.num("status_code"))
 	require.False(t, d.flag("stream"))
 	require.False(t, d.flag("client_aborted"))
-	require.Equal(t, "application/json", d.str("req_content_type"))
-	require.Equal(t, string(reqBody), d.str("req_body"), "bodies are stored verbatim")
-	require.EqualValues(t, len(reqBody), d.num("req_bytes"))
-	require.False(t, d.flag("req_truncated"))
-	require.Equal(t, respBody, d.str("resp_body"))
-	require.EqualValues(t, len(respBody), d.num("resp_bytes"))
-	require.False(t, d.flag("resp_truncated"))
-	require.NotContains(t, d.src, "resp_tail")
+	require.Equal(t, "application/json", d.str("request_content_type"))
+	require.Equal(t, string(reqBody), d.str("request_body"), "bodies are stored verbatim")
+	require.EqualValues(t, len(reqBody), d.num("request_body_bytes"))
+	require.False(t, d.flag("request_body_truncated"))
+	require.Equal(t, respBody, d.str("response_body"))
+	require.EqualValues(t, len(respBody), d.num("response_body_bytes"))
+	require.False(t, d.flag("response_body_truncated"))
+	require.NotContains(t, d.src, "response_body_tail")
 	require.NotContains(t, d.src, "body_omitted_reason")
 	require.GreaterOrEqual(t, d.num("duration_ms"), int64(0))
 
@@ -115,14 +117,14 @@ func TestCaptureJSONRoundTrip(t *testing.T) {
 	require.Equal(t, time.UTC, completed.Location())
 	require.False(t, startedAt.After(completed))
 	require.WithinDuration(t, started, completed, 5*time.Second)
-	require.Equal(t, DefaultConfig().IndexPrefix+"-"+completed.Format("2006.01.02"), d.index)
+	require.Equal(t, "sub2api-gateway-body-log-"+completed.Format("2006.01"), d.index, "AIStack's monthly index")
 
-	reqHeaders, _ := d.src["req_headers"].(map[string]any)
+	reqHeaders, _ := d.src["request_header"].(map[string]any)
 	require.Equal(t, "application/json", reqHeaders["content-type"])
 	require.Equal(t, "2023-06-01", reqHeaders["anthropic-version"])
 	require.Equal(t, "python", reqHeaders["x-stainless-lang"])
 	require.Equal(t, "test-agent/1.0", reqHeaders["user-agent"])
-	respHeaders, _ := d.src["resp_headers"].(map[string]any)
+	respHeaders, _ := d.src["response_header"].(map[string]any)
 	require.Equal(t, "application/json", respHeaders["content-type"])
 	require.Equal(t, "upstream-req-1", respHeaders["x-request-id"])
 	require.Equal(t, id, respHeaders["x-client-request-id"])
@@ -176,18 +178,18 @@ func TestCaptureSSEHeadAndTail(t *testing.T) {
 
 			d := es.waitDocs(1)[0]
 			require.True(t, d.flag("stream"))
-			require.EqualValues(t, total, d.num("resp_bytes"))
-			require.Equal(t, string(full[:min(total, limit)]), d.str("resp_body"))
-			require.Equal(t, total > limit, d.flag("resp_truncated"))
+			require.EqualValues(t, total, d.num("response_body_bytes"))
+			require.Equal(t, string(full[:min(total, limit)]), d.str("response_body"))
+			require.Equal(t, total > limit, d.flag("response_body_truncated"))
 			if total <= limit {
-				require.NotContains(t, d.src, "resp_tail")
+				require.NotContains(t, d.src, "response_body_tail")
 				return
 			}
 			wantTail := full[limit:]
 			if len(wantTail) > tailBytes {
 				wantTail = wantTail[len(wantTail)-tailBytes:]
 			}
-			require.Equal(t, string(wantTail), d.str("resp_tail"))
+			require.Equal(t, string(wantTail), d.str("response_body_tail"))
 		})
 	}
 }
@@ -260,13 +262,13 @@ func TestCaptureTruncation(t *testing.T) {
 	require.EqualValues(t, len(reqBody), seen.Load(), "the handler must still see the whole request body")
 
 	d := es.waitDocs(1)[0]
-	require.Equal(t, string(reqBody[:100]), d.str("req_body"))
-	require.EqualValues(t, len(reqBody), d.num("req_bytes"))
-	require.True(t, d.flag("req_truncated"))
-	require.Equal(t, respBody[:50], d.str("resp_body"))
-	require.EqualValues(t, len(respBody), d.num("resp_bytes"))
-	require.True(t, d.flag("resp_truncated"))
-	require.NotContains(t, d.src, "resp_tail", "the tail is kept for streams only")
+	require.Equal(t, string(reqBody[:100]), d.str("request_body"))
+	require.EqualValues(t, len(reqBody), d.num("request_body_bytes"))
+	require.True(t, d.flag("request_body_truncated"))
+	require.Equal(t, respBody[:50], d.str("response_body"))
+	require.EqualValues(t, len(respBody), d.num("response_body_bytes"))
+	require.True(t, d.flag("response_body_truncated"))
+	require.NotContains(t, d.src, "response_body_tail", "the tail is kept for streams only")
 	require.False(t, d.flag("stream"))
 }
 
@@ -289,14 +291,14 @@ func TestCaptureMultipartOmitsBody(t *testing.T) {
 	require.Equal(t, http.StatusOK, rep.status)
 
 	d := es.waitDocs(1)[0]
-	require.NotContains(t, d.src, "req_body")
-	require.NotContains(t, d.src, "resp_body")
+	require.NotContains(t, d.src, "request_body")
+	require.NotContains(t, d.src, "response_body")
 	require.Equal(t, "multipart", d.str("body_omitted_reason"))
-	require.EqualValues(t, size, d.num("req_bytes"))
-	require.EqualValues(t, 8, d.num("resp_bytes"))
-	require.Equal(t, mp.FormDataContentType(), d.str("req_content_type"))
-	require.False(t, d.flag("req_truncated"))
-	respHeaders, _ := d.src["resp_headers"].(map[string]any)
+	require.EqualValues(t, size, d.num("request_body_bytes"))
+	require.EqualValues(t, 8, d.num("response_body_bytes"))
+	require.Equal(t, mp.FormDataContentType(), d.str("request_content_type"))
+	require.False(t, d.flag("request_body_truncated"))
+	respHeaders, _ := d.src["response_header"].(map[string]any)
 	require.Equal(t, "image/png", respHeaders["content-type"])
 }
 
@@ -326,12 +328,12 @@ func TestCaptureBinaryBodies(t *testing.T) {
 	require.Equal(t, binary, rep.body)
 
 	for _, d := range es.waitDocs(4) {
-		require.NotContains(t, d.src, "req_body", d.str("path"))
-		require.NotContains(t, d.src, "resp_body", d.str("path"))
+		require.NotContains(t, d.src, "request_body", d.str("path"))
+		require.NotContains(t, d.src, "response_body", d.str("path"))
 		require.Equal(t, "binary", d.str("body_omitted_reason"), d.str("path"))
-		require.EqualValues(t, len(binary), d.num("req_bytes"))
-		require.EqualValues(t, len(binary), d.num("resp_bytes"))
-		require.False(t, d.flag("resp_truncated"))
+		require.EqualValues(t, len(binary), d.num("request_body_bytes"))
+		require.EqualValues(t, len(binary), d.num("response_body_bytes"))
+		require.False(t, d.flag("response_body_truncated"))
 	}
 }
 
@@ -376,8 +378,8 @@ func TestCaptureClientAbortedStream(t *testing.T) {
 	d := es.waitDocs(1)[0]
 	require.True(t, d.flag("client_aborted"))
 	require.True(t, d.flag("stream"))
-	require.True(t, strings.HasPrefix(d.str("resp_body"), "data: tick\n\n"))
-	require.Positive(t, d.num("resp_bytes"))
+	require.True(t, strings.HasPrefix(d.str("response_body"), "data: tick\n\n"))
+	require.Positive(t, d.num("response_body_bytes"))
 }
 
 func TestCaptureSkipsRequestsWithoutAPIKey(t *testing.T) {
@@ -451,9 +453,9 @@ func TestCaptureNeverWritesSecrets(t *testing.T) {
 
 	d := es.waitDocs(1)[0]
 	require.Equal(t, "/v1beta/models/gemini:generateContent", d.str("path"))
-	reqHeaders, _ := d.src["req_headers"].(map[string]any)
+	reqHeaders, _ := d.src["request_header"].(map[string]any)
 	require.Equal(t, "visible-agent", reqHeaders["user-agent"])
-	respHeaders, _ := d.src["resp_headers"].(map[string]any)
+	respHeaders, _ := d.src["response_header"].(map[string]any)
 	require.Equal(t, "req-visible", respHeaders["x-request-id"])
 
 	all := es.everything()
@@ -479,8 +481,8 @@ func TestCaptureErrorsSwitch(t *testing.T) {
 		gw := newGateway(t, s, handler)
 		require.Equal(t, http.StatusTooManyRequests, call(t, gw, http.MethodPost, "/fail", jsonHeader(), []byte(`{}`)).status)
 		d := es.waitDocs(1)[0]
-		require.EqualValues(t, http.StatusTooManyRequests, d.num("status"))
-		require.Equal(t, `{"error":"slow down"}`, d.str("resp_body"))
+		require.EqualValues(t, http.StatusTooManyRequests, d.num("status_code"))
+		require.Equal(t, `{"error":"slow down"}`, d.str("response_body"))
 	})
 	t.Run("off", func(t *testing.T) {
 		es := newFakeES(t)
@@ -510,9 +512,9 @@ func TestCaptureBudgetExhausted(t *testing.T) {
 	require.Equal(t, big, string(rep.body), "the client is served in full")
 	d := es.waitDocs(1)[0]
 	require.Equal(t, "budget", d.str("body_omitted_reason"))
-	require.NotContains(t, d.src, "resp_body")
-	require.NotContains(t, d.src, "req_body")
-	require.EqualValues(t, len(big), d.num("resp_bytes"))
+	require.NotContains(t, d.src, "response_body")
+	require.NotContains(t, d.src, "request_body")
+	require.EqualValues(t, len(big), d.num("response_body_bytes"))
 	require.EqualValues(t, 1, s.Stats().DroppedBudget)
 
 	// The budget was given back: a small request is captured again.
@@ -520,8 +522,8 @@ func TestCaptureBudgetExhausted(t *testing.T) {
 	rep = call(t, gw, http.MethodPost, "/small", jsonHeader(), []byte(`{"q":2}`))
 	require.Equal(t, "tiny", string(rep.body))
 	docs := es.waitDocs(2)
-	require.Equal(t, "tiny", docs[1].str("resp_body"))
-	require.Equal(t, `{"q":2}`, docs[1].str("req_body"))
+	require.Equal(t, "tiny", docs[1].str("response_body"))
+	require.Equal(t, `{"q":2}`, docs[1].str("request_body"))
 	require.EqualValues(t, 1, s.Stats().DroppedBudget)
 }
 
@@ -589,7 +591,7 @@ func TestTeeUnwrapAndResponseController(t *testing.T) {
 	require.True(t, unwrapOK.Load(), "Unwrap must return the wrapped writer")
 
 	d := es.waitDocs(1)[0]
-	require.Equal(t, "data: first\n\ndata: second\n\n", d.str("resp_body"))
+	require.Equal(t, "data: first\n\ndata: second\n\n", d.str("response_body"))
 }
 
 // TestCaptureWithCompactKeepaliveSwap runs upstream's compact SSE keepalive on
@@ -622,8 +624,8 @@ func TestCaptureWithCompactKeepaliveSwap(t *testing.T) {
 	require.True(t, strings.HasSuffix(body, "event: response.completed\ndata: {}\n\n"))
 
 	d := es.waitDocs(1)[0]
-	require.Equal(t, body, d.str("resp_body"), "the log holds exactly what the client received")
-	require.EqualValues(t, len(body), d.num("resp_bytes"))
+	require.Equal(t, body, d.str("response_body"), "the log holds exactly what the client received")
+	require.EqualValues(t, len(body), d.num("response_body_bytes"))
 	require.True(t, d.flag("stream"))
 }
 

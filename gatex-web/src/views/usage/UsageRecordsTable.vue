@@ -120,7 +120,8 @@
                 <span tabindex="0" role="img" class="inline-flex text-icon outline-none hover:text-brand-500 focus-visible:text-brand-500" :aria-label="tokenSummary(row)" data-test="tokens-info"><GxIcon name="infoCircle" size="14px" /></span>
               </template>
               <dl class="space-y-0.5 font-mono" data-test="tokens-breakdown">
-                <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4"><dt class="text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd>{{ v }}</dd></div>
+                <!-- The image tokens are already in the input and output above: set apart, for information. -->
+                <div v-for="[k, v] in tokenRows(row)" :key="k" class="flex justify-between gap-4" :class="k === firstImageKey(row) && 'mt-1 border-t border-white/10 pt-1'"><dt class="text-ink-300">{{ t(`usageAll.tokens.${k}`) }}</dt><dd>{{ v }}</dd></div>
               </dl>
             </GxTooltip>
           </span>
@@ -165,7 +166,7 @@ import { GxIcon } from '@/components/icons'
 import { cacheUsage, hitRateText, usedCache, type CacheUsage } from './cacheUsage'
 import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
-import { billingTypeLabel, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
+import { billingTypeLabel, imageParts, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
 
 /**
  * The call table of every scope (AIStack's call-details table): the columns the settings show, in their order and
@@ -216,17 +217,31 @@ const widthStyle = (k: UsageColumnKey) => {
   return { width: w, minWidth: w, maxWidth: w }
 }
 
-/** The split on hover (and, read out, the label of the ⓘ): the input by the cache, the output, the hit rate. */
-const tokenRows = (r: UsageRecord): Array<[string, string]> => {
+type Line = [string, string]
+const when = (on: boolean, line: Line): Line[] => (on ? [line] : [])
+
+/**
+ * The split on hover (and, read out, the label of the ⓘ): the input by the cache, the output, the hit rate; then,
+ * for information, the image tokens (already inside the input and output, so they change none of the above).
+ */
+const tokenRows = (r: UsageRecord): Line[] => {
   const c = cacheUsage(r)
+  const img = imageParts(r)
   return [
     ['uncached', formatNumber(c.uncached)],
     ['cacheRead', formatNumber(c.read)],
-    ...(c.write > 0 ? [['cacheWrite', formatNumber(c.write)] as [string, string]] : []),
+    ...when(c.write > 0, ['cacheWrite', formatNumber(c.write)]),
     ['totalInput', formatNumber(c.total)],
     ['output', formatNumber(r.output_tokens)],
-    ['hitRate', c.ratio === null ? NONE : `${hitRateText(c)} (${formatNumber(c.read)} / ${formatNumber(c.total)})`]
+    ['hitRate', c.ratio === null ? NONE : `${hitRateText(c)} (${formatNumber(c.read)} / ${formatNumber(c.total)})`],
+    ...when(img.inputTokens > 0, ['imageInput', formatNumber(img.inputTokens)]),
+    ...when(img.outputTokens > 0, ['imageOutput', formatNumber(img.outputTokens)])
   ]
+}
+/** The first image line of the split, set apart from the input above it. */
+const firstImageKey = (r: UsageRecord): string | null => {
+  const img = imageParts(r)
+  return img.inputTokens > 0 ? 'imageInput' : img.outputTokens > 0 ? 'imageOutput' : null
 }
 const tokenSummary = (r: UsageRecord) => tokenRows(r).map(([k, v]) => `${t(`usageAll.tokens.${k}`)} ${v}`).join('，')
 /** `缓存 99.9% · 写入 1,234`: the write only when there was one. */
@@ -238,15 +253,21 @@ const cacheSegments = (c: CacheUsage) => [
   { key: 'write', tokens: c.write, color: 'bg-warning-400' },
   { key: 'uncached', tokens: c.uncached, color: 'bg-ink-200' }
 ]
-const costRows = (r: UsageRecord): Array<[string, string]> => [
-  ['input', rowCost(r.input_cost)],
-  ['output', rowCost(r.output_cost)],
-  ['cacheWrite', rowCost(r.cache_creation_cost)],
-  ['cacheRead', rowCost(r.cache_read_cost)],
-  ['standard', rowCost(r.total_cost)],
-  ['rate', `×${r.rate_multiplier}`],
-  ['actual', rowCost(r.actual_cost)]
-]
+/** The cost by part (the image parts when there are any: billing prices them apart), then the total, the rate, the charge. */
+const costRows = (r: UsageRecord): Line[] => {
+  const img = imageParts(r)
+  return [
+    ['input', rowCost(r.input_cost)],
+    ...when(img.inputCost > 0, ['imageInput', rowCost(img.inputCost)]),
+    ['output', rowCost(r.output_cost)],
+    ...when(img.outputCost > 0, ['imageOutput', rowCost(img.outputCost)]),
+    ['cacheWrite', rowCost(r.cache_creation_cost)],
+    ['cacheRead', rowCost(r.cache_read_cost)],
+    ['standard', rowCost(r.total_cost)],
+    ['rate', `×${r.rate_multiplier}`],
+    ['actual', rowCost(r.actual_cost)]
+  ]
+}
 
 /*
  * ---- resizing: pointer drag on a header's edge; the width is stored with the other settings when the drag ends ----

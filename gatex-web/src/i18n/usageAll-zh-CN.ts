@@ -111,10 +111,22 @@ export default {
     totalInput: '总输入',
     output: '输出',
     hitRate: '命中率',
+    imageInput: '图片输入',
+    imageOutput: '图片输出',
     cacheLine: '缓存 {rate}',
     writeLine: '写入 {n}'
   },
-  cost: { input: '未缓存输入', output: '输出', cacheWrite: '缓存写入', cacheRead: '缓存命中', standard: '标准费用', rate: '倍率', actual: '实际费用' },
+  cost: {
+    input: '未缓存输入',
+    imageInput: '图片输入',
+    output: '输出',
+    imageOutput: '图片输出',
+    cacheWrite: '缓存写入',
+    cacheRead: '缓存命中',
+    standard: '标准费用',
+    rate: '倍率',
+    actual: '实际费用'
+  },
   nonMember: '非成员',
   mismatch: '上游返回的模型是 {model}，与发送的不一致',
   errors: {

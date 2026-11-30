@@ -185,7 +185,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
       expect(info.getAttribute('role')).toBe('img')
       expect(info.tabIndex).toBe(0)
       const label = info.getAttribute('aria-label')!
-      const m = /^未缓存输入 ([\d,]+)，缓存命中 ([\d,]+)，(?:缓存写入 ([\d,]+)，)?总输入 ([\d,]+)，输出 ([\d,]+)，命中率 ([\d.]+%) \(([\d,]+) \/ ([\d,]+)\)$/.exec(label)
+      const m = /^未缓存输入 ([\d,]+)，缓存命中 ([\d,]+)，(?:缓存写入 ([\d,]+)，)?总输入 ([\d,]+)，输出 ([\d,]+)，命中率 ([\d.]+%) \(([\d,]+) \/ ([\d,]+)\)(?:，图片输入 [\d,]+)?(?:，图片输出 [\d,]+)?$/.exec(label)
       expect(m, label).not.toBeNull()
       const [uncached, read, write, total] = [n(m![1]), n(m![2]), n(m![3]), n(m![4])]
       expect(total).toBe(uncached + read + write)
@@ -223,10 +223,10 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await flushPromises()
     expect(visible()).toHaveLength(0)
     const tokens = $('[data-test=tokens-breakdown]')!.textContent!.replace(/\s+/g, '')
-    expect(tokens).toMatch(/^未缓存输入[\d,]+缓存命中[\d,]+(缓存写入[\d,]+)?总输入[\d,]+输出[\d,]+命中率[\d.]+%\([\d,]+\/[\d,]+\)$/)
+    expect(tokens).toMatch(/^未缓存输入[\d,]+缓存命中[\d,]+(缓存写入[\d,]+)?总输入[\d,]+输出[\d,]+命中率[\d.]+%\([\d,]+\/[\d,]+\)(图片输入[\d,]+)?(图片输出[\d,]+)?$/)
     const cost = $('[data-test=cost-breakdown]')!.textContent!.replace(/\s+/g, '')
     // the input price is of the part outside the cache; the cache read is 缓存命中, as in the Token split
-    expect(cost).toMatch(/^未缓存输入\$[\d.]+输出\$[\d.]+缓存写入\$[\d.]+缓存命中\$[\d.]+标准费用\$[\d.]+倍率×[\d.]+实际费用\$[\d.]+$/)
+    expect(cost).toMatch(/^未缓存输入\$[\d.]+(图片输入\$[\d.]+)?输出\$[\d.]+(图片输出\$[\d.]+)?缓存写入\$[\d.]+缓存命中\$[\d.]+标准费用\$[\d.]+倍率×[\d.]+实际费用\$[\d.]+$/)
   })
 
   it('a filter edits the draft only: 搜索 applies it, and 更多筛选 counts the applied filters it hides', async () => {

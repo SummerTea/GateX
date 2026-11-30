@@ -106,6 +106,56 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
     // AIStack's grid: two columns on the canvas grey
     expect($('[data-test=call-basic-grid]')!.className).toContain('grid-cols-2')
     expect($('[data-test=call-basic-grid]')!.className).toContain('bg-canvas')
+    // a call without images shows no image part
+    expect(labels.filter((l) => l.startsWith('图片'))).toEqual([])
+  })
+
+  it('a call with images: its image costs are listed with the others, so the parts add up to 标准费用; the image tokens are told apart', async () => {
+    // record 4005: 2,292 input tokens of which 1,375 are an image, 964 output of which 482 are an image (the mock)
+    await open()
+    await detail(4)
+    await waitFor(() => page.get(/^\/usage\/\d+$/).length === 1)
+    await flushPromises()
+    const items = basic()
+    const value = (label: string) => items.find((i) => i.startsWith(`${label}：`))?.slice(label.length + 1)
+    const money = (label: string) => Number(value(label)!.replace(/^\$/, ''))
+    const labels = basicLabels()
+    expect(labels.slice(labels.indexOf('未缓存输入费用'), labels.indexOf('标准费用') + 1)).toEqual(['未缓存输入费用', '图片输入费用', '输出费用', '图片输出费用', '缓存写入费用', '缓存命中费用', '标准费用'])
+    const parts = ['未缓存输入费用', '图片输入费用', '输出费用', '图片输出费用', '缓存写入费用', '缓存命中费用'].map(money)
+    expect(parts.every((p) => p >= 0)).toBe(true)
+    expect(money('图片输入费用')).toBeGreaterThan(0)
+    expect(money('图片输出费用')).toBeGreaterThan(0)
+    expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(money('标准费用'), 6)
+    // the image tokens are part of the input and output, not added to them: 总输入 and the rate are as without them
+    expect(value('图片输入 Token')).toBe('1,375')
+    expect(value('图片输出 Token')).toBe('482')
+    expect(value('总输入 Token')).toBe('2,292')
+    expect(value('未缓存输入 Token')).toBe('2,292')
+    expect(value('输出 Token')).toBe('964')
+    expect(value('缓存命中率')).toBe('0%（0 / 2,292）')
+    expect(labels.indexOf('图片输入 Token')).toBe(labels.indexOf('输出 Token') + 1)
+  })
+
+  it('the cost and Token splits of the list name the image parts of a call that has them, and only then', async () => {
+    await open()
+    const shown = (test: string) => $$(`[data-test=${test}]`).filter((d) => d.closest<HTMLElement>('[role=tooltip]')!.style.display !== 'none')
+    const open$ = async (row: number, test: string) => {
+      tableRows()[row].querySelector<HTMLElement>(`[data-test=${test}]`)!.focus()
+      await flushPromises()
+    }
+    const flatText = (e: Element) => e.textContent!.replace(/\s+/g, '')
+    await open$(4, 'cost-cell')
+    const cost = flatText(shown('cost-breakdown')[0])
+    expect(cost).toMatch(/^未缓存输入\$[\d.]+图片输入\$[\d.]+输出\$[\d.]+图片输出\$[\d.]+缓存写入\$[\d.]+缓存命中\$[\d.]+标准费用/)
+    const sum = [...cost.matchAll(/(?:未缓存输入|图片输入|输出|图片输出|缓存写入|缓存命中)\$([\d.]+)/g)].reduce((a, m) => a + Number(m[1]), 0)
+    expect(sum).toBeCloseTo(Number(/标准费用\$([\d.]+)/.exec(cost)![1]), 6)
+    await open$(4, 'tokens-info')
+    expect(flatText(shown('tokens-breakdown')[0])).toMatch(/命中率[^图]+图片输入1,375图片输出482$/)
+    // row 0 has no image
+    await open$(0, 'cost-cell')
+    expect(flatText(shown('cost-breakdown')[0])).not.toContain('图片')
+    await open$(0, 'tokens-info')
+    expect(flatText(shown('tokens-breakdown')[0])).not.toContain('图片')
   })
 
   it('请求头 / 返回头 are the stored headers as indented JSON, in name order and without a credential; 请求参数 is the JSON indented, with its size', async () => {

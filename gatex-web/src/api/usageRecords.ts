@@ -32,6 +32,15 @@ export interface UsageRecord {
   output_cost: number
   cache_creation_cost: number
   cache_read_cost: number
+  /**
+   * The image part of the call, priced apart from the text (billing moves the image tokens' price out of
+   * `input_cost` / `output_cost` into these). The image tokens are already inside `input_tokens` / `output_tokens`.
+   * Absent in older GateX answers: read as 0 (imageParts).
+   */
+  image_input_tokens?: number
+  image_input_cost?: number
+  image_output_tokens?: number
+  image_output_cost?: number
   /** Standard price before the group rate multiplier. */
   total_cost: number
   /** What was charged. */
@@ -220,6 +229,11 @@ export interface TeamUsageRecordRaw {
   output_cost: number
   cache_creation_cost: number
   cache_read_cost: number
+  /** As upstream's GET /usage has them; absent in older GateX answers. */
+  image_input_tokens?: number
+  image_input_cost?: number
+  image_output_tokens?: number
+  image_output_cost?: number
   total_cost: number
   actual_cost: number
   rate_multiplier: number
@@ -296,6 +310,10 @@ export function fromTeamRecord(r: TeamUsageRecordRaw): UsageRecord {
     output_cost: r.output_cost,
     cache_creation_cost: r.cache_creation_cost,
     cache_read_cost: r.cache_read_cost,
+    image_input_tokens: r.image_input_tokens ?? 0,
+    image_input_cost: r.image_input_cost ?? 0,
+    image_output_tokens: r.image_output_tokens ?? 0,
+    image_output_cost: r.image_output_cost ?? 0,
     total_cost: r.total_cost,
     actual_cost: r.actual_cost,
     rate_multiplier: r.rate_multiplier,

@@ -60,6 +60,15 @@ function records(memberId: number): UsageRecord[] {
     const output = 120 + ((i * 211) % 1800)
     const cacheRead = i % 3 === 0 ? 400 + ((i * 97) % 900) : 0
     const cost = Number(((input * 2.5 + output * 10) / 1e6).toFixed(6))
+    // Some calls carry images (every tenth from the fifth, an image answer every twentieth): billing prices their
+    // tokens apart, so the text input / output cost is what is left. The image tokens stay inside the counts, and the
+    // parts still add up to the total.
+    const imageIn = i % 10 === 4 ? Math.round(input * 0.6) : 0
+    const imageOut = i % 20 === 4 ? Math.round(output * 0.5) : 0
+    const inputCost = Number((((input - imageIn) * 2.5) / 1e6).toFixed(6))
+    const outputCost = Number((((output - imageOut) * 10) / 1e6).toFixed(6))
+    const imageOutCost = Number(((imageOut * 10) / 1e6).toFixed(6))
+    const imageInCost = imageIn > 0 ? Number((cost - inputCost - outputCost - imageOutCost).toFixed(6)) : 0
     const key = keys.length ? keys[i % keys.length] : null
     const type = REQUEST_TYPES[i % REQUEST_TYPES.length]
     return {
@@ -76,10 +85,14 @@ function records(memberId: number): UsageRecord[] {
       output_tokens: output,
       cache_creation_tokens: i % 7 === 0 ? 256 : 0,
       cache_read_tokens: cacheRead,
-      input_cost: Number(((input * 2.5) / 1e6).toFixed(6)),
-      output_cost: Number(((output * 10) / 1e6).toFixed(6)),
+      input_cost: inputCost,
+      output_cost: outputCost,
       cache_creation_cost: 0,
       cache_read_cost: 0,
+      image_input_tokens: imageIn,
+      image_input_cost: imageInCost,
+      image_output_tokens: imageOut,
+      image_output_cost: imageOutCost,
       total_cost: cost,
       actual_cost: Number((cost * 1.2).toFixed(6)),
       rate_multiplier: 1.2,

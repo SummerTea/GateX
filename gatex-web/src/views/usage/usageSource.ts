@@ -81,6 +81,12 @@ export interface UsageSource<V = UsageFilterValues> {
   paging: 'page' | 'cursor'
   list(q: UsageListQuery<V>): Promise<{ items: UsageRecord[]; total?: number; nextCursor?: string | null }>
   /**
+   * What the list endpoint does not carry, filled into rows already read (the own list: the response id and status,
+   * withUsageExtras). The table shows the rows first and fills them in when this answers, the export waits for it.
+   * It throws when it could not (the error as it came, a 429 with its Retry-After included).
+   */
+  enrich?(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]>
+  /**
    * Summary of the filtered range; absent = no stats strip. `null` = the summary endpoint cannot apply the
    * filters in use, so the strip says "not applicable" instead of showing numbers of a wider set.
    */
@@ -102,20 +108,16 @@ export interface UsageSource<V = UsageFilterValues> {
 /**
  * The response id and status of own rows, which upstream's GET /usage does not carry: one GateX lookup per page read
  * (the request ids of the page, de-duplicated, at most USAGE_EXTRAS_MAX a request, so an export page of 1000 is ten
- * requests one after the other; never one per row). A failed lookup leaves the rows as they are (—), never the list.
+ * requests one after the other; never one per row). A failed request throws its error: the rows are then not filled
+ * (the table says so, the export ends as an incomplete file or waits out a 429).
  */
 export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal): Promise<UsageRecord[]> {
   // an id the endpoint refuses (over 255 characters) would fail its whole batch: such a row just stays —
   const ids = [...new Set(items.map((r) => r.request_id).filter((id) => id && id.length <= 255))]
   if (!ids.length) return items
   const found = new Map<string, UsageExtras>()
-  try {
-    for (let i = 0; i < ids.length; i += USAGE_EXTRAS_MAX) {
-      for (const x of await getMyUsageExtras(ids.slice(i, i + USAGE_EXTRAS_MAX), signal)) found.set(x.request_id, x)
-    }
-  } catch (e) {
-    if (signal.aborted) throw e
-    // what was answered before the failure is kept
+  for (let i = 0; i < ids.length; i += USAGE_EXTRAS_MAX) {
+    for (const x of await getMyUsageExtras(ids.slice(i, i + USAGE_EXTRAS_MAX), signal)) found.set(x.request_id, x)
   }
   return items.map((r) => {
     const x = found.get(r.request_id)
@@ -123,7 +125,10 @@ export async function withUsageExtras(items: UsageRecord[], signal: AbortSignal)
   })
 }
 
-/** The signed-in member's own records: upstream's user endpoints, page-number paging; GateX adds the response id. */
+/**
+ * The signed-in member's own records: upstream's user endpoints, page-number paging; GateX adds the response id and
+ * status (`enrich`), after the rows are on screen.
+ */
 export const ownUsageSource: UsageSource<UsageFilterValues> = {
   scope: 'mine',
   paging: 'page',
@@ -135,8 +140,9 @@ export const ownUsageSource: UsageSource<UsageFilterValues> = {
       { ...toUsageParams(q.filters), page: q.page, page_size: q.pageSize, sort_by: q.sort.by, sort_order: q.sort.order },
       q.signal
     )
-    return { items: await withUsageExtras(res.items, q.signal), total: res.total }
+    return { items: res.items, total: res.total }
   },
+  enrich: withUsageExtras,
   async stats(filters, signal) {
     const s = await getUsageStats(toUsageParams(filters), signal)
     return { requests: s.total_requests, tokens: s.total_tokens, cost: s.total_actual_cost, durationMs: s.average_duration_ms }

@@ -58,8 +58,9 @@ let controller: AbortController | null = null
  */
 const body = useCallBody()
 
+// Two sources, compared one by one: the same record handed in again (its response id filled in) is not a new read.
 watch(
-  () => [props.show, props.record?.id] as const,
+  [() => props.show, () => props.record?.id],
   async ([open, id]) => {
     controller?.abort()
     body.close()

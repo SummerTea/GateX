@@ -275,6 +275,50 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(more.style.display).toBe('none')
   })
 
+  it('Esc with the focus in 更多筛选 gives it to the 更多筛选 button; in the row, or on a click outside, the focus stays put', async () => {
+    await open()
+    const toggle = () => $('[data-test=qf-more]')!
+    const more = field('fit-filter-more')
+    const esc = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const openMore = async () => {
+      click(toggle())
+      await flushPromises()
+      expect(more.style.display).not.toBe('none')
+    }
+    await openMore()
+    const model = field('model-filter') as HTMLInputElement
+    expect(model.closest('[data-test=fit-filter-more]')).not.toBeNull()
+    model.focus()
+    esc(model)
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).toBe(toggle())
+    // a field of the row keeps the focus
+    await openMore()
+    const request = field('request-filter') as HTMLInputElement
+    request.focus()
+    esc(request)
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).toBe(request)
+    // a click outside closes it without moving the focus to the button
+    await openMore()
+    model.focus()
+    $$('[data-test=usage-table] thead th')[1].dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(more.style.display).toBe('none')
+    expect(document.activeElement).not.toBe(toggle())
+  })
+
+  it('a response id is cut to GateX\'s 255 characters (a longer one would fail the list)', async () => {
+    await open(`/usage/all?response=${'r'.repeat(300)}`)
+    expect(String(last().response_id)).toHaveLength(255)
+    expect($('[data-test=list-error]')).toBeNull()
+    expect(field('response-filter').getAttribute('maxlength')).toBe('255')
+    // the server refuses anything longer, as GateX does
+    await expect(listPlatformUsageRecords({ start: new Date(Date.now() - 3600_000).toISOString(), end: new Date().toISOString(), response_id: 'r'.repeat(256) })).rejects.toMatchObject({ status: 400 })
+  })
+
   it('every filter of a deep link reaches the server', async () => {
     await open(
       '/usage/all?time_from=2026-11-20T08:00:00&time_to=2026-11-21T09:30:15&team=2&user=1004&key=7&model=gpt-4o&request=req_x&account=1&group=2&ip=10.24.4.10&type=stream&billing=0&mode=token&mismatch=1&dur_min=100&dur_max=5000&ttft_min=0&ttft_max=800&tok_min=10&tok_max=4000&sort_order=asc&sort_by=created_at'
@@ -548,7 +592,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     }
   })
 
-  it('settings of the older default sets: v2 is carried over once (what the user changed) and removed, v1 is removed unread', async () => {
+  it('settings of the older default sets: v2 is carried over once (columns shown or hidden, widths) and removed, v1 is removed unread', async () => {
     const V1 = 'gatex.usage.platform.columns.v1'
     const V2 = 'gatex.usage.platform.columns.v2'
     const v1 = { order: V2_ORDER, hidden: ['billing', 'ip'], widths: { model: 300 } }
@@ -575,7 +619,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(window.localStorage.getItem(V2)).toBeNull()
   })
 
-  it('from v2 only what was changed against its defaults is kept, on the columns both sets have', () => {
+  it('from v2 only the columns shown or hidden against its defaults and the dragged widths are kept; the order is AIStack\'s', () => {
     const v2Default = { order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'ip'], widths: {} }
     expect(fromV2(v2Default)).toEqual(defaultSettings())
     expect(fromV2(null)).toEqual(defaultSettings())
@@ -586,9 +630,8 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
       widths: { model: 300 }
     })
     expect(changed.hidden).toEqual(['upstream', 'group', 'mode', 'team'])
-    // the shared columns keep v2's order among themselves, in the places v3 has for them; the new ones stay put
-    expect(changed.order).toEqual(['time', 'request', 'response', 'user', 'team', 'cost', 'model', 'package', 'upstream', 'key', 'mode', 'account', 'group', 'kind', 'status', 'stream', 'billing', 'tokens', 'ttft', 'duration', 'ip', 'actions'])
-    for (const k of ['request', 'response', 'package', 'mode', 'status', 'stream'] as UsageColumnKey[]) expect(changed.order.indexOf(k)).toBe(defaultSettings().order.indexOf(k))
+    // one move in v2 would carry v2's whole order (用户 / 团队 up front, IP last): v3 keeps AIStack's
+    expect(changed.order).toEqual(defaultSettings().order)
     expect(changed.widths).toEqual({ model: 300 })
     // the own list has no 团队: a v2 setting of it is left out there
     expect(fromV2({ ...v2Default, hidden: [...v2Default.hidden, 'team'] }, SCOPE_COLUMNS.mine)).toEqual(defaultSettings(SCOPE_COLUMNS.mine))

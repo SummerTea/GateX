@@ -5,7 +5,8 @@ import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { createKey, listKeys, updateKey } from '@/api/keys'
 import { setMockUserErrorView } from '@/api/mock/usageRecordsData'
-import type { UsageRecord } from '@/api/usageRecords'
+import { http } from '@/api/http'
+import { usageExtrasRequest, type UsageRecord } from '@/api/usageRecords'
 import UsageView from '../UsageView.vue'
 import { effectiveRange } from '../usageFilters'
 import { withUsageExtras } from '../usageSource'
@@ -68,44 +69,73 @@ describe('UsageView: 调用明细', () => {
     const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === EXTRAS)
     const col = (key: string) => rows().map((r) => r.querySelector(`[data-col=${key}]`)!.textContent!.replace(/\s+/g, ' ').trim())
 
+    const idsOf = (i: number) => extrasCalls()[i].params.request_ids as string[]
+    const filled = () => col('response').some((x) => /^(chatcmpl-|msg_|resp_)/.test(x))
+
     it('one lookup per page, by the request ids of that page; a call recorded while the log was off says —', async () => {
       await mount()
+      await waitFor(filled)
       expect(extrasCalls()).toHaveLength(1)
-      const ids = String(extrasCalls()[0].params.request_ids).split(',')
-      expect(ids).toEqual(col('request'))
-      expect(col('response').some((x) => /^(chatcmpl-|msg_|resp_)/.test(x))).toBe(true)
+      // each id its own request_ids= (an array: repeated in the query string, see usageExtrasRequest)
+      expect(idsOf(0)).toEqual(col('request'))
       expect(col('response').some((x) => x === '—')).toBe(true)
       expect(col('status').every((x) => x === '200' || x === '—')).toBe(true)
       expect(col('response').map((x, i) => (x === '—') === (col('status')[i] === '—')).every(Boolean)).toBe(true)
+      expect($('[data-test=usage-extras-failed]')).toBeNull()
       // the next page: one lookup of its own ids
       click(pagerNext())
       await waitFor(() => extrasCalls().length === 2 && listCalls().length === 2)
-      const next = String(extrasCalls()[1].params.request_ids).split(',')
-      expect(next).toHaveLength(20)
-      expect(next.some((id) => ids.includes(id))).toBe(false)
+      expect(idsOf(1)).toHaveLength(20)
+      expect(idsOf(1).some((id) => idsOf(0).includes(id))).toBe(false)
     })
 
-    it('a lookup that fails leaves both columns —; the list itself is shown', async () => {
+    it('the rows are shown at once; the ids and codes fill in when the lookup answers', async () => {
+      await mount('/usage', 'bob@gatex.dev', async () => setMockFault({ method: 'GET', path: EXTRAS, delayMs: 800, times: 1 }))
+      expect(rows()).toHaveLength(20)
+      expect(extrasCalls()).toHaveLength(1)
+      expect(col('response').every((x) => x === '—')).toBe(true)
+      expect($('[data-test=usage-extras-failed]')).toBeNull()
+      await waitFor(filled)
+      expect(col('status').some((x) => x === '200')).toBe(true)
+    })
+
+    it('a lookup that fails is said above the table; the list itself is shown, and the next page that answers clears it', async () => {
       await mount('/usage', 'bob@gatex.dev', async () => setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+      await waitFor(() => !!$('[data-test=usage-extras-failed]'))
+      expect($('[data-test=usage-extras-failed]')!.textContent).toBe('暂时无法读取响应 ID 和状态码，下列显示为 — 的不代表没有。')
       expect(extrasCalls()).toHaveLength(1)
       expect(rows()).toHaveLength(20)
       expect($('[data-test=list-error]')).toBeNull()
       expect(col('response').every((x) => x === '—')).toBe(true)
       expect(col('status').every((x) => x === '—')).toBe(true)
+      click(pagerNext())
+      await waitFor(() => extrasCalls().length === 2 && filled())
+      expect($('[data-test=usage-extras-failed]')).toBeNull()
     })
 
-    it('a page of 1000 (the export) is looked up 100 ids a request, one after the other; what was answered before a failure is kept', async () => {
+    it('a page of 1000 (the export) is looked up 100 ids a request, one after the other; a failed request is the error', async () => {
       const page = Array.from({ length: 250 }, (_, i) => ({ id: i + 1, request_id: `req_4_${String(i + 1).padStart(4, '0')}` }) as UsageRecord)
       await mount()
+      await waitFor(filled)
       const before = extrasCalls().length
+      const ok = await withUsageExtras(page, new AbortController().signal)
+      expect(extrasCalls().slice(before).map((c) => (c.params.request_ids as string[]).length)).toEqual([100, 100, 50])
+      expect(ok.slice(0, 57).some((r) => r.response_id)).toBe(true)
+      const again = extrasCalls().length
       setMockFault({ method: 'GET', path: EXTRAS, times: 1 }) // the first batch passes
       setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
-      const out = await withUsageExtras(page, new AbortController().signal)
-      const asked = extrasCalls().slice(before).map((c) => String(c.params.request_ids).split(','))
-      expect(asked.map((a) => a.length)).toEqual([100, 100]) // the second failed: no third
-      expect(out).toHaveLength(250)
-      expect(out.slice(0, 100).some((r) => r.response_id)).toBe(true)
-      expect(out.slice(100).every((r) => r.response_id === undefined)).toBe(true)
+      await expect(withUsageExtras(page, new AbortController().signal)).rejects.toMatchObject({ status: 500 })
+      expect(extrasCalls().length - again).toBe(2) // the second failed: no third
+    })
+
+    it('an id with a comma in it stays one id: the ids are repeated request_ids=, not joined', () => {
+      const { url, ...config } = usageExtrasRequest(['req_a', 'client:b,c'])
+      const [path, query] = http.getUri({ url, ...config }).split('?')
+      expect(path).toMatch(/\/gatex\/team\/me\/usage-extras$/)
+      expect([...new URLSearchParams(query).entries()]).toEqual([
+        ['request_ids', 'req_a'],
+        ['request_ids', 'client:b,c']
+      ])
     })
   })
 

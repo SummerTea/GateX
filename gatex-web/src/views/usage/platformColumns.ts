@@ -61,8 +61,8 @@ export const COLUMNS_STORAGE_KEYS: Record<UsageScope, string> = {
 
 /**
  * The platform list's earlier settings. v2 (the eight-column default set) is carried over once when v3 has nothing
- * yet: what the user changed there (fromV2), then it is removed. v1 (the upstream side shown, wider than the window)
- * is removed unread.
+ * yet: the columns the user showed or hid there and the widths dragged (fromV2), then it is removed. v1 (the upstream
+ * side shown, wider than the window) is removed unread.
  */
 const LEGACY_COLUMNS: Record<string, { v2: string; dropped: string[] }> = {
   [COLUMNS_STORAGE_KEYS.all]: { v2: 'gatex.usage.platform.columns.v2', dropped: ['gatex.usage.platform.columns.v1'] }
@@ -114,31 +114,20 @@ export function sanitise(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): Colum
 /**
  * v2 settings made v3 ones: only what the user changed against v2's defaults is carried, on the columns both sets
  * have; everything else is v3's default (so a v2 default does not hide a column v3 shows). A column shown or hidden
- * against v2's default stays so; a changed order of the shared columns is kept among them, in the places v3 gives
- * them (the new columns stay where v3 puts them); a dragged width is kept.
+ * against v2's default stays so, and a dragged width is kept. The order is v3's (AIStack's): v2's order was its own,
+ * and one move there would carry the whole of it.
  */
 export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
   const def = defaultSettings(keys)
   if (!raw || typeof raw !== 'object') return def
   const r = raw as Partial<Record<keyof ColumnSettings, unknown>>
   const shared = (k: unknown): k is UsageColumnKey => typeof k === 'string' && V2_ORDER.includes(k as UsageColumnKey) && keys.includes(k as UsageColumnKey)
-
   let hidden = def.hidden
   if (Array.isArray(r.hidden)) {
     const was = new Set(r.hidden.filter(shared))
     hidden = keys.filter((k) => (shared(k) && was.has(k) !== V2_HIDDEN.includes(k) ? was.has(k) : def.hidden.includes(k)))
   }
-
-  let order = def.order
-  if (Array.isArray(r.order)) {
-    const theirs = [...new Set(r.order.filter(shared))]
-    const untouched = V2_ORDER.filter((k) => theirs.includes(k))
-    if (theirs.some((k, i) => k !== untouched[i])) {
-      const queue = [...theirs]
-      order = def.order.map((k) => (theirs.includes(k) ? (queue.shift() as UsageColumnKey) : k))
-    }
-  }
-  return sanitise({ order, hidden, widths: r.widths }, keys)
+  return sanitise({ order: def.order, hidden, widths: r.widths }, keys)
 }
 
 /** Moves `key` to index `to` of the order; the fixed columns (first and last) never move and nothing passes them. */

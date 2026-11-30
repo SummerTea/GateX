@@ -703,6 +703,7 @@ export default {
     },
     upstreamUser: '上游用户',
     resolveFailed: '无法读取用户信息，下列为上游用户地址。',
+    extrasFailed: '暂时无法读取响应 ID 和状态码，下列显示为 — 的不代表没有。',
     unresolved: '未解析',
     detail: '详情',
     detailTitle: '调用详情',

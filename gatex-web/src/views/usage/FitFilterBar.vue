@@ -1,6 +1,6 @@
 <template>
   <!-- `isolate z-10` / `z-40` / `z-30`: as the house QueryFilter, the row above its floating panel, the whole form below the sidebar mask. -->
-  <form ref="root" class="relative isolate z-10 min-w-0 flex-1" data-test="fit-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="expanded = false">
+  <form ref="root" class="relative isolate z-10 min-w-0 flex-1" data-test="fit-filter" @submit.prevent="emit('search')" @keydown.enter="onEnter" @keydown.esc="onEsc">
     <div class="relative z-40 flex min-w-0 items-start gap-2">
       <div ref="zone" class="flex min-w-0 flex-1 items-start gap-2 overflow-hidden">
         <div v-for="f in primary" :key="f.key" :class="cellClass(f)" :data-field="f.key">
@@ -11,7 +11,7 @@
         <GxButton class="!px-0 w-[30px]" :aria-label="t('house.filter.reset')" :title="t('house.filter.reset')" data-test="qf-reset" @click="emit('reset')">
           <GxIcon name="refresh" />
         </GxButton>
-        <span v-if="secondary.length" class="relative inline-flex">
+        <span v-if="secondary.length" ref="toggle" class="relative inline-flex">
           <GxButton
             class="!px-0 w-[30px]"
             :aria-label="expanded ? t('usageAll.filter.less') : t('usageAll.filter.more')"
@@ -41,6 +41,7 @@
     <div
       v-if="secondary.length"
       v-show="expanded"
+      ref="more"
       class="gx-popover absolute inset-x-0 top-full z-30 mt-2 grid grid-cols-1 gap-2 p-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
       data-test="fit-filter-more"
     >
@@ -74,6 +75,8 @@ const root = ref<HTMLElement | null>(null)
 const zone = ref<HTMLElement | null>(null)
 const actions = ref<HTMLElement | null>(null)
 const extra = ref<HTMLElement | null>(null)
+const toggle = ref<HTMLElement | null>(null)
+const more = ref<HTMLElement | null>(null)
 const expanded = ref(false)
 
 /** Before the first measurement (and without ResizeObserver): four tracks, the desktop default. */
@@ -116,6 +119,17 @@ function onPointerDown(e: Event): void {
   expanded.value = false
 }
 onMounted(() => document.addEventListener('pointerdown', onPointerDown))
+
+/**
+ * Esc closes the panel. With the focus in it (now hidden) the focus goes back to the 更多筛选 button that opened it,
+ * not to the page; in the row it stays where it is. (A click outside leaves the focus where the click put it.)
+ */
+function onEsc(): void {
+  if (!expanded.value) return
+  const inside = !!more.value?.contains(document.activeElement)
+  expanded.value = false
+  if (inside) toggle.value?.querySelector('button')?.focus()
+}
 onBeforeUnmount(() => {
   observer?.disconnect()
   document.removeEventListener('pointerdown', onPointerDown)

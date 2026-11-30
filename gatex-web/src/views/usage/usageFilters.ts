@@ -55,8 +55,8 @@ export function effectiveRange(r: { from: string; to: string }): { from: string;
 export const STREAM_VALUES = ['1', '0'] as const
 const BILLING_VALUES = ['0', '1'] as const
 
-/** The longest response id the filter takes (AIStack's field limit). */
-export const RESPONSE_ID_MAX = 256
+/** The longest response id the filter takes: GateX's limit (a longer one is refused with 400, failing the list). */
+export const RESPONSE_ID_MAX = 255
 
 /**
  * The filters of the team list (GET /gatex/team/teams/:id/usage-records). `team` unset = the actor's own

@@ -40,8 +40,10 @@
       </GxAlert>
       <!-- The platform list could not read who its upstream users are: said, so the addresses are not taken for the whole truth. -->
       <p v-if="list.items.value.some((r) => r.whoFailed)" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-who-failed">{{ t('usage.resolveFailed') }}</p>
+      <!-- The own list's response ids and status codes could not be looked up: their — is not "none". -->
+      <p v-if="enrichFailed" class="border-b border-border bg-canvas px-4 py-2 text-body text-fg-muted" data-test="usage-extras-failed">{{ t('usage.extrasFailed') }}</p>
       <UsageRecordsTable
-        :rows="list.items.value"
+        :rows="rows"
         :loading="initialLoading"
         :api="columns"
         :order="list.sort.value.order"
@@ -75,7 +77,7 @@
 
     <UsageDetailDrawer
       :show="drawer.open"
-      :record="drawer.row"
+      :record="drawerRecord"
       :load="source.detail"
       :show-upstream="source.showUpstream"
       :body-allowed="bodyAllowed()"
@@ -136,6 +138,42 @@ const initialLoading = computed(() => list.loading.value && list.items.value.len
 const refreshing = computed(() => list.loading.value && list.items.value.length > 0)
 const counted = computed(() => list.extra.value?.counted === true)
 
+/*
+ * ---- what the list endpoint does not carry (`source.enrich`: the own list's response id and status) ----
+ * The rows are shown as they arrive and filled in when the lookup answers; a new page (or a reload) aborts the
+ * lookup of the one before. What was filled is kept by row id, so a page visited again shows it at once. A lookup
+ * that fails is said above the table.
+ */
+const filled = shallowRef(new Map<number, Pick<UsageRecord, 'response_id' | 'status_code'>>())
+const enrichFailed = ref(false)
+let enrichController: AbortController | null = null
+watch(
+  () => list.items.value,
+  (items) => {
+    enrichController?.abort()
+    enrichFailed.value = false
+    const enrich = props.source.enrich
+    if (!enrich || items.length === 0) return
+    const mine = (enrichController = new AbortController())
+    enrich(items, mine.signal).then(
+      (done) => {
+        if (mine.signal.aborted) return
+        const next = new Map(filled.value)
+        for (const r of done) next.set(r.id, { response_id: r.response_id, status_code: r.status_code })
+        filled.value = next
+      },
+      () => {
+        if (!mine.signal.aborted) enrichFailed.value = true
+      }
+    )
+  },
+  { immediate: true }
+)
+const rows = computed(() => {
+  const f = filled.value
+  return f.size === 0 ? list.items.value : list.items.value.map((r) => (f.has(r.id) ? { ...r, ...f.get(r.id) } : r))
+})
+
 /** The table's columns: those the scope has data for, shown, ordered and sized as this browser keeps them. */
 const columns = useColumnSettings(COLUMNS_STORAGE_KEYS[props.source.scope], SCOPE_COLUMNS[props.source.scope])
 
@@ -172,6 +210,7 @@ watch(() => JSON.stringify(list.applied.value), loadStats, { immediate: true })
 onBeforeUnmount(() => {
   statsController?.abort()
   exportController?.abort()
+  enrichController?.abort()
 })
 
 /** The table's empty state: an error with retry, "no match" with reset, or plain empty. */
@@ -184,6 +223,11 @@ function openDetail(row: UsageRecord): void {
   drawer.row = row
   drawer.open = true
 }
+/** The row as the table now has it: a drawer opened before the response id and status were filled in gets them. */
+const drawerRecord = computed(() => {
+  const open = drawer.row
+  return open ? (rows.value.find((r) => r.id === open.id) ?? open) : null
+})
 
 /**
  * Whether the detail drawer reads the stored request and response when it opens (`request_log` of the team

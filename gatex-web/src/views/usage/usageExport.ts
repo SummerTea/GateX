@@ -68,9 +68,11 @@ function waitSeconds(e: unknown): number {
  *
  * - Offset pages shift while new calls are recorded, so a row can come back on the next page: rows are
  *   de-duplicated by id.
- * - A 429 keeps what was read: the same page is read again after the wait. When one page is refused
- *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason, the result is
- *   `partial` with the `error` (or the error is thrown when nothing was read).
+ * - A source that fills its rows afterwards (`enrich`: the own list's response id and status) fills each page before
+ *   it counts as read: a file never has a page without them.
+ * - A 429 keeps what was read: the same page is read (or filled) again after the wait. When one page is refused
+ *   EXPORT_RATE_LIMIT_MAX_HITS times in a row, or a page fails for any other reason (its filling included), the
+ *   result is `partial` with the `error` and the pages read before it (or the error is thrown when nothing was read).
  */
 export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, opts: CollectOptions = {}): Promise<Collected> {
   const cap = opts.cap ?? EXPORT_ROW_CAP
@@ -85,11 +87,19 @@ export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, op
   let total: number | null = null
   let more = true
   let hits = 0
+  type Page = Awaited<ReturnType<UsageSource<V>['list']>>
+  /** A page read whose filling failed with a 429: filled again after the wait, not read again. */
+  let unfilled: Page | null = null
   while (more && rows.length < cap) {
     if (signal.aborted) throw cancelled()
-    let res: Awaited<ReturnType<UsageSource<V>['list']>>
+    let res: Page
     try {
-      res = await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal })
+      res = unfilled ?? (await source.list({ page, pageSize: size, cursor, sort: { by: 'created_at', order: 'desc' }, filters, signal }))
+      if (source.enrich) {
+        unfilled = res
+        res = { ...res, items: await source.enrich(res.items, signal) }
+        unfilled = null
+      }
     } catch (e) {
       if (signal.aborted) throw e
       // Any failure that ends the export keeps what was read: the caller offers it as an incomplete file

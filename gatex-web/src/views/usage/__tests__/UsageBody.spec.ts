@@ -394,8 +394,17 @@ describe('usage detail: what the body endpoint can answer instead', () => {
     expect($('[data-test=body-retry]')).toBeNull()
     expect(sectionKeys()).toEqual([])
     expect(basic()).toContain('请求方法：POST') // AIStack's fallback while there is no stored request
-    // no stored response to read it from: the status is the one GateX recorded for the row (looked up for 我的)
-    expect(basic()).toContain('状态码：200')
+    // no stored response to read it from: the status is the one GateX recorded for the row (looked up for 我的, after
+    // the rows are shown: the open drawer gets it when the lookup answers)
+    await waitFor(() => basic().includes('状态码：200'))
+    expect(bodyCalls()).toHaveLength(1)
+  })
+
+  it('a drawer opened before the response id lookup answers gets the status when it does, without reading again', async () => {
+    await open('bob@gatex.dev', '/usage', 0, () => setMockFault({ method: 'GET', path: '/gatex/team/me/usage-extras', delayMs: 600, times: 1 }))
+    await detail(3)
+    expect(basic().some((s) => s.startsWith('状态码'))).toBe(false)
+    await waitFor(() => basic().includes('状态码：200'))
     expect(bodyCalls()).toHaveLength(1)
   })
 

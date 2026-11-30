@@ -360,6 +360,85 @@ describe('collectUsageRows: 429 (fake timers)', () => {
   })
 })
 
+describe('collectUsageRows: a source that fills its rows afterwards (the own list\'s response id and status)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const limited = (retryAfter?: number) => ({ status: 429, code: 429, message: 'too many requests', retry_after_seconds: retryAfter })
+  /** 3 pages of 2 rows (ids 1..6); `plan[page]` is the list of failures the filling of that page gives first. */
+  function source(plan: Record<number, unknown[]>, enrich?: UsageSource['enrich']) {
+    const listed: number[] = []
+    const filled: number[] = []
+    const src: UsageSource = {
+      scope: 'mine',
+      paging: 'page',
+      range,
+      maxPageSize: 2,
+      list: async (q) => {
+        listed.push(q.page)
+        return { items: [row(q.page * 2 - 1), row(q.page * 2)], total: 6 }
+      },
+      enrich:
+        enrich ??
+        (async (items) => {
+          const page = items[1].id / 2
+          filled.push(page)
+          const fail = plan[page]?.shift()
+          if (fail) throw fail
+          return items.map((r) => ({ ...r, response_id: `resp_${r.id}`, status_code: 200 }))
+        })
+    }
+    return { src, listed, filled }
+  }
+
+  it('every page is filled before it counts: no row of the file lacks them', async () => {
+    const { src, listed, filled } = source({})
+    const res = await collectUsageRows(src, { ...filters })
+    expect([listed, filled]).toEqual([
+      [1, 2, 3],
+      [1, 2, 3]
+    ])
+    expect(res.rows.map((r) => `${r.response_id}:${r.status_code}`)).toEqual([1, 2, 3, 4, 5, 6].map((i) => `resp_${i}:200`))
+    expect(usageCsv(res.rows, ['response']).split('\r\n')[1]).toContain(',req_1,resp_1,200,')
+  })
+
+  it('a 429 of the filling waits Retry-After and fills the same page again, without reading it again', async () => {
+    const { src, listed, filled } = source({ 2: [limited(3)] })
+    const waits: number[] = []
+    const run = collectUsageRows(src, { ...filters }, { onWait: (s) => waits.push(s) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(waits).toEqual([3])
+    await vi.advanceTimersByTimeAsync(3000)
+    const res = await run
+    expect(listed).toEqual([1, 2, 3])
+    expect(filled).toEqual([1, 2, 2, 3])
+    expect(res.partial).toBe(false)
+    expect(res.rows.every((r) => r.response_id)).toBe(true)
+  })
+
+  it('a filling that fails ends the export as partial with its error: the pages before, never a page of blanks', async () => {
+    const failure = { status: 500, message: 'boom' }
+    const { src, listed } = source({ 2: [failure] })
+    const res = await collectUsageRows(src, { ...filters })
+    expect(listed).toEqual([1, 2])
+    expect(res).toMatchObject({ partial: true, capped: false, error: failure })
+    expect(res.rows.map((r) => r.id)).toEqual([1, 2])
+    expect(res.rows.every((r) => r.response_id)).toBe(true)
+  })
+
+  it('cancelled while a page is being filled: AbortError, and nothing further is read', async () => {
+    const ac = new AbortController()
+    const { src, listed } = source({}, (_items, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })))
+    const run = collectUsageRows(src, { ...filters }, { signal: ac.signal })
+    const failed = expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(0)
+    ac.abort()
+    await failed
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listed).toEqual([1])
+  })
+})
+
 describe('downloadText', () => {
   it('keeps the object URL for 10 s: revoking it at once cancels the download in some browsers', () => {
     vi.useFakeTimers()
@@ -570,5 +649,44 @@ describe('UsageRecordsPanel export (real mock backend)', () => {
     await waitFor(() => useToast().toasts.value.some((x) => x.type === 'error'))
     expect(blobs).toHaveLength(0)
     expect(btn('导出 CSV')).toBeTruthy()
+  })
+
+  const EXTRAS = '/gatex/team/me/usage-extras'
+  const extrasCalls = () => cap.calls.filter((c) => c.method === 'GET' && c.url === EXTRAS)
+  /** The table's own lookup has answered (so a fault set next is the export's). */
+  const tableFilled = () => waitFor(() => extrasCalls().length >= 1 && !!$('[data-test=usage-table] [data-col=status] [data-test=status-code]'))
+
+  it('the response id lookup fails in the middle: the file is offered as incomplete, with the pages that were filled', async () => {
+    await open({ source: small })
+    await tableFilled()
+    const before = extrasCalls().length
+    setMockFault({ method: 'GET', path: EXTRAS, times: 1 }) // the first page's lookup passes
+    setMockFault({ method: 'GET', path: EXTRAS, status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=export]'))
+    await waitFor(() => !!$('[data-test=export-partial]'))
+    expect(extrasCalls().length - before).toBe(2)
+    expect(blobs).toHaveLength(0)
+    expect($('[data-test=export-partial]')!.textContent).toContain('导出中断：boom。只取得最新的 20 行。')
+    click($('[data-test=export-partial-download]'))
+    await waitFor(() => blobs.length === 1)
+    const lines = (await readBlob(blobs[0])).trim().split('\r\n')
+    expect(lines).toHaveLength(21)
+    expect(lines.slice(1).some((l) => /,req_4_\d{4},(chatcmpl-|msg_|resp_)\w+,200,/.test(l))).toBe(true)
+  })
+
+  it('cancelled while a page\'s response ids are looked up: no file, nothing read further', async () => {
+    await open({ source: small })
+    await tableFilled()
+    const before = listCalls().length
+    const lookups = extrasCalls().length
+    setMockFault({ method: 'GET', path: EXTRAS, delayMs: 2000, times: 1 })
+    click($('[data-test=export]'))
+    await waitFor(() => extrasCalls().length > lookups && !!$('[data-test=export-cancel]'))
+    click($('[data-test=export-cancel]'))
+    await waitFor(() => useToast().toasts.value.some((x) => x.message === '导出已取消'))
+    expect(extrasCalls().at(-1)!.signal!.aborted).toBe(true)
+    expect(listCalls().length - before).toBe(1)
+    expect(blobs).toHaveLength(0)
+    expect($('[data-test=export-partial]')).toBeNull()
   })
 })

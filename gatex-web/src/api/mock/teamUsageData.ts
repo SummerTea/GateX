@@ -386,6 +386,10 @@ function errorBodyOf(row: { id: number; created_at: string; model: string; statu
 export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
   const fail = ctx.fail
   const bad = (m: string): never => fail(400, 'GATEX_INVALID_REQUEST', m)
+  /** Both lists refuse a request id or a response id over 255 characters, as GateX does. */
+  const idLengths = (p: Record<string, unknown>): void => {
+    for (const k of ['request_id', 'response_id']) if (str(p[k]).length > 255) bad(`${k} too long`)
+  }
 
   /** RequireTeamAdmin. */
   const admin = (c: Req): TeamActor => {
@@ -514,6 +518,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
         if (p[k] !== undefined && !/^[1-9]\d*$/.test(str(p[k]))) bad(`invalid ${k}`)
       }
       if (p.stream !== undefined && !['0', '1', 'true', 'false'].includes(str(p.stream))) bad('invalid stream')
+      idLengths(p)
       const size = Math.min(p.page_size ? Number(p.page_size) : 20, 100)
       const cur = p.cursor ? decodeCursor(str(p.cursor), asc) : null
       if (p.cursor && !cur) fail(400, 'GATEX_INVALID_CURSOR', 'invalid cursor')
@@ -560,7 +565,9 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
      */
     'GET /gatex/team/me/usage-extras': (c): { items: UsageExtras[] } => {
       const a = ctx.actor(c)
-      const ids = [...new Set(str(q(c).request_ids).split(',').map((s) => s.trim()).filter(Boolean))]
+      // repeated `request_ids=` (one id each, a comma inside an id included)
+      const raw = (c.params as Record<string, unknown> | undefined)?.request_ids
+      const ids = [...new Set((Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map((s) => str(s).trim()).filter(Boolean))]
       if (!ids.length) bad('request_ids is required')
       if (ids.length > USAGE_EXTRAS_MAX) bad(`at most ${USAGE_EXTRAS_MAX} request ids`)
       if (ids.some((id) => id.length > 255)) bad('request id too long')
@@ -674,6 +681,7 @@ export function teamUsageRoutes(ctx: TeamUsageCtx): Record<string, Handler> {
       if (p.request_type !== undefined && !['unknown', 'sync', 'stream', 'ws_v2', 'cyber', 'live'].includes(str(p.request_type))) bad('invalid request_type')
       if (p.stream !== undefined && !['0', '1', 'true', 'false'].includes(str(p.stream))) bad('invalid stream')
       if (p.billing_mode !== undefined && !['token', 'per_request', 'image', 'video'].includes(str(p.billing_mode))) bad('invalid filter')
+      idLengths(p)
       const ip = str(p.client_ip).trim()
       if (ip && !/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]+:[0-9a-fA-F:.]*)$/.test(ip)) bad('invalid client_ip')
       const size = Math.min(p.page_size ? Number(p.page_size) || 20 : 20, 100)

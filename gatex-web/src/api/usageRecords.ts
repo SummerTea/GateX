@@ -337,7 +337,7 @@ export async function getTeamUsageRecord(id: number, signal?: AbortSignal): Prom
  * opens a detail drawer.
  * Errors: 404 GATEX_NOT_FOUND, 404 GATEX_REQUEST_LOG_DISABLED, 404 GATEX_REQUEST_LOG_NO_DETAIL,
  * 404 GATEX_REQUEST_LOG_NOT_RECORDED, 503 GATEX_REQUEST_LOG_UNAVAILABLE (Retry-After),
- * 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
+ * 503 GATEX_REQUEST_LOG_BUSY (the read budget is full; Retry-After), 503 GATEX_REQUEST_LOG_AUDIT_FAILED.
  * ---------------------------------------------------------------------------------------------- */
 export interface CallBody {
   /** The id the gateway gave the request (bare UUID, no `client:` prefix). */

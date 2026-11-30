@@ -663,6 +663,7 @@ export default {
         GATEX_REQUEST_LOG_NO_DETAIL: '这类请求不保存请求内容。',
         GATEX_REQUEST_LOG_NOT_RECORDED: '这次请求没有保存内容（可能未被采集、尚未写入，或已过保留期被清理）。',
         GATEX_REQUEST_LOG_UNAVAILABLE: '请求内容存储暂时不可用。',
+        GATEX_REQUEST_LOG_BUSY: '请求内容读取繁忙，请稍后重试。',
         GATEX_REQUEST_LOG_AUDIT_FAILED: '这次查看未能写入审计记录，内容没有返回，请重试。'
       }
     },

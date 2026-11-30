@@ -464,6 +464,29 @@ describe('usage detail: what the body endpoint can answer instead', () => {
     }
   })
 
+  it('503 GATEX_REQUEST_LOG_BUSY (the server\'s read budget is full): said so, with the same retry after Retry-After', async () => {
+    await open()
+    fault(503, 'GATEX_REQUEST_LOG_BUSY', { 'retry-after': '3' })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      await detail(0)
+      const retry = () => $('[data-test=body-retry]') as HTMLButtonElement
+      expect(reason()).toBe('GATEX_REQUEST_LOG_BUSY')
+      expect(message()).toBe('请求内容读取繁忙，请稍后重试。')
+      expect($('[data-test=body-error]')!.textContent).not.toContain('server says')
+      expect(retry().disabled).toBe(true)
+      expect($('[data-test=body-retry-wait]')!.textContent).toBe('请在 3 秒后重试。')
+      vi.advanceTimersByTime(3100)
+      await flushPromises()
+      expect(retry().disabled).toBe(false)
+      click(retry())
+      await waitFor(() => !!$('[data-test=call-payload]'))
+      expect(bodyCalls()).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('503 without a Retry-After can be retried at once', async () => {
     await open()
     fault(503, 'GATEX_REQUEST_LOG_UNAVAILABLE')

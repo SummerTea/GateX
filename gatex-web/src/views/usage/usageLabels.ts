@@ -79,6 +79,18 @@ export function bytesLabel(n: number): string {
 
 /** The cost of one call: 6 decimals, a single request is often a fraction of a cent. */
 export const rowCost = (n: number): string => formatMoney(n, 6)
+
+const part = (v: number | null | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+/**
+ * The image part of a call (0 when the answer has none, as older GateX answers do). Its cost is priced apart from
+ * the text, so the cost parts only add up with it; its tokens are already inside the input and output counts.
+ */
+export const imageParts = (r: UsageRecord) => ({
+  inputTokens: part(r.image_input_tokens),
+  inputCost: part(r.image_input_cost),
+  outputTokens: part(r.image_output_tokens),
+  outputCost: part(r.image_output_cost)
+})
 /** A cost summed over a range (the stats strip): 4 decimals are enough for a total. */
 export const totalCost = (n: number): string => formatMoney(n, 4)
 

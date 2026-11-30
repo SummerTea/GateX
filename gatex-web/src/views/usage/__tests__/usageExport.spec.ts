@@ -79,13 +79,23 @@ describe('usageCsv', () => {
   it('BOM, Chinese header, CRLF lines, one line per record with translated labels and raw numbers', () => {
     const text = usageCsv([row(1), row(2, { api_key: null, api_key_id: 9, request_type: 'sync', stream: false, billing_type: 1, model: '=evil' })])
     expect(text.codePointAt(0)).toBe(0xfeff)
-    expect(text.slice(1).startsWith('时间,请求ID,模型,密钥,分组,请求类型,计费,输入Token')).toBe(true)
+    // the Token columns in the drawer's order: 总输入, its parts, then the output
+    expect(text.slice(1).startsWith('时间,请求ID,模型,密钥,分组,请求类型,计费,总输入Token,未缓存输入Token,缓存写入Token,缓存命中Token,输出Token,标准费用')).toBe(true)
     const lines = text.trim().split('\r\n')
     expect(lines).toHaveLength(3)
     expect(lines[1]).toContain('req_1,gpt-4o,my key')
-    expect(lines[1]).toContain('流式,余额,1000,200,0,0,0.0045,0.0054,1.2,300,1500')
+    // no cache: all the input is uncached
+    expect(lines[1]).toContain('流式,余额,1000,1000,0,0,200,0.0045,0.0054,1.2,300,1500')
     expect(lines[2]).toContain("'=evil,9") // key id when the key is gone
     expect(lines[2]).toContain('同步,订阅')
+  })
+
+  it('the input as the pages show it: 总输入 is the stored (uncached) input plus the cache read and written', () => {
+    // upstream 536,003 prompt tokens, 535,296 of them cached: stored as input 707
+    const text = usageCsv([row(1, { input_tokens: 707, output_tokens: 295, cache_read_tokens: 535_296, cache_creation_tokens: 0 }), row(2, { input_tokens: 100, cache_read_tokens: 600, cache_creation_tokens: 300 })])
+    const lines = text.trim().split('\r\n')
+    expect(lines[1]).toContain('余额,536003,707,0,535296,295,')
+    expect(lines[2]).toContain('余额,1000,100,300,600,200,')
   })
 
   it('a list that carries the response id writes it and the status after the request id; empty cells when absent', () => {

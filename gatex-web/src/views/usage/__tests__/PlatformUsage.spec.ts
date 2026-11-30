@@ -108,7 +108,8 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(rows.every((c) => ['是', '否'].includes(c[col('流式请求')]))).toBe(true)
     expect(rows.every((c) => (c[col('流式请求')] === '否' ? c[col('首 Token 延迟')] === '-' : /^(\d+ms|-)$/.test(c[col('首 Token 延迟')])))).toBe(true)
     expect(rows.every((c) => /^\d+ms$/.test(c[col('延迟')]))).toBe(true)
-    expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+$/.test(c[col('Tokens')]))).toBe(true)
+    // ↑ all the input ↓ the output, then 缓存 x% (· 写入 n) when the call used the cache
+    expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+( ?缓存 [\d.]+%( · 写入 [\d,]+)?)?$/.test(c[col('Tokens')]))).toBe(true)
     expect(rows.every((c) => /^\$\d+\.\d+$/.test(c[col('费用')]))).toBe(true)
     // 模型 is plain text (AIStack), not a tag
     expect(tableRows().every((r) => r.querySelector('[data-col=model] > span > span')!.children.length === 0)).toBe(true)
@@ -171,12 +172,62 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect($$('[data-test=upstream-mismatch], [data-test=model-mismatch]')).toHaveLength(0)
   })
 
-  it('Token and cost split on hover', async () => {
+  it('Token: all the input (the cache in it) and the output; a call that used the cache shows its mix and hit rate; the split on hover', async () => {
     await open()
+    const n = (s: string | undefined) => Number((s ?? '0').replace(/,/g, ''))
+    const cells = $$('[data-test=tokens-cell]')
+    expect(cells.length).toBe(tableRows().length)
+    let cached = 0
+    let written = 0
+    for (const cell of cells) {
+      // the ⓘ reads out the split: an image with a name, reachable by Tab, so the name is announced
+      const info = cell.querySelector<HTMLElement>('[data-test=tokens-info]')!
+      expect(info.getAttribute('role')).toBe('img')
+      expect(info.tabIndex).toBe(0)
+      const label = info.getAttribute('aria-label')!
+      const m = /^未缓存输入 ([\d,]+)，缓存命中 ([\d,]+)，(?:缓存写入 ([\d,]+)，)?总输入 ([\d,]+)，输出 ([\d,]+)，命中率 ([\d.]+%) \(([\d,]+) \/ ([\d,]+)\)(?:，图片输入 [\d,]+)?(?:，图片输出 [\d,]+)?$/.exec(label)
+      expect(m, label).not.toBeNull()
+      const [uncached, read, write, total] = [n(m![1]), n(m![2]), n(m![3]), n(m![4])]
+      expect(total).toBe(uncached + read + write)
+      expect([n(m![7]), n(m![8])]).toEqual([read, total])
+      // the first line: the total input, not the stored (uncached) one
+      expect(cell.querySelector('[data-test=tokens-in]')!.textContent).toBe(`↑${m![4]}`)
+      expect(cell.querySelector('[data-test=tokens-out]')!.textContent).toBe(`↓${m![5]}`)
+      const line = cell.querySelector('[data-test=tokens-cache]')
+      if (read + write === 0) {
+        expect(line).toBeNull()
+        continue
+      }
+      cached++
+      if (write > 0) written++
+      expect(line!.textContent!.trim()).toBe(write > 0 ? `缓存 ${m![6]} · 写入 ${m![3]}` : `缓存 ${m![6]}`)
+      const bar = line!.querySelector('[data-test=cache-bar]')!
+      expect(bar.getAttribute('aria-hidden')).toBe('true')
+      expect([...bar.querySelectorAll('[data-segment]')].map((s) => s.getAttribute('data-segment'))).toEqual(
+        [read > 0 && 'read', write > 0 && 'write', uncached > 0 && 'uncached'].filter(Boolean)
+      )
+    }
+    // the mock has calls with and without the cache, and some that wrote to it
+    expect(cached).toBeGreaterThan(0)
+    expect(cached).toBeLessThan(cells.length)
+    expect(written).toBeGreaterThan(0)
+    // as a card (below md) both lines sit at the right with the other values; in the table, at the left
+    expect(cells[0].classList.contains('items-end') && cells[0].classList.contains('md:items-start')).toBe(true)
+    // the split opens on hover (from the keyboard, the ⓘ's label reads it out)
+    const visible = () => $$('[data-test=tokens-breakdown]').filter((d) => d.closest<HTMLElement>('[role=tooltip]')!.style.display !== 'none')
+    const wrapper = cells[0].querySelector<HTMLElement>('[data-test=tokens-info]')!.parentElement!
+    expect(visible()).toHaveLength(0)
+    wrapper.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    expect(visible()).toHaveLength(1)
+    wrapper.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: document.body }))
+    await flushPromises()
+    expect(visible()).toHaveLength(0)
     const tokens = $('[data-test=tokens-breakdown]')!.textContent!.replace(/\s+/g, '')
-    expect(tokens).toMatch(/^输入[\d,]+输出[\d,]+缓存写入[\d,]+缓存读取[\d,]+合计[\d,]+$/)
+    expect(tokens).toMatch(/^未缓存输入[\d,]+缓存命中[\d,]+(缓存写入[\d,]+)?总输入[\d,]+输出[\d,]+命中率[\d.]+%\([\d,]+\/[\d,]+\)(图片输入[\d,]+)?(图片输出[\d,]+)?$/)
     const cost = $('[data-test=cost-breakdown]')!.textContent!.replace(/\s+/g, '')
-    expect(cost).toMatch(/^输入\$[\d.]+输出\$[\d.]+缓存写入\$[\d.]+缓存读取\$[\d.]+标准费用\$[\d.]+倍率×[\d.]+实际费用\$[\d.]+$/)
+    // the input price is of the part outside the cache; the cache read is 缓存命中, as in the Token split
+    expect(cost).toMatch(/^未缓存输入\$[\d.]+(图片输入\$[\d.]+)?输出\$[\d.]+(图片输出\$[\d.]+)?缓存写入\$[\d.]+缓存命中\$[\d.]+标准费用\$[\d.]+倍率×[\d.]+实际费用\$[\d.]+$/)
   })
 
   it('a filter edits the draft only: 搜索 applies it, and 更多筛选 counts the applied filters it hides', async () => {

@@ -24,10 +24,11 @@ import { useI18n } from 'vue-i18n'
 import { getUsageRecordBody, type UsageRecord } from '@/api/usageRecords'
 import { GxAlert, GxDrawer } from '@/components/base'
 import { formatDateTime, formatNumber } from '@/components/house'
+import { cacheUsage, hitRateText } from './cacheUsage'
 import { useCallBody } from './callBody'
 import CallBodySections from './CallBodySections.vue'
 import { callRequestModel } from './callStreamReply'
-import { billingLabel, durationLabel, keyLabel, kindLabel, memberLabel, rowCost, traceId } from './usageLabels'
+import { billingLabel, durationLabel, imageParts, keyLabel, kindLabel, memberLabel, rowCost, traceId } from './usageLabels'
 
 const props = defineProps<{
   show: boolean
@@ -103,6 +104,8 @@ const basic = computed<Item[]>(() => {
   const r = shown.value!
   const b = body.state.status === 'ok' ? body.state.data : null
   const team = r.team ? `${r.team.name}（${r.team.code}）` : props.showUpstream && r.who ? `${r.who.team_name}（${r.who.team_code}）` : ''
+  const cache = cacheUsage(r)
+  const img = imageParts(r)
   return [
     // AIStack's items, from what a GateX record has (the method and the path from the stored request once it is read).
     basicField('url', r.inbound_endpoint || (b ? `${b.path}${b.path_truncated ? ' …' : ''}` : '')),
@@ -130,15 +133,24 @@ const basic = computed<Item[]>(() => {
     ...(props.showUpstream ? [field('upstreamEndpoint', r.upstream_endpoint)] : []),
     field('tier', r.service_tier),
     field('effort', r.reasoning_effort),
-    field('input', formatNumber(r.input_tokens)),
+    // The stored input is the part outside the cache: all of it is that plus what the cache gave and took.
+    field('totalInput', formatNumber(cache.total)),
+    field('input', formatNumber(cache.uncached)),
+    field('cacheCreate', formatNumber(cache.write)),
+    field('cacheRead', formatNumber(cache.read)),
+    field('hitRate', cache.ratio === null ? '' : `${hitRateText(cache)}（${formatNumber(cache.read)} / ${formatNumber(cache.total)}）`),
     field('output', formatNumber(r.output_tokens)),
-    field('cacheCreate', formatNumber(r.cache_creation_tokens)),
-    field('cacheRead', formatNumber(r.cache_read_tokens)),
+    // For information: the image tokens are already inside the input and output above.
+    ...(img.inputTokens > 0 ? [field('imageInput', formatNumber(img.inputTokens))] : []),
+    ...(img.outputTokens > 0 ? [field('imageOutput', formatNumber(img.outputTokens))] : []),
     ...(r.image_count > 0 ? [field('images', formatNumber(r.image_count))] : []),
     field('firstToken', durationLabel(r.first_token_ms)),
     field('duration', durationLabel(r.duration_ms)),
+    // Billing prices the image tokens apart: with their parts the costs add up to 标准费用.
     field('inputCost', rowCost(r.input_cost)),
+    ...(img.inputCost > 0 ? [field('imageInputCost', rowCost(img.inputCost))] : []),
     field('outputCost', rowCost(r.output_cost)),
+    ...(img.outputCost > 0 ? [field('imageOutputCost', rowCost(img.outputCost))] : []),
     field('cacheCreateCost', rowCost(r.cache_creation_cost)),
     field('cacheReadCost', rowCost(r.cache_read_cost)),
     field('cost', rowCost(r.total_cost)),

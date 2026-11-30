@@ -90,15 +90,76 @@ describe('usage detail: AIStack 调用详情 (基本信息, then the stored requ
     const items = basic()
     expect(items.slice(0, 6)).toEqual(['请求URL：/v1/chat/completions', '请求方法：POST', '团队名称：-', '客户 IP：203.0.113.7', '请求模型：gpt-4o', '状态码：200'])
     expect(basicLabels()).toEqual(
-      expect.arrayContaining(['请求 ID', '时间', '密钥', '分组', '请求类型', '计费', '输入 Token', '输出 Token', '缓存写入 Token', '缓存读取 Token', '首字耗时', '总耗时', '标准费用', '费率倍数', '实际费用', 'User-Agent', '会话 ID'])
+      expect.arrayContaining(['请求 ID', '时间', '密钥', '分组', '请求类型', '计费', '总输入 Token', '未缓存输入 Token', '输出 Token', '缓存写入 Token', '缓存命中 Token', '缓存命中率', '首字耗时', '总耗时', '未缓存输入费用', '缓存命中费用', '标准费用', '费率倍数', '实际费用', 'User-Agent', '会话 ID'])
     )
     expect(items).toContain('请求 ID：req_4_0001')
+    // the stored input is the part outside the cache: 800 + 400 read + 256 written
+    expect(items).toEqual(expect.arrayContaining(['总输入 Token：1,456', '未缓存输入 Token：800', '缓存命中 Token：400', '缓存写入 Token：256', '缓存命中率：27.5%（400 / 1,456）', '输出 Token：120']))
+    // the input: its total, its parts, the rate; then the output
+    const labels = basicLabels()
+    expect(labels.slice(labels.indexOf('总输入 Token'), labels.indexOf('输出 Token') + 1)).toEqual(['总输入 Token', '未缓存输入 Token', '缓存写入 Token', '缓存命中 Token', '缓存命中率', '输出 Token'])
+    expect(labels).not.toContain('输入 Token')
+    expect(labels).not.toContain('缓存读取 Token')
     expect(basicLabels()).not.toContain('模型供应商')
     expect(basicLabels()).not.toContain('供应商模型')
     expect(basicLabels()).not.toContain('上游入口')
     // AIStack's grid: two columns on the canvas grey
     expect($('[data-test=call-basic-grid]')!.className).toContain('grid-cols-2')
     expect($('[data-test=call-basic-grid]')!.className).toContain('bg-canvas')
+    // a call without images shows no image part
+    expect(labels.filter((l) => l.startsWith('图片'))).toEqual([])
+  })
+
+  it('a call with images: its image costs are listed with the others, so the parts add up to 标准费用; the image tokens are told apart', async () => {
+    // record 4005: 2,292 input tokens of which 1,375 are an image, 964 output of which 482 are an image (the mock)
+    await open()
+    await detail(4)
+    await waitFor(() => page.get(/^\/usage\/\d+$/).length === 1)
+    await flushPromises()
+    const items = basic()
+    const value = (label: string) => items.find((i) => i.startsWith(`${label}：`))?.slice(label.length + 1)
+    const money = (label: string) => Number(value(label)!.replace(/^\$/, ''))
+    const labels = basicLabels()
+    expect(labels.slice(labels.indexOf('未缓存输入费用'), labels.indexOf('标准费用') + 1)).toEqual(['未缓存输入费用', '图片输入费用', '输出费用', '图片输出费用', '缓存写入费用', '缓存命中费用', '标准费用'])
+    const parts = ['未缓存输入费用', '图片输入费用', '输出费用', '图片输出费用', '缓存写入费用', '缓存命中费用'].map(money)
+    expect(parts.every((p) => p >= 0)).toBe(true)
+    expect(money('图片输入费用')).toBeGreaterThan(0)
+    expect(money('图片输出费用')).toBeGreaterThan(0)
+    expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(money('标准费用'), 6)
+    // the image tokens are part of the input and output, not added to them: 总输入 and the rate are as without them
+    expect(value('图片输入 Token')).toBe('1,375')
+    expect(value('图片输出 Token')).toBe('482')
+    expect(value('总输入 Token')).toBe('2,292')
+    expect(value('未缓存输入 Token')).toBe('2,292')
+    expect(value('输出 Token')).toBe('964')
+    expect(value('缓存命中率')).toBe('0%（0 / 2,292）')
+    expect(labels.indexOf('图片输入 Token')).toBe(labels.indexOf('输出 Token') + 1)
+  })
+
+  it('the cost and Token splits of the list name the image parts of a call that has them, and only then', async () => {
+    await open()
+    const shown = (test: string) => $$(`[data-test=${test}]`).filter((d) => d.closest<HTMLElement>('[role=tooltip]')!.style.display !== 'none')
+    // hovers one trigger (and leaves the one hovered before)
+    let hovered: HTMLElement | null = null
+    const open$ = async (row: number, test: string) => {
+      hovered?.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: document.body }))
+      hovered = tableRows()[row].querySelector<HTMLElement>(`[data-test=${test}]`)!.parentElement!
+      hovered.dispatchEvent(new MouseEvent('mouseenter'))
+      await flushPromises()
+    }
+    const flatText = (e: Element) => e.textContent!.replace(/\s+/g, '')
+    await open$(4, 'cost-cell')
+    const cost = flatText(shown('cost-breakdown')[0])
+    expect(cost).toMatch(/^未缓存输入\$[\d.]+图片输入\$[\d.]+输出\$[\d.]+图片输出\$[\d.]+缓存写入\$[\d.]+缓存命中\$[\d.]+标准费用/)
+    const sum = [...cost.matchAll(/(?:未缓存输入|图片输入|输出|图片输出|缓存写入|缓存命中)\$([\d.]+)/g)].reduce((a, m) => a + Number(m[1]), 0)
+    expect(sum).toBeCloseTo(Number(/标准费用\$([\d.]+)/.exec(cost)![1]), 6)
+    await open$(4, 'tokens-info')
+    expect(flatText(shown('tokens-breakdown')[0])).toMatch(/命中率[^图]+图片输入1,375图片输出482$/)
+    // row 0 has no image
+    await open$(0, 'cost-cell')
+    expect(flatText(shown('cost-breakdown')[0])).not.toContain('图片')
+    await open$(0, 'tokens-info')
+    expect(flatText(shown('tokens-breakdown')[0])).not.toContain('图片')
   })
 
   it('请求头 / 返回头 are the stored headers as indented JSON, in name order and without a credential; 请求参数 is the JSON indented, with its size', async () => {

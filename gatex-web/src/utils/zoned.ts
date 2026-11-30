@@ -79,6 +79,15 @@ export function inputText(ms: number, zone: string): string {
   return `${w.y}-${pad(w.mo)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}`
 }
 
+/**
+ * `2026-11-20 14:30:05`: the time of a record in `zone`, to the second. Zone offsets are whole minutes, so the second
+ * is the instant's own.
+ */
+export function secondText(ms: number, zone: string): string {
+  const s = ((Math.floor(ms / 1000) % 60) + 60) % 60
+  return `${inputText(ms, zone).replace('T', ' ')}:${pad(s)}`
+}
+
 /** The instant a `YYYY-MM-DD[T ]HH:mm` (or a bare date, midnight) names in `zone`; null when it is not a real wall time. */
 export function parseWall(text: string | null | undefined, zone: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(String(text ?? ''))

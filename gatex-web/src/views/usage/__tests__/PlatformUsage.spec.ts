@@ -47,6 +47,15 @@ const DEFAULT_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型'
 const ALL_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '上游模型', '模型供应商', '套餐', '分组', '计费类型', '计费模式', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '请求类型', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作']
 /** Setup of `open`: every column shown (the login of the test helper starts from an empty storage). */
 const showAllColumns = () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify({ hidden: [] }))
+/**
+ * Stops the clock at `ms` (and `vi.setSystemTime` moves it) for the window tests. Only `Date` is mocked, NOT
+ * `vi.useFakeTimers({ toFake: ['Date'] })`: with fake timers on, every check of `vi.waitFor` advances the clock by its
+ * interval, so a slow run moved "now" across a second and the window's end came out a second late. Undone by
+ * `vi.useRealTimers()`.
+ */
+const freezeDate = (ms: number) => vi.setSystemTime(ms)
+/** The last millisecond of the current second: any drift of the clock in a test shows as a different second. */
+const lastMsOfSecond = () => Math.floor(Date.now() / 1000) * 1000 + 999
 const defaults = (): PlatformUsageFilterValues =>
   Object.fromEntries(Object.entries(platformUsageFields).map(([k, c]) => [k, JSON.parse(JSON.stringify(c.default))])) as PlatformUsageFilterValues
 
@@ -452,8 +461,8 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
   })
 
   it('搜索 freezes an open window: every page of the query, and the way back, carry the same instants', async () => {
-    const t0 = Date.now()
-    vi.useFakeTimers({ toFake: ['Date'], now: t0 })
+    const t0 = lastMsOfSecond()
+    freezeDate(t0)
     try {
       await open(`/usage/all?time_from=${wallSeconds(new Date(t0 - 30 * 86400000))}`)
       await waitFor(() => !!pagerNext())
@@ -811,8 +820,8 @@ describe('错误请求 · 全平台 (the ops error log)', () => {
   })
 
   it('a reload (like paging) keeps the window of the query; an inverted or too long window is not sent', async () => {
-    const t0 = Date.now()
-    vi.useFakeTimers({ toFake: ['Date'], now: t0 })
+    const t0 = lastMsOfSecond()
+    freezeDate(t0)
     try {
       // (the mock log has a single page: the retry of a failed load takes the same path as a page change)
       page = await openUsage('admin@gatex.dev', '/usage/all?tab=errors', 0, () =>

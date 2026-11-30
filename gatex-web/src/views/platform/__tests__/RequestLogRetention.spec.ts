@@ -58,7 +58,7 @@ describe('SettingsView: 日志清理 (AIStack CallLogRetentionSettings)', () => 
     expect(state()).toBe('等待下一轮清理')
     const lines = summary()
     expect(lines.map((l) => l.split('：')[0])).toEqual(['最近开始', '最近完成', '最近成功', '本轮清理截止', '最近一轮删除', '缺少日志时间'])
-    expect(lines[0]).toMatch(/^最近开始：\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(lines[0]).toMatch(/^最近开始：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(lines[4]).toBe('最近一轮删除：12,840 条')
     expect(lines[5]).toBe('缺少日志时间：3 条')
     expect($('[data-test=retention-error]')).toBeNull()

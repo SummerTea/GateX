@@ -43,7 +43,7 @@
           :default-sort-order="list.sort.value.order"
           @sort="(by: string, order: 'asc' | 'desc') => list.setSort(by, order)"
         >
-          <template #cell-created_at="{ row }"><span class="tabular-nums">{{ wallSeconds(new Date(row.created_at)).replace('T', ' ') }}</span></template>
+          <template #cell-created_at="{ row }"><span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span></template>
           <template #cell-status_code="{ row }"><GxTag :tone="row.status_code >= 500 ? 'danger' : row.status_code >= 400 ? 'warning' : 'neutral'">{{ row.status_code }}</GxTag></template>
           <template #cell-who="{ row }"><PersonCell :id="row.user_id" :email="row.user_email" :people="people.people.value" /></template>
           <template #cell-model="{ row }">{{ row.model || '-' }}</template>
@@ -72,7 +72,7 @@ import { errorKey } from '@/api/errors'
 import { listOpsErrors } from '@/api/ops'
 import { listAllGroups } from '@/api/team'
 import { GxAlert, GxDataTable, GxInput, GxPagination, GxSelect, GxTag, type Column } from '@/components/base'
-import { RowDetailButton, TableEmpty } from '@/components/house'
+import { formatDateTime, RowDetailButton, TableEmpty } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useListPage } from '@/composables/useListPage'
 import OpsErrorDetailDrawer from '@/views/platform/ops/OpsErrorDetailDrawer.vue'
@@ -81,7 +81,7 @@ import { useOpsPeople } from '@/views/platform/ops/people'
 import FitFilterBar from './FitFilterBar.vue'
 import type { FitField } from './fitFilter'
 import InstantRangePicker from './InstantRangePicker.vue'
-import { OPS_OWNERS, OPS_PHASES, platformErrorFields, wallSeconds, type PlatformErrorFilterValues } from './usageFilters'
+import { OPS_OWNERS, OPS_PHASES, platformErrorFields, type PlatformErrorFilterValues } from './usageFilters'
 import { checkedWindow } from './usageSource'
 
 /**

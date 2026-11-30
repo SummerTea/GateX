@@ -2,6 +2,13 @@
 
 ## ★★★★★★ 11-30 15:00（以本节为准）
 
+- **12-01 00:55 补记**：用户要求「页面上都改」→ 合并 `wip/brand-aistack`，本地 feat，未推送。
+  - 改成 AIStack 的：标签标题（含每页「· AIStack」后缀）、登录页文案、系统设置/对账说明、审计动作名、组件展示页、模型目录同名冲突的报错。
+  - 模型目录页不再显示公共分组上带 `[gatex:public-gateway]` 或旧措辞的内部说明。
+  - 用户要求删除远端旧分支 `origin/feat/gatex-team-foundation`，已删；本地 feat 不再跟踪远端。
+  - 未改（待用户定）：上游公共分组名 `gatex-public` 会出现在套餐列、Key 分组选择、模型目录分组标题。要改得做后端：原地改名、id 不变、按旧名兼容，部署时会动预览数据。
+  - 偶发测试：DashboardSouth.spec 在全量负载下偶发 `expected null to be truthy`，两次是不同用例，单独跑全过。
+
 - **12-01 00:10 补记**：
   - 团队范围调用明细缺「错误请求」页签（v1 规划漏列，不是回归），按用户要求记为 issue #3（字段范围、不受成员开关控制已定），未开工。
   - 本地分支已清理：只剩 feat 和 main（main 快进到 origin/main），删了 44 个 wip/演练分支和对应工作树。其中 3 个带独有提交的废弃分支：`rehearsal/merge-upstream-main-328db26f4` `2adc62b19`、`wip/catalog-s3` `2425afa26`、`wip/s0-spike` `3d7c7ce7f`。远端分支没动。

@@ -111,6 +111,8 @@ type API struct {
 	// Rate limit of the refused-body-read warning (handlers_reqlog.go).
 	bodyRefusalAt      atomic.Int64
 	bodyRefusalSkipped atomic.Int64
+	// Body reads in progress per caller (handlers_reqlog.go).
+	bodyReads bodyReadSlots
 
 	// dash caches the platform dashboard answers (handlers_dashboard.go).
 	dash dashboardCache

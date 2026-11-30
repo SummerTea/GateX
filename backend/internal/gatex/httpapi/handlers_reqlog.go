@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -143,6 +146,11 @@ func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 		TeamAdmin:    sc.Detail.Role == domain.RoleTeamAdmin,
 		NativeUserID: sc.Detail.NativeUserID,
 	}
+	if !a.bodyReads.take(caller.NativeUserID) {
+		fail(c, usage.ErrBodyBusy, nil)
+		return
+	}
+	defer a.bodyReads.give(caller.NativeUserID)
 	res, err := read(c.Request.Context(), caller, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -152,13 +160,149 @@ func (a *API) serveBody(c *gin.Context, source string, read bodyReader) {
 		fail(c, err, nil)
 		return
 	}
-	// The document holds the read budget until its answer is written.
-	defer res.Document.Release()
+	// The document holds the read budget until its answer is encoded.
+	doc := res.Document
+	defer func() {
+		if doc != nil {
+			doc.Release()
+		}
+	}()
 	if !a.auditBodyRead(c, sc, res, time.Since(started)) {
 		failReason(c, http.StatusServiceUnavailable, ReasonAuditFailed, "the read could not be audited; try again")
 		return
 	}
-	response.Success(c, toCallBodyDTO(res.Document))
+	payload, err := encodeBodyAnswer(doc)
+	// The answer is all that is left of the read: the budget goes back before a
+	// write that may be slow, and the decoded document can go.
+	doc.Release()
+	res.Document, doc = nil, nil
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	if err := writeBodyAnswer(c, payload, bodyWriteTimeout(len(payload))); err != nil {
+		slog.Info("gatex: request body answer not delivered", "source", source, "record_id", id,
+			"actor_user_id", caller.NativeUserID, "bytes", len(payload), "request_id", requestID(c), "error", err)
+	}
+}
+
+// Body answers. The read budget (reqlog readBudget) is held from the fetch
+// until the answer is encoded; the write runs without it, so a reader on a
+// slow link holds nothing other readers need. What such a write does hold, its
+// encoded answer, is bounded:
+//   - in time: the answer is written within bodyWriteTimeout of its size, or
+//     the connection is cut (writeBodyAnswer);
+//   - per caller: at most bodyReadsPerCaller body reads of one user are in
+//     progress, writes included; one more is 503 GATEX_REQUEST_LOG_BUSY.
+const (
+	bodyReadsPerCaller = 2
+	bodyWriteBase      = 10 * time.Second
+	bodyWriteRate      = 1 << 20 // bytes a second the slowest accepted reader takes
+	bodyWriteChunk     = 256 << 10
+	bodyWriteCutEvery  = 20 * time.Millisecond
+)
+
+func bodyWriteTimeout(n int) time.Duration {
+	return bodyWriteBase + time.Duration(int64(n)*int64(time.Second)/bodyWriteRate)
+}
+
+// bodyReadSlots counts the body reads in progress per caller.
+type bodyReadSlots struct {
+	mu sync.Mutex
+	n  map[int64]int
+}
+
+func (s *bodyReadSlots) take(user int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n[user] >= bodyReadsPerCaller {
+		return false
+	}
+	if s.n == nil {
+		s.n = map[int64]int{}
+	}
+	s.n[user]++
+	return true
+}
+
+func (s *bodyReadSlots) give(user int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n[user] <= 1 {
+		delete(s.n, user)
+		return
+	}
+	s.n[user]--
+}
+
+// encodeBodyAnswer is response.Success's answer for d, without HTML escaping:
+// stored bodies are often markup, and < for every < would make the answer
+// up to six times the document (the read budget counts it once).
+func encodeBodyAnswer(d *reqlog.Document) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(response.Response{Code: 0, Message: "success", Data: toCallBodyDTO(d)}); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+var errBodyWriteTimeout = errors.New("the answer was not written in time")
+
+// writeBodyAnswer writes payload as a 200 JSON answer within timeout, in
+// chunks. The server's write timeout (below gin) bounds each write alone and
+// sets the connection's deadline anew at the start of every one, so past
+// timeout the deadline is pulled to now, again every bodyWriteCutEvery until
+// the write returns: that ends a write in progress, and no further chunk is
+// started.
+func writeBodyAnswer(c *gin.Context, payload []byte, timeout time.Duration) error {
+	h := c.Writer.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(payload)))
+	c.Writer.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(c.Writer)
+	var late atomic.Bool
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		late.Store(true)
+		cut := time.NewTicker(bodyWriteCutEvery)
+		defer cut.Stop()
+		for {
+			_ = rc.SetWriteDeadline(time.Now())
+			select {
+			case <-stop:
+				return
+			case <-cut.C:
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	for off := 0; off < len(payload); {
+		if late.Load() {
+			return errBodyWriteTimeout
+		}
+		end := min(off+bodyWriteChunk, len(payload))
+		if _, err := c.Writer.Write(payload[off:end]); err != nil {
+			if late.Load() {
+				return errBodyWriteTimeout
+			}
+			return err
+		}
+		off = end
+	}
+	return nil
 }
 
 // bodyRefusalLogEvery is the shortest gap between two refusal warnings.

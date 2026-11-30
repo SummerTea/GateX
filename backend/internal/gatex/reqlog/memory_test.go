@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"math/rand"
+	"net"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -177,55 +178,120 @@ func TestInvalidUTF8BodyIsBudgeted(t *testing.T) {
 	require.EqualValues(t, len(raw), got.num("request_body_bytes"))
 	require.True(t, strings.HasPrefix(got.str("request_body"), strings.Repeat("�", 1000)), "each invalid byte is U+FFFD")
 
-	// Through the writer: charged while it waits in the batch, given back when sent.
+	// Through the writer: charged to the encode budget while it waits in the
+	// batch, given back when sent; the raw body is given back once written.
 	b := &batch{}
 	s.add(b, d)
 	require.Len(t, b.ends, 1)
 	require.EqualValues(t, len(b.buf), b.held)
-	require.EqualValues(t, len(b.buf), s.Stats().InflightBytes, "the raw body is released, the encoded document is held")
+	require.EqualValues(t, len(b.buf), s.encoded.Load(), "the encoded document is held")
+	require.Zero(t, s.Stats().InflightBytes, "the raw body is released")
 	s.flush(b)
-	require.Zero(t, s.Stats().InflightBytes)
+	require.Zero(t, s.encoded.Load())
 	require.EqualValues(t, 1, s.Stats().Written)
 }
 
-// TestEncodedDocumentOverBudgetLosesItsBodies: when the in-flight budget
-// cannot hold the encoded document, it is written without bodies.
-func TestEncodedDocumentOverBudgetLosesItsBodies(t *testing.T) {
+// TestCapturedDocumentKeepsItsBodies: a captured document is encoded with its
+// bodies however much the gateway captures meanwhile (the encode budget is
+// the writer's own); only a broken batch rule, which would exhaust the encode
+// budget, costs them (budget).
+func TestCapturedDocumentKeepsItsBodies(t *testing.T) {
 	es := newFakeES(t)
 	s := newService(t, es, svcOpt{noStart: true, cfg: func(c *Config) {
 		c.FlushInterval = time.Hour
 		c.InflightBudgetBytes = 4 << 20
 	}})
-	// 1 MB raw (it fits the budget while captured), 6 MB escaped (it does not).
-	d := testDoc(t, s, "over", strings.Repeat("\x01", 1<<20))
+	// 1 MB raw, 6 MB escaped: more than the whole in-flight budget, which the
+	// requests in flight have taken to the last byte.
+	d := testDoc(t, s, "kept", strings.Repeat("\x01", 1<<20))
 	d.reqContentType = "application/json"
+	require.True(t, s.reserve(s.cfg.InflightBudgetBytes-s.inflight.Load()))
 	b := &batch{}
 	s.add(b, d)
 	s.flush(b)
 	got := es.waitDocs(1)[0]
+	require.Empty(t, got.str("body_omitted_reason"))
+	require.Len(t, got.str("request_body"), 1<<20)
+	require.Zero(t, s.Stats().DroppedBudget)
+	require.EqualValues(t, 3<<20, s.Stats().InflightBytes, "only what the others hold")
+	s.release(3 << 20)
+
+	// The guard: an encode budget that cannot hold the document.
+	s.encoded.Store(s.encodeBudget())
+	d = testDoc(t, s, "guard", strings.Repeat("\x01", 1<<20))
+	d.reqContentType = "application/json"
+	b = &batch{}
+	s.add(b, d)
+	s.encoded.Add(-s.encodeBudget())
+	s.flush(b)
+	got = es.waitDocs(2)[1]
 	require.Equal(t, omitBudget, got.str("body_omitted_reason"))
 	require.NotContains(t, got.src, "request_body")
 	require.False(t, got.flag("request_body_truncated"))
 	require.EqualValues(t, 1<<20, got.num("request_body_bytes"))
 	require.EqualValues(t, 1, s.Stats().DroppedBudget)
 	require.Zero(t, s.Stats().InflightBytes)
+	require.Zero(t, s.encoded.Load())
+}
+
+// cutOff ends the connection of r at once with a reset, after writing head
+// (nothing when empty), without reading the request body: Elasticsearch
+// answering 413 to a body over http.max_content_length and closing.
+func cutOff(t testing.TB, w http.ResponseWriter, head string) {
+	conn, rw, err := http.NewResponseController(w).Hijack()
+	require.NoError(t, err)
+	if head != "" {
+		_, _ = rw.WriteString(head)
+		_ = rw.Flush()
+	}
+	_ = conn.(*net.TCPConn).SetLinger(0)
+	_ = conn.Close()
 }
 
 // TestRefusedLoneDocumentIsWrittenWithoutBodies: a document sent alone for its
-// size that Elasticsearch refuses with 413 or 429 costs only its bodies: it is
-// not retried with them, it is written again without them (too_large), it
-// counts as rejected, and capture goes on (no failed batch, circuit closed).
+// size that Elasticsearch refuses costs only its bodies: it is not retried with
+// them, it is written again without them (too_large), it counts as rejected,
+// and capture goes on (no failed batch, circuit closed). Refused means: the
+// request answered 413 or 429, its one item answered 413 or 429 (a node of the
+// cluster under indexing pressure), or the connection cut mid-body.
 func TestRefusedLoneDocumentIsWrittenWithoutBodies(t *testing.T) {
+	type refusal struct {
+		name string
+		bulk func(w http.ResponseWriter) // the answer to the full document, after its body is read
+		raw  func(w http.ResponseWriter) // or: the answer before it is read
+	}
+	var cases []refusal
 	for _, status := range []int{http.StatusRequestEntityTooLarge, http.StatusTooManyRequests} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+		cases = append(cases,
+			refusal{name: "request " + strconv.Itoa(status), bulk: func(w http.ResponseWriter) { w.WriteHeader(status) }},
+			refusal{name: "item " + strconv.Itoa(status), bulk: func(w http.ResponseWriter) { writeBulkItems(w, []int{status}) }})
+	}
+	cases = append(cases,
+		refusal{name: "reset mid-body", raw: func(w http.ResponseWriter) { cutOff(t, w, "") }},
+		refusal{name: "413 then reset mid-body", raw: func(w http.ResponseWriter) {
+			cutOff(t, w, "HTTP/1.1 413 Request Entity Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		}})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			es := newFakeES(t)
-			es.setBulk(func(_ int, w http.ResponseWriter, _ *http.Request, body []byte) bool {
-				if len(body) > minBulkBytes {
-					w.WriteHeader(status)
-					return true
-				}
-				return false
-			})
+			if tc.bulk != nil {
+				es.setBulk(func(_ int, w http.ResponseWriter, _ *http.Request, body []byte) bool {
+					if len(body) > minBulkBytes {
+						tc.bulk(w)
+						return true
+					}
+					return false
+				})
+			}
+			if tc.raw != nil {
+				es.setRaw(func(w http.ResponseWriter, r *http.Request) bool {
+					if r.URL.Path == "/_bulk" && r.ContentLength > minBulkBytes {
+						tc.raw(w)
+						return true
+					}
+					return false
+				})
+			}
 			s := newService(t, es, svcOpt{noStart: true, cfg: func(c *Config) {
 				c.FlushInterval = time.Hour
 				c.BulkMaxBytes = minBulkBytes
@@ -239,8 +305,13 @@ func TestRefusedLoneDocumentIsWrittenWithoutBodies(t *testing.T) {
 			s.Stop(ctx)
 
 			calls := es.bulkCalls()
-			require.Len(t, calls, 3, "the full document once, its stand-in, the next batch")
-			require.Greater(t, len(calls[0].body), minBulkBytes)
+			if tc.raw != nil {
+				require.Len(t, calls, 2, "its stand-in, the next batch (the cut-off request is not recorded)")
+				calls = append([]esCall{{}}, calls...)
+			} else {
+				require.Len(t, calls, 3, "the full document once, its stand-in, the next batch")
+				require.Greater(t, len(calls[0].body), minBulkBytes)
+			}
 			stand := parseBulk(t, calls[1].body)
 			require.Equal(t, []string{"big"}, docIDs(stand))
 			require.Equal(t, omitTooLarge, stand[0].str("body_omitted_reason"))

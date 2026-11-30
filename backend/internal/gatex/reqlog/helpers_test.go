@@ -62,6 +62,9 @@ type fakeES struct {
 	onSearch  func(w http.ResponseWriter, r *http.Request, body []byte) bool
 	other     []esCall // every request the fake has no route for
 	onOther   func(w http.ResponseWriter, r *http.Request, body []byte) bool
+	// onRaw sees every request before its body is read; true means it was
+	// handled (nothing is recorded).
+	onRaw func(w http.ResponseWriter, r *http.Request) bool
 
 	release     chan struct{}
 	releaseOnce sync.Once
@@ -87,6 +90,12 @@ func (f *fakeES) setBulk(fn bulkReply) {
 }
 
 func (f *fakeES) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	raw := f.onRaw
+	f.mu.Unlock()
+	if raw != nil && raw(w, r) {
+		return
+	}
 	body, _ := io.ReadAll(r.Body)
 	call := esCall{method: r.Method, host: r.Host, path: r.URL.Path, query: r.URL.RawQuery, auth: r.Header.Get("Authorization"),
 		ctype: r.Header.Get("Content-Type"), body: body, at: time.Now()}
@@ -198,6 +207,12 @@ func searchHits(w http.ResponseWriter, hits ...map[string]any) {
 func (f *fakeES) setSearch(fn func(w http.ResponseWriter, r *http.Request, body []byte) bool) {
 	f.mu.Lock()
 	f.onSearch = fn
+	f.mu.Unlock()
+}
+
+func (f *fakeES) setRaw(fn func(w http.ResponseWriter, r *http.Request) bool) {
+	f.mu.Lock()
+	f.onRaw = fn
 	f.mu.Unlock()
 }
 
@@ -435,6 +450,7 @@ func newService(t testing.TB, f *fakeES, o svcOpt) *Service {
 		if !o.noStart {
 			// Whatever happened to the documents, no budget may leak.
 			require.Zero(t, s.Stats().InflightBytes, "in-flight budget leaked")
+			require.Zero(t, s.encoded.Load(), "encode budget leaked")
 		}
 	})
 	return s

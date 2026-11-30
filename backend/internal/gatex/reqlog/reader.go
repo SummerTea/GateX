@@ -78,7 +78,8 @@ func (h *readHold) release() {
 }
 
 // Release hands back what reading the document holds of the read budget. The
-// read endpoint calls it once its answer is written; it is safe on nil, on a
+// read endpoint calls it once its answer is encoded, before writing it (a slow
+// reader holds no budget); it is safe on nil, on a
 // document that was not fetched, and more than once.
 func (d *Document) Release() {
 	if d != nil && d.hold != nil {

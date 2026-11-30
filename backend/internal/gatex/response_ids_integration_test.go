@@ -5,6 +5,8 @@ package gatex_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -474,6 +477,58 @@ func TestRequestBodyReadsAreBudgeted(t *testing.T) {
 	require.Equal(t, 200, r.Status, r.raw[:min(len(r.raw), 300)])
 	r = b.body(b.bob, id)
 	require.Equal(t, 200, r.Status, "the first read gave its budget back")
+}
+
+// TestRequestBodySlowReaderStarvesNoOne: a reader that does not read its answer
+// holds no read budget. While two of bob's reads sit in their writes (his cap),
+// a third of his is 503 GATEX_REQUEST_LOG_BUSY, and alice reads an answer the
+// budget could not have held next to his two. Once bob's connections are gone,
+// so are his reads.
+func TestRequestBodySlowReaderStarvesNoOne(t *testing.T) {
+	es := newBodyES(t)
+	// fetchLimit = 6 x (2 x 4 MB + 16 KB) + 1 MB, about 49 MB; the read budget
+	// is three times that, about 147 MB, and a read of a 20 MB answer takes 60 MB.
+	b := newBodyEnv(t, es, func(c *reqlog.Config) {
+		c.MaxRequestBytes, c.MaxResponseBytes = 4<<20, 4<<20
+		c.ReadTimeout = 5 * time.Second
+	})
+	big := strings.Repeat("q", 20<<20) // far more than the socket buffers hold
+	bobRow, bobReq := b.recorded(b.mBob.NativeUserID)
+	es.set(bobReq, b.at, "request_body", big)
+	aliceRow, aliceReq := b.recorded(b.mAlice.NativeUserID)
+	es.set(aliceReq, b.at, "request_body", big)
+
+	srv := httptest.NewServer(pkghttputil.WithWriteTimeout(b.router, time.Minute))
+	t.Cleanup(srv.Close)
+	stalled := func() net.Conn {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		require.NoError(t, err)
+		_, err = fmt.Fprintf(conn, "GET %s/team/usage-records/%d/body HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer %s\r\n\r\n",
+			base, bobRow, b.bob.jwt)
+		require.NoError(t, err)
+		// The status line: the answer is encoded and being written. Nothing
+		// more is read.
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+		head := make([]byte, 12)
+		_, err = io.ReadFull(conn, head)
+		require.NoError(t, err)
+		require.Equal(t, "HTTP/1.1 200", string(head))
+		return conn
+	}
+	slow := []net.Conn{stalled(), stalled()}
+
+	busy := b.body(b.bob, bobRow)
+	require.Equal(t, http.StatusServiceUnavailable, busy.Status, busy.raw[:min(len(busy.raw), 300)])
+	require.Equal(t, "GATEX_REQUEST_LOG_BUSY", busy.Reason)
+	r := b.body(b.alice, aliceRow)
+	require.Equal(t, 200, r.Status, r.raw[:min(len(r.raw), 300)])
+	require.Len(t, r.field(t, "request_body"), len(big))
+
+	for _, c := range slow {
+		_ = c.Close()
+	}
+	require.Eventually(t, func() bool { return b.body(b.bob, bobRow).Status == 200 }, 10*time.Second, 50*time.Millisecond,
+		"bob's cut-off reads were not given back")
 }
 
 // TestRequestBodyLargeBodiesOverHTTP: 1 MB bodies come back whole through the

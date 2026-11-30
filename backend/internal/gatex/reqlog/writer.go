@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -312,7 +313,7 @@ func indexTemplate(pattern string) map[string]any {
 type batch struct {
 	buf  []byte
 	ends []int
-	// held is what the batch holds of the in-flight budget: the encoded size of
+	// held is what the batch holds of the encode budget: the encoded size of
 	// its documents (add charges it, reset hands it back).
 	held int64
 	// alone is the metadata (no bodies) of a document sent alone because it is
@@ -663,11 +664,11 @@ func (s *Service) plan(d *document) (*docPlan, error) {
 //
 // Memory: the encoded document is written straight into the batch buffer
 // (growBuffer: a document sent alone gets exactly its size) and is charged to
-// the in-flight budget before
-// it is written; it stays charged until the batch is sent (batch.reset). The
-// raw bodies it is made of are released right after it is written, so while it
-// is encoded d holds both. When the budget cannot hold the encoded document it
-// is written without bodies (body_omitted_reason budget), whatever its size.
+// the writer's encode budget before it is written; it stays charged until the
+// batch is sent (batch.reset). The raw bodies it is made of stay charged to
+// the in-flight budget until it is written, then are released. Should the
+// encode budget ever not hold it, it is written without bodies
+// (body_omitted_reason budget).
 func (s *Service) add(b *batch, d *document) {
 	p, err := s.plan(d)
 	if err == nil {
@@ -683,7 +684,7 @@ func (s *Service) add(b *batch, d *document) {
 	if len(b.ends) > 0 && len(b.buf)+size > s.cfg.BulkMaxBytes {
 		s.flush(b)
 	}
-	if !s.reserve(int64(size)) {
+	if !s.reserveEncoded(int64(size)) {
 		s.stats.droppedBudget.Add(1)
 		if err := p.omitBodies(omitBudget); err != nil {
 			s.discard(d)
@@ -692,7 +693,7 @@ func (s *Service) add(b *batch, d *document) {
 		}
 		size = p.size()
 		// Metadata only, which capture already bounded: always charged.
-		s.inflight.Add(int64(size))
+		s.encoded.Add(int64(size))
 	}
 	b.held += int64(size)
 	b.buf = p.appendTo(growBuffer(b.buf, size, s.cfg.BulkMaxBytes))
@@ -744,16 +745,16 @@ func (s *Service) flush(b *batch) {
 	if n == 0 {
 		return
 	}
-	defer func() { s.release(b.reset(s.cfg.BulkMaxBytes)) }()
+	defer func() { s.encoded.Add(-b.reset(s.cfg.BulkMaxBytes)) }()
 	if s.circuitIsOpen() {
 		s.stats.droppedCircuit.Add(uint64(n))
 		return
 	}
 	resp, outcome := s.sendBulk(b.buf, n, true, b.alone != nil)
-	switch outcome {
-	case bulkFailed:
+	switch {
+	case outcome == bulkFailed:
 		return
-	case bulkRefused:
+	case outcome == bulkRefused, b.alone != nil && refusedForSize(resp):
 		s.sendWithoutBodies(b.alone)
 		return
 	}
@@ -779,10 +780,10 @@ func (s *Service) flush(b *batch) {
 		}
 	}
 	resp, outcome = s.sendBulk(again, len(retry), false, b.alone != nil)
-	switch outcome {
-	case bulkFailed:
+	switch {
+	case outcome == bulkFailed:
 		return
-	case bulkRefused:
+	case outcome == bulkRefused, b.alone != nil && refusedForSize(resp):
 		s.sendWithoutBodies(b.alone)
 		return
 	}
@@ -824,6 +825,24 @@ func (s *Service) sendWithoutBodies(p *docPlan) {
 	}
 }
 
+// refusedForSize reports the one item of a document sent alone answered 413
+// or 429: the request was accepted, but the node holding the primary refused
+// the document (its indexing pressure limit, on a cluster of several nodes).
+// Sent again with the same bytes it would be refused again, and counted as
+// Elasticsearch being overloaded.
+func refusedForSize(resp bulkResponse) bool {
+	item, ok := bulkItemAt(resp, 0)
+	return ok && (item.Status == http.StatusRequestEntityTooLarge || item.Status == http.StatusTooManyRequests)
+}
+
+// closedMidBody reports a request Elasticsearch cut off while it was still
+// being sent (a 413 answered before the body was read, then the connection
+// closed): the write fails with a broken pipe or a reset, unlike an
+// Elasticsearch that is down (refused connection) or hangs (timeout).
+func closedMidBody(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+}
+
 // bulkOutcome is how a bulk request ended.
 type bulkOutcome int
 
@@ -839,8 +858,10 @@ const (
 //
 // alone: the body is one document sent alone for its size. Elasticsearch
 // answering it 413 (larger than http.max_content_length) or 429 (its indexing
-// pressure limit) is about that document, not about Elasticsearch's health:
-// bulkRefused at once, no retry with the same bytes, the circuit stays closed.
+// pressure limit), or cutting it off mid-body (closedMidBody), is about that
+// document, not about Elasticsearch's health: bulkRefused at once, no retry
+// with the same bytes, the circuit stays closed. (Its item answered 413/429 in
+// an accepted request is the same: flush, refusedForSize.)
 func (s *Service) sendBulk(body []byte, docs int, retry, alone bool) (bulkResponse, bulkOutcome) {
 	var (
 		status int
@@ -859,7 +880,7 @@ func (s *Service) sendBulk(body []byte, docs int, retry, alone bool) (bulkRespon
 			}
 			err = errors.New("unreadable bulk response")
 		}
-		if err == nil && alone && (status == http.StatusRequestEntityTooLarge || status == http.StatusTooManyRequests) {
+		if alone && (err == nil && (status == http.StatusRequestEntityTooLarge || status == http.StatusTooManyRequests) || closedMidBody(err)) {
 			return bulkResponse{}, bulkRefused
 		}
 		retryable := err != nil || status == http.StatusTooManyRequests || status >= 500

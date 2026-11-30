@@ -174,7 +174,7 @@ var errTable = []errEntry{
 	{err: usage.ErrBodyNoDetail, status: http.StatusNotFound, reason: ReasonRequestLogNoDetail, msg: "this kind of request has no stored detail"},
 	{err: usage.ErrBodyNotRecorded, status: http.StatusNotFound, reason: ReasonRequestLogNotRecorded, msg: "no detail was recorded for this request"},
 	{err: usage.ErrBodyUnavailable, status: http.StatusServiceUnavailable, reason: ReasonRequestLogUnavailable, msg: "the request log store is unavailable; try again later", kind: kindRetryable},
-	{err: usage.ErrBodyBusy, status: http.StatusServiceUnavailable, reason: ReasonRequestLogBusy, msg: "too many large request details are being read; try again shortly", kind: kindRetryable},
+	{err: usage.ErrBodyBusy, status: http.StatusServiceUnavailable, reason: ReasonRequestLogBusy, msg: "too many request details are being read; try again shortly", kind: kindRetryable},
 
 	// --- catalog
 	// A reconciliation failure first: it wraps the step's cause, which may be a

@@ -142,16 +142,12 @@ func DefaultConfig() Config {
 		QueueSize:        2048,
 		MaxRequestBytes:  DefaultBodyCapBytes,
 		MaxResponseBytes: DefaultBodyCapBytes,
-		// Everything the request log holds of bodies: the raw bodies of requests
-		// in flight and queued (reserved as they arrive, so ordinary traffic
-		// holds far less) and the encoded documents waiting in the writer's
-		// batch. A request with both bodies at the default cap holds 40 MB
-		// while it runs; while it is encoded (one at a time) it holds its
-		// escaped document too, 40 MB of text or up to maxDocumentBytes (90 MB)
-		// of escape-heavy bytes. So: six such requests in flight, or the one
-		// being encoded and three or four more. Beyond the budget the writer
-		// keeps at most a batch buffer of 2 x bulk_max_bytes between batches.
-		// Reads have a budget of their own (reader.go readBudget).
+		// The raw bodies of requests in flight and queued, reserved as they
+		// arrive (ordinary traffic holds far less): six requests with both
+		// bodies at the default cap (40 MB each). The writer's encoded batch
+		// has a budget of its own (queue.go encodeBudget: at most
+		// max(bulk_max_bytes, 90 MB), so a captured document is never refused
+		// its bodies at encode time), and so have reads (reader.go readBudget).
 		InflightBudgetBytes: 256 << 20,
 		FlushInterval:       time.Second,
 		BulkMaxBytes:        4 << 20,

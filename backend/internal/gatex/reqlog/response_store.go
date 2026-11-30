@@ -64,8 +64,8 @@ type ResponseStore struct {
 	flushEvery, timeout time.Duration
 	batch, pruneBatch   int
 	// The cleanup's schedule (pruneLoop): the first round, the gap after a
-	// round that caught up, the gap after one that ran out of time, and how
-	// long one round may run.
+	// round that caught up, the gap after one that ran out of time or failed,
+	// and how long one round may run.
 	pruneFirst, pruneEvery, pruneBehind, pruneRound time.Duration
 
 	started   atomic.Bool
@@ -81,8 +81,9 @@ type ResponseStore struct {
 //
 // Cleanup capacity: a round deletes batches of responsePruneBatch rows (the
 // oldest first, by idx_gatex_response_ids_created_at) for at most
-// responsePruneRound; a round that ran out of time is followed by another
-// after responsePruneBehind, one that caught up by the next after
+// responsePruneRound; a round that ran out of time or failed (a batch over
+// its 5 s timeout) is followed by another after responsePruneBehind, one that
+// caught up by the next after
 // responsePruneEvery. Measured (TestMeasureResponseIDFilter, 405K rows, local
 // PostgreSQL): about 50 ms a batch, 95-110K rows a second, so a round clears
 // about ten million rows and a backlog shrinks by millions a minute; the table
@@ -205,8 +206,9 @@ func (s *ResponseStore) pruneLoop() {
 		case s.stopCtx.Err() != nil:
 			return
 		case err != nil:
+			// Maybe behind, maybe not: try again soon rather than in six hours.
 			s.warn("gatex reqlog: pruning response ids failed", "error", err)
-			wait = s.pruneEvery
+			wait = s.pruneBehind
 		case !caughtUp:
 			wait = s.pruneBehind
 		default:

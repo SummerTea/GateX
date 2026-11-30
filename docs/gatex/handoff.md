@@ -1,6 +1,16 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★★★ 11-30 10:40 补记（以本节为准）
+## ★★★★★★ 11-30 15:00（以本节为准）
+
+- **公网预览已部署 main `6cfa41570` + ES**（11-30 11:00，compose 新增 es 服务，部署前库备份 `/opt/gatex-preview/backup-a6ec75968-20261130.dump`，详见 `GateX-preview-deploy/README.md`）。
+- **调用明细对齐 AIStack，已合入 feat（只在本地，未推送，未部署）**，HEAD 为本节提交：
+  - `wip/usage-list-align`（前端，12a2e5d95..39d065117）：全平台 18 列按 AIStack 顺序（时间｜请求 ID｜响应 ID｜API Key｜模型｜模型供应商｜套餐｜计费类型｜用户名称｜团队名称｜客户 IP｜状态码｜流式请求｜首 Token 延迟｜延迟｜Tokens｜费用｜操作），团队范围去掉模型供应商；第一行筛选 时间/请求 ID/响应 ID（部分匹配）/API Key，更多筛选浮层；分页「共 N 条」；详情每段最多渲染 1 MB；我的列表经 `GET /api/v1/gatex/team/me/usage-extras` 补响应 ID/状态码；列设置存储升到 v3（v2 只迁隐藏列和列宽）；手机宽度的范围切换修好。
+  - `wip/reqlog-respid`（后端，f56108c17..74e8bf370）：请求体上限默认 20 MB（AIStack `max_entry_mb`），硬上限 32 MB，单文档编码上限 90 MB；采集预算 256 MB + 写入独立编码预算；单文档被 ES 413/429 或中途断连时去正文重发一次；读取有预算、每人 2 个、写出全局上限，满了 503 `GATEX_REQUEST_LOG_BUSY`；响应 ID 从写给客户端的字节里取（移植 AIStack），存 ES 和新表 `gatex_response_ids`（迁移 `gatex_0016_response_ids.sql`，pg_trgm 部分匹配，随 usage_logs 寿命清理），状态码只记真实写出的；请求 ID 筛选匹配 原值 或 `client:`+原值；全平台列表支持 `stream`。响应 ID/状态码只在开着 gatex.request_log 时记录。
+  - 不做：AIStack 的合规五列、是否有附件、订购类型、路由过程；不存 Authorization（AIStack 会存）。
+- 复验（合并后）：vue-tsc、lint、vitest 124 文件 2187 全过；go build、gatex/server 单测、tripwire 过；gatex 集成 9 包串行全过（`scratchpad/feat-integration-2aab93bbb.log`）。两块各经独立评审，修复逐条复核。walkenv 实测：30 个请求 27 个有响应 ID（3 个 502 没有）；响应 ID 部分匹配、请求 ID 裸 uuid 都能查到；1.5 MB 请求体完整存进 ES 未截断，抽屉只渲染 1 MB。
+- 本地 walkenv 28090、预览副本 28190 都是本节合并版本（旧二进制 `sub2api.38d389fd4`）。
+
+## ★★★★★ 11-30 10:40 补记
 
 - **11-30 应用户要求，main 快进到本节提交并推送到 origin**：main 现在包含 AIStack 对齐两块和 ES 请求体，feat 与 main 同一提交。`claude/confident-pasteur-agix2x` 已是 main 的祖先，那边以后从 main 合即可。
 - **ES 请求体合入 feat**（`38d389fd4`）：来自远端分支 `claude/confident-pasteur-agix2x` 的 `9665b8672`、`380468d86`（按 AIStack 格式把请求/回复体写 Elasticsearch，月索引 `sub2api-gateway-body-log-{yyyy.mm}`，系统设置「日志清理」保留期，迁移 `gatex_0015_request_log_retention.sql`）。合入前这两个提交不在 main 上，也没有 PR。

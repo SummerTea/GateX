@@ -86,6 +86,9 @@ type Deps struct {
 	// RequestLogRetention backs GET/PUT /admin/request-log/retention. Optional:
 	// without it the routes are not mounted.
 	RequestLogRetention reqlog.RetentionStore
+	// LogMirror backs GET/PUT/DELETE /admin/log-mirror and POST
+	// /admin/log-mirror/test. Optional: without it the routes are not mounted.
+	LogMirror LogMirror
 	// SystemSettings backs GET/PATCH /admin/settings. Optional: without it the
 	// routes are not mounted.
 	SystemSettings SystemSettings
@@ -224,6 +227,12 @@ func (a *API) Register(r gin.IRouter) {
 	if a.d.RequestLogRetention != nil {
 		ad.GET("/request-log/retention", a.getRequestLogRetention)
 		ad.PUT("/request-log/retention", a.putRequestLogRetention)
+	}
+	if a.d.LogMirror != nil {
+		ad.GET("/log-mirror", a.getLogMirror)
+		ad.PUT("/log-mirror", a.putLogMirror)
+		ad.DELETE("/log-mirror", a.deleteLogMirror)
+		ad.POST("/log-mirror/test", a.testLogMirror)
 	}
 	if a.d.SystemSettings != nil {
 		ad.GET("/settings", a.getSystemSettings)

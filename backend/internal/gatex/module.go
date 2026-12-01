@@ -27,6 +27,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/grants"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/logmirror"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
@@ -136,6 +137,13 @@ type Options struct {
 	// RequestLog configures the gateway request-body log (off by default). A
 	// misconfiguration leaves it off; it never stops the server.
 	RequestLog reqlog.Config
+	// LogMirror is the deployment configuration of the site log mirror (off by
+	// default; the platform administrator can switch it at runtime). It is
+	// independent of RequestLog.
+	LogMirror logmirror.Config
+	// LogMirrorPoll overrides how often the runtime setting is read (default
+	// logmirror.PollInterval; tests shorten it).
+	LogMirrorPoll time.Duration
 	// RateLimits tunes the policy snapshot refresh (zero value = defaults).
 	RateLimits RateLimitOptions
 	// DriftInterval is the period of the public gateway drift check, which only
@@ -220,6 +228,9 @@ type Module struct {
 	// the request log is on.
 	retentionStore reqlog.RetentionStore
 	retention      *reqlog.Retention
+	// logMirror is the site log mirror (always built by New; its tap costs one
+	// atomic load per request while it is off). nil in unit tests.
+	logMirror *logmirror.Mirror
 
 	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
 	sysSettings *syssettings.Service
@@ -362,7 +373,15 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	if d.DB != nil {
 		m.retentionStore = reqlog.NewRetentionStore(d.DB)
 	}
-	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
+	var mirrorStore logmirror.Store
+	if d.DB != nil {
+		mirrorStore = logmirror.NewSQLStore(d.DB)
+	}
+	m.logMirror = logmirror.New(o.LogMirror, mirrorStore, o.Logger)
+	if o.LogMirrorPoll > 0 {
+		m.logMirror.SetPollInterval(o.LogMirrorPoll)
+	}
+	m.api, err = httpapi.New(httpapi.Deps{LogMirror: m.logMirror, Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
@@ -377,8 +396,10 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, err
 	}
 	m.logPreflight(ctx)
-	// The request log and the rate limits belong to the gateway, not to the
-	// team system: they run even when the team endpoints are unavailable.
+	// The request log, the log mirror and the rate limits belong to the
+	// gateway, not to the team system: they run even when the team endpoints
+	// are unavailable.
+	m.startLogMirror(ctx)
 	m.startRequestLog()
 	m.startRateLimits(ctx)
 	m.startGrants(ctx)
@@ -622,6 +643,7 @@ func (m *Module) Stop(ctx context.Context) {
 			m.cancel()
 		}
 		m.stopRequestLog(ctx)
+		m.stopLogMirror(ctx)
 		m.stopRateLimits(ctx)
 		m.Grants.Stop(ctx)
 	})
@@ -657,8 +679,8 @@ func (m *Module) startRequestLog() {
 		svc.SetResponseSink(m.responses)
 	}
 	svc.Start()
-	servermiddleware.SetGatexGatewayTap(svc.Tap)
 	m.reqlog = svc
+	m.installGatewayTap()
 	// The reader uses the writer's Elasticsearch client and settings.
 	m.setBodyAccess(svc, cfg.TeamAdminRead)
 	if m.retentionStore != nil {
@@ -666,6 +688,50 @@ func (m *Module) startRequestLog() {
 		m.retention.Start()
 	}
 	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "team_admin_read", cfg.TeamAdminRead)
+}
+
+// startLogMirror applies the log mirror's current setting, starts its poll and
+// installs its gateway tap. Like the request log it must run before the
+// gateway routes are registered; it is installed whether it is on or off,
+// because the platform administrator can switch it at runtime.
+func (m *Module) startLogMirror(ctx context.Context) {
+	if m.logMirror == nil {
+		return
+	}
+	m.logMirror.Start(ctx)
+	m.installGatewayTap()
+}
+
+// installGatewayTap installs the composition of the gateway taps that run:
+// the log mirror outermost, the request log inside it. Each tap passes the
+// request, the answer and its flushing through unchanged, so the order only
+// decides which one starts its clock first. With neither, no tap is installed.
+func (m *Module) installGatewayTap() {
+	rl, mirror := m.reqlog, m.logMirror
+	if rl == nil && mirror == nil {
+		servermiddleware.SetGatexGatewayTap(nil)
+		return
+	}
+	servermiddleware.SetGatexGatewayTap(func(inner gin.HandlerFunc) gin.HandlerFunc {
+		h := inner
+		if rl != nil {
+			h = rl.Tap(h)
+		}
+		if mirror != nil {
+			h = mirror.Tap(h)
+		}
+		return h
+	})
+}
+
+// stopLogMirror stops the log mirror and writes what it queued (bounded by
+// ctx). The chains keep its tap, which passes everything through once stopped.
+func (m *Module) stopLogMirror(ctx context.Context) {
+	if m.logMirror == nil {
+		return
+	}
+	servermiddleware.SetGatexGatewayTap(nil)
+	m.logMirror.Stop(ctx)
 }
 
 // requestLogEnabled reports whether the request log runs.

@@ -34,6 +34,9 @@
 
     <!-- AIStack puts 日志清理 on its settings page (ComputeSettings → CallLogRetentionSettings). -->
     <RequestLogRetentionCard />
+
+    <!-- AIStack: 现场日志镜像 (LogMirrorSettings) -->
+    <LogMirrorCard />
   </Page>
 </template>
 
@@ -47,6 +50,7 @@ import { CardHeader, Page } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'
+import LogMirrorCard from './LogMirrorCard.vue'
 import RequestLogRetentionCard from './RequestLogRetentionCard.vue'
 
 /**

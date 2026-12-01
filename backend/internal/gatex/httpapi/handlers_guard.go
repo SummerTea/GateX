@@ -1,0 +1,803 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+)
+
+// GuardAdmin is the guard's admin surface. *guard.Service satisfies it; the
+// interface exists so the handler tests can run without a database.
+type GuardAdmin interface {
+	GetPolicy(ctx context.Context) (guard.Policy, error)
+	UpdatePolicy(ctx context.Context, actorUserID int64, in guard.PolicyInput, expectedVersion int64) (guard.Policy, error)
+	ListRules(ctx context.Context, filter guard.RuleFilter, page guard.Page) ([]guard.Rule, int, error)
+	GetRule(ctx context.Context, id int64) (guard.Rule, error)
+	CreateRule(ctx context.Context, actorUserID int64, in guard.RuleInput) (guard.Rule, error)
+	UpdateRule(ctx context.Context, actorUserID int64, id int64, in guard.RuleInput) (guard.Rule, error)
+	DeleteRule(ctx context.Context, id int64) error
+	BatchDeleteRules(ctx context.Context, ids []int64) (int64, error)
+	BatchImportRules(ctx context.Context, actorUserID int64, items []guard.RuleInput) (guard.BatchResult, error)
+	PublishSnapshot(ctx context.Context, actorUserID int64, note string) (guard.SnapshotRecord, error)
+	ListSnapshots(ctx context.Context, page guard.Page) ([]guard.SnapshotRecord, int, error)
+	ListKeyPolicies(ctx context.Context, page guard.Page) ([]guard.KeyPolicy, int, error)
+	UpsertKeyPolicy(ctx context.Context, actorUserID int64, kp guard.KeyPolicy) (guard.KeyPolicy, error)
+	DeleteKeyPolicy(ctx context.Context, apiKeyID int64) error
+	GetAccountCompliance(ctx context.Context, accountID int64) (guard.AccountCompliance, error)
+	UpdateAccountCompliance(ctx context.Context, accountID int64, maxDataLevel int16, isInternal bool) (guard.AccountCompliance, error)
+	ListEvents(ctx context.Context, filter guard.EventFilter, page guard.Page) ([]guard.AuditEvent, int, error)
+	GetEvent(ctx context.Context, id int64) (guard.AuditEvent, error)
+}
+
+// The service is the production implementation of the surface above.
+var _ GuardAdmin = (*guard.Service)(nil)
+
+// Bounds of the guard's bulk endpoints and of the free-text fields.
+const (
+	// MaxGuardBatchDelete bounds POST /admin/guard/rules/batch-delete.
+	MaxGuardBatchDelete = guard.MaxBatchDeleteRules
+	// MaxGuardBatchImport bounds POST /admin/guard/rules/batch-import.
+	MaxGuardBatchImport = guard.MaxBatchImport
+	// MaxGuardSnapshotNote bounds the note of a published snapshot.
+	MaxGuardSnapshotNote = 500
+	// MaxGuardKeyword bounds the rule-list search term.
+	MaxGuardKeyword = 200
+)
+
+// failGuard answers a guard error. The generic errTable message would hide the
+// detail the service already computed — which row of a batch import was
+// rejected, which column of a rule is wrong — and the console shows that
+// message verbatim, so the detail is carried through as the message.
+func failGuard(c *gin.Context, err error) {
+	if errors.Is(err, guard.ErrInvalidInput) {
+		if detail := strings.TrimPrefix(err.Error(), guard.ErrInvalidInput.Error()+": "); detail != err.Error() {
+			failReason(c, http.StatusBadRequest, "GATEX_GUARD_INVALID_INPUT", detail)
+			return
+		}
+	}
+	fail(c, err, nil)
+}
+
+// guardActor is the upstream user id of the platform administrator behind the
+// request. The /admin chain already authenticated it; 0 means "unknown" and the
+// service stores it as NULL.
+func guardActor(c *gin.Context) int64 {
+	sub, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		return 0
+	}
+	return sub.UserID
+}
+
+func guardPage(pg pageParams) guard.Page {
+	return guard.Page{Limit: pg.Size, Offset: (pg.Page - 1) * pg.Size}
+}
+
+// --- policy
+
+type guardAttachmentDTO struct {
+	MIMEPrefixes []string `json:"mime_prefixes"`
+	Extensions   []string `json:"extensions"`
+	Action       string   `json:"action"`
+	DataLevel    int16    `json:"data_level"`
+}
+
+func toGuardAttachment(a guard.AttachmentConfig) guardAttachmentDTO {
+	out := guardAttachmentDTO{MIMEPrefixes: a.MIMEPrefixes, Extensions: a.Extensions,
+		Action: string(a.Action), DataLevel: a.DataLevel}
+	if out.MIMEPrefixes == nil {
+		out.MIMEPrefixes = []string{}
+	}
+	if out.Extensions == nil {
+		out.Extensions = []string{}
+	}
+	return out
+}
+
+func fromGuardAttachment(a *guardAttachmentDTO) guard.AttachmentConfig {
+	if a == nil {
+		return guard.AttachmentConfig{}
+	}
+	return guard.AttachmentConfig{MIMEPrefixes: a.MIMEPrefixes, Extensions: a.Extensions,
+		Action: guard.Action(a.Action), DataLevel: a.DataLevel}
+}
+
+type guardPolicyDTO struct {
+	Enabled                   bool               `json:"enabled"`
+	FailMode                  string             `json:"fail_mode"`
+	SensitiveLevelThreshold   int16              `json:"sensitive_level_threshold"`
+	SensitiveDefaultAction    string             `json:"sensitive_default_action"`
+	RecalculateLevelAfterMask bool               `json:"recalculate_level_after_mask"`
+	HeaderLevelEnabled        bool               `json:"header_level_enabled"`
+	HeaderLevelName           string             `json:"header_level_name"`
+	PIIEnabled                bool               `json:"pii_enabled"`
+	AttachmentEnabled         bool               `json:"attachment_enabled"`
+	AttachmentConfig          guardAttachmentDTO `json:"attachment_config"`
+	BlockHTTPStatus           int                `json:"block_http_status"`
+	BlockMessage              string             `json:"block_message"`
+	AuditSampleRate           int16              `json:"audit_sample_rate"`
+	AuditRetentionDays        int                `json:"audit_retention_days"`
+	PolicyVersion             int64              `json:"policy_version"`
+	ActiveSnapshotVersion     int64              `json:"active_snapshot_version"`
+	UpdatedAt                 time.Time          `json:"updated_at"`
+	UpdatedBy                 *int64             `json:"updated_by"`
+}
+
+func toGuardPolicy(p guard.Policy) guardPolicyDTO {
+	return guardPolicyDTO{Enabled: p.Enabled, FailMode: string(p.FailMode),
+		SensitiveLevelThreshold: p.SensitiveLevelThreshold, SensitiveDefaultAction: string(p.SensitiveDefaultAction),
+		RecalculateLevelAfterMask: p.RecalculateLevelAfterMask, HeaderLevelEnabled: p.HeaderLevelEnabled,
+		HeaderLevelName: p.HeaderLevelName, PIIEnabled: p.PIIEnabled, AttachmentEnabled: p.AttachmentEnabled,
+		AttachmentConfig: toGuardAttachment(p.Attachment), BlockHTTPStatus: p.BlockHTTPStatus,
+		BlockMessage: p.BlockMessage, AuditSampleRate: p.AuditSampleRate, AuditRetentionDays: p.AuditRetentionDays,
+		PolicyVersion: p.PolicyVersion, ActiveSnapshotVersion: p.ActiveSnapshotVersion,
+		UpdatedAt: p.UpdatedAt, UpdatedBy: p.UpdatedBy}
+}
+
+// guardPolicyReq is the editable policy. policy_version is the optimistic lock
+// and is required: a stale console must not overwrite a newer policy.
+type guardPolicyReq struct {
+	PolicyVersion             *int64              `json:"policy_version"`
+	Enabled                   bool                `json:"enabled"`
+	FailMode                  string              `json:"fail_mode"`
+	SensitiveLevelThreshold   int16               `json:"sensitive_level_threshold"`
+	SensitiveDefaultAction    string              `json:"sensitive_default_action"`
+	RecalculateLevelAfterMask bool                `json:"recalculate_level_after_mask"`
+	HeaderLevelEnabled        bool                `json:"header_level_enabled"`
+	HeaderLevelName           string              `json:"header_level_name"`
+	PIIEnabled                bool                `json:"pii_enabled"`
+	AttachmentEnabled         bool                `json:"attachment_enabled"`
+	AttachmentConfig          *guardAttachmentDTO `json:"attachment_config"`
+	BlockHTTPStatus           int                 `json:"block_http_status"`
+	BlockMessage              string              `json:"block_message"`
+	AuditSampleRate           int16               `json:"audit_sample_rate"`
+	AuditRetentionDays        int                 `json:"audit_retention_days"`
+}
+
+func (r guardPolicyReq) input() guard.PolicyInput {
+	return guard.PolicyInput{Enabled: r.Enabled, FailMode: guard.FailMode(r.FailMode),
+		SensitiveLevelThreshold: r.SensitiveLevelThreshold, SensitiveDefaultAction: guard.Action(r.SensitiveDefaultAction),
+		RecalculateLevelAfterMask: r.RecalculateLevelAfterMask, HeaderLevelEnabled: r.HeaderLevelEnabled,
+		HeaderLevelName: r.HeaderLevelName, PIIEnabled: r.PIIEnabled, AttachmentEnabled: r.AttachmentEnabled,
+		Attachment: fromGuardAttachment(r.AttachmentConfig), BlockHTTPStatus: r.BlockHTTPStatus,
+		BlockMessage: r.BlockMessage, AuditSampleRate: r.AuditSampleRate, AuditRetentionDays: r.AuditRetentionDays}
+}
+
+func (a *API) getGuardPolicy(c *gin.Context) {
+	p, err := a.d.Guard.GetPolicy(c.Request.Context())
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardPolicy(p))
+}
+
+func (a *API) putGuardPolicy(c *gin.Context) {
+	var req guardPolicyReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.PolicyVersion == nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "policy_version is required")
+		return
+	}
+	p, err := a.d.Guard.UpdatePolicy(c.Request.Context(), guardActor(c), req.input(), *req.PolicyVersion)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardPolicy(p))
+}
+
+// --- rules
+
+type guardRuleDTO struct {
+	ID              int64     `json:"id"`
+	RuleType        string    `json:"rule_type"`
+	Category        string    `json:"category"`
+	Name            string    `json:"name"`
+	Pattern         string    `json:"pattern"`
+	DetectorCode    string    `json:"detector_code"`
+	AnchorPrefix    string    `json:"anchor_prefix"`
+	MatchMode       string    `json:"match_mode"`
+	Action          string    `json:"action"`
+	MaskStyle       string    `json:"mask_style"`
+	MaskReplacement string    `json:"mask_replacement"`
+	DataLevel       int16     `json:"data_level"`
+	Priority        int16     `json:"priority"`
+	Enabled         bool      `json:"enabled"`
+	Source          string    `json:"source"`
+	Remark          string    `json:"remark"`
+	Version         int64     `json:"version"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	CreatedBy       *int64    `json:"created_by"`
+	UpdatedBy       *int64    `json:"updated_by"`
+}
+
+func toGuardRule(r guard.Rule) guardRuleDTO {
+	return guardRuleDTO{ID: r.ID, RuleType: string(r.RuleType), Category: r.Category, Name: r.Name,
+		Pattern: r.Pattern, DetectorCode: string(r.DetectorCode), AnchorPrefix: r.AnchorPrefix,
+		MatchMode: string(r.MatchMode), Action: string(r.Action), MaskStyle: string(r.MaskStyle),
+		MaskReplacement: r.MaskReplacement, DataLevel: r.DataLevel, Priority: r.Priority, Enabled: r.Enabled,
+		Source: string(r.Source), Remark: r.Remark, Version: r.Version, CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt, CreatedBy: r.CreatedBy, UpdatedBy: r.UpdatedBy}
+}
+
+// guardRuleReq is the editable rule. version is read by PUT only.
+type guardRuleReq struct {
+	RuleType        string `json:"rule_type"`
+	Category        string `json:"category"`
+	Name            string `json:"name"`
+	Pattern         string `json:"pattern"`
+	DetectorCode    string `json:"detector_code"`
+	AnchorPrefix    string `json:"anchor_prefix"`
+	MatchMode       string `json:"match_mode"`
+	Action          string `json:"action"`
+	MaskStyle       string `json:"mask_style"`
+	MaskReplacement string `json:"mask_replacement"`
+	DataLevel       int16  `json:"data_level"`
+	Priority        int16  `json:"priority"`
+	Enabled         bool   `json:"enabled"`
+	Remark          string `json:"remark"`
+	Version         *int64 `json:"version"`
+}
+
+func (r guardRuleReq) input() guard.RuleInput {
+	in := guard.RuleInput{RuleType: guard.RuleType(r.RuleType), Category: r.Category, Name: r.Name,
+		Pattern: r.Pattern, DetectorCode: guard.DetectorCode(r.DetectorCode), AnchorPrefix: r.AnchorPrefix,
+		MatchMode: guard.MatchMode(r.MatchMode), Action: guard.Action(r.Action), MaskStyle: guard.MaskStyle(r.MaskStyle),
+		MaskReplacement: r.MaskReplacement, DataLevel: r.DataLevel, Priority: r.Priority, Enabled: r.Enabled,
+		Remark: r.Remark}
+	if r.Version != nil {
+		in.Version = *r.Version
+	}
+	return in
+}
+
+// editableRuleType reports whether a console may create this kind of rule. A
+// builtin rule is bound to a Go recogniser and is seeded, never created here.
+func editableRuleType(t string) bool {
+	switch guard.RuleType(t) {
+	case guard.RuleTypeKeyword, guard.RuleTypeWhitelist, guard.RuleTypeRegex:
+		return true
+	}
+	return false
+}
+
+// knownRuleType and knownAction reject a misspelt filter instead of returning
+// an empty page: a typo in a console query string is a client error.
+func knownRuleType(t guard.RuleType) bool {
+	switch t {
+	case guard.RuleTypeKeyword, guard.RuleTypeWhitelist, guard.RuleTypeBuiltin, guard.RuleTypeRegex:
+		return true
+	}
+	return false
+}
+
+func knownAction(a guard.Action) bool {
+	switch a {
+	case guard.ActionAllow, guard.ActionShadow, guard.ActionWarn, guard.ActionMask,
+		guard.ActionHardFilter, guard.ActionBlock:
+		return true
+	}
+	return false
+}
+
+// guardRuleFilter reads the rule-list filters.
+func guardRuleFilter(c *gin.Context) (guard.RuleFilter, bool) {
+	f := guard.RuleFilter{Category: strings.TrimSpace(c.Query("category")),
+		Keyword: strings.TrimSpace(c.Query("keyword"))}
+	if utf8.RuneCountInString(f.Keyword) > MaxGuardKeyword {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid keyword")
+		return f, false
+	}
+	if raw := c.Query("rule_type"); raw != "" {
+		t := guard.RuleType(raw)
+		if !knownRuleType(t) {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid rule_type")
+			return f, false
+		}
+		f.RuleType = &t
+	}
+	if raw := c.Query("action"); raw != "" {
+		v := guard.Action(raw)
+		if !knownAction(v) {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid action")
+			return f, false
+		}
+		f.Action = &v
+	}
+	if raw := c.Query("data_level"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok || v > 7 {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid data_level")
+			return f, false
+		}
+		lvl := int16(v)
+		f.DataLevel = &lvl
+	}
+	enabled, ok := queryOptionalBool(c, "enabled")
+	if !ok {
+		return f, false
+	}
+	f.Enabled = enabled
+	return f, true
+}
+
+// queryOptionalBool reads a tri-state flag: absent means "do not filter".
+func queryOptionalBool(c *gin.Context, name string) (*bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(c.Query(name))) {
+	case "":
+		return nil, true
+	case "1", "true":
+		v := true
+		return &v, true
+	case "0", "false":
+		v := false
+		return &v, true
+	}
+	failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+name)
+	return nil, false
+}
+
+func (a *API) listGuardRules(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	f, ok := guardRuleFilter(c)
+	if !ok {
+		return
+	}
+	rs, total, err := a.d.Guard.ListRules(c.Request.Context(), f, guardPage(pg))
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Paginated(c, mapSlice(rs, toGuardRule), int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) getGuardRule(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	r, err := a.d.Guard.GetRule(c.Request.Context(), id)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardRule(r))
+}
+
+func (a *API) createGuardRule(c *gin.Context) {
+	var req guardRuleReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if !editableRuleType(req.RuleType) {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "rule_type must be keyword, whitelist or regex")
+		return
+	}
+	r, err := a.d.Guard.CreateRule(c.Request.Context(), guardActor(c), req.input())
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Created(c, toGuardRule(r))
+}
+
+func (a *API) updateGuardRule(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req guardRuleReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.Version == nil {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "version is required")
+		return
+	}
+	r, err := a.d.Guard.UpdateRule(c.Request.Context(), guardActor(c), id, req.input())
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardRule(r))
+}
+
+func (a *API) deleteGuardRule(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	if err := a.d.Guard.DeleteRule(c.Request.Context(), id); err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
+}
+
+type guardBatchDeleteReq struct {
+	IDs []int64 `json:"ids"`
+}
+
+func (a *API) batchDeleteGuardRules(c *gin.Context) {
+	var req guardBatchDeleteReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > MaxGuardBatchDelete {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "ids must hold 1 to 500 rule ids")
+		return
+	}
+	n, err := a.d.Guard.BatchDeleteRules(c.Request.Context(), req.IDs)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": n})
+}
+
+type guardBatchImportReq struct {
+	Items []guardRuleReq `json:"items"`
+}
+
+func (a *API) batchImportGuardRules(c *gin.Context) {
+	var req guardBatchImportReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if len(req.Items) == 0 || len(req.Items) > MaxGuardBatchImport {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "items must hold 1 to 10000 rules")
+		return
+	}
+	items := make([]guard.RuleInput, 0, len(req.Items))
+	for _, it := range req.Items {
+		items = append(items, it.input())
+	}
+	res, err := a.d.Guard.BatchImportRules(c.Request.Context(), guardActor(c), items)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, gin.H{"inserted": res.Inserted, "updated": res.Updated, "total": res.Inserted + res.Updated})
+}
+
+// --- snapshots
+
+type guardSnapshotDTO struct {
+	Version      int64      `json:"version"`
+	RuleCount    int        `json:"rule_count"`
+	Checksum     string     `json:"checksum"`
+	Status       string     `json:"status"`
+	Note         string     `json:"note"`
+	PublishedAt  time.Time  `json:"published_at"`
+	PublishedBy  *int64     `json:"published_by"`
+	RolledBackAt *time.Time `json:"rolled_back_at"`
+	RolledBackBy *int64     `json:"rolled_back_by"`
+}
+
+// toGuardSnapshot never carries the payload: it is the whole rule set.
+func toGuardSnapshot(s guard.SnapshotRecord) guardSnapshotDTO {
+	return guardSnapshotDTO{Version: s.Version, RuleCount: s.RuleCount, Checksum: s.Checksum,
+		Status: string(s.Status), Note: s.Note, PublishedAt: s.PublishedAt, PublishedBy: s.PublishedBy,
+		RolledBackAt: s.RolledBackAt, RolledBackBy: s.RolledBackBy}
+}
+
+type guardPublishReq struct {
+	Note string `json:"note"`
+}
+
+func (a *API) publishGuardSnapshot(c *gin.Context) {
+	var req guardPublishReq
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
+	if utf8.RuneCountInString(req.Note) > MaxGuardSnapshotNote {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "note must be at most 500 characters")
+		return
+	}
+	s, err := a.d.Guard.PublishSnapshot(c.Request.Context(), guardActor(c), req.Note)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Created(c, toGuardSnapshot(s))
+}
+
+func (a *API) listGuardSnapshots(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	ss, total, err := a.d.Guard.ListSnapshots(c.Request.Context(), guardPage(pg))
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Paginated(c, mapSlice(ss, toGuardSnapshot), int64(total), pg.Page, pg.Size)
+}
+
+// --- per-key policies
+
+type guardKeyPolicyDTO struct {
+	APIKeyID         int64     `json:"api_key_id"`
+	DefaultDataLevel int16     `json:"default_data_level"`
+	ExemptMode       string    `json:"exempt_mode"`
+	ExemptCategories []string  `json:"exempt_categories"`
+	Remark           string    `json:"remark"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	UpdatedBy        *int64    `json:"updated_by"`
+}
+
+func toGuardKeyPolicy(k guard.KeyPolicy) guardKeyPolicyDTO {
+	out := guardKeyPolicyDTO{APIKeyID: k.APIKeyID, DefaultDataLevel: k.DefaultDataLevel,
+		ExemptMode: string(k.ExemptMode), ExemptCategories: k.ExemptCategories, Remark: k.Remark,
+		UpdatedAt: k.UpdatedAt, UpdatedBy: k.UpdatedBy}
+	if out.ExemptCategories == nil {
+		out.ExemptCategories = []string{}
+	}
+	return out
+}
+
+type guardKeyPolicyReq struct {
+	DefaultDataLevel int16    `json:"default_data_level"`
+	ExemptMode       string   `json:"exempt_mode"`
+	ExemptCategories []string `json:"exempt_categories"`
+	Remark           string   `json:"remark"`
+}
+
+func (a *API) listGuardKeyPolicies(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	ks, total, err := a.d.Guard.ListKeyPolicies(c.Request.Context(), guardPage(pg))
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Paginated(c, mapSlice(ks, toGuardKeyPolicy), int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) putGuardKeyPolicy(c *gin.Context) {
+	id, ok := pathID(c, "api_key_id")
+	if !ok {
+		return
+	}
+	var req guardKeyPolicyReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	k, err := a.d.Guard.UpsertKeyPolicy(c.Request.Context(), guardActor(c), guard.KeyPolicy{
+		APIKeyID: id, DefaultDataLevel: req.DefaultDataLevel, ExemptMode: guard.ExemptMode(req.ExemptMode),
+		ExemptCategories: req.ExemptCategories, Remark: req.Remark})
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardKeyPolicy(k))
+}
+
+func (a *API) deleteGuardKeyPolicy(c *gin.Context) {
+	id, ok := pathID(c, "api_key_id")
+	if !ok {
+		return
+	}
+	if err := a.d.Guard.DeleteKeyPolicy(c.Request.Context(), id); err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
+}
+
+// --- account compliance
+
+type guardAccountComplianceDTO struct {
+	AccountID    int64 `json:"account_id"`
+	MaxDataLevel int16 `json:"max_data_level"`
+	IsInternal   bool  `json:"is_internal"`
+	Configured   bool  `json:"configured"`
+}
+
+func toGuardAccountCompliance(a guard.AccountCompliance) guardAccountComplianceDTO {
+	return guardAccountComplianceDTO{AccountID: a.AccountID, MaxDataLevel: a.MaxDataLevel,
+		IsInternal: a.IsInternal, Configured: a.Configured}
+}
+
+func (a *API) getGuardAccountCompliance(c *gin.Context) {
+	id, ok := pathID(c, "account_id")
+	if !ok {
+		return
+	}
+	v, err := a.d.Guard.GetAccountCompliance(c.Request.Context(), id)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardAccountCompliance(v))
+}
+
+type guardAccountComplianceReq struct {
+	MaxDataLevel int16 `json:"max_data_level"`
+	IsInternal   bool  `json:"is_internal"`
+}
+
+func (a *API) putGuardAccountCompliance(c *gin.Context) {
+	id, ok := pathID(c, "account_id")
+	if !ok {
+		return
+	}
+	var req guardAccountComplianceReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.MaxDataLevel < 1 || req.MaxDataLevel > 7 {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "max_data_level must be between 1 and 7")
+		return
+	}
+	v, err := a.d.Guard.UpdateAccountCompliance(c.Request.Context(), id, req.MaxDataLevel, req.IsInternal)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardAccountCompliance(v))
+}
+
+// --- audit events
+
+type guardEventDTO struct {
+	ID               int64            `json:"id"`
+	RequestID        string           `json:"request_id"`
+	Source           string           `json:"source"`
+	APIKeyID         *int64           `json:"api_key_id"`
+	UserID           *int64           `json:"user_id"`
+	GroupID          *int64           `json:"group_id"`
+	Protocol         string           `json:"protocol"`
+	Endpoint         string           `json:"endpoint"`
+	Model            string           `json:"model"`
+	FinalAction      string           `json:"final_action"`
+	DataLevel        int16            `json:"data_level"`
+	SensitiveContent bool             `json:"sensitive_content"`
+	HitCount         int              `json:"hit_count"`
+	Hits             []guard.AuditHit `json:"hits"`
+	InputExcerpt     string           `json:"input_excerpt"`
+	LatencyUS        int              `json:"latency_us"`
+	SnapshotVersion  int64            `json:"snapshot_version"`
+	CreatedAt        time.Time        `json:"created_at"`
+}
+
+func toGuardEvent(e guard.AuditEvent) guardEventDTO {
+	out := guardEventDTO{ID: e.ID, RequestID: e.RequestID, Source: string(e.Source), APIKeyID: e.APIKeyID,
+		UserID: e.UserID, GroupID: e.GroupID, Protocol: e.Protocol, Endpoint: e.Endpoint, Model: e.Model,
+		FinalAction: string(e.FinalAction), DataLevel: e.DataLevel, SensitiveContent: e.SensitiveContent,
+		HitCount: e.HitCount, Hits: e.Hits, InputExcerpt: e.InputExcerpt, LatencyUS: e.LatencyUS,
+		SnapshotVersion: e.SnapshotVersion, CreatedAt: e.CreatedAt}
+	if out.Hits == nil {
+		out.Hits = []guard.AuditHit{}
+	}
+	return out
+}
+
+// guardEventFilter reads the audit-event filters.
+func guardEventFilter(c *gin.Context) (guard.EventFilter, bool) {
+	f := guard.EventFilter{RequestID: strings.TrimSpace(c.Query("request_id"))}
+	if raw := c.Query("final_action"); raw != "" {
+		v := guard.Action(raw)
+		if !knownAction(v) {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid final_action")
+			return f, false
+		}
+		f.FinalAction = &v
+	}
+	if raw := c.Query("data_level"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok || v > 7 {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid data_level")
+			return f, false
+		}
+		lvl := int16(v)
+		f.DataLevel = &lvl
+	}
+	for _, p := range []struct {
+		name string
+		dst  **int64
+	}{{"api_key_id", &f.APIKeyID}, {"user_id", &f.UserID}, {"group_id", &f.GroupID}} {
+		raw := c.Query(p.name)
+		if raw == "" {
+			continue
+		}
+		v, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+p.name)
+			return f, false
+		}
+		*p.dst = &v
+	}
+	for _, p := range []struct {
+		name string
+		dst  **time.Time
+	}{{"from", &f.From}, {"to", &f.To}} {
+		raw := c.Query(p.name)
+		if raw == "" {
+			continue
+		}
+		v, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+p.name)
+			return f, false
+		}
+		*p.dst = &v
+	}
+	return f, true
+}
+
+func (a *API) listGuardEvents(c *gin.Context) {
+	pg, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	f, ok := guardEventFilter(c)
+	if !ok {
+		return
+	}
+	es, total, err := a.d.Guard.ListEvents(c.Request.Context(), f, guardPage(pg))
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Paginated(c, mapSlice(es, toGuardEvent), int64(total), pg.Page, pg.Size)
+}
+
+func (a *API) getGuardEvent(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	e, err := a.d.Guard.GetEvent(c.Request.Context(), id)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, toGuardEvent(e))
+}
+
+// registerGuard mounts the guard's admin surface. The two batch routes are
+// registered before /guard/rules/:id so gin does not read "batch-delete" as an
+// id.
+func (a *API) registerGuard(ad *gin.RouterGroup) {
+	if a.d.Guard == nil {
+		return
+	}
+	ad.GET("/guard/policy", a.getGuardPolicy)
+	ad.PUT("/guard/policy", a.putGuardPolicy)
+	ad.GET("/guard/rules", a.listGuardRules)
+	ad.POST("/guard/rules", a.createGuardRule)
+	ad.POST("/guard/rules/batch-delete", a.batchDeleteGuardRules)
+	ad.POST("/guard/rules/batch-import", a.batchImportGuardRules)
+	ad.GET("/guard/rules/:id", a.getGuardRule)
+	ad.PUT("/guard/rules/:id", a.updateGuardRule)
+	ad.DELETE("/guard/rules/:id", a.deleteGuardRule)
+	ad.POST("/guard/snapshots/publish", a.d.Heavy, a.publishGuardSnapshot)
+	ad.GET("/guard/snapshots", a.listGuardSnapshots)
+	ad.GET("/guard/key-policies", a.listGuardKeyPolicies)
+	ad.PUT("/guard/key-policies/:api_key_id", a.putGuardKeyPolicy)
+	ad.DELETE("/guard/key-policies/:api_key_id", a.deleteGuardKeyPolicy)
+	ad.GET("/guard/accounts/:account_id/compliance", a.getGuardAccountCompliance)
+	ad.PUT("/guard/accounts/:account_id/compliance", a.putGuardAccountCompliance)
+	ad.GET("/guard/events", a.d.Heavy, a.listGuardEvents)
+	ad.GET("/guard/events/:id", a.getGuardEvent)
+}

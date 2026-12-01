@@ -16,6 +16,7 @@
 package guard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -222,7 +223,84 @@ var (
 	ErrVersionConflict       = fmt.Errorf("guard: version conflict: %w", domain.ErrConflict)
 	ErrBuiltinRuleProtected  = errors.New("guard: builtin rules cannot be deleted or imported")
 	ErrInvalidInput          = errors.New("guard: invalid input")
+
+	// Service-level errors. They are declared here so the HTTP layer can map
+	// every guard failure from one table.
+	ErrInvalidRegex            = errors.New("guard: invalid regular expression")
+	ErrTooManyUnanchoredRegex  = errors.New("guard: too many enabled regex rules without an anchor prefix")
+	ErrBatchTooLarge           = errors.New("guard: batch is too large")
+	ErrAccountNotFound         = fmt.Errorf("guard: account: %w", domain.ErrNotFound)
+	ErrAPIKeyNotFound          = fmt.Errorf("guard: api key: %w", domain.ErrNotFound)
+	ErrAccountStoreUnavailable = errors.New("guard: the account store is not configured")
+	ErrAccountUpdateFailed     = errors.New("guard: the account could not be updated")
 )
+
+// AccountCompliance is the guard's view of an upstream account: the two keys it
+// owns in accounts.extra, plus the rest of that map so a write can preserve it.
+type AccountCompliance struct {
+	AccountID    int64
+	MaxDataLevel int16
+	IsInternal   bool
+	// Configured reports whether either guard key is present in Extra.
+	Configured bool
+	// Extra is the account's whole extra map, copied by the caller before it
+	// writes the two guard keys back.
+	Extra map[string]any
+}
+
+// AccountStore reads and writes the guard keys of an upstream account. The
+// adapter lives in the composition root: this package must not import
+// internal/service.
+type AccountStore interface {
+	GetAccountCompliance(ctx context.Context, id int64) (AccountCompliance, error)
+	// UpdateAccountExtra merges updates into accounts.extra at key level: keys
+	// the map does not carry are left untouched.
+	UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error
+}
+
+// APIKeyLookup reports whether an API key exists. It returns (false, nil) only
+// when the key is absent; a database failure must come back as an error.
+type APIKeyLookup interface {
+	Exists(ctx context.Context, apiKeyID int64) (bool, error)
+}
+
+// PolicyInput is the editable part of the policy. The version, the active
+// snapshot and the audit columns are not here: they belong to the store.
+type PolicyInput struct {
+	Enabled                   bool
+	FailMode                  FailMode
+	SensitiveLevelThreshold   int16
+	SensitiveDefaultAction    Action
+	RecalculateLevelAfterMask bool
+	HeaderLevelEnabled        bool
+	HeaderLevelName           string
+	PIIEnabled                bool
+	AttachmentEnabled         bool
+	Attachment                AttachmentConfig
+	BlockHTTPStatus           int
+	BlockMessage              string
+	AuditSampleRate           int16
+	AuditRetentionDays        int
+}
+
+// RuleInput is the editable part of a rule. Version is read by UpdateRule only.
+type RuleInput struct {
+	RuleType        RuleType
+	Category        string
+	Name            string
+	Pattern         string
+	DetectorCode    DetectorCode
+	AnchorPrefix    string
+	MatchMode       MatchMode
+	Action          Action
+	MaskStyle       MaskStyle
+	MaskReplacement string
+	DataLevel       int16
+	Priority        int16
+	Enabled         bool
+	Remark          string
+	Version         int64
+}
 
 // AttachmentConfig is the attachment recognition policy. It is the only source
 // of the attachment action and level: attachments are not text rules and never

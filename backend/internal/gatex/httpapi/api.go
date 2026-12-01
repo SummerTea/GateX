@@ -101,6 +101,9 @@ type Deps struct {
 	// Grants manages the member model grants. Optional: without it the
 	// /team/model-grants routes are not mounted.
 	Grants *grants.Service
+	// Guard is the enterprise security guard's admin surface. Optional: without
+	// it the /admin/guard routes are not mounted.
+	Guard GuardAdmin
 }
 
 // API registers the GateX routes.
@@ -130,10 +133,16 @@ func New(d Deps) (*API, error) {
 	return &API{d: d, scope: &ScopeResolver{Store: d.Store, Users: d.Users, Platform: d.Auth}}, nil
 }
 
+// guardBodyOverrides widens the cap for the one route that carries a word list.
+// 10,000 rules are a few megabytes; the rest of the panel stays at 64 KiB.
+var guardBodyOverrides = map[string]int64{
+	Prefix + "/admin/guard/rules/batch-import": 8 << 20,
+}
+
 // Register mounts /api/v1/gatex/{auth,team,admin} on r.
 func (a *API) Register(r gin.IRouter) {
 	root := r.Group(Prefix)
-	root.Use(NoStore(), Gate(a.d.Ready), BodyLimit(a.d.BodyLimit))
+	root.Use(NoStore(), Gate(a.d.Ready), BodyLimitWithOverrides(a.d.BodyLimit, guardBodyOverrides))
 
 	au := root.Group("/auth")
 	au.POST("/login", a.d.LoginLimit, a.login)
@@ -251,4 +260,5 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
 	a.registerCatalog(ad)
 	a.registerProviders(ad)
+	a.registerGuard(ad)
 }

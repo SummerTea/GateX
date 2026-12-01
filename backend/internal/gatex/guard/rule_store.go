@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lib/pq"
 	"unicode/utf8"
 )
 
@@ -297,6 +299,79 @@ func (s *Store) DeleteRule(ctx context.Context, id int64) error {
 	return ErrBuiltinRuleProtected
 }
 
+// MaxBatchDeleteRules caps one BatchDeleteRules call. The console deletes a
+// page at a time; a larger batch is a client bug, not a bulk operation.
+const MaxBatchDeleteRules = 500
+
+// ValidateRule normalises and validates a rule without writing it, so a batch
+// import can name the offending row before anything is stored.
+//
+// It does NOT reject a builtin rule: UpdateRule reuses it to edit the mutable
+// columns of a builtin row. CreateRule and BatchImportRules must reject builtin
+// themselves.
+func ValidateRule(r Rule) (Rule, error) { return normalizeRule(r) }
+
+// BatchDeleteRules removes up to MaxBatchDeleteRules non-builtin rules in one
+// transaction. A single builtin id rejects the whole batch: a partial delete
+// would leave the console showing a half-applied action.
+func (s *Store) BatchDeleteRules(ctx context.Context, ids []int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if len(ids) > MaxBatchDeleteRules {
+		return 0, fmt.Errorf("%w: %d ids, the limit is %d", ErrInvalidInput, len(ids), MaxBatchDeleteRules)
+	}
+	var deleted int64
+	err := s.WithTx(ctx, func(ctx context.Context) error {
+		ex := s.ex(ctx)
+		var builtin int
+		if err := ex.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM gatex_guard_rules WHERE id = ANY($1::bigint[]) AND rule_type = 'builtin'`,
+			pq.Array(ids)).Scan(&builtin); err != nil {
+			return mapErr(err)
+		}
+		if builtin > 0 {
+			return fmt.Errorf("%w: %d builtin rule(s) in the batch", ErrBuiltinRuleProtected, builtin)
+		}
+		res, err := ex.ExecContext(ctx,
+			`DELETE FROM gatex_guard_rules WHERE id = ANY($1::bigint[]) AND rule_type <> 'builtin'`,
+			pq.Array(ids))
+		if err != nil {
+			return mapErr(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return mapErr(err)
+		}
+		deleted = n
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// CountEnabledUnanchoredRegex counts the enabled regex rules that carry no
+// anchor prefix, ignoring the patterns in excludePatterns (the rows an import
+// is about to replace). The engine has to scan the whole text for each of them,
+// so the service caps how many may exist.
+func (s *Store) CountEnabledUnanchoredRegex(ctx context.Context, excludePatterns []string) (int, error) {
+	// pq.Array(nil) renders SQL NULL, and NOT (pattern = ANY(NULL)) is NULL, so
+	// a nil slice would filter every row out and the cap would never fire.
+	if excludePatterns == nil {
+		excludePatterns = []string{}
+	}
+	var n int
+	err := s.ex(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM gatex_guard_rules
+WHERE rule_type = 'regex' AND anchor_prefix = '' AND enabled AND NOT (pattern = ANY($1::text[]))`,
+		pq.Array(excludePatterns)).Scan(&n)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return n, nil
+}
+
 // ruleKey is the identity a non-builtin rule is unique under.
 
 type ruleKey struct {
@@ -424,7 +499,3 @@ func upsertRuleChunk(ctx context.Context, ex executor, rows []Rule) (inserted, u
 	}
 	return inserted, updated, nil
 }
-
-// ---------------------------------------------------------------------------
-// Key policies
-// ---------------------------------------------------------------------------

@@ -50,10 +50,21 @@ func NoStore() gin.HandlerFunc {
 // BodyLimit caps the request body; reads past the cap fail with
 // *http.MaxBytesError, which bindJSON answers with 413.
 func BodyLimit(max int64) gin.HandlerFunc {
-	if max <= 0 {
-		max = DefaultBodyLimit
+	return BodyLimitWithOverrides(max, nil)
+}
+
+// BodyLimitWithOverrides is BodyLimit with per-route caps. The key is the
+// route pattern gin reports in c.FullPath() (the full path, prefix included).
+// A route not in overrides keeps defaultMax.
+func BodyLimitWithOverrides(defaultMax int64, overrides map[string]int64) gin.HandlerFunc {
+	if defaultMax <= 0 {
+		defaultMax = DefaultBodyLimit
 	}
 	return func(c *gin.Context) {
+		max := defaultMax
+		if v, ok := overrides[c.FullPath()]; ok && v > 0 {
+			max = v
+		}
 		if c.Request.ContentLength > max {
 			failReason(c, http.StatusRequestEntityTooLarge, ReasonBodyTooLarge, "request body too large")
 			return

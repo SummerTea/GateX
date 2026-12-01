@@ -17,21 +17,30 @@ import (
 // budget of full-text scans, the existence of an API key, the two guard keys
 // inside an account's extra map — and leaves every other call a pass-through.
 //
-// It holds no detection logic and no cache: the engine reads the published
-// snapshot, never this service. It also imports nothing from internal/service,
-// so the guard stays a leaf package the request path can depend on.
+// It imports nothing from internal/service, so the guard stays a leaf package
+// the request path can depend on.
 type Service struct {
 	st       *Store
 	accounts AccountStore
 	keys     APIKeyLookup
+	// rt is the hot-reloaded snapshot the engine evaluates against. It is
+	// always non-nil: a Service built without options still gets a runtime, it
+	// just never starts its background loops.
+	rt *Runtime
 }
 
 // NewService builds a Service. accounts and keys are optional ports: a
 // deployment without the upstream account adapter still serves the rule and
 // policy console, and the account methods then report
 // ErrAccountStoreUnavailable instead of panicking on a nil interface.
-func NewService(st *Store, accounts AccountStore, keys APIKeyLookup) *Service {
-	return &Service{st: st, accounts: accounts, keys: keys}
+//
+// opts is variadic so every batch 1B caller keeps compiling unchanged.
+func NewService(st *Store, accounts AccountStore, keys APIKeyLookup, opts ...RuntimeOptions) *Service {
+	var o RuntimeOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return &Service{st: st, accounts: accounts, keys: keys, rt: NewRuntime(st, o)}
 }
 
 const (
@@ -87,7 +96,15 @@ func (s *Service) UpdatePolicy(ctx context.Context, actorUserID int64, in Policy
 	if p.Attachment.Extensions == nil {
 		p.Attachment.Extensions = []string{}
 	}
-	return s.st.UpdatePolicy(ctx, p, expectedVersion)
+	out, err := s.st.UpdatePolicy(ctx, p, expectedVersion)
+	if err != nil {
+		return Policy{}, err
+	}
+	// Best effort: the row is committed, so a broker that is down must not turn
+	// a successful edit into an error. The other instances still see the new
+	// policy_version on their own poll.
+	s.rt.Notify(ctx, "policy")
+	return out, nil
 }
 
 // ListRules returns one page of the console list and the total the filter
@@ -316,7 +333,12 @@ func (s *Service) PublishSnapshot(ctx context.Context, actorUserID int64, note s
 		return SnapshotRecord{}, err
 	}
 	checksum := ComputeRulesChecksum(rules)
-	return s.st.PublishSnapshot(ctx, len(rules), checksum, nil, note, actorUserID)
+	rec, err := s.st.PublishSnapshot(ctx, len(rules), checksum, nil, note, actorUserID)
+	if err != nil {
+		return SnapshotRecord{}, err
+	}
+	s.rt.Notify(ctx, "snapshot")
+	return rec, nil
 }
 
 // ListSnapshots returns one page of the publication history, newest first.
@@ -348,12 +370,21 @@ func (s *Service) UpsertKeyPolicy(ctx context.Context, actorUserID int64, kp Key
 	}
 	kp.ExemptCategories = normalizeCategories(kp.ExemptCategories)
 	kp.UpdatedBy = actorPtr(actorUserID)
-	return s.st.UpsertKeyPolicy(ctx, kp)
+	out, err := s.st.UpsertKeyPolicy(ctx, kp)
+	if err != nil {
+		return KeyPolicy{}, err
+	}
+	s.rt.Notify(ctx, "key_policy")
+	return out, nil
 }
 
 // DeleteKeyPolicy removes the override of one API key.
 func (s *Service) DeleteKeyPolicy(ctx context.Context, apiKeyID int64) error {
-	return s.st.DeleteKeyPolicy(ctx, apiKeyID)
+	if err := s.st.DeleteKeyPolicy(ctx, apiKeyID); err != nil {
+		return err
+	}
+	s.rt.Notify(ctx, "key_policy")
+	return nil
 }
 
 // normalizeCategories trims, drops the empty entries and dedupes, keeping the

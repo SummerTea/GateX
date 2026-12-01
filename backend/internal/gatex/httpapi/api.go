@@ -133,10 +133,12 @@ func New(d Deps) (*API, error) {
 	return &API{d: d, scope: &ScopeResolver{Store: d.Store, Users: d.Users, Platform: d.Auth}}, nil
 }
 
-// guardBodyOverrides widens the cap for the one route that carries a word list.
-// 10,000 rules are a few megabytes; the rest of the panel stays at 64 KiB.
+// guardBodyOverrides widens the cap for the routes that carry more than a form.
+// 10,000 rules are a few megabytes and a dry run carries up to 256 KiB of text
+// plus its attachments; the rest of the panel stays at 64 KiB.
 var guardBodyOverrides = map[string]int64{
 	Prefix + "/admin/guard/rules/batch-import": 8 << 20,
+	Prefix + "/admin/guard/dry-run":            512 << 10,
 }
 
 // Register mounts /api/v1/gatex/{auth,team,admin} on r.

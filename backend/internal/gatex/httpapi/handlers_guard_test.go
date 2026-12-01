@@ -44,6 +44,9 @@ type fakeGuard struct {
 	updateAccountCompliance func(context.Context, int64, int16, bool) (guard.AccountCompliance, error)
 	listEvents              func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error)
 	getEvent                func(context.Context, int64) (guard.AuditEvent, error)
+	evaluate                func(context.Context, guard.EvalInput) (guard.EvalResult, error)
+	dryRun                  func(context.Context, guard.EvalInput) (guard.EvalResult, error)
+	runtimeStatus           func() guard.RuntimeStatus
 }
 
 func (f *fakeGuard) GetPolicy(ctx context.Context) (guard.Policy, error) {
@@ -172,6 +175,27 @@ func (f *fakeGuard) GetEvent(ctx context.Context, id int64) (guard.AuditEvent, e
 	return guard.AuditEvent{}, nil
 }
 
+func (f *fakeGuard) Evaluate(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error) {
+	if f.evaluate != nil {
+		return f.evaluate(ctx, in)
+	}
+	return guard.EvalResult{FinalAction: guard.ActionAllow, DataLevel: 1}, nil
+}
+
+func (f *fakeGuard) DryRun(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error) {
+	if f.dryRun != nil {
+		return f.dryRun(ctx, in)
+	}
+	return guard.EvalResult{FinalAction: guard.ActionAllow, DataLevel: 1}, nil
+}
+
+func (f *fakeGuard) RuntimeStatus() guard.RuntimeStatus {
+	if f.runtimeStatus != nil {
+		return f.runtimeStatus()
+	}
+	return guard.RuntimeStatus{}
+}
+
 // guardTestAPI builds the real router. The upstream admin middleware is
 // replaced by one that seeds the identity the way upstream would, and the scope
 // resolver is rebuilt on the test fakes so the admin chain passes without a
@@ -218,6 +242,8 @@ func doJSON(r http.Handler, method, path, body string) *httptest.ResponseRecorde
 var guardRoutes = []string{
 	"GET " + Prefix + "/admin/guard/policy",
 	"PUT " + Prefix + "/admin/guard/policy",
+	"POST " + Prefix + "/admin/guard/dry-run",
+	"GET " + Prefix + "/admin/guard/runtime",
 	"GET " + Prefix + "/admin/guard/rules",
 	"GET " + Prefix + "/admin/guard/rules/:id",
 	"POST " + Prefix + "/admin/guard/rules",
@@ -242,7 +268,7 @@ func TestGuardRoutesAreMounted(t *testing.T) {
 	for _, rt := range r.Routes() {
 		got[rt.Method+" "+rt.Path] = true
 	}
-	require.Len(t, guardRoutes, 18)
+	require.Len(t, guardRoutes, 20)
 	for _, want := range guardRoutes {
 		require.True(t, got[want], "missing route %s", want)
 	}

@@ -128,6 +128,8 @@ var errTable = []errEntry{
 	{err: guard.ErrAPIKeyNotFound, status: http.StatusNotFound, reason: "GATEX_GUARD_API_KEY_NOT_FOUND", msg: "API key not found"},
 	{err: guard.ErrAccountStoreUnavailable, status: http.StatusServiceUnavailable, reason: "GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE", msg: "the account store is not available on this server"},
 	{err: guard.ErrAccountUpdateFailed, status: http.StatusBadGateway, reason: "GATEX_GUARD_ACCOUNT_UPDATE_FAILED", msg: "the account could not be updated"},
+	{err: guard.ErrEngineNotReady, status: http.StatusServiceUnavailable, reason: "GATEX_GUARD_ENGINE_NOT_READY", msg: "the guard engine has no snapshot yet; try again shortly"},
+	{err: guard.ErrModerationInputTooLarge, status: http.StatusBadRequest, reason: "GATEX_GUARD_INPUT_TOO_LARGE", msg: "the moderation input is too large"},
 
 	// --- domain
 	{err: domain.ErrNotFound, status: http.StatusNotFound, reason: ReasonNotFound, msg: "not found"},

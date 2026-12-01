@@ -15,9 +15,16 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 )
 
+// GuardModerator is the evaluation surface. It is embedded in GuardAdmin so a
+// single Deps field serves both the console and /api/v1/moderations.
+type GuardModerator interface {
+	Evaluate(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error)
+}
+
 // GuardAdmin is the guard's admin surface. *guard.Service satisfies it; the
 // interface exists so the handler tests can run without a database.
 type GuardAdmin interface {
+	GuardModerator
 	GetPolicy(ctx context.Context) (guard.Policy, error)
 	UpdatePolicy(ctx context.Context, actorUserID int64, in guard.PolicyInput, expectedVersion int64) (guard.Policy, error)
 	ListRules(ctx context.Context, filter guard.RuleFilter, page guard.Page) ([]guard.Rule, int, error)
@@ -36,6 +43,8 @@ type GuardAdmin interface {
 	UpdateAccountCompliance(ctx context.Context, accountID int64, maxDataLevel int16, isInternal bool) (guard.AccountCompliance, error)
 	ListEvents(ctx context.Context, filter guard.EventFilter, page guard.Page) ([]guard.AuditEvent, int, error)
 	GetEvent(ctx context.Context, id int64) (guard.AuditEvent, error)
+	DryRun(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error)
+	RuntimeStatus() guard.RuntimeStatus
 }
 
 // The service is the production implementation of the surface above.
@@ -775,6 +784,77 @@ func (a *API) getGuardEvent(c *gin.Context) {
 	response.Success(c, toGuardEvent(e))
 }
 
+// --- evaluation
+
+const (
+	// MaxGuardDryRunText bounds the text of one dry run. The route's body cap is
+	// 512 KiB; the text is half of that, so the JSON envelope and the attachment
+	// list fit beside it.
+	MaxGuardDryRunText = 256 << 10
+	// MaxGuardDryRunAttachments bounds the attachment list of one dry run.
+	MaxGuardDryRunAttachments = 32
+)
+
+// guardDryRunReq is one rehearsal. api_key_id lets an administrator see what a
+// given key's exemption would do; 0 means "no key".
+type guardDryRunReq struct {
+	Text        string                 `json:"text"`
+	Attachments []guard.AttachmentMeta `json:"attachments"`
+	APIKeyID    int64                  `json:"api_key_id"`
+	HeaderLevel int16                  `json:"header_level"`
+}
+
+// guardDryRunDTO is the verdict plus the two switches the console needs to read
+// it: a dry run always evaluates (ignore_enabled is true by construction), and
+// policy_enabled says whether the live policy would have evaluated the same
+// text at all.
+type guardDryRunDTO struct {
+	guard.EvalResult
+	IgnoreEnabled bool `json:"ignore_enabled"`
+	PolicyEnabled bool `json:"policy_enabled"`
+}
+
+// dryRunGuard rehearses the rule set over one text. It writes nothing: no
+// gatex_guard_events row, no counter, no snapshot. The engine runs even when the
+// policy is switched off, so a rule set can be checked before it is enabled.
+func (a *API) dryRunGuard(c *gin.Context) {
+	var req guardDryRunReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	switch {
+	case len(req.Text) > MaxGuardDryRunText:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "text must be at most 256 KiB")
+		return
+	case len(req.Attachments) > MaxGuardDryRunAttachments:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "attachments must hold at most 32 entries")
+		return
+	case req.HeaderLevel < 0 || req.HeaderLevel > 7:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "header_level must be between 0 and 7")
+		return
+	case req.Text == "" && len(req.Attachments) == 0:
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "text or attachments is required")
+		return
+	}
+	res, err := a.d.Guard.DryRun(c.Request.Context(), guard.EvalInput{
+		Text: req.Text, Attachments: req.Attachments, APIKeyID: req.APIKeyID, HeaderLevel: req.HeaderLevel})
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	if res.Hits == nil {
+		res.Hits = []guard.MatchHit{}
+	}
+	response.Success(c, guardDryRunDTO{EvalResult: res, IgnoreEnabled: true,
+		PolicyEnabled: a.d.Guard.RuntimeStatus().Enabled})
+}
+
+// getGuardRuntime reports the engine's observable state: whether a snapshot is
+// loaded, which versions it carries, and the last reload error.
+func (a *API) getGuardRuntime(c *gin.Context) {
+	response.Success(c, a.d.Guard.RuntimeStatus())
+}
+
 // registerGuard mounts the guard's admin surface. The two batch routes are
 // registered before /guard/rules/:id so gin does not read "batch-delete" as an
 // id.
@@ -784,6 +864,8 @@ func (a *API) registerGuard(ad *gin.RouterGroup) {
 	}
 	ad.GET("/guard/policy", a.getGuardPolicy)
 	ad.PUT("/guard/policy", a.putGuardPolicy)
+	ad.POST("/guard/dry-run", a.dryRunGuard)
+	ad.GET("/guard/runtime", a.getGuardRuntime)
 	ad.GET("/guard/rules", a.listGuardRules)
 	ad.POST("/guard/rules", a.createGuardRule)
 	ad.POST("/guard/rules/batch-delete", a.batchDeleteGuardRules)

@@ -375,7 +375,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	if d.Providers != nil {
 		guardAccounts = guardAccountStore{accounts: d.Providers}
 	}
-	m.Guard = guard.NewService(guard.New(d.DB), guardAccounts, guardAPIKeyLookup{keys: d.APIKeys})
+	m.Guard = guard.NewService(guard.New(d.DB), guardAccounts, guardAPIKeyLookup{keys: d.APIKeys},
+		guard.RuntimeOptions{Redis: d.Redis, Logger: o.Logger})
 
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
@@ -398,6 +399,10 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	m.startRequestLog()
 	m.startRateLimits(ctx)
 	m.startGrants(ctx)
+	// The guard's engine loads its first snapshot and starts its refresh loops.
+	// It runs even when the team endpoints are unavailable: the moderation
+	// endpoint and the gateway both read it.
+	m.Guard.Start(ctx)
 
 	if m.unavailable.Load() != nil {
 		close(m.done)
@@ -602,6 +607,16 @@ func (m *Module) RegisterRoutes(r gin.IRouter) error {
 	return nil
 }
 
+// RegisterModerationRoutes mounts the public moderation endpoint. It is a
+// separate call because it lives outside the GateX prefix and authenticates
+// with an API key rather than a panel session.
+func (m *Module) RegisterModerationRoutes(r gin.IRouter, apiKeyAuth gin.HandlerFunc) {
+	if m == nil || m.api == nil {
+		return
+	}
+	m.api.RegisterModeration(r, apiKeyAuth)
+}
+
 // OpsRuntime is the part of upstream's *service.OpsService that keeps a
 // snapshot of ops_monitoring_enabled.
 type OpsRuntime interface {
@@ -640,6 +655,11 @@ func (m *Module) Stop(ctx context.Context) {
 		m.stopRequestLog(ctx)
 		m.stopRateLimits(ctx)
 		m.Grants.Stop(ctx)
+		// A module built by hand (tests) may have no guard at all. The method
+		// itself is nil-safe; the check keeps a nil *Service off the call.
+		if m.Guard != nil {
+			m.Guard.Stop(ctx)
+		}
 	})
 	select {
 	case <-m.done:

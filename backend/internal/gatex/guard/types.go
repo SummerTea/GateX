@@ -1,12 +1,13 @@
-// Package guard is the data layer of the enterprise in-process security guard:
-// the global policy, the rule store (keyword / whitelist / builtin / regex),
-// the per-API-key level overrides, the published rule snapshots and the bypass
-// audit events.
+// Package guard is the enterprise in-process security guard: the data layer
+// (the global policy, the rule store, the per-API-key overrides, the published
+// snapshots and the audit events) and the detection engine that runs on top of
+// it (normalisation, the AC automaton, the builtin recognisers, regex, masking,
+// grading and the hot-reloaded runtime snapshot).
 //
-// It is a plain database/sql DAO over the gatex_guard_* tables (migration
-// gatex_0017_guard_security.sql). It holds no detection logic: no AC automaton,
-// no text normalisation, no regex or PII matching, no masking and no Redis
-// subscription. Those belong to the engine.
+// It must not import internal/service or internal/gatex/store: the engine runs
+// on the request path, and those two drag in the Ent client and the whole
+// upstream service layer. github.com/redis/go-redis/v9 is allowed, but only for
+// the hot-reload broadcast, and a nil client must degrade to polling.
 //
 // Boundary with upstream's own content safety: upstream keeps
 // prompt_audit_jobs / prompt_audit_events and content_moderation_logs for
@@ -233,7 +234,86 @@ var (
 	ErrAPIKeyNotFound          = fmt.Errorf("guard: api key: %w", domain.ErrNotFound)
 	ErrAccountStoreUnavailable = errors.New("guard: the account store is not configured")
 	ErrAccountUpdateFailed     = errors.New("guard: the account could not be updated")
+
+	// Engine errors.
+	ErrEngineNotReady          = errors.New("guard: the engine has no snapshot yet")
+	ErrModerationInputTooLarge = errors.New("guard: the moderation input is too large")
 )
+
+// AttachmentMeta is what the caller knows about an attachment. The guard never
+// reads the bytes: the policy matches the MIME type and the extension.
+type AttachmentMeta struct {
+	Filename string `json:"filename"`
+	MIMEType string `json:"mime_type"`
+}
+
+// EvalInput is one text to evaluate.
+type EvalInput struct {
+	Text        string
+	Attachments []AttachmentMeta
+	// APIKeyID is 0 when the caller has no key (a dry run without one).
+	APIKeyID int64
+	// HeaderLevel is the trusted request-header level, 0 when absent.
+	HeaderLevel int16
+	// IgnoreEnabled runs the engine even when the policy is switched off. Only
+	// the admin dry run sets it.
+	IgnoreEnabled bool
+}
+
+// MatchHit is one hit. Offset and Length are byte offsets into the original
+// text, so a caller can mask the original without re-encoding it.
+type MatchHit struct {
+	RuleID          int64     `json:"rule_id"`
+	RuleType        RuleType  `json:"rule_type"`
+	RuleName        string    `json:"rule_name"`
+	Category        string    `json:"category"`
+	DetectorCode    string    `json:"detector_code,omitempty"`
+	Action          Action    `json:"action"`
+	MaskStyle       MaskStyle `json:"mask_style"`
+	MaskReplacement string    `json:"-"`
+	DataLevel       int16     `json:"data_level"`
+	Priority        int16     `json:"priority"`
+	Offset          int       `json:"offset"`
+	Length          int       `json:"length"`
+	// Preview is always masked: no plaintext secret, key or word leaves here.
+	Preview string `json:"preview"`
+}
+
+// EvalResult is the engine's verdict for one input.
+type EvalResult struct {
+	FinalAction      Action     `json:"final_action"`
+	DataLevel        int16      `json:"data_level"`
+	SensitiveContent bool       `json:"sensitive_content"`
+	AttachmentHit    bool       `json:"attachment_hit"`
+	Masked           bool       `json:"masked"`
+	MaskedText       string     `json:"masked_text,omitempty"`
+	HitCount         int        `json:"hit_count"`
+	Hits             []MatchHit `json:"hits"`
+	SnapshotVersion  int64      `json:"snapshot_version"`
+	PolicyVersion    int64      `json:"policy_version"`
+	LatencyUS        int64      `json:"latency_us"`
+	ExemptApplied    ExemptMode `json:"exempt_applied,omitempty"`
+}
+
+// RuntimeStatus is the engine's observable state.
+type RuntimeStatus struct {
+	Ready           bool       `json:"ready"`
+	Enabled         bool       `json:"enabled"`
+	FailMode        FailMode   `json:"fail_mode"`
+	SnapshotVersion int64      `json:"snapshot_version"`
+	PolicyVersion   int64      `json:"policy_version"`
+	LoadedRules     int        `json:"loaded_rules"`
+	KeywordCount    int        `json:"keyword_count"`
+	WhitelistCount  int        `json:"whitelist_count"`
+	BuiltinCount    int        `json:"builtin_count"`
+	RegexCount      int        `json:"regex_count"`
+	ACNodes         int        `json:"ac_nodes"`
+	KeyPolicyCount  int        `json:"key_policy_count"`
+	LastReloadAt    *time.Time `json:"last_reload_at,omitempty"`
+	LastBuildMS     int64      `json:"last_build_ms"`
+	LastError       string     `json:"last_error"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
+}
 
 // AccountCompliance is the guard's view of an upstream account: the two keys it
 // owns in accounts.extra, plus the rest of that map so a write can preserve it.

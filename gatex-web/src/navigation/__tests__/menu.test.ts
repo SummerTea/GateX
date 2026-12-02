@@ -47,11 +47,12 @@ describe('visibleMenu (docs/gatex/v1-plan.md section 2)', () => {
 
   it('the 系统 section holds the five native pages, 系统设置 last (where AIStack has it)', () => {
     const system = visibleMenu(menu, ['platform_admin']).find((s) => s.key === 'system')!.children!
-    expect(system.map((c) => c.key)).toEqual(['p-people', 'p-announcements', 'p-audit', 'p-system', 'p-settings'])
+    expect(system.map((c) => c.key)).toEqual(['p-people', 'p-announcements', 'p-guard', 'p-audit', 'p-system', 'p-settings'])
     expect(system.every((c) => typeof c.to === 'string' && c.to.startsWith('/platform/'))).toBe(true)
     expect(system.find((c) => c.key === 'p-settings')).toMatchObject({ to: '/platform/settings', labelKey: 'nav.platformSettings', roles: ['platform_admin'] })
     for (const role of [['team_admin'], ['team_member']] as Role[][]) {
       expect(keys(role)).not.toEqual(expect.arrayContaining(['p-announcements']))
+      expect(keys(role)).not.toContain('p-guard')
       expect(keys(role)).not.toContain('p-audit')
       expect(keys(role)).not.toContain('p-settings')
     }

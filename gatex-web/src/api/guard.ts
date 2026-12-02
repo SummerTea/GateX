@@ -1,0 +1,443 @@
+/**
+ * 安全防护 (platform administrator): the global policy, the rule store, the published snapshots, the
+ * dry run, the per-key exemptions, the account compliance attributes and the bypass audit trail
+ * (backend/internal/gatex/httpapi/handlers_guard.go, guard/).
+ *
+ * The rule store is a draft: creating, editing, deleting or importing a rule changes nothing on the
+ * gateway until a snapshot is published. The console says so on every rule screen.
+ */
+import { http } from './http'
+import type { PaginatedResponse } from './types'
+
+const A = '/gatex/admin/guard'
+
+/** guard.MaxBatchDeleteRules. */
+export const MAX_BATCH_DELETE = 500
+/** guard.MaxBatchImport. */
+export const MAX_BATCH_IMPORT = 10000
+/** httpapi.MaxGuardSnapshotNote. */
+export const MAX_SNAPSHOT_NOTE = 500
+/** httpapi.MaxGuardKeyword. */
+export const MAX_RULE_KEYWORD = 200
+/** httpapi.MaxGuardDryRunText. */
+export const MAX_DRY_RUN_TEXT = 256 << 10
+/** httpapi.MaxGuardDryRunAttachments. */
+export const MAX_DRY_RUN_ATTACHMENTS = 32
+/** guard.MaxEventRangeDays: the audit window the server accepts. */
+export const MAX_EVENT_RANGE_DAYS = 93
+/** guard.MaxUnanchoredRegex: enabled regex rules without an anchor prefix. */
+export const MAX_UNANCHORED_REGEX = 50
+
+export const RULE_TYPES = ['keyword', 'whitelist', 'builtin', 'regex'] as const
+export type RuleType = (typeof RULE_TYPES)[number]
+
+/** The types a console may create; builtin rows are seeded by the migration. */
+export const EDITABLE_RULE_TYPES = ['keyword', 'whitelist', 'regex'] as const
+
+export const ACTIONS = ['allow', 'shadow', 'warn', 'mask', 'hard_filter', 'block'] as const
+export type Action = (typeof ACTIONS)[number]
+
+/** The actions a rule may carry; hard_filter is a policy disposition, not a rule action. */
+export const RULE_ACTIONS = ['allow', 'shadow', 'warn', 'mask', 'block'] as const
+
+export const MASK_STYLES = ['replace', 'keep_3_4', 'keep_last_4', 'keep_domain'] as const
+export type MaskStyle = (typeof MASK_STYLES)[number]
+
+export const MATCH_MODES = ['auto', 'word_boundary', 'substring'] as const
+export type MatchMode = (typeof MATCH_MODES)[number]
+
+export const FAIL_MODES = ['fail_open', 'fail_closed'] as const
+export type FailMode = (typeof FAIL_MODES)[number]
+
+/** The dispositions a request at or above the threshold gets. */
+export const SENSITIVE_ACTIONS = ['hard_filter', 'block', 'warn'] as const
+
+export const EXEMPT_MODES = ['none', 'full_bypass', 'shadow_only', 'category_exempt'] as const
+export type ExemptMode = (typeof EXEMPT_MODES)[number]
+
+export const DETECTOR_CODES = ['phone_cn', 'id_card_cn', 'bank_card', 'email', 'private_key', 'cloud_ak_sk'] as const
+
+export const EVENT_SOURCES = ['gateway', 'moderation_api'] as const
+export type EventSource = (typeof EVENT_SOURCES)[number]
+
+/** Categories the engine treats specially; the console offers them as shortcuts. */
+export const KNOWN_CATEGORIES = ['pii', 'secret', 'general'] as const
+
+export interface AttachmentConfig {
+  mime_prefixes: string[]
+  extensions: string[]
+  action: Action
+  data_level: number
+}
+
+export interface GuardPolicy {
+  enabled: boolean
+  fail_mode: FailMode
+  sensitive_level_threshold: number
+  sensitive_default_action: Action
+  recalculate_level_after_mask: boolean
+  header_level_enabled: boolean
+  header_level_name: string
+  pii_enabled: boolean
+  attachment_enabled: boolean
+  attachment_config: AttachmentConfig
+  block_http_status: number
+  block_message: string
+  audit_sample_rate: number
+  audit_retention_days: number
+  policy_version: number
+  active_snapshot_version: number
+  updated_at: string
+  updated_by: number | null
+}
+
+/** The editable half of the policy; `policy_version` is the optimistic lock. */
+export interface GuardPolicyInput {
+  policy_version: number
+  enabled: boolean
+  fail_mode: FailMode
+  sensitive_level_threshold: number
+  sensitive_default_action: Action
+  recalculate_level_after_mask: boolean
+  header_level_enabled: boolean
+  header_level_name: string
+  pii_enabled: boolean
+  attachment_enabled: boolean
+  attachment_config: AttachmentConfig
+  block_http_status: number
+  block_message: string
+  audit_sample_rate: number
+  audit_retention_days: number
+}
+
+export interface GuardRule {
+  id: number
+  rule_type: RuleType
+  category: string
+  name: string
+  pattern: string
+  detector_code: string
+  anchor_prefix: string
+  match_mode: MatchMode
+  action: Action
+  mask_style: MaskStyle
+  mask_replacement: string
+  data_level: number
+  priority: number
+  enabled: boolean
+  source: string
+  remark: string
+  version: number
+  created_at: string
+  updated_at: string
+  created_by: number | null
+  updated_by: number | null
+}
+
+/** The editable half of a rule; `version` is the optimistic lock on update. */
+export interface GuardRuleInput {
+  rule_type: RuleType
+  category: string
+  name: string
+  pattern: string
+  detector_code: string
+  anchor_prefix: string
+  match_mode: MatchMode
+  action: Action
+  mask_style: MaskStyle
+  mask_replacement: string
+  data_level: number
+  priority: number
+  enabled: boolean
+  remark: string
+  version?: number
+}
+
+export interface GuardRuleFilter {
+  page: number
+  page_size: number
+  rule_type?: RuleType | ''
+  category?: string
+  action?: Action | ''
+  data_level?: number | ''
+  enabled?: boolean | ''
+  keyword?: string
+}
+
+export interface GuardKeyPolicy {
+  api_key_id: number
+  default_data_level: number
+  exempt_mode: ExemptMode
+  exempt_categories: string[]
+  remark: string
+  updated_at: string
+  updated_by: number | null
+}
+
+export interface GuardKeyPolicyInput {
+  default_data_level: number
+  exempt_mode: ExemptMode
+  exempt_categories: string[]
+  remark: string
+}
+
+export interface GuardSnapshot {
+  version: number
+  rule_count: number
+  checksum: string
+  status: 'published' | 'rolled_back'
+  note: string
+  published_at: string
+  published_by: number | null
+  rolled_back_at: string | null
+  rolled_back_by: number | null
+}
+
+export interface GuardBatchResult {
+  inserted: number
+  updated: number
+  total: number
+}
+
+export interface GuardRuntimeStatus {
+  ready: boolean
+  enabled: boolean
+  fail_mode: FailMode
+  snapshot_version: number
+  policy_version: number
+  loaded_rules: number
+  keyword_count: number
+  whitelist_count: number
+  builtin_count: number
+  regex_count: number
+  ac_nodes: number
+  key_policy_count: number
+  last_reload_at: string | null
+  last_build_ms: number
+  last_error: string
+  last_error_at: string | null
+  /** Events waiting for a flush. A gauge, not a total. */
+  audit_queue_len: number
+  audit_dropped_total: number
+  audit_flushed_total: number
+  audit_errors_total: number
+}
+
+export interface GuardAttachmentMeta {
+  filename: string
+  mime_type: string
+}
+
+export interface GuardMatchHit {
+  rule_id: number
+  rule_type: string
+  rule_name: string
+  category: string
+  detector_code?: string
+  action: Action
+  mask_style: MaskStyle
+  data_level: number
+  priority: number
+  /** Byte offset into the original text. */
+  offset: number
+  length: number
+  /** Already masked by the engine; never the plaintext. */
+  preview: string
+}
+
+export interface GuardEvalResult {
+  final_action: Action
+  data_level: number
+  sensitive_content: boolean
+  attachment_hit: boolean
+  masked: boolean
+  masked_text?: string
+  hit_count: number
+  hits: GuardMatchHit[]
+  snapshot_version: number
+  policy_version: number
+  latency_us: number
+  exempt_applied?: ExemptMode
+}
+
+/** The dry run's verdict plus the two switches needed to read it. */
+export interface GuardDryRunResult extends GuardEvalResult {
+  ignore_enabled: boolean
+  policy_enabled: boolean
+}
+
+export interface GuardDryRunInput {
+  text: string
+  attachments: GuardAttachmentMeta[]
+  api_key_id: number
+  header_level: number
+}
+
+export interface GuardAccountCompliance {
+  account_id: number
+  max_data_level: number
+  is_internal: boolean
+  configured: boolean
+}
+
+export interface GuardAuditHit {
+  rule_id: number
+  rule_type: string
+  category: string
+  action: Action
+  mask_style: MaskStyle
+  data_level: number
+  offset: number
+  length: number
+  preview: string
+}
+
+export interface GuardEvent {
+  id: number
+  request_id: string
+  source: EventSource
+  api_key_id: number | null
+  user_id: number | null
+  group_id: number | null
+  protocol: string
+  endpoint: string
+  model: string
+  final_action: Action
+  data_level: number
+  sensitive_content: boolean
+  hit_count: number
+  hits: GuardAuditHit[]
+  input_excerpt: string
+  latency_us: number
+  snapshot_version: number
+  created_at: string
+}
+
+export interface GuardEventFilter {
+  page: number
+  page_size: number
+  request_id?: string
+  final_action?: Action | ''
+  data_level?: number | ''
+  api_key_id?: number | ''
+  user_id?: number | ''
+  group_id?: number | ''
+  /** RFC3339. */
+  from?: string
+  to?: string
+}
+
+const clean = (p: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+
+/** GET /guard/policy */
+export async function getPolicy(signal?: AbortSignal): Promise<GuardPolicy> {
+  return (await http.get<GuardPolicy>(`${A}/policy`, { signal })).data
+}
+
+/** PUT /guard/policy — `policy_version` must be the one the form was loaded with. */
+export async function updatePolicy(input: GuardPolicyInput, signal?: AbortSignal): Promise<GuardPolicy> {
+  return (await http.put<GuardPolicy>(`${A}/policy`, input, { signal })).data
+}
+
+/** GET /guard/rules */
+export async function listRules(f: GuardRuleFilter, signal?: AbortSignal): Promise<PaginatedResponse<GuardRule>> {
+  return (await http.get<PaginatedResponse<GuardRule>>(`${A}/rules`, { params: clean(f), signal })).data
+}
+
+/** GET /guard/rules/:id */
+export async function getRule(id: number, signal?: AbortSignal): Promise<GuardRule> {
+  return (await http.get<GuardRule>(`${A}/rules/${id}`, { signal })).data
+}
+
+/** POST /guard/rules */
+export async function createRule(input: GuardRuleInput, signal?: AbortSignal): Promise<GuardRule> {
+  return (await http.post<GuardRule>(`${A}/rules`, input, { signal })).data
+}
+
+/** PUT /guard/rules/:id — `version` must be the one the form was loaded with. */
+export async function updateRule(id: number, input: GuardRuleInput, signal?: AbortSignal): Promise<GuardRule> {
+  return (await http.put<GuardRule>(`${A}/rules/${id}`, input, { signal })).data
+}
+
+/** DELETE /guard/rules/:id — a builtin rule answers 409 GATEX_GUARD_BUILTIN_PROTECTED. */
+export async function deleteRule(id: number, signal?: AbortSignal): Promise<void> {
+  await http.delete(`${A}/rules/${id}`, { signal })
+}
+
+/** POST /guard/rules/batch-delete — one builtin id rejects the whole batch. */
+export async function batchDeleteRules(ids: number[], signal?: AbortSignal): Promise<number> {
+  const res = await http.post<{ deleted: number }>(`${A}/rules/batch-delete`, { ids }, { signal })
+  return res.data.deleted
+}
+
+/** POST /guard/rules/batch-import — the server validates every row before it writes any. */
+export async function batchImportRules(items: GuardRuleInput[], signal?: AbortSignal): Promise<GuardBatchResult> {
+  return (await http.post<GuardBatchResult>(`${A}/rules/batch-import`, { items }, { signal })).data
+}
+
+/** POST /guard/snapshots/publish */
+export async function publishSnapshot(note: string, signal?: AbortSignal): Promise<GuardSnapshot> {
+  return (await http.post<GuardSnapshot>(`${A}/snapshots/publish`, { note }, { signal })).data
+}
+
+/** GET /guard/snapshots — metadata only; the payload never leaves the server. */
+export async function listSnapshots(page: number, pageSize: number, signal?: AbortSignal): Promise<PaginatedResponse<GuardSnapshot>> {
+  return (await http.get<PaginatedResponse<GuardSnapshot>>(`${A}/snapshots`, { params: { page, page_size: pageSize }, signal })).data
+}
+
+/** GET /guard/key-policies */
+export async function listKeyPolicies(page: number, pageSize: number, signal?: AbortSignal): Promise<PaginatedResponse<GuardKeyPolicy>> {
+  return (await http.get<PaginatedResponse<GuardKeyPolicy>>(`${A}/key-policies`, { params: { page, page_size: pageSize }, signal })).data
+}
+
+/** PUT /guard/key-policies/:api_key_id — 404 GATEX_GUARD_API_KEY_NOT_FOUND when the key does not exist. */
+export async function upsertKeyPolicy(apiKeyID: number, input: GuardKeyPolicyInput, signal?: AbortSignal): Promise<GuardKeyPolicy> {
+  return (await http.put<GuardKeyPolicy>(`${A}/key-policies/${apiKeyID}`, input, { signal })).data
+}
+
+/** DELETE /guard/key-policies/:api_key_id */
+export async function deleteKeyPolicy(apiKeyID: number, signal?: AbortSignal): Promise<void> {
+  await http.delete(`${A}/key-policies/${apiKeyID}`, { signal })
+}
+
+/** GET /guard/accounts/:account_id/compliance — 503 GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE without the adapter. */
+export async function getAccountCompliance(accountID: number, signal?: AbortSignal): Promise<GuardAccountCompliance> {
+  return (await http.get<GuardAccountCompliance>(`${A}/accounts/${accountID}/compliance`, { signal })).data
+}
+
+/** PUT /guard/accounts/:account_id/compliance */
+export async function updateAccountCompliance(
+  accountID: number,
+  maxDataLevel: number,
+  isInternal: boolean,
+  signal?: AbortSignal
+): Promise<GuardAccountCompliance> {
+  return (
+    await http.put<GuardAccountCompliance>(
+      `${A}/accounts/${accountID}/compliance`,
+      { max_data_level: maxDataLevel, is_internal: isInternal },
+      { signal }
+    )
+  ).data
+}
+
+/** GET /guard/events — the window must not exceed MAX_EVENT_RANGE_DAYS. */
+export async function listEvents(f: GuardEventFilter, signal?: AbortSignal): Promise<PaginatedResponse<GuardEvent>> {
+  return (await http.get<PaginatedResponse<GuardEvent>>(`${A}/events`, { params: clean(f), signal })).data
+}
+
+/** GET /guard/events/:id */
+export async function getEvent(id: number, signal?: AbortSignal): Promise<GuardEvent> {
+  return (await http.get<GuardEvent>(`${A}/events/${id}`, { signal })).data
+}
+
+/** POST /guard/dry-run — evaluates against the live snapshot and writes no audit row. */
+export async function dryRun(input: GuardDryRunInput, signal?: AbortSignal): Promise<GuardDryRunResult> {
+  return (await http.post<GuardDryRunResult>(`${A}/dry-run`, input, { signal })).data
+}
+
+/** GET /guard/runtime */
+export async function getRuntime(signal?: AbortSignal): Promise<GuardRuntimeStatus> {
+  return (await http.get<GuardRuntimeStatus>(`${A}/runtime`, { signal })).data
+}

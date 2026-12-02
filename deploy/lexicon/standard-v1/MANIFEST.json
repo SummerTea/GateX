@@ -1,6 +1,6 @@
 {
   "profile": "standard",
-  "generated_at": "2026-12-02T16:53:56+08:00",
+  "generated_at": "2026-12-02T17:13:32+08:00",
   "tool_version": "1",
   "sources": [
     {
@@ -131,8 +131,8 @@
   },
   "en_stoplist": {
     "dir": "/Users/liurui/githome/dacp/GateX",
-    "files_scanned": 5758,
-    "distinct_words": 136845,
+    "files_scanned": 5760,
+    "distinct_words": 136871,
     "dropped": 104
   },
   "tuned_out": [
@@ -240,5 +240,12 @@
       "zh": 1964
     }
   },
-  "package_sha256": "6e34d2741ca1ccf71742a5c632595538b4da60040524fa8271dfc1cfda003e10"
+  "package_sha256": "913effab5fb33a4e503e3cb0702bdf243e47e34f8e071484e8385fffa3bc7d99",
+  "rules_sha256": "6e34d2741ca1ccf71742a5c632595538b4da60040524fa8271dfc1cfda003e10",
+  "tarball_members": [
+    "rules.jsonl",
+    "whitelist.txt",
+    "whitelist.jsonl",
+    "THIRD_PARTY_LICENSES.md"
+  ]
 }

@@ -669,19 +669,43 @@ func hasCredentialPassword(uri string) bool {
 		return false
 	}
 	rest := uri[i+3:]
+	authority := rest
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		rest = rest[:end]
+		authority = rest[:end]
 	}
-	at := strings.LastIndex(rest, "@")
-	if at < 0 {
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		if colon := strings.Index(authority[:at], ":"); colon >= 0 {
+			return !isPlaceholderPassword(authority[colon+1 : at])
+		}
+	}
+	// Java and Spring connection strings carry the credential as query
+	// parameters instead of userinfo:
+	// jdbc:mysql://host:3306/app?user=root&password=... has no "@" at all.
+	return hasQueryPassword(rest)
+}
+
+// hasQueryPassword reports whether the query string carries a real password
+// parameter. A placeholder value is not a credential, and neither is an empty
+// one.
+func hasQueryPassword(rest string) bool {
+	q := strings.IndexByte(rest, '?')
+	if q < 0 {
 		return false
 	}
-	userinfo := rest[:at]
-	colon := strings.Index(userinfo, ":")
-	if colon < 0 {
-		return false
+	query := rest[q+1:]
+	if h := strings.IndexByte(query, '#'); h >= 0 {
+		query = query[:h]
 	}
-	return !isPlaceholderPassword(userinfo[colon+1:])
+	for _, pair := range strings.Split(query, "&") {
+		key, value, ok := strings.Cut(pair, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "password") {
+			continue
+		}
+		if !isPlaceholderPassword(value) {
+			return true
+		}
+	}
+	return false
 }
 
 // placeholderPasswords are the values a template or a redacted document uses in

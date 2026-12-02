@@ -95,6 +95,50 @@ func TestAuditWorkerFlushesToTheStore(t *testing.T) {
 		"the row is stamped with the flush instant, not year 1")
 }
 
+// TestAuditWorkerSurvivesTheStartupContext: the composition root starts the
+// worker with the context of the wiring phase and cancels it as soon as wiring
+// returns (wire.go's defer cancel()). The worker must not follow that context:
+// if it did, the loop would exit immediately, set stopping, and every event of
+// the process lifetime would be dropped — an audit trail with zero rows while
+// the gateway keeps serving. This is the regression test for that P0.
+func TestAuditWorkerSurvivesTheStartupContext(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newGuardStore(t)
+
+	w := guard.NewAuditWorker(st, guard.RuntimeOptions{
+		AuditQueueSize:     16,
+		AuditBatchSize:     100,
+		AuditFlushInterval: 50 * time.Millisecond,
+	}, nil)
+
+	startupCtx, cancelStartup := context.WithCancel(context.Background())
+	w.Start(startupCtx)
+	t.Cleanup(func() { w.Stop(context.Background()) })
+
+	// Simulate wire.go's defer cancel() firing as ProvideModule returns.
+	cancelStartup()
+	// Give the loop time to observe the cancellation: on the buggy code it
+	// returns here, which is what makes the assertions below deterministic.
+	time.Sleep(100 * time.Millisecond)
+
+	w.Enqueue(gatewayEvent("req-after-startup-cancel"))
+
+	_, dropped, _, _ := w.Stats()
+	require.Zero(t, dropped, "the worker must still accept events after the startup context is cancelled")
+
+	require.Eventually(t, func() bool {
+		_, total, err := st.ListEvents(ctx, guard.EventFilter{}, guard.Page{Limit: 10})
+		return err == nil && total == 1
+	}, 10*time.Second, 20*time.Millisecond,
+		"the event must reach the store: the worker has to outlive the startup context")
+
+	queued, dropped, flushed, failed := w.Stats()
+	require.Equal(t, int64(1), queued)
+	require.Zero(t, dropped)
+	require.Equal(t, int64(1), flushed)
+	require.Zero(t, failed)
+}
+
 // TestAuditWorkerDropsWhenFull: a worker that was never started has no consumer,
 // so a queue of one accepts exactly one event and drops the rest. Nothing may
 // reach the store.
@@ -169,6 +213,46 @@ func TestRetentionDeletesPastTheWindow(t *testing.T) {
 	for _, row := range rows {
 		require.NotContains(t, row.RequestID, "req-old-", "an expired row survived the cleanup")
 	}
+}
+
+// TestRetentionSurvivesTheStartupContext: same defect as the audit worker, same
+// consequence — a cleanup loop that dies with the wiring context never prunes
+// the trail. The rows are inserted only after the cancellation, so the only way
+// they can disappear is a loop that is still ticking.
+func TestRetentionSurvivesTheStartupContext(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newGuardStore(t)
+
+	w := guard.NewRetentionWorker(st, func() guard.Policy {
+		return guard.Policy{AuditRetentionDays: 7}
+	}, guard.RuntimeOptions{RetentionInterval: 50 * time.Millisecond}, nil)
+
+	startupCtx, cancelStartup := context.WithCancel(context.Background())
+	w.Start(startupCtx)
+	t.Cleanup(func() { w.Stop(context.Background()) })
+
+	// Simulate wire.go's defer cancel() firing as ProvideModule returns.
+	cancelStartup()
+	// Give the loop time to observe the cancellation: on the buggy code it
+	// returns here and no later tick ever runs.
+	time.Sleep(100 * time.Millisecond)
+
+	require.Equal(t, 3, insertAgedEvents(t, st, 3, 0))
+
+	require.Eventually(t, func() bool {
+		_, total, err := st.ListEvents(ctx, guard.EventFilter{}, guard.Page{Limit: 1})
+		return err == nil && total == 0
+	}, 10*time.Second, 20*time.Millisecond,
+		"the cleanup must keep ticking after the startup context is cancelled")
+
+	// And it must still stop on demand: rows inserted after Stop stay put.
+	w.Stop(context.Background())
+	require.Equal(t, 2, insertAgedEvents(t, st, 2, 0))
+	time.Sleep(300 * time.Millisecond)
+
+	_, total, err := st.ListEvents(ctx, guard.EventFilter{}, guard.Page{Limit: 1})
+	require.NoError(t, err)
+	require.Equal(t, 2, total, "a stopped worker must not clean up any more")
 }
 
 // TestRetentionSkipsWhenLocked: another session holds the advisory lock, so

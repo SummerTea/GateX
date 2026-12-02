@@ -115,6 +115,34 @@ func TestAuditWorkerLifecycleIsIdempotent(t *testing.T) {
 	require.Equal(t, int64(1), dropped, "an event after Stop is dropped and counted")
 }
 
+// TestAuditWorkerOutlivesTheStartupContext: the composition root passes the
+// context of the wiring phase, and that context is cancelled as soon as wiring
+// returns. The worker must not follow it — if it did, the loop would exit, set
+// stopping, and every later Enqueue would be counted as dropped instead of
+// queued. That is the P0 this test pins: a guard whose trail is silently empty.
+func TestAuditWorkerOutlivesTheStartupContext(t *testing.T) {
+	// An hour, so the loop never flushes: the only thing under test is whether
+	// it is still there to accept the event.
+	w := newAuditWorker(New(nil), RuntimeOptions{AuditFlushInterval: time.Hour}, nil)
+
+	startupCtx, cancelStartup := context.WithCancel(context.Background())
+	w.Start(startupCtx)
+	t.Cleanup(func() { w.Stop(context.Background()) })
+
+	cancelStartup()
+	// Give the loop time to observe the cancellation: on the buggy code it
+	// returns here, which is what makes the assertion below deterministic.
+	time.Sleep(100 * time.Millisecond)
+
+	// The action is deliberately invalid, so the final drain of Stop fails
+	// validation instead of reaching the nil pool of this Store.
+	w.Enqueue(AuditEvent{RequestID: "req-after-startup-cancel"})
+
+	queued, dropped, _, _ := w.Stats()
+	require.Zero(t, dropped, "the worker must still be running after the startup context is cancelled")
+	require.Equal(t, int64(1), queued, "the event must be queued, not dropped")
+}
+
 // ---------------------------------------------------------------------------
 // InputExcerpt
 // ---------------------------------------------------------------------------

@@ -87,6 +87,14 @@ func NewRetentionWorker(st *Store, policy func() Policy, opts RuntimeOptions, lo
 }
 
 // Start launches the cleanup loop. It is idempotent.
+//
+// The goroutine deliberately does not inherit ctx: it is derived from
+// context.Background() and lives until Stop is called, exactly the way
+// Runtime.Start detaches its poll loops. The composition root passes the
+// startup context of the wiring phase, and that context is cancelled as soon as
+// wiring returns; a worker that followed it would exit before its first tick
+// and the trail would never be pruned. ctx is kept in the signature for the
+// callers and tests that pass one, and is intentionally ignored.
 func (w *retentionWorker) Start(ctx context.Context) {
 	w.mu.Lock()
 	if w.started {
@@ -94,7 +102,7 @@ func (w *retentionWorker) Start(ctx context.Context) {
 		return
 	}
 	w.started = true
-	bg, cancel := context.WithCancel(ctx)
+	bg, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	done := make(chan struct{})
 	w.done = done

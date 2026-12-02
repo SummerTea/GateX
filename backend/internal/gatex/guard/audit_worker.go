@@ -113,9 +113,13 @@ func NewAuditWorker(st *Store, opts RuntimeOptions, log *slog.Logger) *AuditWork
 // no-op, so a caller that wires the worker from two places cannot end up with
 // two writers draining one queue.
 //
-// The goroutine lives as long as ctx: cancelling ctx ends it after one last
-// drain, which is what makes the worker die with the process even when nobody
-// calls Stop.
+// The goroutine deliberately does not inherit ctx: it is derived from
+// context.Background() and lives until Stop is called, exactly the way
+// Runtime.Start detaches its poll loops. The composition root passes the
+// startup context of the wiring phase, and that context is cancelled as soon as
+// wiring returns; a worker that followed it would exit before the first request
+// and every audit event would then be dropped. ctx is kept in the signature for
+// the callers and tests that pass one, and is intentionally ignored.
 func (w *AuditWorker) Start(ctx context.Context) {
 	w.mu.Lock()
 	if w.started {
@@ -124,7 +128,7 @@ func (w *AuditWorker) Start(ctx context.Context) {
 	}
 	w.started = true
 	w.stopping.Store(false)
-	bg, cancel := context.WithCancel(ctx)
+	bg, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	done := make(chan struct{})
 	w.done = done

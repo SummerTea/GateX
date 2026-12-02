@@ -31,8 +31,9 @@ const (
 
 var (
 	// ErrInvalidSortBy: sort_by is none of RankBy*.
-	ErrInvalidSortBy = errors.New("gatex usage: sort_by must be cost, requests or tokens")
-	// ErrInvalidLimit: the ranking limit is outside 1..MaxRankingLimit.
+	ErrInvalidSortBy = errors.New("gatex usage: sort_by must be cost, requests, tokens or ttft")
+	// ErrInvalidLimit: the ranking limit is outside 1..MaxRankingLimit, or the
+	// offset is negative.
 	ErrInvalidLimit = errors.New("gatex usage: limit out of range")
 	// ErrInvalidGranularity: the trend granularity is neither day nor hour.
 	ErrInvalidGranularity = errors.New("gatex usage: granularity must be day or hour")
@@ -43,6 +44,9 @@ const (
 	RankByCost     = "cost"
 	RankByRequests = "requests"
 	RankByTokens   = "tokens"
+	// RankByTTFT puts the slowest first token first (P90, then P50); users
+	// without a streamed sample come last.
+	RankByTTFT = "ttft"
 )
 
 // DashboardFilter narrows a dashboard read; zero fields are absent.
@@ -162,6 +166,51 @@ func (s *Service) LatencySummary(ctx context.Context, start, end time.Time, f Da
 	return out, nil
 }
 
+// UserLatency is one user's first-token and per-output-token times over the
+// rows of a range, with LatencySummary's sample rules: TTFT over the rows with
+// a first token (streamed), TPOT over latencySample rows. A percentile is null
+// while there is no sample. Milliseconds.
+type UserLatency struct {
+	TTFTSamples int64    `json:"ttft_samples"`
+	TTFTP50     *float64 `json:"ttft_p50_ms"`
+	TTFTP90     *float64 `json:"ttft_p90_ms"`
+	TPOTSamples int64    `json:"tpot_samples"`
+	TPOTP50     *float64 `json:"tpot_p50_ms"`
+	TPOTP90     *float64 `json:"tpot_p90_ms"`
+}
+
+// tpotExpr is the per-output-token time of a latencySample row.
+const tpotExpr = "(ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens"
+
+// userLatencyExprs are UserLatency's aggregates over rows aliased ul, in field
+// order (scan with dest).
+var userLatencyExprs = []string{
+	"COUNT(*) FILTER (WHERE ul.first_token_ms > 0)",
+	"percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
+	"percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
+	"COUNT(*) FILTER (WHERE " + latencySample + ")",
+	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
+	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
+}
+
+// userLatencyCols are the aggregates as a select list; userLatencyColsNamed
+// names them for the ranking's CTE.
+var (
+	userLatencyCols      = strings.Join(userLatencyExprs, ", ")
+	userLatencyColsNamed = func() string {
+		names := []string{"ttft_samples", "ttft_p50", "ttft_p90", "tpot_samples", "tpot_p50", "tpot_p90"}
+		cols := make([]string, len(userLatencyExprs))
+		for i, e := range userLatencyExprs {
+			cols[i] = e + " AS " + names[i]
+		}
+		return strings.Join(cols, ",\n         ")
+	}()
+)
+
+func (l *UserLatency) dest() []any {
+	return []any{&l.TTFTSamples, &l.TTFTP50, &l.TTFTP90, &l.TPOTSamples, &l.TPOTP50, &l.TPOTP90}
+}
+
 // LatencyBucket is one trend bucket. Date is upstream's bucket key.
 type LatencyBucket struct {
 	Date              string   `json:"date"`
@@ -238,15 +287,20 @@ type RankedUser struct {
 	OutputTokens        int64 `json:"output_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens"`
 	CacheReadTokens     int64 `json:"cache_read_tokens"`
+	// Latency is the user's TTFT and TPOT over the same rows (GateX addition).
+	Latency UserLatency `json:"latency"`
 }
 
 // UserRanking is the answer of UserRanking; the totals cover every user of the
 // range (and filter), not only the listed ones (as upstream's).
 type UserRanking struct {
-	Ranking         []RankedUser `json:"ranking"`
-	TotalActualCost float64      `json:"total_actual_cost"`
-	TotalRequests   int64        `json:"total_requests"`
-	TotalTokens     int64        `json:"total_tokens"`
+	Ranking []RankedUser `json:"ranking"`
+	// TotalUsers counts every user of the range (and filter): the pages of the
+	// ranking (GateX addition).
+	TotalUsers      int64   `json:"total_users"`
+	TotalActualCost float64 `json:"total_actual_cost"`
+	TotalRequests   int64   `json:"total_requests"`
+	TotalTokens     int64   `json:"total_tokens"`
 
 	TotalInputTokens         int64 `json:"total_input_tokens"`
 	TotalOutputTokens        int64 `json:"total_output_tokens"`
@@ -260,15 +314,18 @@ var rankOrder = map[string]string{
 	RankByCost:     "actual_cost DESC, tokens DESC, user_id ASC",
 	RankByRequests: "requests DESC, actual_cost DESC, tokens DESC, user_id ASC",
 	RankByTokens:   "tokens DESC, actual_cost DESC, user_id ASC",
+	RankByTTFT:     "ttft_p90 DESC NULLS LAST, ttft_p50 DESC NULLS LAST, requests DESC, user_id ASC",
 }
 
-// UserRanking lists the top limit upstream users of [start, end) by sortBy.
-// The aggregation is copied from upstream's GetUserSpendingRanking
-// (repository/usage_log_repo_trend.go, the user_spend and ranked CTEs), with a
-// selectable order, optional filters (api_key_id, group_id, raw model column;
-// f.UserID is ignored) and the token split (input/output/cache kinds, whose sum
-// is upstream's tokens) added; keep it in step when upstream changes it.
-func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy string, limit int, f DashboardFilter) (*UserRanking, error) {
+// UserRanking lists limit upstream users of [start, end) by sortBy, from the
+// offset-th on (a page of every user). The aggregation is copied from
+// upstream's GetUserSpendingRanking (repository/usage_log_repo_trend.go, the
+// user_spend and ranked CTEs), with a selectable order, optional filters
+// (api_key_id, group_id, raw model column; f.UserID is ignored), the token
+// split (input/output/cache kinds, whose sum is upstream's tokens), each user's
+// TTFT and TPOT, paging and the user count added; keep it in step when
+// upstream changes it.
+func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy string, limit, offset int, f DashboardFilter) (*UserRanking, error) {
 	if err := checkRange(start, end); err != nil {
 		return nil, err
 	}
@@ -276,13 +333,13 @@ func (s *Service) UserRanking(ctx context.Context, start, end time.Time, sortBy 
 	if !ok {
 		return nil, ErrInvalidSortBy
 	}
-	if limit < 1 || limit > MaxRankingLimit {
+	if limit < 1 || limit > MaxRankingLimit || offset < 0 {
 		return nil, ErrInvalidLimit
 	}
 	f.UserID = 0
 	cond, args := f.where([]any{start, end}, "ul.model")
-	args = append(args, limit)
-	limitArg := "$" + strconv.Itoa(len(args))
+	args = append(args, limit, offset)
+	limitArg := "$" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
 	query := `
 WITH user_spend AS (
   SELECT ul.user_id, COALESCE(us.email, '') AS email, COALESCE(us.username, '') AS username,
@@ -291,13 +348,16 @@ WITH user_spend AS (
          COALESCE(SUM(ul.input_tokens), 0) AS input_tokens,
          COALESCE(SUM(ul.output_tokens), 0) AS output_tokens,
          COALESCE(SUM(ul.cache_creation_tokens), 0) AS cache_creation_tokens,
-         COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_tokens
+         COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_tokens,
+         ` + userLatencyColsNamed + `
   FROM usage_logs ul LEFT JOIN users us ON ul.user_id = us.id
   WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + `
   GROUP BY ul.user_id, us.email, us.username
 ), ranked AS (
   SELECT user_id, email, username, actual_cost, requests, tokens,
          input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+         ttft_samples, ttft_p50, ttft_p90, tpot_samples, tpot_p50, tpot_p90,
+         COUNT(*) OVER () AS total_users,
          COALESCE(SUM(actual_cost) OVER (), 0) AS total_actual_cost,
          COALESCE(SUM(requests) OVER (), 0) AS total_requests,
          COALESCE(SUM(tokens) OVER (), 0) AS total_tokens,
@@ -309,6 +369,7 @@ WITH user_spend AS (
 )
 SELECT user_id, email, username, actual_cost, requests, tokens,
        input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+       ttft_samples, ttft_p50, ttft_p90, tpot_samples, tpot_p50, tpot_p90, total_users,
        total_actual_cost, total_requests, total_tokens,
        total_input_tokens, total_output_tokens, total_cache_creation_tokens, total_cache_read_tokens
 FROM ranked ORDER BY ` + order
@@ -316,10 +377,12 @@ FROM ranked ORDER BY ` + order
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		return eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var r RankedUser
-			if err := rows.Scan(&r.UserID, &r.Email, &r.Username, &r.ActualCost, &r.Requests, &r.Tokens,
-				&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
-				&res.TotalActualCost, &res.TotalRequests, &res.TotalTokens,
-				&res.TotalInputTokens, &res.TotalOutputTokens, &res.TotalCacheCreationTokens, &res.TotalCacheReadTokens); err != nil {
+			dest := []any{&r.UserID, &r.Email, &r.Username, &r.ActualCost, &r.Requests, &r.Tokens,
+				&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens}
+			dest = append(dest, r.Latency.dest()...)
+			dest = append(dest, &res.TotalUsers, &res.TotalActualCost, &res.TotalRequests, &res.TotalTokens,
+				&res.TotalInputTokens, &res.TotalOutputTokens, &res.TotalCacheCreationTokens, &res.TotalCacheReadTokens)
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			res.Ranking = append(res.Ranking, r)

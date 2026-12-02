@@ -15,7 +15,7 @@
       <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
     </div>
 
-    <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" @update:sort="(s) => (sort = s)" @retry="loadRanking" @open="openUser" />
+    <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" :page="rankPage" :page-size="RANK_PAGE" :total="rankTotal" @update:sort="(s) => (sort = s)" @update:page="(p) => ((rankPage = p), loadRanking())" @retry="loadRanking" @open="openUser" />
 
     <OpsPanels :range="range" :refresh-token="opsToken" />
 
@@ -64,7 +64,7 @@ const granularity = ref<Granularity>(first(route.query.granularity) !== 'day' &&
 const model = ref(first(route.query.model))
 // `sort_by` as AIStack names it; the old `sort` is still read.
 const wantedSort = first(route.query.sort_by) || first(route.query.sort)
-const sort = ref<RankBy>(wantedSort === 'tokens' || wantedSort === 'cost' ? wantedSort : 'requests')
+const sort = ref<RankBy>(wantedSort === 'tokens' || wantedSort === 'cost' || wantedSort === 'ttft' ? wantedSort : 'requests')
 
 watch(
   [range, granularity, model, sort],
@@ -118,11 +118,16 @@ const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexW
 /** The split of every model: the window's figures, the distribution and the candidates of the model filter. */
 const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed(), { cache: modelsCache, key: windowKey(range.value) })
 const loadPrevModels = () => runPanel(prevModels, (s) => readModels(prevWindow.value, {}, s), failed(), { cache: modelsCache, key: windowKey(prevWindow.value) })
+/** 用户用量 pages through every user of the window, RANK_PAGE at a time; a new window, model or order starts at page 1. */
+const RANK_PAGE = 10
+const rankPage = ref(1)
+const rankTotal = ref(0)
 const loadRanking = () =>
   runPanel(
     ranking,
     async (s) => {
-      const res = await getUsersRanking({ ...gatexWindow(range.value), ...scope(), sort_by: sort.value, limit: 10 }, s)
+      const res = await getUsersRanking({ ...gatexWindow(range.value), ...scope(), sort_by: sort.value, limit: RANK_PAGE, offset: (rankPage.value - 1) * RANK_PAGE }, s)
+      rankTotal.value = res.total_users ?? res.ranking.length
       let people = new Map<number, ResolvedNativeUser | null>()
       unresolved.value = false
       try {
@@ -137,6 +142,7 @@ const loadRanking = () =>
   )
 /** Everything that follows the window (the cards of the system are "now" and do not). */
 function loadWindow(): void {
+  rankPage.value = 1
   void loadTrend()
   void loadSummary()
   void loadLatTrend()
@@ -158,11 +164,15 @@ watch([range, granularity, model], ([r, g, m], [pr, pg, pm]) => {
   // The model narrows the summary and the ranking too; the model split is of every model.
   if (m !== pm) {
     void loadSummary()
+    rankPage.value = 1
     void loadRanking()
     void loadPrevSummary()
   }
 })
-watch(sort, () => void loadRanking())
+watch(sort, () => {
+  rankPage.value = 1
+  void loadRanking()
+})
 onBeforeUnmount(() => [...panels(), prevModels, prevSummary].forEach((p) => (p as Loaded<unknown>).controller?.abort()))
 
 function onRange(r: DashRange): void {

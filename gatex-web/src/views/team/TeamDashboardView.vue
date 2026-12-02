@@ -98,6 +98,9 @@
           <template #cell-output_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.output_tokens) }}</span></template>
           <template #cell-total_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.total_tokens) }}</span></template>
           <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
+          <template #cell-ttft_p50="{ row }"><span class="tabular-nums" data-test="member-ttft50">{{ msText(row.ttft_p50) }}</span></template>
+          <template #cell-ttft_p90="{ row }"><span class="tabular-nums" data-test="member-ttft90">{{ msText(row.ttft_p90) }}</span></template>
+          <template #cell-tpot_p50="{ row }"><span class="tabular-nums" data-test="member-tpot50">{{ msText(row.tpot_p50) }}</span></template>
           <template #empty><TableEmpty :title="t('team.usage.empty')" /></template>
         </GxDataTable>
         <div v-if="unlisted" class="flex items-center justify-between gap-3 border-t border-border bg-canvas px-4 py-3 text-body" data-test="usage-unlisted">
@@ -136,6 +139,7 @@ import { useListPage } from '@/composables/useListPage'
 import { useTeamScope } from '@/composables/useTeamScope'
 import { useSessionStore } from '@/stores/session'
 import DashboardTabs from '@/views/dashboard/DashboardTabs.vue'
+import { msText } from '@/views/dashboard/dashboardMetrics'
 
 /**
  * 仪表盘 of a team (team administrators; the platform administrator at any team): totals, trend, split by
@@ -308,11 +312,21 @@ const modelColumns = computed<Column[]>(() => [
 ])
 
 /* ---- members ---- */
-/** 输入 Token is all the input, the cache in it: the stored `input_tokens` is only the uncached part. The hit rate is null without input. */
+/**
+ * 输入 Token is all the input, the cache in it: the stored `input_tokens` is only the uncached part. The hit rate is null
+ * without input. The member's TTFT (P50, P90) and TPOT (P50) are null without a sample (no streamed request), shown `-`.
+ */
 const memberRows = computed(() =>
   list.items.value.map((m) => {
     const total = m.input_tokens + m.cache_creation_tokens + m.cache_read_tokens
-    return { ...m, total_input_tokens: total, cache_hit_rate: total > 0 ? (m.cache_read_tokens / total) * 100 : null }
+    return {
+      ...m,
+      total_input_tokens: total,
+      cache_hit_rate: total > 0 ? (m.cache_read_tokens / total) * 100 : null,
+      ttft_p50: m.latency?.ttft_p50_ms ?? null,
+      ttft_p90: m.latency?.ttft_p90_ms ?? null,
+      tpot_p50: m.latency?.tpot_p50_ms ?? null
+    }
   })
 )
 const memberColumns = computed<Column[]>(() => [
@@ -323,7 +337,10 @@ const memberColumns = computed<Column[]>(() => [
   { key: 'cache_hit_rate', label: t('team.usage.col.cacheHitRate'), sortable: true },
   { key: 'output_tokens', label: t('team.usage.col.output'), sortable: true },
   { key: 'total_tokens', label: t('team.usage.tokens'), sortable: true },
-  { key: 'cost', label: t('team.usage.cost'), sortable: true }
+  { key: 'cost', label: t('team.usage.cost'), sortable: true },
+  { key: 'ttft_p50', label: t('dash.users.ttftP50'), sortable: true },
+  { key: 'ttft_p90', label: t('dash.users.ttftP90'), sortable: true },
+  { key: 'tpot_p50', label: t('dash.users.tpotP50'), sortable: true }
 ])
 
 /** The ten members that used most: by cost, or by requests while nothing in the range was billed. */

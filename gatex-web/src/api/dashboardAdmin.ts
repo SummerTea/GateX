@@ -13,6 +13,7 @@
 import { withZone } from '@/utils/serverZone'
 import type { PlatformModelStat } from './adminDashboard'
 import { http } from './http'
+import type { UserLatency } from './types'
 
 export interface DashboardWindow {
   start_time: string
@@ -67,7 +68,10 @@ export interface LatencyTrend {
   buckets: LatencyBucket[]
 }
 
-export type RankBy = 'cost' | 'requests' | 'tokens'
+/** `ttft`: the slowest first token first (P90, then P50); users without a streamed request last. */
+export type RankBy = 'cost' | 'requests' | 'tokens' | 'ttft'
+
+export type { UserLatency }
 
 /** One ranking row: an UPSTREAM user (a member row's e-mail is synthetic: resolve it to the person). */
 export interface RankedUser {
@@ -82,10 +86,13 @@ export interface RankedUser {
   output_tokens: number
   cache_creation_tokens: number
   cache_read_tokens: number
+  latency: UserLatency
 }
 
 export interface UsersRanking {
   ranking: RankedUser[]
+  /** Every user of the window (and filter): the pages of the ranking. */
+  total_users: number
   total_actual_cost: number
   total_requests: number
   total_tokens: number
@@ -115,8 +122,8 @@ export async function getModelStats(p: DashboardWindow & DashboardFilter, signal
   return (await http.get<{ models: PlatformModelStat[] | null }>(`${BASE}/models`, { params: withZone(p), signal })).data.models ?? []
 }
 
-/** The ranking of upstream users; `user_id` has no meaning here, the others narrow it. */
-export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter, 'user_id'> & { sort_by: RankBy; limit: number }, signal?: AbortSignal): Promise<UsersRanking> {
+/** The ranking of upstream users, a page of `limit` from `offset`; `user_id` has no meaning here, the others narrow it. */
+export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter, 'user_id'> & { sort_by: RankBy; limit: number; offset?: number }, signal?: AbortSignal): Promise<UsersRanking> {
   const data = (await http.get<UsersRanking>(`${BASE}/users-ranking`, { params: withZone(p), signal })).data
   return { ...data, ranking: data.ranking ?? [] }
 }

@@ -34,8 +34,8 @@ export default {
     mismatch: '模型映射',
     mismatchYes: '上下游模型不一致',
     mismatchNo: '上下游模型一致',
-    duration: '耗时',
-    ttft: '首字耗时',
+    duration: '总耗时',
+    ttft: '首 Token 延迟',
     tokens: 'Token 数',
     rangeMin: '{name} 最小',
     rangeMax: '{name} 最大',
@@ -87,10 +87,15 @@ export default {
     stream: '流式请求',
     kind: '请求类型',
     ttft: '首 Token 延迟',
-    duration: '延迟',
+    duration: '总耗时',
     tokens: 'Tokens',
     cost: '费用',
     actions: '操作'
+  },
+  /** The title of a header whose name alone does not say what it measures. */
+  columnHelp: {
+    ttft: '网关开始处理请求到返回第一个 Token 的时间；非流式请求没有首 Token，显示为 -',
+    duration: '网关处理这次请求的总时间，到响应结束为止；流式请求算到最后一个 Token 返回'
   },
   copy: { request: '复制请求 ID', response: '复制响应 ID' },
   billingType: { balance: '余额计费', subscription: '订阅计费' },

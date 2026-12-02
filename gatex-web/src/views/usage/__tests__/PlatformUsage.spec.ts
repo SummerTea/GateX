@@ -42,9 +42,9 @@ const COLUMNS_KEY = 'gatex.usage.platform.columns.v3'
 /** The default order of the platform list's v2 settings. */
 const V2_ORDER = ['time', 'user', 'team', 'model', 'upstream', 'key', 'account', 'group', 'kind', 'billing', 'tokens', 'cost', 'ttft', 'duration', 'ip', 'actions']
 /** AIStack's 调用明细 columns, in its order, all shown. */
-const DEFAULT_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '模型供应商', '套餐', '计费类型', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作']
+const DEFAULT_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '模型供应商', '套餐', '计费类型', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '总耗时', 'Tokens', '费用', '操作']
 /** ...and GateX's own, off by default, in their places. */
-const ALL_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '上游模型', '模型供应商', '套餐', '分组', '计费类型', '计费模式', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '请求类型', '首 Token 延迟', '延迟', 'Tokens', '费用', '操作']
+const ALL_HEADERS = ['时间', '请求 ID', '响应 ID', 'API Key', '模型', '上游模型', '模型供应商', '套餐', '分组', '计费类型', '计费模式', '用户名称', '团队名称', '客户 IP', '状态码', '流式请求', '请求类型', '首 Token 延迟', '总耗时', 'Tokens', '费用', '操作']
 /** Setup of `open`: every column shown (the login of the test helper starts from an empty storage). */
 const showAllColumns = () => window.localStorage.setItem(COLUMNS_KEY, JSON.stringify({ hidden: [] }))
 /**
@@ -90,6 +90,10 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
   it('the table: AIStack\'s columns in its order and formats, the person and team by name', async () => {
     await open()
     expect(headers()).toEqual(DEFAULT_HEADERS)
+    // the timing headers say what they measure on hover; the other headers need no help
+    expect($('[data-test=head-duration]')!.title).toBe('网关处理这次请求的总时间，到响应结束为止；流式请求算到最后一个 Token 返回')
+    expect($('[data-test=head-ttft]')!.title).toContain('第一个 Token')
+    expect($('[data-test=head-model]')!.hasAttribute('title')).toBe(false)
     // the table scrolls sideways (AIStack's scroll x); 时间 and 操作 stay in place
     expect(field('usage-table').querySelector('.table-wrapper')).not.toBeNull()
     const rows = tableRows().map(cellsOf)
@@ -107,7 +111,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     // 流式请求 是/否; 首 Token 延迟 '-' when the call did not stream; both latencies in ms
     expect(rows.every((c) => ['是', '否'].includes(c[col('流式请求')]))).toBe(true)
     expect(rows.every((c) => (c[col('流式请求')] === '否' ? c[col('首 Token 延迟')] === '-' : /^(\d+ms|-)$/.test(c[col('首 Token 延迟')])))).toBe(true)
-    expect(rows.every((c) => /^\d+ms$/.test(c[col('延迟')]))).toBe(true)
+    expect(rows.every((c) => /^\d+ms$/.test(c[col('总耗时')]))).toBe(true)
     // ↑ all the input ↓ the output, then 缓存 x% (· 写入 n) when the call used the cache
     expect(rows.every((c) => /^↑[\d,]+ ?↓[\d,]+( ?缓存 [\d.]+%( · 写入 [\d,]+)?)?$/.test(c[col('Tokens')]))).toBe(true)
     expect(rows.every((c) => /^\$\d+\.\d+$/.test(c[col('费用')]))).toBe(true)

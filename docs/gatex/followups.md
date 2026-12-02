@@ -223,6 +223,59 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 - 上游的审计服务没有注入到 GateX 模块里（要改 `wire.go` 和生成的 `wire_gen.go`），所以审计是直接按上游的表结构写 `audit_logs`。上游改这张表时这里要跟着改。
 - `can_read_team` 只反映权限，不代表功能已开，界面要同时看 `enabled`。
 
+## 现场日志镜像（Higress `ai_model_log` 格式）
+
+移植自 AIStack 的「现场日志镜像」（`gateway.body_log_mirror`）：每个网关请求往**客户自己的** ES 多写一条文档，`_source` 与客户现有 Higress/MSE AI 网关索引 `ai_model_log_YYYYMM` 一致（字段名、顺序、类型：token 是字符串、正文 base64、`sTime` 去掉末尾的 0、`uuid` 是 32 位十六进制请求号加 `-YYYYMM`、未鉴权请求的 `routeName` 是 `-` 且响应头只有 `:status`、出错且没有用量时 token 为空串、只有非流式带 `modelMessageId`）。代码在 `backend/internal/gatex/logmirror`。与上面的请求体日志互相独立，可以只开其中一个。
+
+### 配置
+
+部署配置是 `config.yaml` 的 `gatex.log_mirror.*`，或环境变量 `GATEX_LOG_MIRROR_*`（`URLS` 逗号分隔）。启动时读一次。凭据、`raw_credentials`、TLS 只能在部署配置里改；开关、地址、索引前缀、时区、routeName 模板管理台可以在运行时改（见下）。
+
+```yaml
+gatex:
+  log_mirror:
+    enabled: false                      # 默认关；管理台可以随时打开
+    urls: ["http://es-a:9200", "http://es-b:9200"]   # 依次轮询，429/5xx/网络错误换下一个
+    username: ""                        # Basic 认证
+    password: ""
+    api_key: ""                         # 设了优先于 Basic。配了任一凭据，管理台只能用这里的地址（urls_locked）
+    index_prefix: "ai_model_log_"       # 索引名 = 前缀 + YYYYMM（按 timezone）
+    timezone: "Asia/Shanghai"           # 镜像里没有 tzdata 时用固定 UTC+8
+    route_name_template: "{group}"      # 占位符 {group} {model}；现场 Higress 形如 ai-route-{group}.internal
+    raw_credentials: false              # true 时写明文 API Key 和认证头，仅在客户书面确认后开启
+    insecure_skip_verify: false
+    queue_size: 4096                    # 满了丢新文档并计数
+    batch_size: 200
+    flush_interval: 1s
+    timeout: 10s                        # 单次 _bulk 超时
+    max_request_bytes: 10485760         # 每份正文保留上限 10 MB，硬上限 16 MB
+    max_response_bytes: 10485760        # 超出的流式响应另留最后 64 KB 只用来取用量
+    inflight_budget_bytes: 268435456    # 采集中和排队中的正文内存上限 256 MB，超出该请求不记、计入 dropped
+```
+
+### 管理台接口（仅平台管理员）
+
+- `GET /api/v1/gatex/admin/log-mirror` → `{source, enabled, urls, index_prefix, timezone, route_name_template, deployment: {raw_credentials, auth_mode, insecure_skip_verify, urls_locked}, status: {active, urls, dropped, failures}}`。`source` 是 `runtime_setting`（管理台保存过）或 `deployment_config`。`status` 是**响应这次请求的那个实例**的状态，`dropped`/`failures` 从该进程启动算起（换过的写入器的也算在内）。
+- `PUT /api/v1/gatex/admin/log-mirror` `{enabled, urls, index_prefix, timezone, route_name_template}`（`enabled`、`index_prefix`、`timezone` 必填）→ 同上。不合法 400 `GATEX_INVALID_REQUEST`（打开时必须有地址、最多 10 个、只收不带账号密码/查询串的 http(s) 地址、索引前缀小写且不含 ES 禁止的字符、时区是 IANA 名、模板不超过 128 字节；`urls_locked` 时地址必须等于部署配置的地址）。
+- `DELETE /api/v1/gatex/admin/log-mirror` → 删掉管理台设置，回到部署配置，返回同上。
+- `POST /api/v1/gatex/admin/log-mirror/test` `{urls}`（空数组或不传：测部署配置里的地址；`urls_locked` 时前端就这样发）→ `{results: [{url, ok, version, error}]}`，`GET /` 读 ES 版本；`error` 只给分类（`invalid_url`、`timeout`、`unreachable`、`http_<状态码>`、`invalid_response`），不回 ES 的应答正文；部署凭据只发给部署配置里的地址，不跟随重定向。
+- 保存在上游 `settings` 表，键 `gatex_log_mirror`（JSON）。保存的实例立刻生效；其他实例每 15 秒读一次，读失败或值不合法时保持当前输出；读和应用与 PUT/DELETE 串行，不会把刚保存的值改回旧值。启动时读不到（数据库不可用）先保持关闭，等下一次读到再按设置（没有设置则按部署配置）生效，不会越过管理员的「关」。部署凭据只认一条规则：有 `api_key` 用 API Key，否则有用户名或密码就用 Basic（用户名去首尾空白），三者任一存在即 `urls_locked`。换配置时先切到新的写入器，旧的在后台最多 5 秒写完队列，过时丢弃并计数，网关请求不等。PUT/DELETE/test 设置审计动作 `gatex.log_mirror.update` / `.reset` / `.test`，并打一条 `audit=true` 的日志。
+
+### 字段从哪来（与 AIStack 的差别）
+
+- **token**：GateX 的请求上下文里没有用量，从发给客户端的应答里解析：非流式取顶层 `usage`（OpenAI `prompt_tokens`/`completion_tokens`；Responses 与 Anthropic `input_tokens`/`output_tokens`，Anthropic 另有 `cache_read_input_tokens`/`cache_creation_input_tokens`）或 Gemini `usageMetadata`（`promptTokenCount`，输出 = `candidatesTokenCount` + `thoughtsTokenCount`）；流式取 Anthropic `message_start`/`message_delta`、OpenAI 带 `usage` 的最后一块、Responses `response.completed`、Gemini 每块的 `usageMetadata`，各字段取出现过的最大值。`promptTokens` 与 AIStack 同口径：Anthropic 是 输入 + 缓存读 + 缓存写；OpenAI 的 `prompt_tokens` 和 Responses 的 `input_tokens` 本来就含缓存，不再加。应答超过正文上限时，用另留的最后 64 KB 找结尾的用量。**应答里没有用量时成功请求的 token 写 `"0"`**（与现场成功记录都是数字串一致；只有出错且没有用量时才是空串）：例如上游是 Gemini、客户端走 Chat Completions 流式但没开 `stream_options.include_usage`，或流在最后的用量事件之前断了。这些解析在写入协程里做，不占用请求路径。
+- **首次写出时间**（AIStack 的 `ClientFirstWriteMs`）：从网关旁路开始到第一次给客户端写出正文（或刷新响应头）的毫秒数，用作 `duration`/`req-cost-time`，也用作 `tokenDelay`（GateX 不记首 token 时间；流式时是首 token 时间的近似，心跳或提前刷新响应头会让它偏早）。`x-envoy-upstream-service-time` 不知道，不写。
+- **身份**：分组名、Key 名来自鉴权后的 API Key；`apiKey` 默认是 AIStack 产品日志的掩码（前 4 位...后 4 位:sha256:12 位摘要），`raw_credentials` 时是明文。客户端 IP 是 gin 的 `ClientIP()`（按 `server.trusted_proxies`）。
+- **脱敏**（`raw_credentials` 关时）：`authorization`、`proxy-authorization`、`x-api-key`、`api-key`、`apikey`、`x-goog-api-key`、`x-auth-token`、`cookie`、`set-cookie` 的值写成 `[redacted]`；`:path` 查询串里 `key`、`api_key` 等参数的值同样替换（Gemini `?key=`；参数名先解码再比较，`%6Bey=` 也算）。
+- **客户端提前断开**：什么都没写出且请求已取消时记为 499，只有请求侧（与现场一致）。AIStack 在取消后 100 毫秒先补一条的做法没有移植：文档在处理链返回时提交。
+- `/v1/live`、`/backend-api/codex/realtime/calls` 不存正文（与请求体日志相同）。WebSocket 升级不记录。
+
+### 已知限制
+
+- 关着时网关每个请求只多一次原子读，不缓冲任何东西。开着时每个请求按实际字节占内存预算，正文写完 ES 前一直占着。
+- 进程崩溃时队列里的文档会丢；正常停止时在关机时限内尽量写完。
+- 只在测试里用假的 ES 验证过，还没对客户真实的 ES 验证映射和索引权限。
+
 ## 2026-11-22 补充（B10–B13）
 
 ### 对上游的改动清单

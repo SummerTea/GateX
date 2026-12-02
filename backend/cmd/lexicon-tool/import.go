@@ -32,6 +32,10 @@ const (
 	importHTTPTimeout = 120 * time.Second
 	// importMaxSaneBuildMS 是 last_build_ms 的合理上界（10 分钟）。
 	importMaxSaneBuildMS = 600_000
+	// importReloadTimeout 是等待引擎热更新到新快照的上限。
+	importReloadTimeout = 10 * time.Second
+	// importReloadPoll 是轮询运行时状态的间隔。
+	importReloadPoll = 100 * time.Millisecond
 
 	pathBatchImport = "/api/v1/gatex/admin/guard/rules/batch-import"
 	pathPublish     = "/api/v1/gatex/admin/guard/snapshots/publish"
@@ -450,7 +454,9 @@ func runImport(opt *options) error {
 		status, pub.Version, pub.RuleCount, pub.Checksum, pub.Status)
 
 	// 4. 导入后运行时状态 + 断言。
-	after, err := fetchRuntime(cli)
+	// 发布快照只做 Notify，引擎在后台异步重建快照，所以这里必须轮询到新版本
+	// 生效为止，否则断言会读到发布前的旧状态。
+	after, err := waitForRuntime(cli, pub.Version)
 	if err != nil {
 		rep.Error = fmt.Sprintf("runtime after: %v", err)
 		_ = writeImportArtifacts(opt.work, rep)
@@ -561,6 +567,24 @@ func fetchRuntime(cli *importClient) (*runtimeStatus, error) {
 		return nil, fmt.Errorf("解析运行时状态失败: %w", err)
 	}
 	return &st, nil
+}
+
+// waitForRuntime 轮询运行时状态，直到引擎加载到 wantVersion 或超时。
+//
+// 发布快照是异步热更新：publish 返回时引擎可能还没重建完快照，直接读一次
+// 会拿到旧版本，让 snapshot_version_advanced 断言假红。
+func waitForRuntime(cli *importClient, wantVersion int64) (*runtimeStatus, error) {
+	deadline := time.Now().Add(importReloadTimeout)
+	for {
+		st, err := fetchRuntime(cli)
+		if err != nil {
+			return nil, err
+		}
+		if st.SnapshotVersion >= wantVersion || time.Now().After(deadline) {
+			return st, nil
+		}
+		time.Sleep(importReloadPoll)
+	}
 }
 
 func printRuntime(label string, st *runtimeStatus) {

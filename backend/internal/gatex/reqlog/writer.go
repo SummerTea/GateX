@@ -42,6 +42,16 @@ var maxDocumentBytes = 90 << 20
 // indexPrefix is the index pattern without its month placeholder.
 func (c *Config) indexPrefix() string { return strings.TrimSuffix(c.IndexPattern, monthPlaceholder) }
 
+// readPrefixes are the prefixes of every pattern whose indices are read and
+// expired: the current one first, then the legacy ones (never written).
+func (c *Config) readPrefixes() []string {
+	out := []string{c.indexPrefix()}
+	for _, p := range c.LegacyIndexPatterns {
+		out = append(out, strings.TrimSuffix(p, monthPlaceholder))
+	}
+	return out
+}
+
 // indexOf is the monthly index of a document whose @timestamp is t.
 func (s *Service) indexOf(t time.Time) string {
 	return s.cfg.indexPrefix() + t.UTC().Format(indexMonthLayout)
@@ -52,9 +62,14 @@ func (s *Service) indexWildcard() string { return s.cfg.indexPrefix() + "*" }
 
 // templateName is the name GateX stores its index template under: a name of
 // its own, so a template another pipeline keeps for the same indices is never
-// overwritten.
+// overwritten. The prefix with "gatex-" in front, unless it already starts so
+// (the default gatex-body-log- is the template gatex-body-log).
 func (s *Service) templateName() string {
-	return "gatex-" + strings.TrimSuffix(s.cfg.indexPrefix(), "-")
+	name := strings.TrimSuffix(s.cfg.indexPrefix(), "-")
+	if strings.HasPrefix(name, "gatex-") {
+		return name
+	}
+	return "gatex-" + name
 }
 
 // newHTTPClient builds the Elasticsearch client: plain net/http, no redirects.

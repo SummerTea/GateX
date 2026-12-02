@@ -687,7 +687,7 @@ func (m *Module) startRequestLog() {
 		m.retention = svc.NewRetention(m.retentionStore)
 		m.retention.Start()
 	}
-	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "team_admin_read", cfg.TeamAdminRead)
+	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "legacy_index_patterns", cfg.LegacyIndexPatterns, "team_admin_read", cfg.TeamAdminRead)
 }
 
 // startLogMirror applies the log mirror's current setting, starts its poll and

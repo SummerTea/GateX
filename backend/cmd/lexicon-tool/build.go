@@ -10,10 +10,14 @@ package main
 //	rules.jsonl              最终规则集（CleanedRule + source_id）
 //	whitelist.txt            白名单词表（每行一个短语）
 //	whitelist.jsonl          白名单规则对象
-//	MANIFEST.json            溯源清单（可提交进仓库，不含明文敏感词）
 //	THIRD_PARTY_LICENSES.md  逐源许可证声明
+//	MANIFEST.json            溯源清单（可提交进仓库，不含明文敏感词）
 //
-// 以及 <out>/gatex-lexicon-<profile>-v1.tar.gz。
+// 以及 <out>/gatex-lexicon-<profile>-v1.tar.gz，内含前 4 个文件。
+//
+// MANIFEST.json 是 tarball 的**兄弟文件**，不打进 tarball：package_sha256 记录
+// tarball 自身的摘要，若把 MANIFEST 装进 tarball 就形成循环依赖。tarball 因此
+// 也不含 generated_at，逐字节可复现。
 //
 // 红线：**绝不把真实敏感词打到 stdout**。进度行只报计数；MANIFEST 的
 // tuned_out 只存 SHA-256 前缀 + 长度。
@@ -173,7 +177,12 @@ type manifest struct {
 	TunedOut      []manifestTunedOut  `json:"tuned_out"`
 	Categories    []manifestCategory  `json:"categories"`
 	Totals        manifestTotals      `json:"totals"`
-	PackageSHA256 string              `json:"package_sha256"`
+	// PackageSHA256 是**成品 tarball** 的 SHA-256，不是 rules.jsonl 的。
+	PackageSHA256 string `json:"package_sha256"`
+	// RulesSHA256 是 rules.jsonl 的 SHA-256，保留 package_sha256 原先承载的信息。
+	RulesSHA256 string `json:"rules_sha256"`
+	// TarballMembers 是 tarball 内的成员列表，按写入顺序。
+	TarballMembers []string `json:"tarball_members"`
 }
 
 // ---------------------------------------------------------------------------
@@ -642,13 +651,19 @@ func sourceByID(id string) sourceSpec {
 	return sourceSpec{ID: id}
 }
 
-// writeTarball 把 5 个产物打成 tar.gz（stdlib archive/tar + compress/gzip）。
+// writeTarball 把产物打成 tar.gz（stdlib archive/tar + compress/gzip）。
+//
+// 输出必须**逐字节可复现**：同样的输入两次构建得到同一个 SHA-256。因此
+// 成员顺序由调用方固定，tar 头的 ModTime/Uid/Gid/Uname/Gname/Mode 全部写死，
+// gzip 头的 ModTime 归零、OS 固定 255（未知）。
 func writeTarball(path, dir string, members []string) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("创建 %s 失败: %w", filepath.Base(path), err)
 	}
 	gz := gzip.NewWriter(f)
+	gz.Header.ModTime = time.Time{}
+	gz.Header.OS = 255
 	tw := tar.NewWriter(gz)
 
 	for _, name := range members {
@@ -663,8 +678,12 @@ func writeTarball(path, dir string, members []string) error {
 		hdr := &tar.Header{
 			Name:     name,
 			Mode:     0o644,
+			Uid:      0,
+			Gid:      0,
+			Uname:    "",
+			Gname:    "",
 			Size:     int64(len(data)),
-			ModTime:  time.Now(),
+			ModTime:  time.Unix(0, 0),
 			Typeflag: tar.TypeReg,
 			Format:   tar.FormatPAX,
 		}
@@ -865,8 +884,25 @@ func runBuild(opt *options) error {
 		}
 	}
 
-	// 3. MANIFEST.json
-	pkgSHA, err := sha256File(rulesPath)
+	// 3. THIRD_PARTY_LICENSES.md
+	licPath := filepath.Join(outDir, "THIRD_PARTY_LICENSES.md")
+	if err := os.WriteFile(licPath, []byte(renderLicenses(profile, opt.sources, asm.sources)), 0o644); err != nil {
+		return fmt.Errorf("写 THIRD_PARTY_LICENSES.md 失败: %w", err)
+	}
+
+	// 4. tar.gz —— 只装 4 个文件，MANIFEST 不进包（否则 package_sha256 自指）。
+	tarPath := filepath.Join(opt.out, fmt.Sprintf("gatex-lexicon-%s-v1.tar.gz", profile))
+	members := []string{"rules.jsonl", "whitelist.txt", "whitelist.jsonl", "THIRD_PARTY_LICENSES.md"}
+	if err := writeTarball(tarPath, outDir, members); err != nil {
+		return err
+	}
+
+	// 5. MANIFEST.json —— 必须在打包之后写，package_sha256 取成品 tarball 的摘要。
+	pkgSHA, err := sha256File(tarPath)
+	if err != nil {
+		return fmt.Errorf("计算 tarball 摘要失败: %w", err)
+	}
+	rulesSHA, err := sha256File(rulesPath)
 	if err != nil {
 		return fmt.Errorf("计算 rules.jsonl 摘要失败: %w", err)
 	}
@@ -898,27 +934,16 @@ func runBuild(opt *options) error {
 			Whitelist:  len(wl),
 			ByLanguage: byLang,
 		},
-		PackageSHA256: pkgSHA,
+		PackageSHA256:  pkgSHA,
+		RulesSHA256:    rulesSHA,
+		TarballMembers: members,
 	}
 	manPath := filepath.Join(outDir, "MANIFEST.json")
 	if err := writeJSON(manPath, man); err != nil {
 		return err
 	}
 
-	// 4. THIRD_PARTY_LICENSES.md
-	licPath := filepath.Join(outDir, "THIRD_PARTY_LICENSES.md")
-	if err := os.WriteFile(licPath, []byte(renderLicenses(profile, opt.sources, asm.sources)), 0o644); err != nil {
-		return fmt.Errorf("写 THIRD_PARTY_LICENSES.md 失败: %w", err)
-	}
-
-	// 5. tar.gz
-	tarPath := filepath.Join(opt.out, fmt.Sprintf("gatex-lexicon-%s-v1.tar.gz", profile))
-	members := []string{"rules.jsonl", "whitelist.txt", "whitelist.jsonl", "MANIFEST.json", "THIRD_PARTY_LICENSES.md"}
-	if err := writeTarball(tarPath, outDir, members); err != nil {
-		return err
-	}
-
-	fmt.Printf("build: whitelist=%d package_sha256=%s\n", len(wl), pkgSHA[:16])
+	fmt.Printf("build: whitelist=%d package_sha256=%s rules_sha256=%s\n", len(wl), pkgSHA[:16], rulesSHA[:16])
 	fmt.Printf("build: 产物 %s\n", outDir)
 	fmt.Printf("build: 打包 %s\n", tarPath)
 	return nil

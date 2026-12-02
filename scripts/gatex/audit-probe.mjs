@@ -66,10 +66,12 @@ export function parseAnswer(body, tail = '') {
     if (j.type === 'content_block_delta' && j.delta?.text) out.text += j.delta.text
     if (j.type === 'message_delta' && j.delta?.stop_reason) out.stop = j.delta.stop_reason
     if (j.type === 'response.output_text.delta' && typeof j.delta === 'string') out.text += j.delta
-    if (j.type === 'response.completed' && j.response?.incomplete_details?.reason) out.stop = j.response.incomplete_details.reason
+    // A Responses stream cut by max_output_tokens ends with response.incomplete; its reason is on the response.
+    if ((j.type === 'response.completed' || j.type === 'response.incomplete') && j.response?.incomplete_details?.reason) out.stop = j.response.incomplete_details.reason
     if (Array.isArray(j.content) && j.role === 'assistant') out.text += textOf(j.content)
     if (j.stop_reason) out.stop = j.stop_reason
-    if (typeof j.output_text === 'string') out.text += j.output_text
+    // A Responses body (not streamed): the text is in output[] message items (output_text is only the SDKs' shortcut).
+    if (j.object === 'response' && Array.isArray(j.output)) for (const item of j.output) if (item?.type === 'message') out.text += textOf(item.content)
     if (j.incomplete_details?.reason) out.stop = j.incomplete_details.reason
   }
   for (const part of [body, tail]) {
@@ -204,8 +206,9 @@ export function sources(rows) {
       longDemand: share(list, (r) => r.longDemand),
       agentic: share(list, (r) => r.agentic),
       scripted: share(list, (r) => r.scripted),
-      first: Math.min(...list.map((r) => r.at)),
-      last: Math.max(...list.map((r) => r.at)),
+      // a loop, not Math.min(...list): a source of 100k+ requests would overflow the call stack
+      first: list.reduce((m, r) => Math.min(m, r.at), Infinity),
+      last: list.reduce((m, r) => Math.max(m, r.at), -Infinity),
       rows: list
     }
     const flags = []
@@ -468,8 +471,14 @@ async function selfTest() {
   // Anthropic SSE and the Responses API are read too.
   const a = parseAnswer('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}\n')
   assert(a.text === 'hi' && a.stop === 'max_tokens', 'anthropic sse')
-  const r = parseAnswer('data: {"type":"response.output_text.delta","delta":"yo"}\n')
-  assert(r.text === 'yo', 'responses sse')
+  const r = parseAnswer('data: {"type":"response.output_text.delta","delta":"yo"}\n\ndata: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n')
+  assert(r.text === 'yo' && r.stop === 'max_output_tokens', `responses sse ${JSON.stringify(r)}`)
+  const rb = parseAnswer(JSON.stringify({ object: 'response', status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'reasoning', summary: [] }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'body text' }] }] }))
+  assert(rb.text === 'body text' && rb.stop === 'max_output_tokens', `responses body ${JSON.stringify(rb)}`)
+  // A source far larger than the call stack allows as arguments.
+  const big = Array.from({ length: 150000 }, (_x, i) => ({ ...rows[0], at: base + i * 1000, promptHash: 'h' }))
+  const bigSrc = sources(big)[0]
+  assert(bigSrc.n === 150000 && bigSrc.first === base && bigSrc.last === base + 149999 * 1000, 'a 150k-request source')
   assert(parseRequest(JSON.stringify({ input: 'hello', max_output_tokens: 10 })).lastUser === 'hello', 'responses input')
   assert(parseVerdict('结论：{"verdict":"farming","confidence":1.4,"reasons":["a","b","c","d"]}').confidence === 1, 'verdict clamp')
   assert(parseVerdict('nope').verdict === 'error', 'verdict error')

@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
+import { createOpsAlertRule } from '@/api/ops'
 import { setMockSmtp } from '@/api/mock/adminData'
 import { mockAlertRules, mockEmailAlert } from '@/api/mock/platformData'
 import { MOCK_ADMIN_GROUPS } from '@/api/mock/subscriptionData'
@@ -21,9 +22,11 @@ const toasts = () => useToast().toasts.value.map((x) => x.message)
 const group1 = () => MOCK_ADMIN_GROUPS().find((g) => g.id === 1)!.name
 
 /** 运维监控 with 告警设置 open, the rules and the e-mail settings read. */
-async function open(setup?: () => void) {
+async function open(setup?: () => unknown) {
   cap = captureRequests()
-  await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setup?.())
+  await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => {
+    await setup?.()
+  })
   await waitFor(() => !!$('[data-test=ops-alert-settings-open]'))
   click($('[data-test=ops-alert-settings-open]'))
   await waitFor(() => rules().length > 0 && !!$('[data-test=ops-email-form]'))
@@ -147,6 +150,22 @@ describe('运维监控 · 告警设置: the rules', () => {
     await waitFor(() => cap.where('DELETE', '/admin/ops/alert-rules/2').length === 1)
     await waitFor(() => rules().length === 3)
     expect(mockAlertRules().map((r) => r.id)).toEqual([1, 3, 4])
+  })
+})
+
+describe('运维监控 · 告警设置: a rule on a metric this page does not offer', () => {
+  it('a proxy-expiry rule made in the upstream console can be renamed and saved, keeping its metric', async () => {
+    await open(() => createOpsAlertRule({ name: '代理将过期', description: '', enabled: true, severity: 'P2', metric_type: 'proxy_expiring_soon_count', operator: '>', threshold: 0, window_minutes: 1, sustained_minutes: 1, cooldown_minutes: 60, notify_email: true, filters: null }))
+    await waitFor(() => rules().length === 5)
+    const id = Number(rules()[0].getAttribute('data-id'))
+    expect(text(rule(id).querySelector('[data-test=ops-rule-condition]'))).toBe('其他指标（proxy_expiring_soon_count） > 0')
+    click(rule(id).querySelector('[data-test=ops-rule-edit]'))
+    await waitFor(() => !!$('[data-test=ops-rule-form]'))
+    setInput($<HTMLInputElement>('#ops-rule-name'), '代理快过期了')
+    click($('[data-test=ops-rule-save]'))
+    await waitFor(() => cap.where('PUT', `/admin/ops/alert-rules/${id}`).length === 1)
+    expect(cap.where('PUT', `/admin/ops/alert-rules/${id}`)[0].body).toMatchObject({ name: '代理快过期了', metric_type: 'proxy_expiring_soon_count', cooldown_minutes: 60 })
+    expect(text($('[data-test=ops-rule-form]'))).not.toContain('请选择指标')
   })
 })
 

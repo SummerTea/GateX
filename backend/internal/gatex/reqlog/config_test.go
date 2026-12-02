@@ -351,11 +351,14 @@ func TestLegacyIndexPatterns(t *testing.T) {
 	require.ErrorContains(t, c.validate(), "legacy index pattern")
 }
 
-func TestTemplateNameHasOneGatexPrefix(t *testing.T) {
+func TestTemplateName(t *testing.T) {
 	for pattern, want := range map[string]string{
 		DefaultIndexPattern:         "gatex-body-log",
 		PreviousDefaultIndexPattern: "gatex-sub2api-gateway-body-log",
 		"acme-reqlog-{yyyy.mm}":     "gatex-acme-reqlog",
+		// An explicit gatex- pattern keeps the template earlier versions installed:
+		// a second one over the same indices at the same priority would be refused.
+		"gatex-reqlog-{yyyy.mm}": "gatex-gatex-reqlog",
 	} {
 		s := &Service{cfg: Config{IndexPattern: pattern}}
 		require.Equal(t, want, s.templateName(), pattern)

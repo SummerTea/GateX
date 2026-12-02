@@ -98,7 +98,7 @@ watch(
 )
 
 const def = computed(() => metricDef(draft.metric_type))
-const errors = computed(() => checkDraft(draft))
+const errors = computed(() => checkDraft(draft, props.target?.metric_type))
 /** The errors, in words, once 保存 was pressed. */
 const shown = computed(() => {
   const out: Record<string, string | undefined> = {}

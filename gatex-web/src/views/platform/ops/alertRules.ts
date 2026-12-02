@@ -86,13 +86,17 @@ export type DraftErrors = Partial<Record<'name' | 'threshold' | 'sustained' | 'c
 const INT = /^\d+$/
 const NUM = /^\d+(\.\d+)?$/
 
-export function checkDraft(d: RuleDraft): DraftErrors {
+/**
+ * `stored`: the metric of the rule being edited. A metric this page does not offer (upstream's proxy expiry, set in its
+ * console) is accepted when it is the rule's own: the rule can be renamed or retuned without picking another.
+ */
+export function checkDraft(d: RuleDraft, stored?: string): DraftErrors {
   const out: DraftErrors = {}
   const name = d.name.trim()
   if (!name) out.name = 'nameRequired'
   else if ([...name].length > RULE_NAME_MAX) out.name = 'nameTooLong'
   const def = metricDef(d.metric_type)
-  if (!def) out.metric = 'metricUnknown'
+  if (!def && d.metric_type !== stored) out.metric = 'metricUnknown'
   const th = d.threshold.trim()
   if (!NUM.test(th)) out.threshold = 'thresholdInvalid'
   else if (def?.percent && Number(th) > 100) out.threshold = 'thresholdPercent'

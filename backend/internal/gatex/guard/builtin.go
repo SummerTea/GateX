@@ -1,12 +1,15 @@
 package guard
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"math"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // builtinSpan is a byte range in the original text.
@@ -115,6 +118,18 @@ func detectBuiltin(code DetectorCode, text string) []builtinSpan {
 		spans = detectPrivateKey(text)
 	case DetectorCodeCloudAKSK:
 		spans = detectCloudAKSK(text)
+	case DetectorCodeUSCCCN:
+		spans = detectUSCCCN(text)
+	case DetectorCodeJWTToken:
+		spans = detectJWTToken(text)
+	case DetectorCodeDBConnURI:
+		spans = detectDBConnURI(text)
+	case DetectorCodeInternalIP:
+		spans = detectInternalIP(text)
+	case DetectorCodeCNPlate:
+		spans = detectCNPlate(text)
+	case DetectorCodeCNTravelID:
+		spans = detectCNTravelID(text)
 	default:
 		// An unknown code matches nothing. The rule store refuses to bind one,
 		// so this is only reachable from a hand-built snapshot.
@@ -449,4 +464,436 @@ func distinctBytes(s string) int {
 		n++
 	}
 	return n
+}
+
+// ---------------------------------------------------------------------------
+// Chinese enterprise market recognisers
+//
+// Every one of them is RE2 plus a boundary check, like the six above: the
+// pattern finds a candidate, and a hand-written predicate decides whether the
+// candidate is real. The predicates are what keep the false-positive rate low
+// enough for the rules to be switched on in a customer environment.
+// ---------------------------------------------------------------------------
+
+// usccCharset is the GB 32100 alphabet: the digits plus the upper-case letters
+// minus I, O, S, V and Z, which are excluded because they are easily confused
+// with 1, 0, 5, U and 2.
+const usccCharset = "0123456789ABCDEFGHJKLMNPQRTUWXY"
+
+// usccWeights are the GB 32100 Mod 31-3 weights for the first 17 characters.
+var usccWeights = [17]int{1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28}
+
+var (
+	// usccRe is the 18-character shape: registration department (1/5/9/Y),
+	// institution category (1-9), six-digit region, nine-character subject code
+	// and the check character. The Mod 31 checksum is verified below.
+	usccRe = regexp.MustCompile(`[159Y][1-9][0-9]{6}[0-9A-HJ-NPQRTUWXY]{10}`)
+
+	// jwtRe is the three-segment shape. The header and payload are decoded and
+	// the signature is entropy-gated, because the shape alone matches prose.
+	jwtRe = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,}`)
+
+	// dbConnURIRe and jdbcConnURIRe are the schemes that carry credentials in
+	// the authority. The password is parsed out and checked against the
+	// placeholder list below.
+	dbConnURIRe   = regexp.MustCompile(`(?i)\b(?:mysql|postgres|postgresql|redis|rediss|mongodb|mongodb\+srv|amqp|amqps)://[^\s"'<>]+`)
+	jdbcConnURIRe = regexp.MustCompile(`(?i)\bjdbc:(?:mysql|postgresql)://[^\s"'<>]+`)
+
+	// internalIPv4Re is the RFC 1918 shape. Each octet is range-checked below.
+	internalIPv4Re = regexp.MustCompile(`(?:10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3})`)
+
+	// cnPlateRe is the mainland plate shape: a province abbreviation, a
+	// licensing letter (I and O are never issued), an optional separator, then
+	// five or six characters.
+	cnPlateRe = regexp.MustCompile(`[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新][A-HJ-NP-Z](?:[·•][A-HJ-NP-Z0-9]{5,6}|[A-HJ-NP-Z0-9]{5,6})`)
+
+	// The travel-document shapes. The eight-digit Taiwan permit is generic on
+	// its own, which is why every candidate needs the context gate below.
+	cnPassportRe   = regexp.MustCompile(`[EGDSP][0-9]{8}`)
+	cnHomeReturnRe = regexp.MustCompile(`[HM][0-9]{8,10}`)
+	cnTaiwanRe     = regexp.MustCompile(`[0-9]{8}`)
+)
+
+// usccByteSet is the GB 32100 alphabet as a byte table, used by the prefilter.
+var usccByteSet = func() *[256]bool {
+	var set [256]bool
+	for i := 0; i < len(usccCharset); i++ {
+		set[usccCharset[i]] = true
+	}
+	return &set
+}()
+
+// hasUSCCRun reports whether text holds at least 18 consecutive characters of
+// the GB 32100 alphabet. A code cannot exist without such a run, so the check
+// skips the regex on the overwhelming majority of requests for the price of one
+// byte scan.
+func hasUSCCRun(text string) bool {
+	run := 0
+	for i := 0; i < len(text); i++ {
+		if usccByteSet[text[i]] {
+			run++
+			if run >= 18 {
+				return true
+			}
+			continue
+		}
+		run = 0
+	}
+	return false
+}
+
+// detectUSCCCN finds unified social credit codes.
+func detectUSCCCN(text string) []builtinSpan {
+	if !hasUSCCRun(text) {
+		return nil
+	}
+	var out []builtinSpan
+	for _, m := range usccRe.FindAllStringIndex(text, -1) {
+		if !boundedBy(text, m[0], m[1], asciiAlnum, asciiAlnum) {
+			continue
+		}
+		if !validUSCC(text[m[0]:m[1]]) {
+			continue
+		}
+		out = append(out, builtinSpan{Start: m[0], End: m[1]})
+	}
+	return out
+}
+
+// validUSCC verifies the GB 32100 check character. The shape already pins the
+// department code and the institution category; the Mod 31 checksum is what
+// separates a real code from an arbitrary 18-character string.
+func validUSCC(s string) bool {
+	if len(s) != 18 {
+		return false
+	}
+	sum := 0
+	for i := 0; i < 17; i++ {
+		v := strings.IndexByte(usccCharset, s[i])
+		if v < 0 {
+			return false
+		}
+		sum += v * usccWeights[i]
+	}
+	c := 31 - sum%31
+	if c == 31 {
+		c = 0
+	}
+	return s[17] == usccCharset[c]
+}
+
+// detectJWTToken finds JSON Web Tokens.
+func detectJWTToken(text string) []builtinSpan {
+	var out []builtinSpan
+	for _, m := range jwtRe.FindAllStringIndex(text, -1) {
+		if !boundedBy(text, m[0], m[1], secretTokenBytes, secretTokenBytes) {
+			continue
+		}
+		if !validJWT(text[m[0]:m[1]]) {
+			continue
+		}
+		out = append(out, builtinSpan{Start: m[0], End: m[1]})
+	}
+	return out
+}
+
+// validJWT decodes the two JSON segments and entropy-gates the signature. A
+// token whose header does not carry "alg" is not a JWT, and a signature of
+// "aaaaaaaa..." is a placeholder.
+func validJWT(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	header, ok := decodeJWTSegment(parts[0])
+	if !ok {
+		return false
+	}
+	var h struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(header, &h); err != nil || h.Alg == "" {
+		return false
+	}
+	if _, ok := decodeJWTSegment(parts[1]); !ok {
+		return false
+	}
+	return shannonEntropy(parts[2]) >= 3.5
+}
+
+// decodeJWTSegment base64url-decodes one segment and requires valid JSON.
+func decodeJWTSegment(seg string) ([]byte, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(seg)
+	if err != nil || !json.Valid(raw) {
+		return nil, false
+	}
+	return raw, true
+}
+
+// detectDBConnURI finds connection strings that carry a real password.
+func detectDBConnURI(text string) []builtinSpan {
+	// Every pattern needs the scheme separator; without it there is nothing to
+	// match, and the two case-insensitive alternations are the most expensive
+	// recognisers in the pack.
+	if !strings.Contains(text, "://") {
+		return nil
+	}
+	var out []builtinSpan
+	for _, re := range []*regexp.Regexp{dbConnURIRe, jdbcConnURIRe} {
+		for _, m := range re.FindAllStringIndex(text, -1) {
+			// "jdbc:mysql://..." matches both patterns: the scheme pattern sees
+			// the "mysql://" half. Count the credential once, under the longer
+			// match.
+			if re == dbConnURIRe && m[0] >= len("jdbc:") &&
+				strings.EqualFold(text[m[0]-len("jdbc:"):m[0]], "jdbc:") {
+				continue
+			}
+			if !boundedBy(text, m[0], m[1], secretTokenBytes, secretTokenBytes) {
+				continue
+			}
+			if !hasCredentialPassword(text[m[0]:m[1]]) {
+				continue
+			}
+			out = append(out, builtinSpan{Start: m[0], End: m[1]})
+		}
+	}
+	return out
+}
+
+// hasCredentialPassword reports whether the URI carries a real password in its
+// authority. A connection string without userinfo is a configuration example,
+// not a leaked credential.
+func hasCredentialPassword(uri string) bool {
+	i := strings.Index(uri, "://")
+	if i < 0 {
+		return false
+	}
+	rest := uri[i+3:]
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return false
+	}
+	userinfo := rest[:at]
+	colon := strings.Index(userinfo, ":")
+	if colon < 0 {
+		return false
+	}
+	return !isPlaceholderPassword(userinfo[colon+1:])
+}
+
+// placeholderPasswords are the values a template or a redacted document uses in
+// place of a credential. Matching one of them would flag every sample config.
+var placeholderPasswords = map[string]struct{}{
+	"": {}, "<password>": {}, "<pass>": {}, "<pwd>": {}, "password": {}, "passwd": {},
+	"pwd": {}, "changeme": {}, "change_me": {}, "example": {}, "your_password": {},
+	"yourpassword": {}, "your-password": {}, "123456": {}, "12345678": {}, "secret": {},
+	"xxx": {}, "xxxx": {}, "xxxxx": {}, "****": {}, "***": {}, "******": {},
+}
+
+// isPlaceholderPassword reports whether pw is a template value rather than a
+// credential.
+func isPlaceholderPassword(pw string) bool {
+	pw = strings.Trim(strings.TrimSpace(pw), "<>{}[]\"'")
+	if _, ok := placeholderPasswords[strings.ToLower(pw)]; ok {
+		return true
+	}
+	// A value made of one repeated character is a redaction, not a password.
+	return allSameByte(pw)
+}
+
+// detectInternalIP finds RFC 1918 addresses.
+func detectInternalIP(text string) []builtinSpan {
+	var out []builtinSpan
+	for _, m := range internalIPv4Re.FindAllStringIndex(text, -1) {
+		if !boundedBy(text, m[0], m[1], asciiDigits+".", asciiDigits+".") {
+			continue
+		}
+		if !validIPv4Octets(text[m[0]:m[1]]) {
+			continue
+		}
+		if hasVersionContext(text, m[0]) {
+			continue
+		}
+		out = append(out, builtinSpan{Start: m[0], End: m[1]})
+	}
+	return out
+}
+
+// validIPv4Octets rejects a dotted quad whose octets are out of range.
+func validIPv4Octets(ip string) bool {
+	parts := strings.Split(ip, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || len(p) > 3 {
+			return false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+// hasVersionContext rejects "v1.2.3.4" and "version 10.0.0.1": a dotted quad in
+// a version string is a release number, not an address.
+func hasVersionContext(text string, start int) bool {
+	if start > 0 && (text[start-1] == 'v' || text[start-1] == 'V') {
+		return true
+	}
+	lo := start - 16
+	if lo < 0 {
+		lo = 0
+	}
+	for lo < start && !utf8.RuneStart(text[lo]) {
+		lo++
+	}
+	prefix := strings.ToLower(strings.TrimSpace(text[lo:start]))
+	return strings.HasSuffix(prefix, "version") || strings.HasSuffix(prefix, "版本")
+}
+
+// cnProvinceSet is the 31 province abbreviations as a rune table.
+var cnProvinceSet = func() *[65536]bool {
+	var set [65536]bool
+	for _, r := range "京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新" {
+		set[r] = true
+	}
+	return &set
+}()
+
+// hasPlateCandidate reports whether text holds a province abbreviation followed
+// by an ASCII letter. A plate cannot exist without that pair, so the check
+// skips the regex on ordinary traffic for the price of one rune scan.
+func hasPlateCandidate(text string) bool {
+	prevProvince := false
+	for _, r := range text {
+		if prevProvince && r >= 'A' && r <= 'Z' {
+			return true
+		}
+		prevProvince = r < 65536 && cnProvinceSet[r]
+	}
+	return false
+}
+
+// detectCNPlate finds mainland vehicle plates.
+func detectCNPlate(text string) []builtinSpan {
+	if !hasPlateCandidate(text) {
+		return nil
+	}
+	var out []builtinSpan
+	for _, m := range cnPlateRe.FindAllStringIndex(text, -1) {
+		if !boundedBy(text, m[0], m[1], asciiAlnum, asciiAlnum) {
+			continue
+		}
+		if !validCNPlateSuffix(text[m[0]:m[1]]) {
+			continue
+		}
+		out = append(out, builtinSpan{Start: m[0], End: m[1]})
+	}
+	return out
+}
+
+// validCNPlateSuffix applies the new-energy rule: a six-character suffix is a
+// green plate only when D or F sits first (small vehicle) or last (large
+// vehicle). Five characters is an ordinary plate.
+func validCNPlateSuffix(plate string) bool {
+	runes := []rune(plate)
+	i := 2 // province abbreviation + licensing letter
+	if i < len(runes) && (runes[i] == '·' || runes[i] == '•') {
+		i++
+	}
+	suffix := runes[i:]
+	switch len(suffix) {
+	case 5:
+		return true
+	case 6:
+		return suffix[0] == 'D' || suffix[0] == 'F' || suffix[5] == 'D' || suffix[5] == 'F'
+	}
+	return false
+}
+
+// detectCNTravelID finds mainland passports, home-return permits and Taiwan
+// permits. Every candidate needs a context word: the shapes are too generic to
+// stand on their own.
+func detectCNTravelID(text string) []builtinSpan {
+	// The context gate is a hard requirement, so a text without any of the
+	// words cannot produce a hit. One pass over the words is far cheaper than
+	// three regexes over the whole body.
+	if !containsAnyWord(text, travelIDContextWords) {
+		return nil
+	}
+	var out []builtinSpan
+	for _, re := range []*regexp.Regexp{cnPassportRe, cnHomeReturnRe, cnTaiwanRe} {
+		for _, m := range re.FindAllStringIndex(text, -1) {
+			if !boundedBy(text, m[0], m[1], asciiAlnum, asciiAlnum) {
+				continue
+			}
+			if !hasTravelIDContext(text, m[0], m[1]) {
+				continue
+			}
+			out = append(out, builtinSpan{Start: m[0], End: m[1]})
+		}
+	}
+	return out
+}
+
+// containsAnyWord reports whether text contains at least one of words.
+func containsAnyWord(text string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// travelIDContextWords are the words that turn a bare number into a travel
+// document.
+var travelIDContextWords = []string{"护照", "通行证", "回乡证", "台胞证", "证件号"}
+
+// travelIDContextRunes is how far either side of the candidate the context word
+// may sit.
+const travelIDContextRunes = 20
+
+// hasTravelIDContext reports whether a context word sits within
+// travelIDContextRunes runes of the candidate.
+func hasTravelIDContext(text string, start, end int) bool {
+	window := text[runeWindowStart(text, start, travelIDContextRunes):runeWindowEnd(text, end, travelIDContextRunes)]
+	for _, w := range travelIDContextWords {
+		if strings.Contains(window, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// runeWindowStart returns the byte offset runes runes before start, snapped to
+// a rune boundary.
+func runeWindowStart(text string, start, runes int) int {
+	i := start
+	for n := 0; n < runes && i > 0; n++ {
+		i--
+		for i > 0 && !utf8.RuneStart(text[i]) {
+			i--
+		}
+	}
+	return i
+}
+
+// runeWindowEnd returns the byte offset runes runes after end, snapped to a
+// rune boundary.
+func runeWindowEnd(text string, end, runes int) int {
+	i := end
+	for n := 0; n < runes && i < len(text); n++ {
+		i++
+		for i < len(text) && !utf8.RuneStart(text[i]) {
+			i++
+		}
+	}
+	return i
 }

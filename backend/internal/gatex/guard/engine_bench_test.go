@@ -111,3 +111,42 @@ func BenchmarkEngineEvaluate2KiB(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkEngineEvaluate2KiBCNPack measures the production shape rather than
+// the synthetic one: the standard-v1 word-list size, all twelve builtin
+// recognisers and the thirteen anchored rules of gatex_0018. It is the number
+// that answers "what does the Chinese rule pack cost on the request path".
+func BenchmarkEngineEvaluate2KiBCNPack(b *testing.B) {
+	rules := benchWordList(27_427)
+
+	codes := []DetectorCode{
+		DetectorCodePhoneCN, DetectorCodeIDCardCN, DetectorCodeBankCard,
+		DetectorCodeEmail, DetectorCodePrivateKey, DetectorCodeCloudAKSK,
+		DetectorCodeUSCCCN, DetectorCodeJWTToken, DetectorCodeDBConnURI,
+		DetectorCodeInternalIP, DetectorCodeCNPlate, DetectorCodeCNTravelID,
+	}
+	for i, code := range codes {
+		r := mkRule(int64(300_000+i), RuleTypeBuiltin, "")
+		r.DetectorCode = code
+		r.Category = "pii"
+		r.DataLevel = 3
+		rules = append(rules, r)
+	}
+	for i, r := range cnRegexRules() {
+		rule := cnRegexRuleToRule(int64(400_000+i), r)
+		rule.Enabled = true
+		rules = append(rules, rule)
+	}
+
+	svc := testService(testSnapshot(testPolicy(), rules, nil))
+	text := benchText2KiB()
+	ctx := context.Background()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := svc.Evaluate(ctx, EvalInput{Text: text}); err != nil {
+			b.Fatalf("evaluate: %v", err)
+		}
+	}
+}

@@ -163,6 +163,18 @@ const (
 	DetectorCodeEmail      DetectorCode = "email"
 	DetectorCodePrivateKey DetectorCode = "private_key"
 	DetectorCodeCloudAKSK  DetectorCode = "cloud_ak_sk"
+
+	// The Chinese enterprise market additions. Only uscc_cn is on by default:
+	// it is a checksum-verified identifier with no false positives, while the
+	// rest either describe developer credentials an agent legitimately passes
+	// around (jwt_token, db_conn_uri, the webhook and token shapes) or need a
+	// customer to decide the trade-off (internal_ip, cn_plate, cn_travel_id).
+	DetectorCodeUSCCCN     DetectorCode = "uscc_cn"
+	DetectorCodeJWTToken   DetectorCode = "jwt_token"
+	DetectorCodeDBConnURI  DetectorCode = "db_conn_uri"
+	DetectorCodeInternalIP DetectorCode = "internal_ip"
+	DetectorCodeCNPlate    DetectorCode = "cn_plate"
+	DetectorCodeCNTravelID DetectorCode = "cn_travel_id"
 )
 
 // valid reports whether the code names a recogniser the engine actually has.
@@ -171,7 +183,9 @@ const (
 func (d DetectorCode) valid() bool {
 	switch d {
 	case DetectorCodePhoneCN, DetectorCodeIDCardCN, DetectorCodeBankCard,
-		DetectorCodeEmail, DetectorCodePrivateKey, DetectorCodeCloudAKSK:
+		DetectorCodeEmail, DetectorCodePrivateKey, DetectorCodeCloudAKSK,
+		DetectorCodeUSCCCN, DetectorCodeJWTToken, DetectorCodeDBConnURI,
+		DetectorCodeInternalIP, DetectorCodeCNPlate, DetectorCodeCNTravelID:
 		return true
 	}
 	return false

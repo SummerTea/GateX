@@ -213,3 +213,61 @@ func TestRuntimeOptionsDefaults(t *testing.T) {
 	require.Equal(t, FailModeClosed, opt.ColdStartFailMode)
 	require.Equal(t, defaultPollInterval, opt.PollInterval)
 }
+
+// ---------------------------------------------------------------------------
+// WaitForSnapshot: publication must mean "serving"
+// ---------------------------------------------------------------------------
+
+// TestRuntimeWaitForSnapshotAlreadyLive: a version the engine already serves
+// returns immediately, so the wait costs one atomic load on the common path.
+func TestRuntimeWaitForSnapshotAlreadyLive(t *testing.T) {
+	rt := NewRuntime(nil, RuntimeOptions{})
+	rt.snap.Store(&CompiledSnapshot{Policy: Policy{ActiveSnapshotVersion: 4}})
+
+	started := time.Now()
+	require.True(t, rt.WaitForSnapshot(context.Background(), 4, time.Second))
+	require.Less(t, time.Since(started), 100*time.Millisecond)
+}
+
+// TestRuntimeWaitForSnapshotTimesOut: a reload that never lands must not hang
+// the caller. The write is already committed, so the wait is bounded and the
+// failure is reported through Status instead.
+func TestRuntimeWaitForSnapshotTimesOut(t *testing.T) {
+	rt := NewRuntime(nil, RuntimeOptions{})
+	rt.snap.Store(&CompiledSnapshot{Policy: Policy{ActiveSnapshotVersion: 1}})
+
+	started := time.Now()
+	require.False(t, rt.WaitForSnapshot(context.Background(), 2, 120*time.Millisecond))
+	require.GreaterOrEqual(t, time.Since(started), 100*time.Millisecond)
+}
+
+// TestRuntimeWaitForSnapshotSeesTheReload: the wait must observe a snapshot
+// swapped in by the reload goroutine, which is the whole point of it.
+func TestRuntimeWaitForSnapshotSeesTheReload(t *testing.T) {
+	rt := NewRuntime(nil, RuntimeOptions{})
+	rt.snap.Store(&CompiledSnapshot{Policy: Policy{ActiveSnapshotVersion: 1}})
+
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		rt.snap.Store(&CompiledSnapshot{Policy: Policy{ActiveSnapshotVersion: 2}})
+	}()
+
+	require.True(t, rt.WaitForSnapshot(context.Background(), 2, 2*time.Second))
+}
+
+// TestRuntimeWaitForSnapshotHonoursContext: a caller that goes away must not
+// keep the wait alive until the timeout.
+func TestRuntimeWaitForSnapshotHonoursContext(t *testing.T) {
+	rt := NewRuntime(nil, RuntimeOptions{})
+	rt.snap.Store(&CompiledSnapshot{Policy: Policy{ActiveSnapshotVersion: 1}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+
+	started := time.Now()
+	require.False(t, rt.WaitForSnapshot(ctx, 9, 5*time.Second))
+	require.Less(t, time.Since(started), time.Second)
+}

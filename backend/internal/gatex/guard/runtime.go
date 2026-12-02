@@ -59,6 +59,13 @@ const (
 	// Redis that is down must not be hammered by every instance at once.
 	minSubBackoff = time.Second
 	maxSubBackoff = 30 * time.Second
+	// publishWaitTimeout bounds how long a publication waits for the engine to
+	// load the version it just committed. The reload is asynchronous, so
+	// without this wait a caller that publishes and immediately reads the
+	// runtime status (or sends traffic) still sees the previous snapshot.
+	publishWaitTimeout = 5 * time.Second
+	// publishWaitPoll is the interval of that wait.
+	publishWaitPoll = 20 * time.Millisecond
 )
 
 // epoch is what COALESCE(MAX(updated_at), 'epoch') yields for an empty
@@ -498,6 +505,33 @@ func compileRuleSet(rows []Rule, version int64, log *slog.Logger) *CompiledRuleS
 // It never returns an error on purpose: the caller has already committed the
 // write, so a failed broadcast cannot roll it back and must not be reported as
 // a failed write. The other instances fall back to their poll.
+// WaitForSnapshot blocks until the engine serves at least version, or the
+// timeout expires. It reports whether the version is live.
+//
+// The reload is asynchronous by design, so a writer that has just committed a
+// snapshot uses this to make "published" mean "serving". A reload that fails
+// leaves the old snapshot in place: the wait then times out and the caller
+// still answers, because the write is already committed and Status reports the
+// failure.
+func (r *Runtime) WaitForSnapshot(ctx context.Context, version int64, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if r.Status().SnapshotVersion >= version {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(publishWaitPoll):
+		}
+	}
+}
+
+// Notify asks the runtime to reload. It never blocks: the reload happens on the
+// loop goroutine, and a burst of writes coalesces into one reload.
 func (r *Runtime) Notify(ctx context.Context, kind string) {
 	select {
 	case r.wake <- struct{}{}:

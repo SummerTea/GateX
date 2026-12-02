@@ -365,6 +365,11 @@ func (s *Service) PublishSnapshot(ctx context.Context, actorUserID int64, note s
 		return SnapshotRecord{}, err
 	}
 	s.rt.Notify(ctx, "snapshot")
+	// The reload is asynchronous. Wait for it so that a caller which publishes
+	// and immediately reads the runtime status, or sends traffic, sees the new
+	// snapshot instead of the previous one. A failed reload times out here and
+	// is reported by Status, not by this call: the write is already committed.
+	s.rt.WaitForSnapshot(ctx, rec.Version, publishWaitTimeout)
 	return rec, nil
 }
 

@@ -45,6 +45,11 @@ type GuardAdmin interface {
 	GetEvent(ctx context.Context, id int64) (guard.AuditEvent, error)
 	DryRun(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error)
 	RuntimeStatus() guard.RuntimeStatus
+	// Policy is the policy the engine is serving; ok is false before the first
+	// snapshot loads.
+	Policy() (guard.Policy, bool)
+	// RecordAuditEvent queues one bypass-audit row without blocking.
+	RecordAuditEvent(ev guard.AuditEvent)
 }
 
 // The service is the production implementation of the surface above.

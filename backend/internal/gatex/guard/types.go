@@ -313,6 +313,13 @@ type RuntimeStatus struct {
 	LastBuildMS     int64      `json:"last_build_ms"`
 	LastError       string     `json:"last_error"`
 	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
+
+	// Audit trail counters. The queue length is a gauge; the rest are totals
+	// since the process started.
+	AuditQueueLen     int   `json:"audit_queue_len"`
+	AuditDroppedTotal int64 `json:"audit_dropped_total"`
+	AuditFlushedTotal int64 `json:"audit_flushed_total"`
+	AuditErrorsTotal  int64 `json:"audit_errors_total"`
 }
 
 // AccountCompliance is the guard's view of an upstream account: the two keys it

@@ -33,6 +33,12 @@ func (s *Service) Start(ctx context.Context) {
 		return
 	}
 	s.rt.Start(ctx)
+	if s.audit != nil {
+		s.audit.Start(ctx)
+	}
+	if s.retention != nil {
+		s.retention.Start(ctx)
+	}
 }
 
 // Stop ends the refresh loops. A nil Service is a no-op.
@@ -40,7 +46,42 @@ func (s *Service) Stop(ctx context.Context) {
 	if s == nil || s.rt == nil {
 		return
 	}
+	// The audit worker drains before the runtime stops: the last rows are
+	// written with the snapshot that produced them still in place.
+	if s.audit != nil {
+		s.audit.Stop(ctx)
+	}
+	if s.retention != nil {
+		s.retention.Stop(ctx)
+	}
 	s.rt.Stop(ctx)
+}
+
+// Policy returns the policy the engine is currently serving and whether a
+// snapshot is loaded at all. The gateway middleware reads it to skip the body
+// entirely when the guard is switched off.
+func (s *Service) Policy() (Policy, bool) {
+	if s == nil || s.rt == nil {
+		return Policy{}, false
+	}
+	snap := s.rt.Snapshot()
+	if snap == nil {
+		return Policy{}, false
+	}
+	return snap.Policy, true
+}
+
+// KeyPolicy returns the override of one API key, if any.
+func (s *Service) KeyPolicy(apiKeyID int64) (KeyPolicy, bool) {
+	if s == nil || s.rt == nil || apiKeyID <= 0 {
+		return KeyPolicy{}, false
+	}
+	snap := s.rt.Snapshot()
+	if snap == nil {
+		return KeyPolicy{}, false
+	}
+	kp, ok := snap.KeyPolicies[apiKeyID]
+	return kp, ok
 }
 
 // RuntimeStatus reports the engine's observable state.
@@ -48,7 +89,16 @@ func (s *Service) RuntimeStatus() RuntimeStatus {
 	if s == nil || s.rt == nil {
 		return RuntimeStatus{}
 	}
-	return s.rt.Status()
+	st := s.rt.Status()
+	if s.audit != nil {
+		queued, dropped, flushed, failed := s.audit.Stats()
+		// In flight, not accepted-since-start: the field is a gauge.
+		st.AuditQueueLen = int(queued - flushed - failed)
+		st.AuditDroppedTotal = dropped
+		st.AuditFlushedTotal = flushed
+		st.AuditErrorsTotal = failed
+	}
+	return st
 }
 
 // DryRun evaluates against the live snapshot without writing anything. It runs
@@ -584,4 +634,16 @@ func snapUp(text string, i int) int {
 		i++
 	}
 	return i
+}
+
+// SetSnapshotForTest installs a snapshot without a database.
+//
+// It is exported because the gateway middleware lives in package gatex and its
+// tests need a loaded engine; a test-only file cannot export across packages.
+// Production code never calls it.
+func (s *Service) SetSnapshotForTest(snap *CompiledSnapshot) {
+	if s == nil || s.rt == nil {
+		return
+	}
+	s.rt.snap.Store(snap)
 }

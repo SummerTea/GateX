@@ -1,0 +1,349 @@
+package gatex
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// securityGuard wraps the first shared middleware of every gateway chain.
+//
+// The guard runs BEFORE inner, not after: inner is
+// RejectConflictingRequestFields, which calls c.Next() on its way out, so any
+// code placed after inner(c) would run once the handler had already answered.
+// The conflict check therefore runs second; a body that declares a field twice
+// is still rejected, it just costs one extra parse.
+func (m *Module) securityGuard(inner gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !m.guardAllows(c) {
+			return
+		}
+		inner(c)
+	}
+}
+
+// guardAllows runs the inbound guard and reports whether the request may
+// continue. It aborts the context itself when it refuses.
+func (m *Module) guardAllows(c *gin.Context) bool {
+	svc := m.Guard
+	if svc == nil || c.Request == nil {
+		return true
+	}
+	// Only JSON POSTs are inspected. GET, WebSocket upgrades and multipart
+	// uploads pass through untouched: the guard never reads a binary body.
+	if c.Request.Method != http.MethodPost || !isJSONContentType(c.GetHeader("Content-Type")) {
+		return true
+	}
+
+	policy, loaded := svc.Policy()
+	if !loaded {
+		// No snapshot yet. Evaluate decides: fail_open lets the request through,
+		// fail_closed refuses it with ErrEngineNotReady.
+		if _, err := svc.Evaluate(c.Request.Context(), guard.EvalInput{}); err != nil {
+			return m.refuseEngineNotReady(c, err)
+		}
+		return true
+	}
+	// The master switch is off: no body read at all.
+	if !policy.Enabled {
+		return true
+	}
+
+	// Every gateway chain runs apiKeyAuth before this middleware, so the branch
+	// is defensive: without a key there is nothing to grade against.
+	apiKey, ok := servermiddleware.GetAPIKeyFromContext(c)
+	if !ok || apiKey == nil {
+		return true
+	}
+	// A fully exempt key costs no body read either. Its default level still
+	// grades the request, so the compliance context is set when it is above 1.
+	if kp, ok := svc.KeyPolicy(apiKey.ID); ok && kp.ExemptMode == guard.ExemptModeFullBypass {
+		if kp.DefaultDataLevel > 1 {
+			m.setCompliance(c, kp.DefaultDataLevel, false)
+		}
+		return true
+	}
+
+	body, err := httputil.ReadRequestBodyWithPrealloc(c.Request)
+	if err != nil {
+		if servermiddleware.RejectRequestBodyReadError(c, "gatex.security_guard", err) {
+			return false
+		}
+		servermiddleware.AbortWithRequestBodyReadFailure(c, "gatex.security_guard", err)
+		return false
+	}
+	// Whatever happens next, the body must be readable again by the handlers.
+	// The closure is deliberate: a plain defer would capture the slice as it is
+	// now, and the rewrite below would be undone on the way out.
+	defer func() { requestmodel.ResetRequestBody(c.Request, body) }()
+
+	ex, ok := guard.ExtractRequest(c.Request.URL.Path, body)
+	if !ok {
+		// Not JSON, or a route the extractor does not know: pass it through.
+		return true
+	}
+
+	headerLevel := int16(0)
+	if policy.HeaderLevelEnabled {
+		headerLevel = parseHeaderLevel(c.GetHeader(policy.HeaderLevelName))
+	}
+
+	verdicts, agg, err := m.evaluateFields(c.Request.Context(), svc, ex, apiKey.ID, headerLevel)
+	if err != nil {
+		return m.refuseEngineNotReady(c, err)
+	}
+	if agg.FinalAction == guard.ActionBlock {
+		m.recordAudit(c, apiKey, ex, agg, firstText(ex), body)
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		writeGuardBlock(c, policy, ex.Protocol)
+		c.Abort()
+		return false
+	}
+
+	if rewritten, maskedText, ok := rewriteMasked(body, verdicts); ok {
+		body = rewritten
+		requestmodel.ResetRequestBody(c.Request, body)
+		// The audit row records what the model actually received, which is the
+		// whole point of the mask branch of InputExcerpt.
+		agg.MaskedText = maskedText
+	}
+
+	// The schedulers read this to drop accounts that cannot serve the request.
+	if agg.DataLevel > 1 || agg.FinalAction == guard.ActionHardFilter {
+		m.setCompliance(c, agg.DataLevel, agg.FinalAction == guard.ActionHardFilter)
+	}
+
+	m.recordAudit(c, apiKey, ex, agg, firstText(ex), body)
+	return true
+}
+
+// fieldVerdict is one field's result, kept so the masked text can be written
+// back to the path it came from.
+type fieldVerdict struct {
+	path string
+	res  guard.EvalResult
+}
+
+// evaluateFields runs the engine over every extracted field and merges the
+// verdicts. It stops at the first block: nothing after it would change the
+// outcome, and no rewrite may happen once the request is refused.
+func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guard.ExtractedRequest, apiKeyID int64, headerLevel int16) ([]fieldVerdict, guard.EvalResult, error) {
+	verdicts := make([]fieldVerdict, 0, len(ex.Fields))
+	results := make([]guard.EvalResult, 0, len(ex.Fields))
+	for i, f := range ex.Fields {
+		in := guard.EvalInput{
+			Text:        f.Text,
+			APIKeyID:    apiKeyID,
+			HeaderLevel: headerLevel,
+		}
+		// The attachments ride along with the first field only, so an attachment
+		// hit is counted once instead of once per field.
+		if i == 0 {
+			in.Attachments = ex.Attachments
+		}
+		res, err := svc.Evaluate(ctx, in)
+		if err != nil {
+			// The engine is not ready. A half-evaluated request must not be
+			// forwarded, and the caller answers 503 rather than a block.
+			return nil, guard.EvalResult{}, err
+		}
+		verdicts = append(verdicts, fieldVerdict{path: f.Path, res: res})
+		results = append(results, res)
+		if res.FinalAction == guard.ActionBlock {
+			return verdicts, guard.AggregateResults(results), nil
+		}
+	}
+	if len(results) == 0 {
+		// No text fields but possibly attachments: evaluate once with none.
+		res, err := svc.Evaluate(ctx, guard.EvalInput{APIKeyID: apiKeyID, HeaderLevel: headerLevel, Attachments: ex.Attachments})
+		if err != nil {
+			return nil, guard.EvalResult{}, err
+		}
+		results = append(results, res)
+	}
+	return verdicts, guard.AggregateResults(results), nil
+}
+
+// rewriteMasked writes the masked text of every field the engine rewrote. ok is
+// false when nothing changed, so the caller keeps the original body slice.
+func rewriteMasked(body []byte, verdicts []fieldVerdict) ([]byte, string, bool) {
+	changed := false
+	first := ""
+	for _, v := range verdicts {
+		if !v.res.Masked || v.res.MaskedText == "" {
+			continue
+		}
+		next, err := guard.SetField(body, v.path, v.res.MaskedText)
+		if err != nil {
+			// A path sjson cannot write is left as it was: a partial rewrite is
+			// worse than none, and the audit row already records the hit.
+			continue
+		}
+		body = next
+		changed = true
+		if first == "" {
+			first = v.res.MaskedText
+		}
+	}
+	return body, first, changed
+}
+
+// setCompliance records what the request needs from its account.
+func (m *Module) setCompliance(c *gin.Context, level int16, requireInternal bool) {
+	c.Request = c.Request.WithContext(service.WithGatexComplianceRequirement(
+		c.Request.Context(),
+		service.GatexComplianceRequirement{DataLevel: level, RequireInternal: requireInternal},
+	))
+}
+
+// recordAudit queues one bypass-audit row. It never blocks.
+func (m *Module) recordAudit(c *gin.Context, apiKey *service.APIKey, ex guard.ExtractedRequest, agg guard.EvalResult, text string, body []byte) {
+	policy, ok := m.Guard.Policy()
+	if !ok || !guard.ShouldAudit(policy, agg) {
+		return
+	}
+	ev := guard.AuditEvent{
+		RequestID:        requestIDOf(c),
+		Source:           guard.EventSourceGateway,
+		Protocol:         ex.Protocol,
+		Endpoint:         c.FullPath(),
+		Model:            requestmodel.FromBodyForRoute(c.FullPath(), c.GetHeader("Content-Type"), body),
+		FinalAction:      agg.FinalAction,
+		DataLevel:        agg.DataLevel,
+		SensitiveContent: agg.SensitiveContent,
+		HitCount:         agg.HitCount,
+		Hits:             auditHits(agg.Hits),
+		InputExcerpt:     guard.InputExcerpt(agg, text),
+		LatencyUS:        int(agg.LatencyUS),
+		SnapshotVersion:  agg.SnapshotVersion,
+	}
+	if apiKey != nil {
+		id := apiKey.ID
+		ev.APIKeyID = &id
+		if apiKey.UserID > 0 {
+			userID := apiKey.UserID
+			ev.UserID = &userID
+		}
+		if apiKey.GroupID != nil {
+			groupID := *apiKey.GroupID
+			ev.GroupID = &groupID
+		}
+	}
+	m.Guard.RecordAuditEvent(ev)
+}
+
+// auditHits copies the already-masked hits into the audit shape.
+func auditHits(hits []guard.MatchHit) []guard.AuditHit {
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]guard.AuditHit, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, guard.AuditHit{
+			RuleID:    h.RuleID,
+			RuleType:  h.RuleType,
+			Category:  h.Category,
+			Action:    h.Action,
+			MaskStyle: h.MaskStyle,
+			DataLevel: h.DataLevel,
+			Offset:    h.Offset,
+			Length:    h.Length,
+			Preview:   h.Preview,
+		})
+	}
+	return out
+}
+
+// firstText is the excerpt source for a sampled clean request.
+func firstText(ex guard.ExtractedRequest) string {
+	if len(ex.Fields) == 0 {
+		return ""
+	}
+	return ex.Fields[0].Text
+}
+
+// refuseEngineNotReady answers a request the engine could not evaluate.
+func (m *Module) refuseEngineNotReady(c *gin.Context, err error) bool {
+	log := m.log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Warn("gatex: guard refused a request, the engine is not ready",
+		"error", err, "request_id", requestIDOf(c), "path", c.Request.URL.Path)
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	writeGuardBlock(c, guard.Policy{BlockHTTPStatus: http.StatusServiceUnavailable, BlockMessage: "security guard is not ready"}, "")
+	c.Abort()
+	return false
+}
+
+// writeGuardBlock answers a refused request in the protocol's own envelope.
+//
+// The Anthropic and Google envelopes come from the shared writers, so the
+// error type and the canonical status stay the ones each SDK expects: a made-up
+// type would send an Anthropic client down the wrong branch, and a hard-coded
+// PERMISSION_DENIED would contradict a 503.
+func writeGuardBlock(c *gin.Context, policy guard.Policy, protocol string) {
+	status := policy.BlockHTTPStatus
+	if status < 400 || status > 599 {
+		status = http.StatusForbidden
+	}
+	msg := policy.BlockMessage
+	if msg == "" {
+		msg = "request blocked by the enterprise security policy"
+	}
+	path := ""
+	if c.Request != nil && c.Request.URL != nil {
+		path = c.Request.URL.Path
+	}
+	switch {
+	case protocol == "gemini" || strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
+		servermiddleware.GoogleErrorWriter(c, status, msg)
+	case strings.Contains(path, "/messages"):
+		servermiddleware.AnthropicErrorWriter(c, status, msg)
+	default:
+		// permission_error is a type the OpenAI SDK knows; the stable code is
+		// what a caller branches on.
+		c.JSON(status, gin.H{"error": gin.H{
+			"message": msg,
+			"type":    "permission_error",
+			"code":    "guard_blocked",
+		}})
+	}
+}
+
+// isJSONContentType matches application/json with any parameters.
+func isJSONContentType(ct string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "application/json")
+}
+
+// parseHeaderLevel reads the trusted level header. Anything outside 1..7 is
+// ignored: a client must not be able to lower its own grade.
+func parseHeaderLevel(raw string) int16 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 1 {
+		return 0
+	}
+	if raw[0] < '1' || raw[0] > '7' {
+		return 0
+	}
+	return int16(raw[0] - '0')
+}
+
+// requestIDOf reads the request id the logger middleware put in the context.
+func requestIDOf(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	id, _ := c.Request.Context().Value(ctxkey.RequestID).(string)
+	return id
+}

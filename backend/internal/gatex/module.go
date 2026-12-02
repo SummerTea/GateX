@@ -377,6 +377,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	m.Guard = guard.NewService(guard.New(d.DB), guardAccounts, guardAPIKeyLookup{keys: d.APIKeys},
 		guard.RuntimeOptions{Redis: d.Redis, Logger: o.Logger})
+	// The gateway chains are built once, when the routes are registered, so the
+	// guard has to be installed before ProvideRouter runs.
+	servermiddleware.SetGatexSecurityGuard(m.securityGuard)
 
 	m.api, err = httpapi.New(httpapi.Deps{Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
@@ -660,6 +663,9 @@ func (m *Module) Stop(ctx context.Context) {
 		if m.Guard != nil {
 			m.Guard.Stop(ctx)
 		}
+		// Clears the pointer for routers built after this one; chains that
+		// already exist keep their wrapper, which then passes everything.
+		servermiddleware.SetGatexSecurityGuard(nil)
 	})
 	select {
 	case <-m.done:

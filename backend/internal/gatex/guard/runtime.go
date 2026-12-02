@@ -74,6 +74,16 @@ type RuntimeOptions struct {
 	PollInterval       time.Duration
 	InitialLoadTimeout time.Duration
 	ColdStartFailMode  FailMode
+
+	// AuditQueueSize bounds the bypass-audit queue. A full queue drops events
+	// instead of blocking the request path.
+	AuditQueueSize int
+	// AuditBatchSize is how many events one INSERT carries.
+	AuditBatchSize int
+	// AuditFlushInterval bounds how long an event waits for a batch.
+	AuditFlushInterval time.Duration
+	// RetentionInterval is how often the audit cleanup tries to run.
+	RetentionInterval time.Duration
 }
 
 // defaults fills the zero value. ColdStartFailMode is normalised explicitly
@@ -91,6 +101,18 @@ func (o *RuntimeOptions) defaults() {
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
+	}
+	if o.AuditQueueSize <= 0 {
+		o.AuditQueueSize = defaultAuditQueueSize
+	}
+	if o.AuditBatchSize <= 0 {
+		o.AuditBatchSize = defaultAuditBatchSize
+	}
+	if o.AuditFlushInterval <= 0 {
+		o.AuditFlushInterval = defaultAuditFlushInterval
+	}
+	if o.RetentionInterval <= 0 {
+		o.RetentionInterval = defaultRetentionInterval
 	}
 }
 

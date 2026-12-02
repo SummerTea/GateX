@@ -8,6 +8,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 // Bounds of POST /api/v1/moderations. They are the contract of the endpoint: a
@@ -171,6 +172,10 @@ func (a *API) moderate(c *gin.Context) {
 		}
 	}
 
+	// One audit row per call, not per input: the moderation API is a batch
+	// endpoint and the console reads it as one decision.
+	a.recordModerationAudit(c, key, req, results, summary)
+
 	response.Success(c, moderationDTO{
 		RequestID:       requestID(c),
 		SnapshotVersion: results[0].SnapshotVersion,
@@ -178,4 +183,79 @@ func (a *API) moderate(c *gin.Context) {
 		Summary:         summary,
 		Results:         results,
 	})
+}
+
+// recordModerationAudit queues the batch's audit row. It never blocks and never
+// fails the request: the answer is already computed.
+func (a *API) recordModerationAudit(c *gin.Context, key *service.APIKey, req moderationReq, results []moderationResultDTO, summary moderationSummary) {
+	if a.d.Guard == nil || len(results) == 0 {
+		return
+	}
+	agg := guard.EvalResult{
+		FinalAction:      guard.Action(summary.FinalAction),
+		DataLevel:        summary.DataLevel,
+		SensitiveContent: summary.SensitiveContent,
+		HitCount:         summary.TotalHits,
+		SnapshotVersion:  results[0].SnapshotVersion,
+		PolicyVersion:    results[0].PolicyVersion,
+	}
+	policy, ok := a.d.Guard.Policy()
+	if !ok || !guard.ShouldAudit(policy, agg) {
+		return
+	}
+	ev := guard.AuditEvent{
+		RequestID:        requestID(c),
+		Source:           guard.EventSourceModerationAPI,
+		Endpoint:         c.FullPath(),
+		FinalAction:      agg.FinalAction,
+		DataLevel:        agg.DataLevel,
+		SensitiveContent: agg.SensitiveContent,
+		HitCount:         agg.HitCount,
+		Hits:             moderationAuditHits(results),
+		InputExcerpt:     guard.InputExcerpt(agg, firstModerationText(req)),
+		SnapshotVersion:  agg.SnapshotVersion,
+	}
+	if key != nil {
+		id := key.ID
+		ev.APIKeyID = &id
+		if key.UserID > 0 {
+			userID := key.UserID
+			ev.UserID = &userID
+		}
+		if key.GroupID != nil {
+			groupID := *key.GroupID
+			ev.GroupID = &groupID
+		}
+	}
+	a.d.Guard.RecordAuditEvent(ev)
+}
+
+// moderationAuditHits flattens the batch's hits into the audit shape. The
+// previews are already masked by the engine.
+func moderationAuditHits(results []moderationResultDTO) []guard.AuditHit {
+	var out []guard.AuditHit
+	for _, r := range results {
+		for _, h := range r.Hits {
+			out = append(out, guard.AuditHit{
+				RuleID:    h.RuleID,
+				RuleType:  h.RuleType,
+				Category:  h.Category,
+				Action:    h.Action,
+				MaskStyle: h.MaskStyle,
+				DataLevel: h.DataLevel,
+				Offset:    h.Offset,
+				Length:    h.Length,
+				Preview:   h.Preview,
+			})
+		}
+	}
+	return out
+}
+
+// firstModerationText is the excerpt source for a sampled clean batch.
+func firstModerationText(req moderationReq) string {
+	if len(req.Inputs) == 0 {
+		return ""
+	}
+	return req.Inputs[0].Text
 }

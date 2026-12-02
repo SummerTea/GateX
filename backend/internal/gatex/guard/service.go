@@ -27,6 +27,10 @@ type Service struct {
 	// always non-nil: a Service built without options still gets a runtime, it
 	// just never starts its background loops.
 	rt *Runtime
+	// audit writes the bypass trail off the request path; retention deletes the
+	// rows past the policy's window. Both are started by Start.
+	audit     *AuditWorker
+	retention *retentionWorker
 }
 
 // NewService builds a Service. accounts and keys are optional ports: a
@@ -40,7 +44,30 @@ func NewService(st *Store, accounts AccountStore, keys APIKeyLookup, opts ...Run
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return &Service{st: st, accounts: accounts, keys: keys, rt: NewRuntime(st, o)}
+	o.defaults()
+	svc := &Service{st: st, accounts: accounts, keys: keys, rt: NewRuntime(st, o)}
+	svc.audit = NewAuditWorker(st, o, o.Logger)
+	svc.retention = NewRetentionWorker(st, svc.currentPolicy, o, o.Logger)
+	return svc
+}
+
+// currentPolicy is what the retention worker reads each round. It returns the
+// zero policy (and therefore the default window) before the first snapshot.
+func (s *Service) currentPolicy() Policy {
+	if p, ok := s.Policy(); ok {
+		return p
+	}
+	return Policy{}
+}
+
+// RecordAuditEvent queues one bypass-audit row. It never blocks: a full queue
+// drops the row and counts it, because the request path must not wait for the
+// audit trail.
+func (s *Service) RecordAuditEvent(ev AuditEvent) {
+	if s == nil || s.audit == nil {
+		return
+	}
+	s.audit.Enqueue(ev)
 }
 
 const (

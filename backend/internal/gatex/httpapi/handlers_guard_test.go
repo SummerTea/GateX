@@ -47,6 +47,21 @@ type fakeGuard struct {
 	evaluate                func(context.Context, guard.EvalInput) (guard.EvalResult, error)
 	dryRun                  func(context.Context, guard.EvalInput) (guard.EvalResult, error)
 	runtimeStatus           func() guard.RuntimeStatus
+	policy                  func() (guard.Policy, bool)
+	recordAuditEvent        func(guard.AuditEvent)
+}
+
+func (f *fakeGuard) Policy() (guard.Policy, bool) {
+	if f.policy != nil {
+		return f.policy()
+	}
+	return guard.Policy{}, false
+}
+
+func (f *fakeGuard) RecordAuditEvent(ev guard.AuditEvent) {
+	if f.recordAuditEvent != nil {
+		f.recordAuditEvent(ev)
+	}
 }
 
 func (f *fakeGuard) GetPolicy(ctx context.Context) (guard.Policy, error) {

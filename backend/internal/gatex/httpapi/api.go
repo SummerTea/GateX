@@ -92,6 +92,9 @@ type Deps struct {
 	// SystemSettings backs GET/PATCH /admin/settings. Optional: without it the
 	// routes are not mounted.
 	SystemSettings SystemSettings
+	// SMTP backs GET/PUT /admin/smtp (the mail server of the 系统设置 page).
+	// Optional: without it the routes are not mounted.
+	SMTP SMTPSettings
 	// Catalog is the model catalog. Optional: without it the /admin/catalog
 	// routes are not mounted.
 	Catalog *catalog.Service
@@ -237,6 +240,10 @@ func (a *API) Register(r gin.IRouter) {
 	if a.d.SystemSettings != nil {
 		ad.GET("/settings", a.getSystemSettings)
 		ad.PATCH("/settings", a.patchSystemSettings)
+	}
+	if a.d.SMTP != nil {
+		ad.GET("/smtp", a.getSMTP)
+		ad.PUT("/smtp", a.putSMTP)
 	}
 	ad.GET("/usage-records", a.d.Heavy, a.adminUsageRecords)
 	// Rate-limit policies and their bindings to members and API keys.

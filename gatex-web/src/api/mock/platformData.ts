@@ -7,7 +7,7 @@
 import type { Announcement, AnnouncementBody, AnnouncementReadRow, UserAnnouncement } from '../announcements'
 import type { AuditLog } from '../audit'
 import type { ModelPlaza } from '../modelPlaza'
-import type { OpsAlertEvent, OpsErrorDetail, OpsRequestError, OpsRequestRow } from '../ops'
+import type { OpsAlertEvent, OpsAlertRuleDetail, OpsEmailAlertConfig, OpsErrorDetail, OpsRequestError, OpsRequestRow } from '../ops'
 import type { PaginatedResponse } from '../types'
 import { mockFlags } from './adminData'
 import { people } from './seed'
@@ -332,6 +332,28 @@ const seedAlerts = (): OpsAlertEvent[] =>
     }
   })
 
+/** The alert rules (GET / POST / PUT / DELETE /admin/ops/alert-rules); ids 1-4 are the rules the seeded events name. */
+const seedRules = (): OpsAlertRuleDetail[] => {
+  const base = { description: '', enabled: true, operator: '>', window_minutes: 1, sustained_minutes: 2, cooldown_minutes: 10, notify_email: true, filters: null, created_at: ago(9000), updated_at: ago(9000) }
+  return [
+    { ...base, id: 1, name: '错误率过高', severity: 'P0', metric_type: 'error_rate', threshold: 5, window_minutes: 5 },
+    { ...base, id: 2, name: 'P99 延迟升高', severity: 'P1', metric_type: 'concurrency_queue_depth', threshold: 10, description: 'queue depth as a proxy' },
+    { ...base, id: 3, name: '账号限流过多', severity: 'P2', metric_type: 'account_rate_limited_count', threshold: 3, notify_email: false, filters: { group_id: 1 } },
+    { ...base, id: 4, name: 'CPU 使用率过高', severity: 'P3', metric_type: 'cpu_usage_percent', threshold: 80, enabled: false, cooldown_minutes: 0 }
+  ]
+}
+let rules = seedRules()
+let nextRuleId = 100
+export const mockAlertRules = (): OpsAlertRuleDetail[] => rules.map((r) => ({ ...r }))
+
+const defaultEmailAlert = (): OpsEmailAlertConfig => ({ enabled: true, recipients: [], min_severity: '', rate_limit_per_hour: 0, batching_window_seconds: 0, include_resolved_alerts: false })
+let emailAlert = defaultEmailAlert()
+export const mockEmailAlert = (): OpsEmailAlertConfig => ({ ...emailAlert, recipients: [...emailAlert.recipients] })
+
+/** The percent metrics (upstream's isPercentOrRateMetric): their threshold is 0-100. */
+const PERCENT_METRICS = new Set(['success_rate', 'error_rate', 'upstream_error_rate', 'cpu_usage_percent', 'memory_usage_percent', 'group_available_ratio', 'group_rate_limit_ratio', 'account_error_ratio'])
+const RULE_METRICS = new Set([...PERCENT_METRICS, 'concurrency_queue_depth', 'group_available_accounts', 'account_rate_limited_count', 'account_error_count', 'account_temp_unscheduled_count', 'overload_account_count', 'proxy_expired_count', 'proxy_expiring_soon_count'])
+
 /** The alerts as they are now (they change while a page is open: a rule fires, an alert is resolved). */
 let alerts = seedAlerts()
 const alertEvents = (): OpsAlertEvent[] => alerts
@@ -408,6 +430,9 @@ function availability(c: Req) {
 export function resetPlatformData(): void {
   realtimeOn = true
   alerts = seedAlerts()
+  rules = seedRules()
+  nextRuleId = 100
+  emailAlert = defaultEmailAlert()
   plaza = defaultPlaza()
   announcements = seedAnnouncements()
   nextAnnouncementId = 100
@@ -477,6 +502,38 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
   const ops = (c: Req) => {
     admin(c)
     if (!mockFlags().ops_monitoring_enabled) ctx.fail(404, 'OPS_DISABLED', 'Ops monitoring is disabled')
+  }
+  /** upstream's validateOpsAlertRulePayload: the rule's fields as saved, or a 400 with its message. */
+  const checkRule = (raw: unknown): Omit<OpsAlertRuleDetail, 'id' | 'created_at' | 'updated_at'> => {
+    const b = (raw ?? {}) as Partial<OpsAlertRuleDetail>
+    const bad = (msg: string) => ctx.fail(400, 'BAD_REQUEST', msg)
+    if (!String(b.name ?? '').trim()) bad('name is required')
+    if (!RULE_METRICS.has(String(b.metric_type))) bad('metric_type must be one of the known metrics')
+    if (!['>', '>=', '<', '<=', '==', '!='].includes(String(b.operator))) bad('operator must be one of: >, <, >=, <=, ==, !=')
+    const th = Number(b.threshold)
+    if (typeof b.threshold !== 'number' || !Number.isFinite(th) || th < 0) bad('threshold must be >= 0')
+    if (PERCENT_METRICS.has(String(b.metric_type)) && th > 100) bad(`threshold must be between 0 and 100 for metric_type ${b.metric_type}`)
+    if (![1, 5, 60].includes(Number(b.window_minutes ?? 1))) bad('window_minutes must be one of: 1, 5, 60')
+    const sus = Number(b.sustained_minutes ?? 1)
+    if (!Number.isInteger(sus) || sus < 1 || sus > 1440) bad('sustained_minutes must be between 1 and 1440')
+    const cool = Number(b.cooldown_minutes ?? 0)
+    if (!Number.isInteger(cool) || cool < 0 || cool > 1440) bad('cooldown_minutes must be between 0 and 1440')
+    const sev = String(b.severity ?? '').toUpperCase() || 'P2'
+    if (!['P0', 'P1', 'P2', 'P3'].includes(sev)) bad('severity must be one of: P0, P1, P2, P3')
+    return {
+      name: String(b.name).trim(),
+      description: String(b.description ?? ''),
+      enabled: b.enabled ?? true,
+      severity: sev,
+      metric_type: String(b.metric_type),
+      operator: String(b.operator),
+      threshold: th,
+      window_minutes: Number(b.window_minutes ?? 1),
+      sustained_minutes: sus,
+      cooldown_minutes: cool,
+      notify_email: b.notify_email ?? true,
+      filters: b.filters ?? null
+    }
   }
   const announcement = (c: Req): StoredAnnouncement => {
     const a = announcements.find((x) => x.id === idOf(c, 'announcements'))
@@ -678,12 +735,44 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
     },
     'GET /admin/ops/alert-rules': (c) => {
       ops(c)
-      return [
-        { id: 1, name: '错误率过高', severity: 'P0' },
-        { id: 2, name: 'P99 延迟升高', severity: 'P1' },
-        { id: 3, name: '账号限流过多', severity: 'P2' },
-        { id: 4, name: 'CPU 使用率过高', severity: 'P3' }
-      ]
+      return mockAlertRules()
+    },
+    'POST /admin/ops/alert-rules': (c, raw) => {
+      ops(c)
+      const r: OpsAlertRuleDetail = { ...checkRule(raw), id: nextRuleId++, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+      rules = [...rules, r]
+      return { ...r }
+    },
+    'PUT /admin/ops/alert-rules/:id': (c, raw) => {
+      ops(c)
+      const id = idOf(c, 'alert-rules')
+      const old = rules.find((r) => r.id === id)
+      if (!old) ctx.fail(404, 'NOT_FOUND', 'alert rule not found')
+      const r: OpsAlertRuleDetail = { ...old!, ...checkRule(raw), id, updated_at: new Date().toISOString() }
+      rules = rules.map((x) => (x.id === id ? r : x))
+      return { ...r }
+    },
+    'DELETE /admin/ops/alert-rules/:id': (c) => {
+      ops(c)
+      const id = idOf(c, 'alert-rules')
+      if (!rules.some((r) => r.id === id)) ctx.fail(404, 'NOT_FOUND', 'alert rule not found')
+      rules = rules.filter((r) => r.id !== id)
+      return { deleted: true }
+    },
+    'GET /admin/ops/email-notification/config': (c) => {
+      ops(c)
+      return { alert: mockEmailAlert(), report: { enabled: false, recipients: [] } }
+    },
+    // The alert part only is replaced (upstream: a nil part is left as it is); min_severity is '' or critical / warning / info.
+    'PUT /admin/ops/email-notification/config': (c, raw) => {
+      ops(c)
+      const a = ((raw ?? {}) as { alert?: Partial<OpsEmailAlertConfig> }).alert
+      if (a) {
+        if (!['', 'critical', 'warning', 'info'].includes(String(a.min_severity ?? ''))) ctx.fail(400, 'BAD_REQUEST', 'alert.min_severity must be one of: critical, warning, info, or empty')
+        if (Number(a.rate_limit_per_hour) < 0) ctx.fail(400, 'BAD_REQUEST', 'alert.rate_limit_per_hour must be >= 0')
+        emailAlert = { ...emailAlert, ...a, recipients: Array.isArray(a.recipients) ? [...a.recipients] : emailAlert.recipients } as OpsEmailAlertConfig
+      }
+      return { alert: mockEmailAlert(), report: { enabled: false, recipients: [] } }
     },
     'GET /admin/ops/alert-events/:id': (c) => {
       ops(c)

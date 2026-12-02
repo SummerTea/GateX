@@ -22,11 +22,14 @@
               <th class="text-right">{{ t('dash.users.output') }}</th>
               <th class="text-right">{{ t('dash.users.total') }}</th>
               <th v-if="sort === 'cost'" class="text-right" data-test="dash-users-cost-head">{{ t('team.usage.cost') }}</th>
+              <th class="text-right" :title="t('dash.users.latencyHelp')" data-test="dash-users-ttft50-head">{{ t('dash.users.ttftP50') }}</th>
+              <th class="text-right" :title="t('dash.users.latencyHelp')">{{ t('dash.users.ttftP90') }}</th>
+              <th class="text-right" :title="t('dash.users.latencyHelp')">{{ t('dash.users.tpotP50') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(u, i) in state.data ?? []" :key="u.user_id" data-test="dash-user-row">
-              <td>{{ i + 1 }}</td>
+              <td>{{ (page - 1) * pageSize + i + 1 }}</td>
               <td class="max-w-[260px]">
                 <span class="flex min-w-0 items-center gap-2">
                   <button type="button" class="min-w-0 truncate text-left font-medium gx-link" :title="nameOf(u)" data-test="dash-user-link" @click="emit('open', u.user_id)">{{ nameOf(u) }}</button>
@@ -39,10 +42,24 @@
               <td class="text-right tabular-nums" data-test="dash-user-output">{{ formatCompact(u.output_tokens) }}</td>
               <td class="text-right tabular-nums" data-test="dash-user-total">{{ formatCompact(u.tokens) }}</td>
               <td v-if="sort === 'cost'" class="text-right tabular-nums" data-test="dash-user-cost">{{ formatMoney(u.actual_cost, 4) }}</td>
+              <td class="text-right tabular-nums" data-test="dash-user-ttft50">{{ msText(u.latency?.ttft_p50_ms) }}</td>
+              <td class="text-right tabular-nums" data-test="dash-user-ttft90">{{ msText(u.latency?.ttft_p90_ms) }}</td>
+              <td class="text-right tabular-nums" data-test="dash-user-tpot50">{{ msText(u.latency?.tpot_p50_ms) }}</td>
             </tr>
           </tbody>
         </table>
       </div>
+      <GxPagination
+        v-if="total > pageSize"
+        class="mt-3"
+        :total="total"
+        :page="page"
+        :page-size="pageSize"
+        :show-page-size-selector="false"
+        :disabled="state.loading"
+        data-test="dash-users-pagination"
+        @update:page="(p) => emit('update:page', p)"
+      />
     </template>
   </section>
 </template>
@@ -51,26 +68,28 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RankBy } from '@/api/dashboardAdmin'
-import { GxSkeleton, GxTag, GxEmpty } from '@/components/base'
+import { GxEmpty, GxPagination, GxSkeleton, GxTag } from '@/components/base'
 import { CardHeader, formatCompact, formatMoney, formatNumber, Segmented } from '@/components/house'
 import { resolvedName } from '@/composables/nativeUsers'
-import type { RankedRow } from '../dashboardMetrics'
+import { msText, type RankedRow } from '../dashboardMetrics'
 import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
 /**
- * 最近使用 Top 10: the users of the window by requests, tokens or cost. Upstream's rows are member rows with a
- * synthetic address, so each is shown as the person and team behind it (an upstream user GateX does not know keeps
- * its address, marked); a name opens that user's page.
+ * 用户用量: every user of the window, a page at a time, by requests, tokens, cost or the slowest first token, with
+ * each user's TTFT (P50, P90) and TPOT (P50) over the same requests. Upstream's rows are member rows with a synthetic
+ * address, so each is shown as the person and team behind it (an upstream user GateX does not know keeps its
+ * address, marked); a name opens that user's page.
  */
-defineProps<{ state: PanelView<RankedRow[]>; sort: RankBy; unresolved: boolean }>()
-const emit = defineEmits<{ (e: 'update:sort', s: RankBy): void; (e: 'retry'): void; (e: 'open', userId: number): void }>()
+defineProps<{ state: PanelView<RankedRow[]>; sort: RankBy; unresolved: boolean; page: number; pageSize: number; total: number }>()
+const emit = defineEmits<{ (e: 'update:sort', s: RankBy): void; (e: 'update:page', p: number): void; (e: 'retry'): void; (e: 'open', userId: number): void }>()
 const { t } = useI18n()
 
 const sortOptions = computed<Array<{ value: RankBy; label: string }>>(() => [
   { value: 'requests', label: t('dash.users.byRequests') },
   { value: 'tokens', label: t('dash.users.byTokens') },
-  { value: 'cost', label: t('dash.users.byCost') }
+  { value: 'cost', label: t('dash.users.byCost') },
+  { value: 'ttft', label: t('dash.users.byTtft') }
 ])
 const nameOf = (u: RankedRow): string => (u.who ? resolvedName(u.who) : u.email || u.username || `#${u.user_id}`)
 </script>

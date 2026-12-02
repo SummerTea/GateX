@@ -84,12 +84,27 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.EqualValues(t, 3, tr.Buckets[0]["ttft_sample_count"])
 
 	var rk struct {
-		Ranking []map[string]any `json:"ranking"`
+		Ranking    []map[string]any `json:"ranking"`
+		TotalUsers int64            `json:"total_users"`
 	}
 	r = k.call("GET", paths[2], k.adm, nil)
 	r.into(t, &rk)
 	require.Len(t, rk.Ranking, 2)
-	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(rk.Ranking[0]))
+	require.EqualValues(t, 2, rk.TotalUsers)
+	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "latency", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(rk.Ranking[0]))
+	require.Equal(t, []string{"tpot_p50_ms", "tpot_p90_ms", "tpot_samples", "ttft_p50_ms", "ttft_p90_ms", "ttft_samples"}, jsonKeys(rk.Ranking[0]["latency"].(map[string]any)))
+	// A page further on, by offset; a bad offset is refused.
+	var page struct {
+		Ranking    []map[string]any `json:"ranking"`
+		TotalUsers int64            `json:"total_users"`
+	}
+	k.call("GET", paths[2]+"&limit=1&offset=1", k.adm, nil).into(t, &page)
+	require.Len(t, page.Ranking, 1)
+	require.EqualValues(t, 2, page.TotalUsers)
+	require.Equal(t, rk.Ranking[1]["user_id"], page.Ranking[0]["user_id"])
+	for _, bad := range []string{"-1", "x", "1000001"} {
+		require.Equal(t, 400, k.call("GET", paths[2]+"&offset="+bad, k.adm, nil).Status, bad)
+	}
 	require.EqualValues(t, k.bob.NativeUserID, rk.Ranking[0]["user_id"], "by requests: bob has two")
 	var md struct {
 		Models    []map[string]any `json:"models"`
@@ -110,10 +125,10 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	}
 	k.call("GET", paths[2]+"&model=m-a", k.adm, nil).into(t, &splitRk)
 	require.Len(t, splitRk.Ranking, 2)
-	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(splitRk.Ranking[0]))
+	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "email", "input_tokens", "latency", "output_tokens", "requests", "tokens", "user_id", "username"}, jsonKeys(splitRk.Ranking[0]))
 	var whole map[string]any
 	require.NoError(t, json.Unmarshal(r.Data, &whole))
-	require.Equal(t, []string{"end_date", "ranking", "sort_by", "start_date", "total_actual_cost", "total_cache_creation_tokens", "total_cache_read_tokens", "total_input_tokens", "total_output_tokens", "total_requests", "total_tokens"}, jsonKeys(whole))
+	require.Equal(t, []string{"end_date", "ranking", "sort_by", "start_date", "total_actual_cost", "total_cache_creation_tokens", "total_cache_read_tokens", "total_input_tokens", "total_output_tokens", "total_requests", "total_tokens", "total_users"}, jsonKeys(whole))
 	require.Equal(t, "requests", whole["sort_by"])
 	require.Equal(t, "2025-03-10", whole["start_date"])
 	require.Equal(t, "2025-03-10", whole["end_date"])

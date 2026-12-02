@@ -257,7 +257,7 @@ func TestUserRankingOrders(t *testing.T) {
 		return out
 	}
 	rank := func(by string, limit int) *usage.UserRanking {
-		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit, usage.DashboardFilter{})
+		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit, 0, usage.DashboardFilter{})
 		require.NoError(t, err)
 		return r
 	}
@@ -268,7 +268,25 @@ func TestUserRankingOrders(t *testing.T) {
 
 	r := rank(usage.RankByTokens, 2)
 	require.Equal(t, []int64{e.u3, e.u1}, ids(r))
-	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175, InputTokens: 50, OutputTokens: 125}, r.Ranking[1])
+	// u1's TTFT over its five streamed rows (100..500), its TPOT over the three samples (50, 40, 100).
+	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175, InputTokens: 50, OutputTokens: 125,
+		Latency: usage.UserLatency{TTFTSamples: 5, TTFTP50: ptr(300), TTFTP90: ptr(460), TPOTSamples: 3, TPOTP50: ptr(50), TPOTP90: ptr(90)}}, r.Ranking[1])
+	// No streamed row: no sample, null percentiles.
+	require.Equal(t, usage.UserLatency{}, r.Ranking[0].Latency)
+	require.EqualValues(t, 3, r.TotalUsers, "every user of the range, not the page")
+
+	// ttft: the slowest first token first; users without a sample last (by requests).
+	require.Equal(t, []int64{e.u1, e.u3, e.u2}, ids(rank(usage.RankByTTFT, 12)))
+
+	// A page further on: the same order, offset rows skipped, the totals unchanged.
+	page, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByTokens, 2, 2, usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.Equal(t, []int64{e.u2}, ids(page))
+	require.EqualValues(t, 3, page.TotalUsers)
+	require.EqualValues(t, 1275, page.TotalTokens)
+	past, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByTokens, 2, 10, usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.Empty(t, past.Ranking)
 	// The totals cover every user of the range, not only the listed ones.
 	require.InDelta(t, 12.7, r.TotalActualCost, 1e-9)
 	require.EqualValues(t, 8, r.TotalRequests)
@@ -291,14 +309,14 @@ func TestUserRankingOrders(t *testing.T) {
 	require.EqualValues(t, up.TotalTokens, mine.TotalTokens)
 
 	for _, bad := range []struct {
-		by    string
-		limit int
-		err   error
-	}{{"price", 5, usage.ErrInvalidSortBy}, {"", 5, usage.ErrInvalidSortBy}, {"cost", 0, usage.ErrInvalidLimit}, {"cost", usage.MaxRankingLimit + 1, usage.ErrInvalidLimit}} {
-		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit, usage.DashboardFilter{})
+		by            string
+		limit, offset int
+		err           error
+	}{{"price", 5, 0, usage.ErrInvalidSortBy}, {"", 5, 0, usage.ErrInvalidSortBy}, {"cost", 0, 0, usage.ErrInvalidLimit}, {"cost", usage.MaxRankingLimit + 1, 0, usage.ErrInvalidLimit}, {"cost", 5, -1, usage.ErrInvalidLimit}} {
+		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit, bad.offset, usage.DashboardFilter{})
 		require.ErrorIs(t, err, bad.err)
 	}
-	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5, usage.DashboardFilter{})
+	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5, 0, usage.DashboardFilter{})
 	require.NoError(t, err)
 	require.NotNil(t, none.Ranking)
 	require.Empty(t, none.Ranking)

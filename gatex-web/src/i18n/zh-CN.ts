@@ -290,7 +290,26 @@ export default {
       chains: '模型映射',
       requestsErrors: '请求与上游错误'
     },
-    users: { title: '近期用量（Top 10）', subtitle: '用户调用排行', sort: '排序', empty: '暂无用户调用数据', rank: '排名', user: '用户', requests: '调用次数', input: '输入 Token', output: '输出 Token', total: '合计 Token', byRequests: '按调用次数', byTokens: '按 Token 数', byCost: '按费用' }
+    users: {
+      title: '用户用量',
+      subtitle: '每个用户的调用、Token 与响应速度',
+      sort: '排序',
+      empty: '暂无用户调用数据',
+      rank: '排名',
+      user: '用户',
+      requests: '调用次数',
+      input: '输入 Token',
+      output: '输出 Token',
+      total: '合计 Token',
+      byRequests: '按调用次数',
+      byTokens: '按 Token 数',
+      byCost: '按费用',
+      byTtft: '按首 Token 延迟',
+      ttftP50: '首 Token P50',
+      ttftP90: '首 Token P90',
+      tpotP50: 'TPOT P50',
+      latencyHelp: '首 Token 延迟统计有首 Token 的流式请求；TPOT 为（总耗时 − 首 Token 延迟）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求。没有这类请求时显示 -。'
+    }
   },
   ops: {
     window: '时间窗口',

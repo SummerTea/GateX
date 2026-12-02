@@ -500,3 +500,32 @@ func TestIsJSONContentType(t *testing.T) {
 		})
 	}
 }
+
+// TestGuardGatewayFailClosedEnvelopePerProtocol: with ColdStartFailMode
+// fail_closed and no snapshot (the state a cold start with an unreachable
+// database leaves behind), every protocol must answer 503 in its own envelope
+// and say why. The message is what an operator greps for; the envelope is what
+// the SDK parses.
+func TestGuardGatewayFailClosedEnvelopePerProtocol(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"openai_chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`},
+		{"anthropic", "/v1/messages", `{"model":"claude-3","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`},
+		{"gemini", "/v1beta/models/gemini-pro:generateContent", `{"contents":[{"parts":[{"text":"hi"}]}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := guardTestService(t, nil, guard.RuntimeOptions{ColdStartFailMode: guard.FailModeClosed})
+			c, rec := guardTestContext(t, http.MethodPost, tc.path, tc.body)
+
+			require.False(t, guardTestModule(svc).guardAllows(c))
+			require.True(t, c.IsAborted())
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			require.Contains(t, rec.Body.String(), "security guard is not ready",
+				"the refusal must name the guard, not look like an upstream failure")
+		})
+	}
+}

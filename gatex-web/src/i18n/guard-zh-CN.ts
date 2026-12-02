@@ -434,6 +434,20 @@ export default {
       source: {
         gateway: '网关',
         moderation_api: '检测 API'
+      },
+      detectorNames: {
+        phone_cn: '中国大陆手机号',
+        id_card_cn: '18位身份证号',
+        bank_card: '银行卡号',
+        email: '电子邮箱',
+        private_key: '私钥块(PEM)',
+        cloud_ak_sk: '云/AI平台AK-SK',
+        uscc_cn: '统一社会信用代码',
+        jwt_token: 'JWT 令牌',
+        db_conn_uri: '数据库/中间件连接串',
+        internal_ip: '内网 IPv4 地址',
+        cn_plate: '中国大陆车牌号',
+        cn_travel_id: '中国护照/港澳台通行证'
       }
     },
     common: {

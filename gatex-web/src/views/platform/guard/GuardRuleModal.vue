@@ -190,7 +190,7 @@ import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, GxToggle, us
 const props = defineProps<{ show: boolean; rule?: GuardRule | null }>()
 const emit = defineEmits<{ 'update:show': [show: boolean]; saved: [] }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const toast = useToast()
 
 /** 表单里的数字字段按输入框的字符串保存，提交时再转成数字。 */
@@ -242,7 +242,13 @@ const showMask = computed(() => form.action === 'mask')
 const typeOptions = computed(() =>
   (builtin.value ? RULE_TYPES : EDITABLE_RULE_TYPES).map((type) => ({ value: type, label: t(`guard.enums.ruleType.${type}`) }))
 )
-const detectorOptions = computed(() => DETECTOR_CODES.map((code) => ({ value: code, label: code })))
+/** 识别器显示中文名；后端新增的未知 code 回退为原始 code。 */
+const detectorOptions = computed(() =>
+  DETECTOR_CODES.map((code) => {
+    const key = `guard.enums.detectorNames.${code}`
+    return { value: code, label: te(key) ? t(key) : code }
+  })
+)
 const actionOptions = computed(() => RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) })))
 const maskStyleOptions = computed(() => MASK_STYLES.map((style) => ({ value: style, label: t(`guard.enums.maskStyle.${style}`) })))
 const matchModeOptions = computed(() =>

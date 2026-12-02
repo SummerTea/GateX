@@ -55,7 +55,20 @@ export const SENSITIVE_ACTIONS = ['hard_filter', 'block', 'warn'] as const
 export const EXEMPT_MODES = ['none', 'full_bypass', 'shadow_only', 'category_exempt'] as const
 export type ExemptMode = (typeof EXEMPT_MODES)[number]
 
-export const DETECTOR_CODES = ['phone_cn', 'id_card_cn', 'bank_card', 'email', 'private_key', 'cloud_ak_sk'] as const
+export const DETECTOR_CODES = [
+  'phone_cn',
+  'id_card_cn',
+  'bank_card',
+  'email',
+  'private_key',
+  'cloud_ak_sk',
+  'uscc_cn',
+  'jwt_token',
+  'db_conn_uri',
+  'internal_ip',
+  'cn_plate',
+  'cn_travel_id'
+] as const
 
 export const EVENT_SOURCES = ['gateway', 'moderation_api'] as const
 export type EventSource = (typeof EVENT_SOURCES)[number]

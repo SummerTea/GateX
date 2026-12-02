@@ -561,21 +561,23 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(text('[data-test=dash-cmp-cache]')).toBe('环比 -')
   })
 
-  it('the TTFT trend: upstream tokens and GateX latency meet on the bucket key; a bucket with no latency is a gap, not a zero; the help says tokens include cache', async () => {
+  it('the first-token chart: TTFT P50 / P90 beside the mean prefill input of the same requests, by bucket; a bucket without a sample is a gap', async () => {
     await mount()
     const lat = await getLatencyTrend({ ...WIN, granularity: 'hour' })
     const nine = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!
-    expect(nine.average_ttft_ms).not.toBeNull()
-    const ms = nine.average_ttft_ms!
-    const shown = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+    expect(nine.ttft_p50_ms).not.toBeNull()
+    expect(nine.prefill_input_avg).not.toBeNull()
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
-    expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${shown}`)
-    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
-    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
-    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
-    // the left axis is named in the unit of the tokens it measures (compact), not as a raw count
-    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
-    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
+    const title = chartTitle('dash-ttft-trend', '11-20 09:00')
+    expect(title).toContain(`TTFT P50 ${msText(nine.ttft_p50_ms)}`)
+    expect(title).toContain(`TTFT P90 ${msText(nine.ttft_p90_ms)}`)
+    expect(title).toContain(`平均 Prefill 输入 ${formatCompact(nine.prefill_input_avg!)}`)
+    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/TTFT P50 - · TTFT P90 - · 平均 Prefill 输入 -/)
+    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['TTFT P50', 'TTFT P90', '平均 Prefill 输入'])
+    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('Prefill 输入 = 未缓存输入 + 缓存写入')
+    // the left axis is the first-token time, the right one the prefill input in compact tokens
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
   })
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
@@ -771,9 +773,10 @@ describe('PlatformDashboardView: what is shown', () => {
 describe('PlatformDashboardView: a block fails on its own', () => {
   const fault = (path: string, times = 1) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times })
 
-  it('the trend fails: both trend blocks say so, with a retry; the cards and the rest are there', async () => {
+  it('the trend fails: the token trend says so, with a retry; the first-token chart (GateX\'s latency alone), the cards and the rest are there', async () => {
     await mount(DAY, () => fault('/admin/dashboard/trend'))
-    expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
+    expect($('[data-test=dash-ttft-trend-error]')).toBeNull()
+    expect($$('[data-test=dash-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
     expect($('[data-test=dash-token-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-tokens-error]')).toBeNull()
     expect($('[data-test=dash-card-latency]')).not.toBeNull()
@@ -822,13 +825,13 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     await waitFor(() => !!$('[data-test=dash-card-latency]') && gx('latency-summary').length === 3)
   })
 
-  it('the latency trend fails: the tokens are still drawn, the error is under the chart', async () => {
+  it('the latency trend fails: the first-token chart says so, with a retry; the token trend is drawn', async () => {
     await mount(DAY, () => fault('/gatex/admin/dashboard/latency-trend'))
-    expect($('[data-test=dash-ttft-latency-error]')).not.toBeNull()
-    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token'])
+    expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-token-trend-error]')).toBeNull()
-    click(btn('重试', $('[data-test=dash-ttft-latency-error]')!))
-    await waitFor(() => !$('[data-test=dash-ttft-latency-error]'))
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    click(btn('重试', $('[data-test=dash-ttft-trend-error]')!))
+    await waitFor(() => !$('[data-test=dash-ttft-trend-error]') && $$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').length === 3)
   })
 
   it('the system cards and the ranking each fail alone', async () => {

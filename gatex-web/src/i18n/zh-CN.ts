@@ -200,7 +200,25 @@ export default {
       duration: '请求耗时'
     },
     models: { title: '模型分布', subtitle: '模型 Token 占比', totalTokens: '总 Token' },
-    trend: { ttftSubtitle: 'Token 用量与首 Token 延迟', tokensSubtitle: '输入（含缓存）、输出与缓存用量', ttft: '总 Token 与 TTFT 趋势', ttftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。', tokens: 'Token 使用趋势', totalTokens: '总 Token', avgTtft: '平均 TTFT', avgDuration: '平均响应', input: '输入', output: '输出', cacheRead: '缓存命中', cacheWrite: '缓存写入', hitRate: '缓存命中率' },
+    trend: {
+      ttft: '首 Token 延迟与 Prefill 输入',
+      ttftSubtitle: 'TTFT P50 / P90 与同一批请求的平均 Prefill 输入',
+      ttftHelp:
+        'TTFT 统计该时间点内有首 Token 的流式请求。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
+      ttftP50: 'TTFT P50',
+      ttftP90: 'TTFT P90',
+      prefill: '平均 Prefill 输入',
+      tokensSubtitle: '输入（含缓存）、输出与缓存用量',
+      tokens: 'Token 使用趋势',
+      totalTokens: '总 Token',
+      avgTtft: '平均 TTFT',
+      avgDuration: '平均响应',
+      input: '输入',
+      output: '输出',
+      cacheRead: '缓存命中',
+      cacheWrite: '缓存写入',
+      hitRate: '缓存命中率'
+    },
     my: {
       group: '套餐',
       groups: '套餐分布',

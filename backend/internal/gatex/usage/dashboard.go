@@ -217,6 +217,15 @@ type LatencyBucket struct {
 	AverageTTFTMS     *float64 `json:"average_ttft_ms"`
 	TTFTSampleCount   int64    `json:"ttft_sample_count"`
 	AverageDurationMS *float64 `json:"average_duration_ms"`
+	// TTFTP50MS and TTFTP90MS are the first-token percentiles of the bucket's
+	// TTFT samples (GateX addition).
+	TTFTP50MS *float64 `json:"ttft_p50_ms"`
+	TTFTP90MS *float64 `json:"ttft_p90_ms"`
+	// PrefillInputAvg is the mean prefill input of the same samples: the input
+	// the model had to process before its first token, uncached input plus
+	// cache writes (a cache hit is not prefilled again). It is what the first
+	// token waits on, so the dashboard plots it beside TTFT (GateX addition).
+	PrefillInputAvg *float64 `json:"prefill_input_avg"`
 }
 
 // LatencyTrendResult is the answer of LatencyTrend: only buckets with rows.
@@ -229,7 +238,8 @@ type LatencyTrendResult struct {
 var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", GranularityDay: "YYYY-MM-DD"}
 
 // LatencyTrend returns the mean first-token and total time per bucket of the
-// rows in [start, end) matching f. The bucket key is computed exactly like
+// rows in [start, end) matching f, with the first-token P50 and P90 and the
+// mean prefill input of the first-token samples. The bucket key is computed exactly like
 // upstream's usage trend (TO_CHAR(created_at, format) in the database session
 // time zone, which the upstream pool and this one share), so the keys of both
 // can be merged. The model filter is the raw model column, as upstream's
@@ -250,14 +260,17 @@ func (s *Service) LatencyTrend(ctx context.Context, start, end time.Time, granul
 	query := `SELECT TO_CHAR(ul.created_at, '` + format + `') AS date,
        AVG(ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
        COUNT(*) FILTER (WHERE ul.first_token_ms > 0),
-       AVG(ul.duration_ms) FILTER (WHERE ul.duration_ms > 0)
+       AVG(ul.duration_ms) FILTER (WHERE ul.duration_ms > 0),
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
+       percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
+       AVG(ul.input_tokens + ul.cache_creation_tokens) FILTER (WHERE ul.first_token_ms > 0)
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + ` GROUP BY date ORDER BY date ASC`
 	res := &LatencyTrendResult{Granularity: granularity, Buckets: []LatencyBucket{}}
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		return eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var b LatencyBucket
-			if err := rows.Scan(&b.Date, &b.AverageTTFTMS, &b.TTFTSampleCount, &b.AverageDurationMS); err != nil {
+			if err := rows.Scan(&b.Date, &b.AverageTTFTMS, &b.TTFTSampleCount, &b.AverageDurationMS, &b.TTFTP50MS, &b.TTFTP90MS, &b.PrefillInputAvg); err != nil {
 				return err
 			}
 			res.Buckets = append(res.Buckets, b)

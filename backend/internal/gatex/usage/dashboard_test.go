@@ -227,10 +227,16 @@ func TestLatencyTrendBucketsMatchUpstreamTrend(t *testing.T) {
 	require.EqualValues(t, 5, b1.TTFTSampleCount)
 	require.InDelta(t, 300, *b1.AverageTTFTMS, 1e-9)
 	require.InDelta(t, 2300, *b1.AverageDurationMS, 1e-9)
+	// Its first-token percentiles and the mean prefill input of the same rows (10 uncached input each, no cache).
+	require.InDelta(t, 300, *b1.TTFTP50MS, 1e-9)
+	require.InDelta(t, 460, *b1.TTFTP90MS, 1e-9)
+	require.InDelta(t, 10, *b1.PrefillInputAvg, 1e-9)
 	// Day of h2: no first token (null, count 0), one duration.
 	require.EqualValues(t, 0, b2.TTFTSampleCount)
 	require.Nil(t, b2.AverageTTFTMS)
 	require.InDelta(t, 500, *b2.AverageDurationMS, 1e-9)
+	require.Nil(t, b2.TTFTP50MS)
+	require.Nil(t, b2.PrefillInputAvg, "no first-token sample: no prefill figure")
 
 	// Filtered to the model: m-b rows only (C, D, F at h1; E at h2).
 	mb, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, usage.GranularityDay, usage.DashboardFilter{Model: "m-b"})
@@ -320,4 +326,25 @@ func TestUserRankingOrders(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, none.Ranking)
 	require.Empty(t, none.Ranking)
+}
+
+// The prefill input of the trend counts what the model had to process before
+// its first token: uncached input and cache writes, not cache hits; only rows
+// with a first token (the TTFT samples) count.
+func TestLatencyTrendPrefillInputExcludesCacheHits(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	h3 := time.Date(2025, 3, 12, 8, 0, 0, 0, time.UTC)
+	e.lput(lrow{user: e.u1, key: e.k1, model: "m-a", stream: true, in: 100, cc: 50, cr: 1000, out: 20, duration: 900, ttft: 400, at: h3})
+	e.lput(lrow{user: e.u1, key: e.k1, model: "m-a", stream: true, in: 300, cc: 0, cr: 5000, out: 20, duration: 900, ttft: 600, at: h3})
+	// Not a sample (no first token): its large input is left out.
+	e.lput(lrow{user: e.u1, key: e.k1, model: "m-a", in: 90000, out: 20, duration: 900, at: h3})
+	day, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, usage.GranularityDay, usage.DashboardFilter{})
+	require.NoError(t, err)
+	require.Len(t, day.Buckets, 3)
+	b := day.Buckets[2]
+	require.EqualValues(t, 2, b.TTFTSampleCount)
+	require.InDelta(t, 225, *b.PrefillInputAvg, 1e-9, "(100+50 + 300+0) / 2")
+	require.InDelta(t, 500, *b.TTFTP50MS, 1e-9)
+	require.InDelta(t, 580, *b.TTFTP90MS, 1e-9)
 }

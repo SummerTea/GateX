@@ -80,7 +80,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	k.call("GET", paths[1], k.adm, nil).into(t, &tr)
 	require.Equal(t, "hour", tr.Granularity)
 	require.Len(t, tr.Buckets, 1)
-	require.Equal(t, []string{"average_duration_ms", "average_ttft_ms", "date", "ttft_sample_count"}, jsonKeys(tr.Buckets[0]))
+	require.Equal(t, []string{"average_duration_ms", "average_ttft_ms", "date", "prefill_input_avg", "ttft_p50_ms", "ttft_p90_ms", "ttft_sample_count"}, jsonKeys(tr.Buckets[0]))
 	require.EqualValues(t, 3, tr.Buckets[0]["ttft_sample_count"])
 
 	var rk struct {

@@ -23,7 +23,7 @@
         <ColumnSettingsMenu :api="api" />
       </div>
       <div v-else class="relative flex items-center" :style="widthStyle(c.key)">
-        <span class="truncate">{{ c.label }}</span>
+        <span class="truncate" :title="columnHelp(c.key)" :data-test="`head-${c.key}`">{{ c.label }}</span>
         <span
           role="separator"
           aria-orientation="vertical"
@@ -187,6 +187,9 @@ const columns = computed<Array<Column & { key: UsageColumnKey }>>(() =>
     // The widths are this table's own (inner divs, resizable); the actions column too keeps its own instead of the default 120.
     .map((k) => ({ key: k, label: t(`usageAll.column.${k}`), sortable: k === 'time', width: null }))
 )
+
+/** What a header means where its name alone does not say it (the timing columns), as the header's title. */
+const columnHelp = (k: UsageColumnKey): string | undefined => (te(`usageAll.columnHelp.${k}`) ? t(`usageAll.columnHelp.${k}`) : undefined)
 
 const upstreamShown = computed(() => props.api.state.order.includes('upstream') && !props.api.state.hidden.includes('upstream'))
 

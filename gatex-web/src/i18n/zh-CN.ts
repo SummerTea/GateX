@@ -680,7 +680,6 @@ export default {
       cyber: '安全拦截',
       other: '其他'
     },
-    stat: { requests: '请求数', tokens: 'Token 总数', cost: '实际费用', duration: '平均耗时', members: '成员数', notApplicable: '当前筛选条件没有对应的汇总数据。' },
     col: {
       time: '时间',
       member: '成员',
@@ -753,7 +752,7 @@ export default {
       cost: '标准费用',
       rate: '费率倍数',
       actualCost: '实际费用',
-      firstToken: '首字耗时',
+      firstToken: '首 Token 延迟',
       duration: '总耗时',
       images: '图片数',
       ip: '来源 IP',
@@ -810,7 +809,7 @@ export default {
       cost: '标准费用',
       actualCost: '实际费用',
       rate: '费率倍数',
-      firstToken: '首字耗时(毫秒)',
+      firstToken: '首 Token 延迟(毫秒)',
       duration: '总耗时(毫秒)'
     },
     prev: '上一页',

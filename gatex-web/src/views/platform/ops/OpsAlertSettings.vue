@@ -56,10 +56,11 @@
               <p class="text-caption text-fg-muted" data-test="ops-rule-detail">{{ detailText(r) }}</p>
             </div>
             <div class="flex items-center gap-3">
-              <label class="flex items-center gap-1.5 text-caption text-fg-muted">
+              <!-- The switch is named by its aria-label (启用规则 …); the word beside it is only seen. -->
+              <span class="flex items-center gap-1.5 text-caption text-fg-muted">
                 <GxToggle :model-value="r.enabled" :disabled="toggling.has(r.id)" :aria-label="t('ops.rules.toggle', { name: r.name })" data-test="ops-rule-enabled" @update:model-value="(v) => toggle(r, v)" />
-                {{ t('ops.rules.col.enabled') }}
-              </label>
+                <span aria-hidden="true">{{ t('ops.rules.col.enabled') }}</span>
+              </span>
               <GxButton size="sm" variant="link" data-test="ops-rule-edit" @click="openEditor(r)">{{ t('ops.rules.edit') }}</GxButton>
               <GxButton size="sm" variant="link" danger data-test="ops-rule-delete" @click="pendingDelete = r">{{ t('ops.rules.delete') }}</GxButton>
             </div>

@@ -1554,6 +1554,9 @@ export default {
   },
   limits: {
     menu: '限额',
+    account: '团队账号',
+    accountPlaceholder: '选择要设置的团队账号',
+    noAccount: '该用户没有可设置的团队账号：成员关系均已移除。',
     ratePolicy: '限流策略',
     concurrency: '并发数',
     rpm: '每分钟请求数',

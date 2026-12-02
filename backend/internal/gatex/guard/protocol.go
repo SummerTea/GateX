@@ -377,6 +377,15 @@ func (e *extractor) walkMedia(body []byte) {
 // carries. ok is false for a route the guard does not know: the caller then
 // passes the request through untouched rather than guessing a shape and
 // grading the wrong fields.
+// IsGuardRoute reports whether path is a route the extractor understands.
+//
+// The gateway middleware uses it to decide whether a body is worth reading: a
+// route the extractor does not know is passed through untouched.
+func IsGuardRoute(routePath string) bool {
+	_, ok := protocolForRoute(routePath)
+	return ok
+}
+
 func protocolForRoute(routePath string) (string, bool) {
 	path := routePath
 	if index := strings.IndexAny(path, "?#"); index >= 0 {

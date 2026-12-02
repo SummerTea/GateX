@@ -39,9 +39,20 @@ func (m *Module) guardAllows(c *gin.Context) bool {
 	if svc == nil || c.Request == nil {
 		return true
 	}
-	// Only JSON POSTs are inspected. GET, WebSocket upgrades and multipart
-	// uploads pass through untouched: the guard never reads a binary body.
-	if c.Request.Method != http.MethodPost || !isJSONContentType(c.GetHeader("Content-Type")) {
+	// Only POSTs are inspected. GET and WebSocket upgrades pass through
+	// untouched.
+	if c.Request.Method != http.MethodPost {
+		return true
+	}
+	// The Content-Type is NOT a reason to skip: the gateway parses these routes
+	// as JSON whatever the header says (openai_chat_completions.go validates the
+	// body with gjson and never looks at the header), so trusting it would be a
+	// one-header bypass — "Content-Type: text/plain" with a JSON body would skip
+	// every check while the prompt still reached the model. Only a route the
+	// extractor does not know, and a body the gateway never parses as JSON (a
+	// file upload), are skipped; the body limit middleware has already bounded
+	// how much of one can be read.
+	if !guard.IsGuardRoute(c.Request.URL.Path) || isBinaryUpload(c.GetHeader("Content-Type")) {
 		return true
 	}
 
@@ -324,6 +335,23 @@ func writeGuardBlock(c *gin.Context, policy guard.Policy, protocol string) {
 // isJSONContentType matches application/json with any parameters.
 func isJSONContentType(ct string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "application/json")
+}
+
+// isBinaryUpload reports whether the body is a file upload the gateway never
+// parses as JSON. Everything else is inspected, because the gateway parses a
+// guard route as JSON regardless of the Content-Type it was sent with.
+func isBinaryUpload(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	switch {
+	case ct == "multipart/form-data", ct == "application/octet-stream":
+		return true
+	case strings.HasPrefix(ct, "image/"), strings.HasPrefix(ct, "audio/"), strings.HasPrefix(ct, "video/"):
+		return true
+	}
+	return false
 }
 
 // parseHeaderLevel reads the trusted level header. Anything outside 1..7 is

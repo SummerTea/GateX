@@ -143,17 +143,54 @@ func TestGuardGatewaySkipsNonPost(t *testing.T) {
 	require.Equal(t, body, c.Request.Body, "a GET body is never read")
 }
 
-// TestGuardGatewaySkipsNonJSONContentType: a multipart or plain-text upload is
-// passed through untouched.
-func TestGuardGatewaySkipsNonJSONContentType(t *testing.T) {
+// TestGuardGatewaySkipsBinaryUpload: a file upload is passed through untouched,
+// because the gateway never parses one as JSON.
+func TestGuardGatewaySkipsBinaryUpload(t *testing.T) {
+	for _, ct := range []string{"multipart/form-data; boundary=x", "application/octet-stream", "image/png"} {
+		t.Run(ct, func(t *testing.T) {
+			svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
+			c, _ := guardTestContext(t, http.MethodPost, "/v1/chat/completions", `{"messages":[]}`)
+			c.Request.Header.Set("Content-Type", ct)
+			body := unreadableBody{t: t}
+			c.Request.Body = body
+
+			require.True(t, guardTestModule(svc).guardAllows(c))
+			require.Equal(t, body, c.Request.Body, "a binary upload is never read")
+		})
+	}
+}
+
+// TestGuardGatewaySkipsUnknownRoute: a route the extractor does not know is not
+// worth reading, whatever its Content-Type.
+func TestGuardGatewaySkipsUnknownRoute(t *testing.T) {
 	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
-	c, _ := guardTestContext(t, http.MethodPost, "/v1/chat/completions", `{"messages":[]}`)
-	c.Request.Header.Set("Content-Type", "text/plain")
+	c, _ := guardTestContext(t, http.MethodPost, "/v1/not-a-guard-route", `{"input":"hi"}`)
 	body := unreadableBody{t: t}
 	c.Request.Body = body
 
 	require.True(t, guardTestModule(svc).guardAllows(c))
-	require.Equal(t, body, c.Request.Body, "a non-JSON body is never read")
+	require.Equal(t, body, c.Request.Body, "an unknown route is never read")
+}
+
+// TestGuardGatewayInspectsNonJSONContentType: the gateway parses a guard route
+// as JSON whatever the Content-Type says, so a non-JSON header must not skip
+// inspection. Before this was fixed, "Content-Type: text/plain" carried a
+// blocked prompt straight through to the model.
+func TestGuardGatewayInspectsNonJSONContentType(t *testing.T) {
+	for _, ct := range []string{"text/plain", "application/x-www-form-urlencoded", ""} {
+		t.Run("ct="+ct, func(t *testing.T) {
+			svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+				guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+			}))
+			c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", guardTestPrivateKeyBody)
+			c.Request.Header.Set("Content-Type", ct)
+
+			require.False(t, guardTestModule(svc).guardAllows(c),
+				"a JSON body must be inspected whatever the Content-Type says")
+			require.True(t, c.IsAborted())
+			require.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
 }
 
 // TestGuardGatewayFailOpenWithoutSnapshot: the default cold-start mode lets the

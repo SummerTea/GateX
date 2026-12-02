@@ -143,21 +143,61 @@ func TestGuardGatewaySkipsNonPost(t *testing.T) {
 	require.Equal(t, body, c.Request.Body, "a GET body is never read")
 }
 
-// TestGuardGatewaySkipsBinaryUpload: a file upload is passed through untouched,
-// because the gateway never parses one as JSON.
-func TestGuardGatewaySkipsBinaryUpload(t *testing.T) {
-	for _, ct := range []string{"multipart/form-data; boundary=x", "application/octet-stream", "image/png"} {
+// TestGuardGatewayInspectsBinaryContentType: a binary Content-Type is not a
+// reason to skip either. The gateway parses a guard route as JSON whatever the
+// header says, so "application/octet-stream" or "multipart/form-data" carrying a
+// JSON body must still be graded — otherwise the header is a bypass again.
+func TestGuardGatewayInspectsBinaryContentType(t *testing.T) {
+	for _, ct := range []string{"application/octet-stream", "image/png", "multipart/form-data; boundary=x"} {
 		t.Run(ct, func(t *testing.T) {
-			svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
-			c, _ := guardTestContext(t, http.MethodPost, "/v1/chat/completions", `{"messages":[]}`)
+			svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+				guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+			}))
+			c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", guardTestPrivateKeyBody)
 			c.Request.Header.Set("Content-Type", ct)
-			body := unreadableBody{t: t}
-			c.Request.Body = body
 
-			require.True(t, guardTestModule(svc).guardAllows(c))
-			require.Equal(t, body, c.Request.Body, "a binary upload is never read")
+			require.False(t, guardTestModule(svc).guardAllows(c),
+				"a JSON body must be graded whatever the Content-Type says")
+			require.True(t, c.IsAborted())
+			require.Equal(t, http.StatusForbidden, rec.Code)
 		})
 	}
+}
+
+// TestGuardGatewayPassesRealMultipartThrough: a body that really is a file
+// upload is not JSON, so the extractor rejects it and the request goes on to the
+// handler untouched — the guard must not block it and must leave it readable.
+func TestGuardGatewayPassesRealMultipartThrough(t *testing.T) {
+	const multipartBody = "--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n\x00\x01\x02\r\n--x--\r\n"
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+		guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+	}))
+	c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", multipartBody)
+	c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+
+	require.True(t, guardTestModule(svc).guardAllows(c), "a non-JSON upload is not a guard decision")
+	require.False(t, c.IsAborted())
+	require.Equal(t, http.StatusOK, rec.Code, "nothing was written")
+
+	// The handler must still be able to read the body the guard consumed.
+	rest, err := io.ReadAll(c.Request.Body)
+	require.NoError(t, err)
+	require.Equal(t, multipartBody, string(rest))
+}
+
+// TestGuardGatewayInspectsUTF8BOMBody: a UTF-8 BOM in front of the JSON makes
+// gjson reject the body, so without stripping it the guard would pass the
+// request through while the gateway's own parser still read the prompt.
+func TestGuardGatewayInspectsUTF8BOMBody(t *testing.T) {
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+		guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+	}))
+	c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", "\xef\xbb\xbf"+guardTestPrivateKeyBody)
+
+	require.False(t, guardTestModule(svc).guardAllows(c),
+		"a BOM-prefixed JSON body must be graded like the same body without one")
+	require.True(t, c.IsAborted())
+	require.Equal(t, http.StatusForbidden, rec.Code)
 }
 
 // TestGuardGatewaySkipsUnknownRoute: a route the extractor does not know is not
@@ -478,25 +518,6 @@ func TestParseHeaderLevel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, parseHeaderLevel(tc.in))
-		})
-	}
-}
-
-// TestIsJSONContentType: application/json with any parameters, case-insensitive.
-func TestIsJSONContentType(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		in   string
-		want bool
-	}{
-		{"bare", "application/json", true},
-		{"with charset", "application/json; charset=utf-8", true},
-		{"upper case", "APPLICATION/JSON", true},
-		{"plain text", "text/plain", false},
-		{"multipart", "multipart/form-data", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, isJSONContentType(tc.in))
 		})
 	}
 }

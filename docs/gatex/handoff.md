@@ -11,7 +11,8 @@
   4. **刷 Token 审计方案**（用户要求先不考虑「真实用户在老网关」）：`docs/gatex/audit-tokenmaxxing.md` + 只读验证脚本 `scripts/gatex/audit-probe.mjs`（按内容指纹分「流量来源」，规则打分排序，私有化模型抽样复核，出 Markdown 报告；`--self-test` 用构造流量自测）。**还没在真实数据上跑过**。用户说明：平台只发了一个 API Key，真实用户在老 AI 网关里——以后要把老网关的用户标识透传过来才能落到人。
   5. **调用明细去掉统计卡片**（我的 / 团队；全平台本来就没有），「延迟」列改名「总耗时」，「首 Token 延迟」「总耗时」表头带说明；详情抽屉、CSV、筛选里的「首字耗时」统一为「首 Token 延迟」。
   6. **全平台仪表盘「总 Token 与 TTFT 趋势」改为「首 Token 延迟与 Prefill 输入」**：左轴 TTFT P50 / P90，右轴同批请求的平均 Prefill 输入（= 未缓存输入 + 缓存写入，不含缓存命中，用户说的「Prefill Only 的 ISL」按此理解，**待用户确认**）。`latency-trend` 每桶新增 `ttft_p50_ms`、`ttft_p90_ms`、`prefill_input_avg`；图只读 GateX 的延迟趋势，上游 trend 失败不影响它。
-- 复验见本节末尾。已知：DashboardSouth.spec 仍会在高负载下偶发失败（空闲时分支与 main 交替各跑 3 次全过）。
+- 独立评审一轮，应修 4 项已改（`ac2dca7`）：显式 `gatex-` 开头的索引名沿用旧模板名（否则 ES 拒绝同优先级重叠模板、日志全丢）；告警设置里上游控制台建的代理过期规则可以保存；审计脚本超大来源不再栈溢出、能读 Responses 非流式正文和 `response.incomplete` 的停止原因。
+- 复验（`ac2dca7` 之后）：go build、vet（unit+integration）、gatex 与 setup 单测全过；gatex 全部 16 个包集成测试串行全过（testcontainers PG，无跳过）；vue-tsc、lint、vitest 131 文件 2256 全过；`audit-probe.mjs --self-test` 过。已知：DashboardSouth.spec 仍会在高负载下偶发失败（空闲时分支与 main 交替各跑 3 次全过）。
 - 云端环境备注：容器里 Docker 守护进程默认没起，手动 `dockerd &` 后 testcontainers 可用（拉 `postgres:17-alpine`）；Go 会自动下载 go.mod 要求的 1.27.4。
 
 ## ★★★★★★ 11-30 15:00

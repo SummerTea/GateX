@@ -59,12 +59,13 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
     await mount(DAY)
     expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
     // 09:20, 10:20 and 15:20 of the server's day are the three hours with requests; their neighbours have none
-    for (const hour of ['09', '10', '15']) expect(chartTitle('dash-ttft-trend', `11-20 ${hour}:00`), hour).not.toMatch(/总 Token 0 ·/)
-    for (const hour of ['00', '08', '11', '14', '16', '23']) expect(chartTitle('dash-ttft-trend', `11-20 ${hour}:00`), hour).toMatch(/总 Token 0 ·/)
-    // the latency of an hour is that hour's: the value the server computed for the 09:00 bucket
+    for (const hour of ['09', '10', '15']) expect(chartTitle('dash-token-trend', `11-20 ${hour}:00`), hour).not.toMatch(/输入 0 ·/)
+    for (const hour of ['00', '08', '11', '14', '16', '23']) expect(chartTitle('dash-token-trend', `11-20 ${hour}:00`), hour).toMatch(/输入 0 ·/)
+    // the latency of an hour is that hour's: the value the server computed for the 09:00 bucket; an hour without requests is a gap
     const lat = await getLatencyTrend({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', granularity: 'hour' })
-    const ms = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!.average_ttft_ms!
-    expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${Math.round(ms)}ms`)
+    const ms = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!.ttft_p50_ms!
+    expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`TTFT P50 ${Math.round(ms)}ms`)
+    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toContain('TTFT P50 -')
   })
 
   it('the totals are the window\'s: 15 requests in the server\'s day, the same as the model split, the cards and the ranking', async () => {

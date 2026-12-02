@@ -268,7 +268,10 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
             date,
             average_ttft_ms: mean(list.filter((r) => r.ttft > 0).map((r) => r.ttft)),
             ttft_sample_count: list.filter((r) => r.ttft > 0).length,
-            average_duration_ms: mean(list.filter((r) => r.duration > 0).map((r) => r.duration))
+            average_duration_ms: mean(list.filter((r) => r.duration > 0).map((r) => r.duration)),
+            ttft_p50_ms: percentile(list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b), 0.5),
+            ttft_p90_ms: percentile(list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b), 0.9),
+            prefill_input_avg: mean(list.filter((r) => r.ttft > 0).map((r) => r.input + r.cacheCreation))
           }))
       }
     },

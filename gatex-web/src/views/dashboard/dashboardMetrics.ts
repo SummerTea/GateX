@@ -90,6 +90,10 @@ export interface TrendRow {
   avgTtft: number | null
   ttftSamples: number
   avgDuration: number | null
+  /** The first-token P50 and P90, and the mean prefill input (uncached + cache write) of the same samples; null without one. */
+  ttftP50: number | null
+  ttftP90: number | null
+  prefillInput: number | null
 }
 
 /**
@@ -111,6 +115,8 @@ export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: 
     const samples = n(l?.ttft_sample_count)
     const ttft = l?.average_ttft_ms
     const dur = l?.average_duration_ms
+    /** A figure of the bucket's TTFT samples: null without one. */
+    const ofSamples = (v: number | null | undefined): number | null => (samples > 0 && typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
     return {
       key,
       label: bucketLabel(key),
@@ -124,7 +130,10 @@ export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: 
       hitRate: totalInput > 0 ? (cacheRead / totalInput) * 100 : 0,
       avgTtft: samples > 0 && typeof ttft === 'number' && ttft > 0 ? ttft : null,
       ttftSamples: samples,
-      avgDuration: typeof dur === 'number' && dur > 0 ? dur : null
+      avgDuration: typeof dur === 'number' && dur > 0 ? dur : null,
+      ttftP50: ofSamples(l?.ttft_p50_ms),
+      ttftP90: ofSamples(l?.ttft_p90_ms),
+      prefillInput: ofSamples(l?.prefill_input_avg)
     }
   })
 }

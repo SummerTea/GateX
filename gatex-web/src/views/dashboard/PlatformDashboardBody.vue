@@ -11,7 +11,7 @@
     <!-- AIStack: the three charts side by side on a wide screen -->
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
       <ModelDistribution :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
-      <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
+      <TtftPrefillTrend :state="latView" @retry="loadLatTrend" />
       <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
     </div>
 
@@ -45,7 +45,7 @@ import SouthSection from './parts/SouthSection.vue'
 import RangeMetrics from './parts/RangeMetrics.vue'
 import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
-import TokenTtftTrend from './parts/TokenTtftTrend.vue'
+import TtftPrefillTrend from './parts/TtftPrefillTrend.vue'
 import UserRanking from './parts/UserRanking.vue'
 
 /**
@@ -206,6 +206,12 @@ function refresh(): void {
 const totals = computed<PanelView<TokenTotals>>(() => ({ loading: models.loading, error: models.error, data: models.data ? sumModels(models.data, model.value) : null }))
 const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? []) : null))
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
+/** The first-token chart's rows: GateX's latency trend alone on the window's grid (upstream's tokens play no part). */
+const latView = computed<PanelView<TrendRow[]>>(() => ({
+  loading: latTrend.loading,
+  error: latTrend.error,
+  data: latTrend.data ? trendRows(bucketKeys(range.value, granularity.value), [], latTrend.data.buckets) : null
+}))
 /** The comparison of the range cards: what the previous window read, and how to name it. Failed or still reading: no hint. */
 const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] }>(() => ({
   tokens: prevModels.data ? sumModels(prevModels.data, model.value) : null,

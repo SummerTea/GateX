@@ -61,6 +61,14 @@ export interface LatencyBucket {
   average_ttft_ms: number | null
   ttft_sample_count: number
   average_duration_ms: number | null
+  /** First-token percentiles of the bucket's TTFT samples (absent from an older server). */
+  ttft_p50_ms?: number | null
+  ttft_p90_ms?: number | null
+  /**
+   * The mean prefill input of the same samples: uncached input plus cache writes, the part the model processes before
+   * its first token (a cache hit is not processed again). Absent from an older server.
+   */
+  prefill_input_avg?: number | null
 }
 
 export interface LatencyTrend {

@@ -455,6 +455,10 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/handler/ops_error_logger.go":       1,
 		// Gateway chains: the request-log tap and the member model grants around the group allowlist.
 		"internal/server/routes/gateway.go": 2,
+		// Chat <-> Responses usage conversion keeps image/audio input counts.
+		"internal/pkg/apicompat/types.go":                            1,
+		"internal/pkg/apicompat/chatcompletions_responses_bridge.go": 1,
+		"internal/pkg/apicompat/responses_to_chatcompletions.go":     1,
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {

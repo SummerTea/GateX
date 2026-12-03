@@ -442,6 +442,7 @@ func promptDetailsFromResponses(src *ResponsesInputTokensDetails) *ChatTokenDeta
 	if src == nil {
 		return nil
 	}
+	// GATEX-HOOK: carries image_tokens back to prompt_tokens_details.
 	if src.CachedTokens == 0 && src.AudioTokens == 0 && src.ImageTokens == 0 && src.CacheCreationTokens == 0 && src.CacheWriteTokens == 0 {
 		return nil
 	}

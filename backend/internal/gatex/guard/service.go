@@ -141,6 +141,17 @@ const (
 	// table is the largest of the five and is only indexed by created_at, so an
 	// unbounded range is a sequential scan of the whole retention period.
 	MaxEventRangeDays = 93
+	// MaxEventUserIDs caps the user_ids query parameter of one audit query. It is
+	// a caller-supplied list, unrelated to the person-derived bound below:
+	// resolving names for a derived set goes through ResolveNativeUsers, which
+	// takes teamsvc.MaxResolveIDs per call, so the handler batches that lookup.
+	MaxEventUserIDs = 200
+	// MaxEventUserIDsDerived caps the user-id set a person_id filter derives.
+	// The user_ids query parameter stays at MaxEventUserIDs; this larger bound
+	// exists because a person's history is not a caller-supplied list, and a
+	// truncated filter would silently answer a narrower question than the one
+	// asked.
+	MaxEventUserIDsDerived = 1000
 )
 
 // GetPolicy reads the single global policy row.
@@ -550,6 +561,18 @@ func (s *Service) UpdateAccountCompliance(ctx context.Context, accountID int64, 
 
 // ListEvents returns one page of the audit trail, newest first.
 func (s *Service) ListEvents(ctx context.Context, filter EventFilter, page Page) ([]AuditEvent, int, error) {
+	// A set of user ids is bounded and exclusive: the query carries one
+	// ANY(...) parameter, so an unbounded list would be an unbounded statement,
+	// and a UserID beside it would narrow the set to nothing. The bound is the
+	// derived one: the handler already refused a person_id that resolves to more
+	// than MaxEventUserIDsDerived, and the user_ids parameter is capped at
+	// MaxEventUserIDs before it reaches here.
+	if len(filter.UserIDs) > MaxEventUserIDsDerived {
+		return nil, 0, fmt.Errorf("%w: user_ids accepts at most %d ids", ErrInvalidInput, MaxEventUserIDsDerived)
+	}
+	if len(filter.UserIDs) > 0 {
+		filter.UserID = nil
+	}
 	// The window is bounded before the query: an unbounded range on the largest
 	// guard table is a sequential scan. A missing endpoint is filled in from the
 	// other one, so a caller that passes only "from" cannot ask for everything.

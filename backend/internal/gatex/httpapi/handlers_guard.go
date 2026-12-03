@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 )
@@ -705,6 +709,15 @@ type guardEventDTO struct {
 	LatencyUS        int              `json:"latency_us"`
 	SnapshotVersion  int64            `json:"snapshot_version"`
 	CreatedAt        time.Time        `json:"created_at"`
+	// The six display fields below are read-only joins, filled by
+	// enrichGuardEvents. A deleted user or key leaves the names empty;
+	// APIKeyDeleted is the only trace of a soft-deleted key.
+	UserDisplayName string `json:"user_display_name"`
+	UserEmail       string `json:"user_email"`
+	TeamName        string `json:"team_name"`
+	APIKeyName      string `json:"api_key_name"`
+	APIKeyPrefix    string `json:"api_key_prefix"`
+	APIKeyDeleted   bool   `json:"api_key_deleted"`
 }
 
 func toGuardEvent(e guard.AuditEvent) guardEventDTO {
@@ -719,14 +732,39 @@ func toGuardEvent(e guard.AuditEvent) guardEventDTO {
 	return out
 }
 
-// guardEventFilter reads the audit-event filters.
-func guardEventFilter(c *gin.Context) (guard.EventFilter, bool) {
+// parseUserIDs reads the comma-separated user_ids filter: positive ids only,
+// trimmed, deduplicated, at most guard.MaxEventUserIDs.
+func parseUserIDs(raw string) ([]int64, bool) {
+	parts := strings.Split(raw, ",")
+	out := make([]int64, 0, len(parts))
+	seen := make(map[int64]bool, len(parts))
+	for _, p := range parts {
+		v, ok := parseID(strings.TrimSpace(p))
+		if !ok {
+			return nil, false
+		}
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	if len(out) > guard.MaxEventUserIDs {
+		return nil, false
+	}
+	return out, true
+}
+
+// guardEventFilter reads the audit-event filters. person_id is handed back
+// unresolved: turning it into upstream user ids needs the caller's actor, which
+// only the handler has.
+func guardEventFilter(c *gin.Context) (guard.EventFilter, *int64, bool) {
 	f := guard.EventFilter{RequestID: strings.TrimSpace(c.Query("request_id"))}
 	if raw := c.Query("final_action"); raw != "" {
 		v := guard.Action(raw)
 		if !knownAction(v) {
 			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid final_action")
-			return f, false
+			return f, nil, false
 		}
 		f.FinalAction = &v
 	}
@@ -734,10 +772,18 @@ func guardEventFilter(c *gin.Context) (guard.EventFilter, bool) {
 		v, ok := parseID(raw)
 		if !ok || v > 7 {
 			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid data_level")
-			return f, false
+			return f, nil, false
 		}
 		lvl := int16(v)
 		f.DataLevel = &lvl
+	}
+	if raw := c.Query("user_ids"); raw != "" {
+		ids, ok := parseUserIDs(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid user_ids")
+			return f, nil, false
+		}
+		f.UserIDs = ids
 	}
 	for _, p := range []struct {
 		name string
@@ -750,9 +796,18 @@ func guardEventFilter(c *gin.Context) (guard.EventFilter, bool) {
 		v, ok := parseID(raw)
 		if !ok {
 			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+p.name)
-			return f, false
+			return f, nil, false
 		}
 		*p.dst = &v
+	}
+	var personID *int64
+	if raw := c.Query("person_id"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid person_id")
+			return f, nil, false
+		}
+		personID = &v
 	}
 	for _, p := range []struct {
 		name string
@@ -765,11 +820,124 @@ func guardEventFilter(c *gin.Context) (guard.EventFilter, bool) {
 		v, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
 			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid "+p.name)
-			return f, false
+			return f, nil, false
 		}
 		*p.dst = &v
 	}
-	return f, true
+	return f, personID, true
+}
+
+// guardPersonUserIDs resolves a person id to every upstream user id ever
+// attached to them, purged members and deleted teams included: the audit display
+// resolves names for those rows, so a filter that skipped them would report
+// "never happened" for an event it still shows. ok is false when the response has
+// already been written.
+func (a *API) guardPersonUserIDs(c *gin.Context, personID int64) ([]int64, bool) {
+	if a.d.GuardPeople == nil {
+		return nil, true
+	}
+	ids, err := a.d.GuardPeople.NativeUserIDsByPerson(c.Request.Context(), scopeOf(c).Actor, personID)
+	if err != nil {
+		failGuard(c, err)
+		return nil, false
+	}
+	if len(ids) > guard.MaxEventUserIDsDerived {
+		// Truncating would answer a narrower question than the one asked, and the
+		// console could not tell the difference from "no rows". Refuse instead.
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest,
+			fmt.Sprintf("person_id resolves to more than %d upstream users; narrow the filter with a time range",
+				guard.MaxEventUserIDsDerived))
+		return nil, false
+	}
+	return ids, true
+}
+
+// distinctEventIDs collects the non-nil ids one page of events points at, in
+// first-seen order.
+func distinctEventIDs(es []guard.AuditEvent, pick func(guard.AuditEvent) *int64) []int64 {
+	seen := make(map[int64]bool, len(es))
+	out := make([]int64, 0, len(es))
+	for _, e := range es {
+		id := pick(e)
+		if id == nil || *id == 0 || seen[*id] {
+			continue
+		}
+		seen[*id] = true
+		out = append(out, *id)
+	}
+	return out
+}
+
+// guardEventUsers resolves the upstream user ids of one page in batches of
+// teamsvc.MaxResolveIDs. A failed lookup is logged and degrades to no names:
+// these are display fields and must not fail the audit query.
+func (a *API) guardEventUsers(ctx context.Context, actor teamsvc.Actor, es []guard.AuditEvent) map[int64]store.ResolvedNativeUser {
+	out := map[int64]store.ResolvedNativeUser{}
+	ids := distinctEventIDs(es, func(e guard.AuditEvent) *int64 { return e.UserID })
+	for start := 0; start < len(ids); start += teamsvc.MaxResolveIDs {
+		end := start + teamsvc.MaxResolveIDs
+		if end > len(ids) {
+			end = len(ids)
+		}
+		res, err := a.d.GuardPeople.ResolveNativeUsers(ctx, actor, ids[start:end])
+		if err != nil {
+			slog.Warn("gatex: guard audit user names unavailable", "error", err)
+			return out
+		}
+		for _, u := range res.Resolved {
+			out[u.NativeUserID] = u
+		}
+	}
+	return out
+}
+
+// guardEventKeys resolves the API keys of one page in a single query. A failed
+// lookup is logged and degrades to no names, like guardEventUsers.
+func (a *API) guardEventKeys(ctx context.Context, es []guard.AuditEvent) map[int64]store.KeySummary {
+	if a.d.GuardKeys == nil {
+		return nil
+	}
+	ids := distinctEventIDs(es, func(e guard.AuditEvent) *int64 { return e.APIKeyID })
+	if len(ids) == 0 {
+		return nil
+	}
+	out, err := a.d.GuardKeys.KeySummariesByIDs(ctx, ids)
+	if err != nil {
+		slog.Warn("gatex: guard audit key names unavailable", "error", err)
+		return nil
+	}
+	return out
+}
+
+// enrichGuardEvents fills the read-only display fields of one page of events.
+// Two batched lookups, never one per row; a deleted user or key degrades to "".
+func (a *API) enrichGuardEvents(ctx context.Context, actor teamsvc.Actor, es []guard.AuditEvent) []guardEventDTO {
+	out := mapSlice(es, toGuardEvent)
+	if len(out) == 0 {
+		return out
+	}
+	var users map[int64]store.ResolvedNativeUser
+	if a.d.GuardPeople != nil {
+		users = a.guardEventUsers(ctx, actor, es)
+	}
+	keys := a.guardEventKeys(ctx, es)
+	for i := range out {
+		if id := out[i].UserID; id != nil {
+			if u, ok := users[*id]; ok {
+				out[i].UserDisplayName = u.PersonDisplayName
+				out[i].UserEmail = u.PersonEmail
+				out[i].TeamName = u.TeamName
+			}
+		}
+		if id := out[i].APIKeyID; id != nil {
+			if k, ok := keys[*id]; ok {
+				out[i].APIKeyName = k.Name
+				out[i].APIKeyPrefix = k.KeyPrefix
+				out[i].APIKeyDeleted = k.Deleted
+			}
+		}
+	}
+	return out
 }
 
 func (a *API) listGuardEvents(c *gin.Context) {
@@ -777,16 +945,29 @@ func (a *API) listGuardEvents(c *gin.Context) {
 	if !ok {
 		return
 	}
-	f, ok := guardEventFilter(c)
+	f, personID, ok := guardEventFilter(c)
 	if !ok {
 		return
+	}
+	// person_id wins over user_ids, which wins over user_id: each is the
+	// narrower statement of the same question.
+	if personID != nil {
+		ids, ok := a.guardPersonUserIDs(c, *personID)
+		if !ok {
+			return
+		}
+		if len(ids) == 0 {
+			response.Paginated(c, []guardEventDTO{}, 0, pg.Page, pg.Size)
+			return
+		}
+		f.UserIDs, f.UserID = ids, nil
 	}
 	es, total, err := a.d.Guard.ListEvents(c.Request.Context(), f, guardPage(pg))
 	if err != nil {
 		failGuard(c, err)
 		return
 	}
-	response.Paginated(c, mapSlice(es, toGuardEvent), int64(total), pg.Page, pg.Size)
+	response.Paginated(c, a.enrichGuardEvents(c.Request.Context(), scopeOf(c).Actor, es), int64(total), pg.Page, pg.Size)
 }
 
 func (a *API) getGuardEvent(c *gin.Context) {
@@ -799,7 +980,90 @@ func (a *API) getGuardEvent(c *gin.Context) {
 		failGuard(c, err)
 		return
 	}
-	response.Success(c, toGuardEvent(e))
+	response.Success(c, a.enrichGuardEvents(c.Request.Context(), scopeOf(c).Actor, []guard.AuditEvent{e})[0])
+}
+
+// --- api keys (read-only)
+
+// guardAPIKeyDTO is one row of the guard's key picker. The key value is never
+// part of it: KeyPrefix is the masked form the database produced.
+type guardAPIKeyDTO struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	KeyPrefix string `json:"key_prefix"`
+	UserID    int64  `json:"user_id"`
+	GroupID   *int64 `json:"group_id"`
+	Deleted   bool   `json:"deleted"`
+}
+
+// listGuardAPIKeys searches the upstream API keys for the audit filters. It is
+// read-only and never returns a key value.
+func (a *API) listGuardAPIKeys(c *gin.Context) {
+	limit := 20
+	if raw := c.Query("limit"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok || v > 50 {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid limit")
+			return
+		}
+		limit = int(v)
+	}
+	f := store.KeySearchFilter{Query: strings.TrimSpace(c.Query("search"))}
+	if utf8.RuneCountInString(f.Query) > 100 {
+		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid search")
+		return
+	}
+	// api_key_id matches one key exactly and, unlike a search, also finds a
+	// soft-deleted key: the audit filter must be able to confirm a key the audit
+	// rows still reference.
+	if raw := c.Query("api_key_id"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid api_key_id")
+			return
+		}
+		f.KeyID = v
+	}
+	// person_id wins over user_id: it is the narrower statement of the same
+	// question.
+	if raw := c.Query("person_id"); raw != "" {
+		personID, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid person_id")
+			return
+		}
+		ids, ok := a.guardPersonUserIDs(c, personID)
+		if !ok {
+			return
+		}
+		if len(ids) == 0 {
+			response.Success(c, gin.H{"items": []guardAPIKeyDTO{}})
+			return
+		}
+		f.NativeUserIDs = ids
+	} else if raw := c.Query("user_id"); raw != "" {
+		v, ok := parseID(raw)
+		if !ok {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid user_id")
+			return
+		}
+		f.NativeUserIDs = []int64{v}
+	}
+	if a.d.GuardKeys == nil {
+		response.Success(c, gin.H{"items": []guardAPIKeyDTO{}})
+		return
+	}
+	keys, err := a.d.GuardKeys.SearchKeys(c.Request.Context(), f, limit)
+	if err != nil {
+		fail(c, err, nil)
+		return
+	}
+	items := make([]guardAPIKeyDTO, len(keys))
+	for i, k := range keys {
+		items[i] = guardAPIKeyDTO{ID: k.ID, Name: k.Name, KeyPrefix: k.KeyPrefix, UserID: k.UserID,
+			GroupID: k.GroupID, Deleted: k.Deleted}
+	}
+	response.Success(c, gin.H{"items": items})
 }
 
 // --- evaluation
@@ -901,4 +1165,5 @@ func (a *API) registerGuard(ad *gin.RouterGroup) {
 	ad.PUT("/guard/accounts/:account_id/compliance", a.putGuardAccountCompliance)
 	ad.GET("/guard/events", a.d.Heavy, a.listGuardEvents)
 	ad.GET("/guard/events/:id", a.getGuardEvent)
+	ad.GET("/guard/api-keys", a.d.Heavy, a.listGuardAPIKeys)
 }

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -220,11 +223,22 @@ func (f *fakeGuard) RuntimeStatus() guard.RuntimeStatus {
 	return guard.RuntimeStatus{}
 }
 
+// guardTestDeps are the optional collaborators a guard test needs.
+type guardTestDeps struct {
+	keys   GuardKeyLookup
+	people GuardPeople
+}
+
 // guardTestAPI builds the real router. The upstream admin middleware is
 // replaced by one that seeds the identity the way upstream would, and the scope
 // resolver is rebuilt on the test fakes so the admin chain passes without a
 // database (authsvc.Service would need one).
 func guardTestAPI(t *testing.T, g GuardAdmin, platform fakePlatform, authMethod string) *gin.Engine {
+	t.Helper()
+	return guardTestAPIWith(t, g, platform, authMethod, guardTestDeps{})
+}
+
+func guardTestAPIWith(t *testing.T, g GuardAdmin, platform fakePlatform, authMethod string, extra guardTestDeps) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	pass := func(c *gin.Context) { c.Next() }
@@ -241,7 +255,7 @@ func guardTestAPI(t *testing.T, g GuardAdmin, platform fakePlatform, authMethod 
 		Preflight: func(context.Context) []WarningDTO { return nil },
 		JWTAuth:   pass, LoginLimit: pass, Heavy: pass, BackendModeGuard: pass,
 		AdminAuth: adminAuth, Global: pass, AdminCompliance: pass,
-		Guard: g,
+		Guard: g, GuardKeys: extra.keys, GuardPeople: extra.people,
 	})
 	require.NoError(t, err)
 	api.scope = &ScopeResolver{
@@ -285,6 +299,7 @@ var guardRoutes = []string{
 	"PUT " + Prefix + "/admin/guard/accounts/:account_id/compliance",
 	"GET " + Prefix + "/admin/guard/events",
 	"GET " + Prefix + "/admin/guard/events/:id",
+	"GET " + Prefix + "/admin/guard/api-keys",
 }
 
 func TestGuardRoutesAreMounted(t *testing.T) {
@@ -293,7 +308,7 @@ func TestGuardRoutesAreMounted(t *testing.T) {
 	for _, rt := range r.Routes() {
 		got[rt.Method+" "+rt.Path] = true
 	}
-	require.Len(t, guardRoutes, 21)
+	require.Len(t, guardRoutes, 22)
 	for _, want := range guardRoutes {
 		require.True(t, got[want], "missing route %s", want)
 	}
@@ -581,4 +596,297 @@ func TestGuardRulesSummary(t *testing.T) {
 	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/rules/summary", "")
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "GATEX_GUARD_INVALID_INPUT")
+}
+
+// --- audit filters and the read-only key picker
+
+// fakeGuardPeople is the person resolution the audit pages need, with function
+// fields like fakeGuard.
+type fakeGuardPeople struct {
+	nativeIDs func(context.Context, teamsvc.Actor, int64) ([]int64, error)
+	resolve   func(context.Context, teamsvc.Actor, []int64) (*teamsvc.ResolvedNativeUsers, error)
+}
+
+func (f *fakeGuardPeople) NativeUserIDsByPerson(ctx context.Context, a teamsvc.Actor, gatexUserID int64) ([]int64, error) {
+	if f.nativeIDs != nil {
+		return f.nativeIDs(ctx, a, gatexUserID)
+	}
+	return nil, nil
+}
+
+func (f *fakeGuardPeople) ResolveNativeUsers(ctx context.Context, a teamsvc.Actor, ids []int64) (*teamsvc.ResolvedNativeUsers, error) {
+	if f.resolve != nil {
+		return f.resolve(ctx, a, ids)
+	}
+	return &teamsvc.ResolvedNativeUsers{Resolved: []store.ResolvedNativeUser{}, Unknown: ids}, nil
+}
+
+// fakeGuardKeys is the read-only key view, with function fields.
+type fakeGuardKeys struct {
+	summaries func(context.Context, []int64) (map[int64]store.KeySummary, error)
+	search    func(context.Context, store.KeySearchFilter, int) ([]store.KeySummary, error)
+}
+
+func (f *fakeGuardKeys) KeySummariesByIDs(ctx context.Context, ids []int64) (map[int64]store.KeySummary, error) {
+	if f.summaries != nil {
+		return f.summaries(ctx, ids)
+	}
+	return map[int64]store.KeySummary{}, nil
+}
+
+func (f *fakeGuardKeys) SearchKeys(ctx context.Context, flt store.KeySearchFilter, limit int) ([]store.KeySummary, error) {
+	if f.search != nil {
+		return f.search(ctx, flt, limit)
+	}
+	return nil, nil
+}
+
+// A person id is resolved to every upstream id ever attached to them, and it
+// wins over the single user_id.
+func TestGuardEventsPersonFilterResolvesToUserIDs(t *testing.T) {
+	var got guard.EventFilter
+	g := &fakeGuard{listEvents: func(_ context.Context, f guard.EventFilter, _ guard.Page) ([]guard.AuditEvent, int, error) {
+		got = f
+		return nil, 0, nil
+	}}
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) {
+		return []int64{11, 12}, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=9&user_id=3", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []int64{11, 12}, got.UserIDs)
+	require.Nil(t, got.UserID, "person_id wins over user_id")
+}
+
+// A person whose memberships were all purged still filters: the audit display
+// resolves names for those rows, so the filter must see them too.
+func TestGuardEventsPersonFilterSeesPurgedMemberships(t *testing.T) {
+	var got guard.EventFilter
+	g := &fakeGuard{listEvents: func(_ context.Context, f guard.EventFilter, _ guard.Page) ([]guard.AuditEvent, int, error) {
+		got = f
+		return nil, 0, nil
+	}}
+	// The person was removed from a team that was then deleted, so the member row
+	// is soft-deleted; the upstream id is still the one the audit rows carry.
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) {
+		return []int64{41}, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=9", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []int64{41}, got.UserIDs, "a purged membership must not drop out of the filter")
+}
+
+// A person that no longer exists matches nothing: an empty page, not a 404.
+func TestGuardEventsUnknownPersonIsAnEmptyPage(t *testing.T) {
+	called := false
+	g := &fakeGuard{listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+		called = true
+		return nil, 0, nil
+	}}
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) {
+		return nil, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=9", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"items":[]`)
+	require.Contains(t, w.Body.String(), `"total":0`)
+	require.False(t, called, "the audit query must not run for a person that does not exist")
+}
+
+// A person id that resolves to more upstream users than the derived bound is
+// refused, never truncated: a partial answer is indistinguishable from "no rows".
+func TestGuardEventsPersonFilterRefusesTooManyUsers(t *testing.T) {
+	called := false
+	g := &fakeGuard{listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+		called = true
+		return nil, 0, nil
+	}}
+	ids := make([]int64, guard.MaxEventUserIDsDerived+1)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) { return ids, nil }}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=9", "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "person_id resolves to more than 1000 upstream users")
+	require.False(t, called, "the audit query must not run on a refused filter")
+}
+
+// person_id wins over user_ids, which wins over user_id.
+func TestGuardEventsPersonWinsOverUserIDs(t *testing.T) {
+	var got guard.EventFilter
+	g := &fakeGuard{listEvents: func(_ context.Context, f guard.EventFilter, _ guard.Page) ([]guard.AuditEvent, int, error) {
+		got = f
+		return nil, 0, nil
+	}}
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) {
+		return []int64{21}, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=9&user_ids=31,32&user_id=33", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []int64{21}, got.UserIDs)
+	require.Nil(t, got.UserID)
+}
+
+// The user-id set is bounded and strictly parsed.
+func TestGuardEventsRejectsBadUserIDs(t *testing.T) {
+	r := guardTestAPI(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt")
+
+	tooMany := make([]string, guard.MaxEventUserIDs+1)
+	for i := range tooMany {
+		tooMany[i] = strconv.Itoa(i + 1)
+	}
+	for _, raw := range []string{
+		strings.Join(tooMany, ","),
+		"abc",
+		"0",
+		"-1",
+		"1,,2",
+		"1, 2, x",
+	} {
+		w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?user_ids="+url.QueryEscape(raw), "")
+		require.Equal(t, http.StatusBadRequest, w.Code, raw)
+		require.Contains(t, w.Body.String(), ReasonInvalidRequest, raw)
+	}
+
+	// A person id is strictly parsed too.
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?person_id=abc", "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "invalid person_id")
+}
+
+// The key picker never hands out a key value: the prefix is the masked form the
+// database produced, and a soft-deleted key is reported, not hidden.
+func TestGuardAPIKeysNeverReturnTheKeyValue(t *testing.T) {
+	const live = "sk-live-0123456789abcdef"
+	keys := &fakeGuardKeys{search: func(_ context.Context, f store.KeySearchFilter, limit int) ([]store.KeySummary, error) {
+		require.Equal(t, "prod", f.Query)
+		require.Equal(t, 20, limit)
+		return []store.KeySummary{
+			{ID: 4, Name: "prod", KeyPrefix: "sk-l****cdef", UserID: 11},
+			{ID: 3, Name: "old", KeyPrefix: "sk-o****gone", UserID: 11, Deleted: true},
+		}, nil
+	}}
+	r := guardTestAPIWith(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt", guardTestDeps{keys: keys})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?search=prod", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), live, "the key value must never reach the wire")
+	require.Contains(t, w.Body.String(), `"key_prefix":"sk-l****cdef"`)
+	require.Contains(t, w.Body.String(), `"deleted":true`)
+	require.Contains(t, w.Body.String(), `"deleted":false`)
+}
+
+// A deleted key is a normal row of the picker, and a deleted user leaves the
+// display columns empty instead of failing the audit query.
+func TestGuardEventsDegradeOnDeletedRows(t *testing.T) {
+	userID, keyID := int64(11), int64(4)
+	g := &fakeGuard{listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+		return []guard.AuditEvent{{ID: 1, UserID: &userID, APIKeyID: &keyID}}, 1, nil
+	}}
+	people := &fakeGuardPeople{resolve: func(_ context.Context, _ teamsvc.Actor, ids []int64) (*teamsvc.ResolvedNativeUsers, error) {
+		return &teamsvc.ResolvedNativeUsers{Resolved: []store.ResolvedNativeUser{}, Unknown: ids}, nil
+	}}
+	keys := &fakeGuardKeys{summaries: func(context.Context, []int64) (map[int64]store.KeySummary, error) {
+		return map[int64]store.KeySummary{4: {ID: 4, Name: "old", KeyPrefix: "sk-o****gone", UserID: 11, Deleted: true}}, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{people: people, keys: keys})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"user_display_name":""`)
+	require.Contains(t, w.Body.String(), `"user_email":""`)
+	require.Contains(t, w.Body.String(), `"team_name":""`)
+	require.Contains(t, w.Body.String(), `"api_key_name":"old"`)
+	require.Contains(t, w.Body.String(), `"api_key_prefix":"sk-o****gone"`)
+	// The soft-deleted key is still named, and the flag tells the UI to mark it.
+	require.Contains(t, w.Body.String(), `"api_key_deleted":true`)
+}
+
+// Without the key view the audit list still answers; the key columns are empty.
+func TestGuardEventsWithoutTheKeyView(t *testing.T) {
+	keyID := int64(4)
+	g := &fakeGuard{listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+		return []guard.AuditEvent{{ID: 1, APIKeyID: &keyID}}, 1, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"api_key_name":""`)
+	require.Contains(t, w.Body.String(), `"api_key_prefix":""`)
+
+	// The picker answers an empty list rather than a 500.
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"items":[]`)
+}
+
+// The picker's own filters: person_id wins over user_id, and a limit above 50 is
+// refused.
+func TestGuardAPIKeysFilters(t *testing.T) {
+	var got store.KeySearchFilter
+	var gotLimit int
+	keys := &fakeGuardKeys{search: func(_ context.Context, f store.KeySearchFilter, limit int) ([]store.KeySummary, error) {
+		got, gotLimit = f, limit
+		return nil, nil
+	}}
+	people := &fakeGuardPeople{nativeIDs: func(context.Context, teamsvc.Actor, int64) ([]int64, error) {
+		return []int64{11, 12}, nil
+	}}
+	r := guardTestAPIWith(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt", guardTestDeps{keys: keys, people: people})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?person_id=9&user_id=3&limit=50", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []int64{11, 12}, got.NativeUserIDs)
+	require.Equal(t, 50, gotLimit)
+
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?user_id=3", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []int64{3}, got.NativeUserIDs)
+	require.Equal(t, 20, gotLimit, "the default limit is 20")
+
+	for _, q := range []string{"?limit=51", "?limit=0", "?limit=abc", "?user_id=x", "?person_id=x"} {
+		w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys"+q, "")
+		require.Equal(t, http.StatusBadRequest, w.Code, q)
+		require.Contains(t, w.Body.String(), ReasonInvalidRequest, q)
+	}
+
+	// The search term is bounded like the user list's.
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?search="+url.QueryEscape(strings.Repeat("a", 101)), "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "invalid search")
+
+	// The bound is a character count, not a byte count: 34 Chinese characters are
+	// 102 bytes but well under 100 runes.
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?search="+url.QueryEscape(strings.Repeat("键", 34)), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// An exact id is its own field, ANDed with the rest.
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?api_key_id=42&user_id=3", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, int64(42), got.KeyID)
+	require.Equal(t, []int64{3}, got.NativeUserIDs)
+
+	for _, q := range []string{"?api_key_id=0", "?api_key_id=-1", "?api_key_id=x", "?api_key_id=1.5"} {
+		w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys"+q, "")
+		require.Equal(t, http.StatusBadRequest, w.Code, q)
+		require.Contains(t, w.Body.String(), "invalid api_key_id", q)
+	}
+
+	// A person that does not exist answers an empty list, not a 404.
+	people.nativeIDs = func(context.Context, teamsvc.Actor, int64) ([]int64, error) { return nil, nil }
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?person_id=9", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"items":[]`)
 }

@@ -178,3 +178,14 @@ func TestListEventsRejectsBadRange(t *testing.T) {
 	_, _, err = svc.ListEvents(t.Context(), guard.EventFilter{From: &from, To: &same}, guard.Page{})
 	require.ErrorIs(t, err, guard.ErrInvalidInput)
 }
+
+// The user-id set is bounded before the query, so a nil store is safe here. The
+// bound is the derived one: the handler caps the user_ids parameter at
+// MaxEventUserIDs and refuses a person_id above MaxEventUserIDsDerived.
+func TestListEventsRejectsTooManyUserIDs(t *testing.T) {
+	svc := guard.NewService(nil, nil, nil)
+
+	_, _, err := svc.ListEvents(t.Context(), guard.EventFilter{UserIDs: make([]int64, guard.MaxEventUserIDsDerived+1)}, guard.Page{})
+	require.ErrorIs(t, err, guard.ErrInvalidInput)
+	require.Contains(t, err.Error(), "user_ids")
+}

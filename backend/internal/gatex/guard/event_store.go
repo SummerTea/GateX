@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
 const eventCols = `id, request_id, source, api_key_id, user_id, group_id, protocol, endpoint, model,
@@ -157,7 +159,11 @@ func (s *Store) ListEvents(ctx context.Context, filter EventFilter, page Page) (
 	if filter.APIKeyID != nil {
 		add("api_key_id = $%d", *filter.APIKeyID)
 	}
-	if filter.UserID != nil {
+	if len(filter.UserIDs) > 0 {
+		// UserIDs wins over UserID: the caller asked for a set, and the two
+		// conditions would otherwise intersect into nothing.
+		add("user_id = ANY($%d)", pq.Array(filter.UserIDs))
+	} else if filter.UserID != nil {
 		add("user_id = $%d", *filter.UserID)
 	}
 	if filter.GroupID != nil {

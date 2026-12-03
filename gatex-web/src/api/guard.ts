@@ -385,6 +385,15 @@ export interface GuardEvent {
   latency_us: number
   snapshot_version: number
   created_at: string
+  /** 以下五项为服务端反查出来的可读名，查不到时为空串（不是 null）。 */
+  user_display_name: string
+  user_email: string
+  team_name: string
+  api_key_name: string
+  /** 形如 "sk-a****wxyz"：首 4 + **** + 末 4，不是完整 Key。 */
+  api_key_prefix: string
+  /** 该事件引用的 Key 已被软删：名称仍返回，UI 据此加「已删除」标记。 */
+  api_key_deleted: boolean
 }
 
 export interface GuardEventFilter {
@@ -395,10 +404,33 @@ export interface GuardEventFilter {
   data_level?: number | ''
   api_key_id?: number | ''
   user_id?: number | ''
+  /** 自然人 id（gatex_users.id）；服务端优先级 person_id > user_id。 */
+  person_id?: number | ''
   group_id?: number | ''
   /** RFC3339. */
   from?: string
   to?: string
+}
+
+/** GET /guard/api-keys 的一行：审计筛选用的 Key 摘要，只有前缀，没有完整 Key。 */
+export interface GuardAPIKeySummary {
+  id: number
+  name: string
+  key_prefix: string
+  user_id: number
+  group_id: number | null
+  deleted: boolean
+}
+
+export interface GuardAPIKeyFilter {
+  /** Key 名称模糊 / Key 前缀 / 纯数字 ID 精确。 */
+  search?: string
+  /** 精确到一条 Key，且包含已软删的（审计行仍引用它时可确认归属）。 */
+  api_key_id?: number
+  user_id?: number | ''
+  person_id?: number | ''
+  /** 默认 20，最大 50。 */
+  limit?: number
 }
 
 const clean = (p: object): Record<string, unknown> =>
@@ -512,6 +544,11 @@ export async function listEvents(f: GuardEventFilter, signal?: AbortSignal): Pro
 /** GET /guard/events/:id */
 export async function getEvent(id: number, signal?: AbortSignal): Promise<GuardEvent> {
   return (await http.get<GuardEvent>(`${A}/events/${id}`, { signal })).data
+}
+
+/** GET /guard/api-keys — 审计筛选用的 Key 候选（名称 / 前缀 / ID 搜索），只回前缀。 */
+export async function listGuardAPIKeys(f: GuardAPIKeyFilter, signal?: AbortSignal): Promise<{ items: GuardAPIKeySummary[] }> {
+  return (await http.get<{ items: GuardAPIKeySummary[] }>(`${A}/api-keys`, { params: clean(f), signal })).data
 }
 
 /** POST /guard/dry-run — evaluates against the live snapshot and writes no audit row. */

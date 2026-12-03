@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/session"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -119,6 +120,25 @@ func scopeOf(c *gin.Context) Scope {
 type ScopeStore interface {
 	GetActiveScopeByNativeUserID(ctx context.Context, nativeUserID int64) (*domain.MemberDetail, error)
 	GetTeamByCode(ctx context.Context, code string) (*domain.Team, error)
+}
+
+// GuardKeyLookup is the read-only API-key view the guard audit pages need.
+// *store.Store satisfies it.
+type GuardKeyLookup interface {
+	KeySummariesByIDs(ctx context.Context, ids []int64) (map[int64]store.KeySummary, error)
+	SearchKeys(ctx context.Context, f store.KeySearchFilter, limit int) ([]store.KeySummary, error)
+}
+
+// GuardPeople resolves the people behind the guard audit rows: the upstream user
+// ids of one person (the person_id filter) and the names of a page of upstream
+// user ids (the display columns). *teamsvc.Service satisfies it; the interface
+// exists so the handler tests can run without a database.
+type GuardPeople interface {
+	// NativeUserIDsByPerson returns every upstream user id ever attached to the
+	// person, purged members and deleted teams included, so the filter sees the
+	// same rows the display columns resolve names for.
+	NativeUserIDsByPerson(ctx context.Context, a teamsvc.Actor, gatexUserID int64) ([]int64, error)
+	ResolveNativeUsers(ctx context.Context, a teamsvc.Actor, ids []int64) (*teamsvc.ResolvedNativeUsers, error)
 }
 
 // NativeUsers loads upstream user rows.

@@ -20,17 +20,23 @@ import {
   getRulesSummary,
   getRuntime,
   listEvents,
+  listGuardAPIKeys,
   listKeyPolicies,
   listRules,
   listSnapshots,
   publishSnapshot,
   updatePolicy,
   updateRule,
+  type GuardAPIKeySummary,
+  type GuardEvent,
   type GuardPolicy,
   type GuardRule,
   type GuardRuntimeStatus
 } from '@/api/guard'
 import { listAccounts, type ProviderAccount } from '@/api/accounts'
+import { listUsers } from '@/api/admin'
+import GuardAPIKeySelect from '../guard/GuardAPIKeySelect.vue'
+import GuardUserSelect from '../guard/GuardUserSelect.vue'
 import GuardView from '../GuardView.vue'
 
 vi.mock('@/api/guard', async (importOriginal) => {
@@ -56,9 +62,16 @@ vi.mock('@/api/guard', async (importOriginal) => {
     getAccountCompliance: vi.fn(),
     updateAccountCompliance: vi.fn(),
     listEvents: vi.fn(),
+    listGuardAPIKeys: vi.fn(),
     getEvent: vi.fn(),
     dryRun: vi.fn()
   }
+})
+
+// 审计页的「用户」筛选会读用户列表；这里不关心候选，给空页即可。
+vi.mock('@/api/admin', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/admin')>()
+  return { ...actual, listUsers: vi.fn() }
 })
 
 // 合规 Tab 会读供应商账号列表；这里只关心账号合规属性，列表给一条即可。
@@ -80,6 +93,8 @@ const listEventsMock = vi.mocked(listEvents)
 const dryRunMock = vi.mocked(dryRun)
 const getAccountComplianceMock = vi.mocked(getAccountCompliance)
 const listAccountsMock = vi.mocked(listAccounts)
+const listGuardAPIKeysMock = vi.mocked(listGuardAPIKeys)
+const listUsersMock = vi.mocked(listUsers)
 
 /** 轮询到条件成立（不写死 sleep）。 */
 const waitFor = (fn: () => boolean) =>
@@ -187,6 +202,35 @@ const ruleOf = (over: Partial<GuardRule> = {}): GuardRule => ({
 
 const onePage = (items: GuardRule[]) => ({ items, total: items.length, page: 1, page_size: 20, pages: 1 })
 
+/** 审计事件行：只填断言关心的字段，其余给中性默认值。 */
+const eventOf = (over: Partial<GuardEvent> = {}): GuardEvent => ({
+  id: 1,
+  request_id: 'req-1',
+  source: 'gateway',
+  api_key_id: null,
+  user_id: null,
+  group_id: null,
+  protocol: 'openai',
+  endpoint: '/v1/chat/completions',
+  model: 'gpt-4o',
+  final_action: 'allow',
+  data_level: 1,
+  sensitive_content: false,
+  hit_count: 0,
+  hits: [],
+  input_excerpt: '',
+  latency_us: 1000,
+  snapshot_version: 7,
+  created_at: '2025-01-01T00:00:00Z',
+  user_display_name: '',
+  user_email: '',
+  team_name: '',
+  api_key_name: '',
+  api_key_prefix: '',
+  api_key_deleted: false,
+  ...over
+})
+
 /** 分段计数与词表分类卡的数据源。 */
 const summary = {
   by_type: {
@@ -235,6 +279,27 @@ async function pickLevel(selector: string, label: string): Promise<void> {
   await flushPromises()
 }
 
+/** 打开远程下拉并输入搜索词（防抖 300ms 后才 emit search，调用方自己 waitFor 选项）。 */
+async function searchSelect(selector: string, q: string): Promise<void> {
+  const trigger = $(`${selector} button[aria-haspopup="listbox"]`)
+  if (!trigger) throw new Error(`未找到下拉：${selector}`)
+  trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  await flushPromises()
+  const input = $<HTMLInputElement>('.select-dropdown-portal .select-search-input')
+  if (!input) throw new Error('未找到下拉的搜索框')
+  input.value = q
+  input.dispatchEvent(new Event('input'))
+  await flushPromises()
+}
+
+/** 点选下拉里指定文案的选项（下拉被 teleport 到 body）。 */
+async function clickOption(label: string): Promise<void> {
+  const option = $$('.select-dropdown-portal .select-option-label').find((el) => el.textContent?.trim() === label)
+  if (!option) throw new Error(`未找到选项：${label}`)
+  option.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  await flushPromises()
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
@@ -248,6 +313,8 @@ beforeEach(() => {
   listSnapshotsMock.mockResolvedValue(emptyPage)
   listKeyPoliciesMock.mockResolvedValue(emptyPage)
   listEventsMock.mockResolvedValue(emptyPage)
+  listGuardAPIKeysMock.mockResolvedValue({ items: [] })
+  listUsersMock.mockResolvedValue(emptyPage)
   listAccountsMock.mockResolvedValue(emptyPage)
   getAccountComplianceMock.mockResolvedValue({ account_id: 9, max_data_level: 1, is_internal: false, configured: false })
   publishMock.mockResolvedValue({
@@ -699,6 +766,140 @@ describe('GuardView: 审计页', () => {
     await w.find('[data-test=qf-search]').trigger('click')
     await flushPromises()
     expect(listEventsMock.mock.calls.length).toBe(before)
+  })
+
+  it('已软删 Key 在 owner 列带「已删除」标记，未删的不带', async () => {
+    listEventsMock.mockResolvedValue({
+      items: [
+        eventOf({ id: 1, api_key_id: 4, api_key_name: 'old', api_key_prefix: 'sk-o****gone', api_key_deleted: true }),
+        eventOf({ id: 2, api_key_id: 5, api_key_name: 'live', api_key_prefix: 'sk-l****live' })
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      pages: 1
+    })
+    const { w } = await mountGuard('/platform/guard?tab=events')
+    await waitFor(() => w.findAll('[data-test=guard-events-owner]').length === 2)
+
+    const owners = w.findAll('[data-test=guard-events-owner]')
+    expect(owners[0].text()).toContain('old')
+    expect(owners[0].text()).toContain('已删除')
+    expect(owners[1].text()).toContain('live')
+    expect(owners[1].text()).not.toContain('已删除')
+  })
+})
+
+describe('GuardView: 审计筛选的换人与 ID 空间', () => {
+  const keyOf = (id: number): GuardAPIKeySummary => ({
+    id,
+    name: `Key ${id}`,
+    key_prefix: 'sk-a***wxyz',
+    user_id: 9,
+    group_id: null,
+    deleted: false
+  })
+
+  /** 前 20 条里没有已选 Key，只有精确查询（limit 1）才查得到。 */
+  const onlyExactHit = (hit: GuardAPIKeySummary | null) =>
+    listGuardAPIKeysMock.mockImplementation(async (f) => ({ items: f.limit === 1 && hit ? [hit] : [] }))
+
+  it('已选 Key 排在 20 名之外但归属确认查得到时不清空', async () => {
+    onlyExactHit(keyOf(42))
+    const w = mountReal(GuardAPIKeySelect, { props: { modelValue: 42, personId: 1 } })
+    await flushPromises()
+
+    await w.setProps({ personId: 2 })
+    await flushPromises()
+
+    expect(listGuardAPIKeysMock).toHaveBeenLastCalledWith({ api_key_id: 42, person_id: 2, limit: 1 }, expect.anything())
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('已软删的已选 Key 仍保留（api_key_id 精确查不过滤 deleted_at）', async () => {
+    onlyExactHit({ ...keyOf(42), name: 'Old', deleted: true })
+    const w = mountReal(GuardAPIKeySelect, { props: { modelValue: 42, personId: 1 } })
+    await flushPromises()
+
+    await w.setProps({ personId: 2 })
+    await flushPromises()
+
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+    // 唯一一条就是它本身，文案按它刷新（带「已删除」标记）。
+    expect(w.find('[data-test=guard-events-filter-api-key]').text()).toContain('Old')
+    expect(w.find('[data-test=guard-events-filter-api-key]').text()).toContain('已删除')
+  })
+
+  it('归属确认查不到才清空', async () => {
+    onlyExactHit(null)
+    const w = mountReal(GuardAPIKeySelect, { props: { modelValue: 42, personId: 1 } })
+    await flushPromises()
+
+    await w.setProps({ personId: 2 })
+    await flushPromises()
+
+    expect(w.emitted('update:modelValue')).toEqual([[null]])
+  })
+
+  it('切到裸 user ID 筛选（personId 为空）时保留选择，也不发确认查询', async () => {
+    listGuardAPIKeysMock.mockResolvedValue({ items: [] })
+    const w = mountReal(GuardAPIKeySelect, { props: { modelValue: 42, personId: 1 } })
+    await flushPromises()
+
+    await w.setProps({ personId: '' })
+    await flushPromises()
+
+    expect(listGuardAPIKeysMock.mock.calls.some(([f]) => f.limit === 1)).toBe(false)
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('重置后清掉手输标记：换人时不再豁免归属确认', async () => {
+    onlyExactHit(keyOf(42))
+    const w = mountReal(GuardAPIKeySelect, { props: { modelValue: null, personId: 1 } })
+    await flushPromises()
+
+    // 搜纯数字 → 出现「按 Key ID 精确筛选」，选中它（手输值，不参与自动清空）。
+    await searchSelect('[data-test=guard-events-filter-api-key]', '42')
+    await waitFor(() => $$('.select-dropdown-portal .select-option-label').some((el) => el.textContent?.trim() === '按 Key ID 42 精确筛选'))
+    await clickOption('按 Key ID 42 精确筛选')
+    expect(w.emitted('update:modelValue')).toEqual([[42]])
+
+    // 父组件先回填 42，再点重置置 null。
+    await w.setProps({ modelValue: 42 })
+    await flushPromises()
+    await w.setProps({ modelValue: null })
+    await flushPromises()
+
+    // 值为空时换人不该发归属确认查询。
+    await w.setProps({ personId: 2 })
+    await flushPromises()
+    expect(listGuardAPIKeysMock.mock.calls.some(([f]) => f.limit === 1)).toBe(false)
+
+    // 值再被回填（例如从 URL 还原）时已不是手输值，换人必须确认归属。
+    await w.setProps({ modelValue: 42 })
+    await flushPromises()
+    await w.setProps({ personId: 3 })
+    await flushPromises()
+    expect(listGuardAPIKeysMock).toHaveBeenLastCalledWith({ api_key_id: 42, person_id: 3, limit: 1 }, expect.anything())
+  })
+
+  it('上游用户 ID 选项与自然人选项的文案分开', async () => {
+    listUsersMock.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
+    const w = mountReal(GuardUserSelect, { props: { modelValue: 'user:9' } })
+    await flushPromises()
+    // 兜底文案写死「上游用户」，不跟自然人混成一个「用户」。
+    expect(w.find('[data-test=guard-events-filter-user]').text()).toContain('上游用户 #9')
+
+    await w.find('[data-test=guard-events-filter-user] button[aria-haspopup="listbox"]').trigger('click')
+    await flushPromises()
+    const input = $<HTMLInputElement>('.select-dropdown-portal .select-search-input')!
+    input.value = '9'
+    input.dispatchEvent(new Event('input'))
+    // 远程搜索防抖 300ms 后才 emit('search')；已选值就是 user:9，所以下拉里只有这一条。
+    const optionLabels = () => $$('.select-dropdown-portal .select-option-label').map((el) => el.textContent?.trim() ?? '')
+    await waitFor(() => optionLabels().some((l) => l.includes('精确筛选')))
+
+    expect(optionLabels()).toEqual(['按上游用户 ID 9 精确筛选（非自然人）'])
   })
 })
 

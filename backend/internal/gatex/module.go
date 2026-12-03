@@ -388,7 +388,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, RequestLogEnabled: m.requestLogEnabled,
 		RequestLogRetention: m.retentionStore, SystemSettings: sys, Catalog: m.Catalog,
 		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants,
-		Guard: guardAdmin(m.Guard)})
+		Guard: guardAdmin(m.Guard), GuardKeys: st, GuardPeople: team})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}

@@ -7,6 +7,16 @@
     <CardHeader :title="t('guard.events.title')" :subtitle="t('guard.events.subtitle')" class="!mb-0" />
 
     <QueryFilter @search="search" @reset="reset">
+      <QueryField :label="t('guard.events.filter.user')" :active="filters.personID !== null || filters.userID !== null">
+        <template #default="{ id }">
+          <GuardUserSelect :id="id" v-model="userFilterValue" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('guard.events.filter.apiKey')" :active="filters.apiKeyID !== null">
+        <template #default="{ id }">
+          <GuardAPIKeySelect :id="id" v-model="filters.apiKeyID" :person-id="filters.personID ?? ''" />
+        </template>
+      </QueryField>
       <QueryField :label="t('guard.events.filter.requestID')">
         <template #default="{ id }">
           <GxInput :id="id" v-model="filters.requestID" autocomplete="off" data-test="guard-events-filter-request-id" />
@@ -15,11 +25,6 @@
       <QueryField :label="t('guard.events.filter.action')">
         <template #default="{ id }">
           <GxSelect :id="id" :model-value="filters.action" :options="actionOptions" :searchable="false" :aria-label="t('guard.events.filter.action')" data-test="guard-events-filter-action" @update:model-value="(value) => (filters.action = String(value ?? '') as Action | '')" />
-        </template>
-      </QueryField>
-      <QueryField :label="t('guard.events.filter.range')" :active="rangeDeviates">
-        <template #default="{ id }">
-          <GxDateRangePicker :id="id" v-model:start-date="rangeStart" v-model:end-date="rangeEnd" data-test="guard-events-filter-range" />
         </template>
       </QueryField>
       <QueryField :label="t('guard.events.filter.dataLevel')" :active="filters.dataLevel !== ''">
@@ -35,18 +40,11 @@
           />
         </template>
       </QueryField>
-      <template #more>
-        <QueryField :label="t('guard.events.filter.apiKeyID')" :active="filters.apiKeyID !== ''">
-          <template #default="{ id }">
-            <GxInput :id="id" v-model="apiKeyIDModel" type="number" inputmode="numeric" min="1" step="1" data-test="guard-events-filter-api-key" />
-          </template>
-        </QueryField>
-        <QueryField :label="t('guard.events.filter.userID')" :active="filters.userID !== ''">
-          <template #default="{ id }">
-            <GxInput :id="id" v-model="userIDModel" type="number" inputmode="numeric" min="1" step="1" data-test="guard-events-filter-user" />
-          </template>
-        </QueryField>
-      </template>
+      <QueryField :label="t('guard.events.filter.range')" :active="rangeDeviates">
+        <template #default="{ id }">
+          <GxDateRangePicker :id="id" v-model:start-date="rangeStart" v-model:end-date="rangeEnd" data-test="guard-events-filter-range" />
+        </template>
+      </QueryField>
     </QueryFilter>
 
     <p v-if="rangeError" class="gx-form-error" data-test="guard-events-filter-range-error">
@@ -58,9 +56,28 @@
         <template #cell-created_at="{ row }">
           <span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span>
         </template>
+        <template #cell-owner="{ row }">
+          <!-- 上行「谁」，下行「用哪把 Key」：两行都靠上对齐，行高只由这两行决定（不加额外间距）。 -->
+          <div v-if="row.user_display_name || row.user_id !== null || row.api_key_name || row.api_key_id !== null" class="min-w-0 max-w-[240px]" data-test="guard-events-owner">
+            <div v-if="row.user_display_name || row.user_id !== null" class="flex min-w-0 items-baseline gap-1">
+              <span class="truncate font-medium text-fg">{{ row.user_display_name || `#${row.user_id}` }}</span>
+              <span v-if="row.user_email" class="truncate text-caption text-fg-muted">{{ row.user_email }}</span>
+            </div>
+            <div v-if="row.api_key_name || row.api_key_id !== null" class="flex min-w-0 items-baseline gap-1">
+              <span class="truncate text-fg">{{ row.api_key_name || `#${row.api_key_id}` }}</span>
+              <span v-if="row.api_key_deleted" class="shrink-0 text-caption text-fg-muted">{{ t('guard.events.filter.apiKeyDeleted') }}</span>
+              <code v-if="row.api_key_prefix" class="truncate font-mono text-caption text-fg-muted">{{ row.api_key_prefix }}</code>
+            </div>
+          </div>
+          <span v-else class="text-fg-muted">{{ t('guard.common.none') }}</span>
+        </template>
         <template #cell-source="{ row }">{{ t(`guard.events.sources.${row.source}`) }}</template>
-        <template #cell-protocol="{ row }">{{ protocolLabel(row.protocol) }}</template>
-        <template #cell-endpoint="{ row }">{{ row.endpoint }}</template>
+        <template #cell-endpoint="{ row }">
+          <div class="min-w-0 max-w-[280px]" data-test="guard-events-endpoint">
+            <p class="text-caption text-fg-muted">{{ protocolLabel(row.protocol) }}</p>
+            <p class="whitespace-normal break-all font-mono text-body text-fg">{{ row.endpoint }}</p>
+          </div>
+        </template>
         <template #cell-final_action="{ row }">
           <GxTag :tone="actionTone(row.final_action)">{{ t(`guard.enums.action.${row.final_action}`) }}</GxTag>
         </template>
@@ -71,7 +88,6 @@
           {{ row.sensitive_content ? t('guard.common.yes') : t('guard.common.no') }}
         </template>
         <template #cell-hit_count="{ row }"><span class="tabular-nums">{{ row.hit_count }}</span></template>
-        <template #cell-latency_us="{ row }"><span class="tabular-nums">{{ formatNumber(row.latency_us) }}</span></template>
         <template #cell-actions="{ row }">
           <GxButton variant="link" size="sm" data-test="guard-events-detail" @click="openDetail(row as GuardEvent)">
             {{ t('guard.events.detail') }}
@@ -108,7 +124,21 @@
             <dl class="grid grid-cols-1 gap-2 md:grid-cols-2">
               <div v-for="item in requestMeta" :key="item.label" class="min-w-0">
                 <dt class="text-caption text-fg-muted">{{ item.label }}</dt>
-                <dd class="break-all text-body text-fg">{{ item.value }}</dd>
+                <dd class="break-all text-body text-fg">
+                  <span v-if="item.requestId" class="flex min-w-0 items-center gap-1">
+                    <RouterLink
+                      :to="usageLinkOf(item.requestId, detail.event?.created_at)"
+                      class="min-w-0 truncate text-link hover:text-link-hover"
+                      :title="t('guard.events.drawer.toUsage')"
+                      data-test="guard-events-drawer-request-link"
+                    >
+                      {{ item.value }}
+                    </RouterLink>
+                    <CopyButton :value="item.requestId" :label="t('guard.events.drawer.copyRequestID')" />
+                  </span>
+                  <span v-else>{{ item.value }}</span>
+                  <span v-if="item.sub" class="block text-caption text-fg-muted">{{ item.sub }}</span>
+                </dd>
               </div>
             </dl>
           </section>
@@ -163,6 +193,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import {
   ACTIONS,
   DATA_LEVELS,
@@ -187,7 +218,10 @@ import {
   GxTag,
   type Column
 } from '@/components/base'
-import { CardHeader, QueryField, QueryFilter, TableEmpty, formatDateTime, formatNumber } from '@/components/house'
+import { CardHeader, CopyButton, QueryField, QueryFilter, TableEmpty, formatDateTime, formatNumber } from '@/components/house'
+import { displayRequestId, usageLinkOf } from '../ops/usageLink'
+import GuardAPIKeySelect from './GuardAPIKeySelect.vue'
+import GuardUserSelect from './GuardUserSelect.vue'
 
 /**
  * 安全审计：GET /guard/events 与 GET /guard/events/:id。
@@ -218,30 +252,37 @@ function categoryLabel(category: string): string {
   return te(key) ? t(key) : category
 }
 
-/** 只保留数字：数字输入框可能被粘贴或输入法带出非数字字符。 */
-const digitsOnly = (value: string): string => value.replace(/\D/g, '')
-
 const pad = (n: number): string => String(n).padStart(2, '0')
 const formatDay = (date: Date): string => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 
+/**
+ * 三个身份筛选互斥地落在两个服务端字段上：选中自然人写 person_id（服务端优先），手输 ID 写 user_id。
+ * 空值一律用 null，`clean()` 会把它们剔出 query。
+ */
 const filters = reactive({
   requestID: '',
   action: '' as Action | '',
   dataLevel: '',
-  apiKeyID: '',
-  userID: ''
+  personID: null as number | null,
+  userID: null as number | null,
+  apiKeyID: null as number | null
 })
 
-const apiKeyIDModel = computed({
-  get: () => filters.apiKeyID,
-  set: (value: string) => {
-    filters.apiKeyID = digitsOnly(value)
-  }
-})
-const userIDModel = computed({
-  get: () => filters.userID,
-  set: (value: string) => {
-    filters.userID = digitsOnly(value)
+/** 用户选择器的值：`person:<id>` / `user:<id>`，拆回上面两个字段。 */
+const userFilterValue = computed<string | null>({
+  get: () => {
+    if (filters.personID !== null) return `person:${filters.personID}`
+    if (filters.userID !== null) return `user:${filters.userID}`
+    return null
+  },
+  set: (value) => {
+    filters.personID = null
+    filters.userID = null
+    if (!value) return
+    const id = Number(value.slice(value.indexOf(':') + 1))
+    if (!Number.isInteger(id) || id <= 0) return
+    if (value.startsWith('person:')) filters.personID = id
+    else if (value.startsWith('user:')) filters.userID = id
   }
 })
 
@@ -271,8 +312,9 @@ const filtered = computed(
     !!filters.requestID ||
     filters.action !== '' ||
     filters.dataLevel !== '' ||
-    filters.apiKeyID !== '' ||
-    filters.userID !== '' ||
+    filters.apiKeyID !== null ||
+    filters.personID !== null ||
+    filters.userID !== null ||
     rangeDeviates.value
 )
 
@@ -280,7 +322,7 @@ const actionOptions = computed(() => [
   { value: '', label: t('guard.events.filter.all') },
   ...ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
 ])
-/** 密级筛选：简短中文标签，避免把「更多」面板撑宽。 */
+/** 密级筛选：简短中文标签，避免把筛选栏撑宽。 */
 const levelOptions = computed(() => [
   { value: '', label: t('guard.events.filter.all') },
   ...DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelShort.${level}`) }))
@@ -295,16 +337,19 @@ const error = ref('')
 /** 只有最新一次请求可以写状态。 */
 let seq = 0
 
+/**
+ * 9 列：协议与入口合成一列（省一列给「用户 / API Key」），耗时只在详情抽屉里看，
+ * 避免 11 列在 1280px 下横向滚动。
+ */
 const columns = computed<Column[]>(() => [
   { key: 'created_at', label: t('guard.events.columns.createdAt') },
+  { key: 'owner', label: t('guard.events.columns.owner') },
   { key: 'source', label: t('guard.events.columns.source') },
-  { key: 'protocol', label: t('guard.events.columns.protocol') },
-  { key: 'endpoint', label: t('guard.events.columns.endpoint') },
+  { key: 'endpoint', label: t('guard.events.columns.protocolEndpoint') },
   { key: 'final_action', label: t('guard.events.columns.action') },
   { key: 'data_level', label: t('guard.events.columns.level') },
   { key: 'sensitive_content', label: t('guard.events.columns.sensitive') },
   { key: 'hit_count', label: t('guard.events.columns.hitCount') },
-  { key: 'latency_us', label: t('guard.events.columns.latency') },
   { key: 'actions', label: t('guard.events.columns.actions') }
 ])
 
@@ -330,8 +375,9 @@ async function load(): Promise<void> {
       request_id: filters.requestID.trim(),
       final_action: filters.action,
       data_level: filters.dataLevel === '' ? '' : Number(filters.dataLevel),
-      api_key_id: filters.apiKeyID === '' ? '' : Number(filters.apiKeyID),
-      user_id: filters.userID === '' ? '' : Number(filters.userID),
+      api_key_id: filters.apiKeyID ?? '',
+      person_id: filters.personID ?? '',
+      user_id: filters.userID ?? '',
       from: new Date(`${rangeStart.value}T00:00:00`).toISOString(),
       to: new Date(`${rangeEnd.value}T23:59:59.999`).toISOString()
     })
@@ -357,8 +403,9 @@ function reset(): void {
   filters.requestID = ''
   filters.action = ''
   filters.dataLevel = ''
-  filters.apiKeyID = ''
-  filters.userID = ''
+  filters.apiKeyID = null
+  filters.personID = null
+  filters.userID = null
   rangeStart.value = formatDay(initialStart)
   rangeEnd.value = formatDay(initialEnd)
   search()
@@ -395,23 +442,46 @@ async function openDetail(row: GuardEvent): Promise<void> {
   }
 }
 
-const requestMeta = computed<Array<{ label: string; value: string }>>(() => {
+/** 详情抽屉「请求信息」的一项：`sub` 是第二行小字，`requestId` 有值时该行渲染成跳转 + 复制。 */
+interface RequestMetaItem {
+  label: string
+  value: string
+  sub?: string
+  requestId?: string
+}
+
+/**
+ * 「名称 + ID」双行：上行名称（查不到名称时回落 `#ID`），下行 `#ID · 附加信息`（邮箱 / Key 前缀）。
+ * 名称与 ID 都没有时只显示占位符，不编造。
+ */
+function identityMeta(name: string, id: number | null, extra: string): { value: string; sub: string } {
+  const tag = id === null ? '' : `#${id}`
+  if (!name) return { value: tag || t('guard.common.none'), sub: extra }
+  return { value: name, sub: [tag, extra].filter(Boolean).join(' · ') }
+}
+
+const requestMeta = computed<RequestMetaItem[]>(() => {
   const event = detail.event
   if (!event) return []
+  const user = identityMeta(event.user_display_name, event.user_id, event.user_email)
+  // A soft-deleted key keeps its name, so the deleted marker rides along in the sub line.
+  const keyExtra = [event.api_key_prefix, event.api_key_deleted ? t('guard.events.filter.apiKeyDeleted') : '']
+    .filter(Boolean)
+    .join(' · ')
+  const apiKey = identityMeta(event.api_key_name, event.api_key_id, keyExtra)
   return [
-    { label: t('guard.events.drawer.requestID'), value: event.request_id },
+    {
+      label: t('guard.events.drawer.requestID'),
+      value: displayRequestId(event.request_id),
+      requestId: event.request_id
+    },
     { label: t('guard.events.drawer.source'), value: t(`guard.events.sources.${event.source}`) },
     { label: t('guard.events.drawer.protocol'), value: protocolLabel(event.protocol) },
     { label: t('guard.events.drawer.endpoint'), value: event.endpoint },
     { label: t('guard.events.drawer.model'), value: event.model || t('guard.common.none') },
-    {
-      label: t('guard.events.drawer.apiKeyID'),
-      value: event.api_key_id === null ? t('guard.common.none') : String(event.api_key_id)
-    },
-    {
-      label: t('guard.events.drawer.userID'),
-      value: event.user_id === null ? t('guard.common.none') : String(event.user_id)
-    },
+    { label: t('guard.events.drawer.user'), value: user.value, sub: user.sub },
+    { label: t('guard.events.drawer.team'), value: event.team_name || t('guard.common.none') },
+    { label: t('guard.events.drawer.apiKey'), value: apiKey.value, sub: apiKey.sub },
     {
       label: t('guard.events.drawer.groupID'),
       value: event.group_id === null ? t('guard.common.none') : String(event.group_id)

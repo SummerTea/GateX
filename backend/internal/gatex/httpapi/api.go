@@ -104,6 +104,12 @@ type Deps struct {
 	// Guard is the enterprise security guard's admin surface. Optional: without
 	// it the /admin/guard routes are not mounted.
 	Guard GuardAdmin
+	// GuardKeys is the read-only API-key view of the guard audit pages. Optional:
+	// nil degrades to "#ID" in the UI.
+	GuardKeys GuardKeyLookup
+	// GuardPeople resolves a person's memberships for the guard audit filters.
+	// Optional: nil makes person_id answer an empty page.
+	GuardPeople GuardPeople
 }
 
 // API registers the GateX routes.

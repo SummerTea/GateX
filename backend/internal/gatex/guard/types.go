@@ -612,9 +612,12 @@ type EventFilter struct {
 	DataLevel   *int16
 	APIKeyID    *int64
 	UserID      *int64
-	GroupID     *int64
-	From        *time.Time
-	To          *time.Time
+	// UserIDs narrows to any of these upstream user ids. When non-empty it wins
+	// over UserID.
+	UserIDs []int64
+	GroupID *int64
+	From    *time.Time
+	To      *time.Time
 }
 
 // NormalizePattern is the canonical form a pattern is stored in. keyword and

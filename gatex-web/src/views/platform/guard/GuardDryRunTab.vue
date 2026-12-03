@@ -33,12 +33,14 @@
           <GxInput
             v-model="item.filename"
             :label="t('guard.dryRun.filename')"
+            :placeholder="t('guard.dryRun.filenamePlaceholder')"
             :disabled="submitting"
             :data-test="`guard-dry-run-attachment-filename-${index}`"
           />
           <GxInput
             v-model="item.mime_type"
             :label="t('guard.dryRun.mimeType')"
+            :placeholder="t('guard.dryRun.mimeTypePlaceholder')"
             :disabled="submitting"
             :data-test="`guard-dry-run-attachment-mime-${index}`"
           />
@@ -169,7 +171,7 @@
           <GxDataTable :columns="hitColumns" :data="hits" :column-settings="false">
             <template #cell-rule="{ row }">{{ row.rule_name }}</template>
             <template #cell-type="{ row }">{{ t(`guard.enums.ruleType.${row.rule_type}`) }}</template>
-            <template #cell-category="{ row }">{{ row.category }}</template>
+            <template #cell-category="{ row }">{{ categoryLabel(row.category) }}</template>
             <template #cell-action="{ row }">
               <GxTag :tone="actionTone(row.action)">{{ t(`guard.enums.action.${row.action}`) }}</GxTag>
             </template>
@@ -219,7 +221,7 @@ import { copyText, formatNumber } from '@/components/house'
  * 在线演练：POST /guard/dry-run 用当前生效的快照评估一段文本与附件，不写审计行。
  * 输入上限与后端一致（MAX_DRY_RUN_TEXT / MAX_DRY_RUN_ATTACHMENTS），超限在本地就截断，不发请求。
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const toast = useToast()
 
 /** 动作的语义色：放行绿、影子灰、告警黄、遮挡品牌色、硬过滤与阻断红。 */
@@ -232,6 +234,12 @@ const ACTION_TONES: Record<Action, 'neutral' | 'brand' | 'success' | 'warning' |
   block: 'danger'
 }
 const actionTone = (action: Action) => ACTION_TONES[action] ?? 'neutral'
+
+/** 分类是自由文本（词表导入写 content_* 系列），未知分类回退显示原值。 */
+function categoryLabel(category: string): string {
+  const key = `guard.enums.category.${category}`
+  return te(key) ? t(key) : category
+}
 
 /** 只保留数字：数字输入框可能被粘贴或输入法带出非数字字符。 */
 const digitsOnly = (value: string): string => value.replace(/\D/g, '')

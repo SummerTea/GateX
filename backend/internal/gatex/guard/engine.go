@@ -62,6 +62,9 @@ func (s *Service) Stop(ctx context.Context) {
 	if s.fc != nil {
 		s.fc.Stop()
 	}
+	if s.ownCacheRedis != nil {
+		_ = s.ownCacheRedis.Close()
+	}
 	s.rt.Stop(ctx)
 }
 

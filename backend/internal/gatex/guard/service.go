@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Service is the admin-facing layer over the guard DAO. It owns the invariants
@@ -35,6 +37,9 @@ type Service struct {
 	// fc remembers the fields a previous request already proved clean, so a
 	// multi-turn conversation does not re-scan its whole history on every turn.
 	fc *FieldCache
+	// ownCacheRedis is the cache's private client when the shared one does not
+	// honour context deadlines. It is closed by Stop.
+	ownCacheRedis *redis.Client
 }
 
 // NewService builds a Service. accounts and keys are optional ports: a
@@ -56,7 +61,20 @@ func NewService(st *Store, accounts AccountStore, keys APIKeyLookup, opts ...Run
 	// The cache shares the runtime's Redis and logger: without a broker it
 	// degrades to the in-process L1, which is the whole benefit for a single
 	// instance deployment.
-	svc.fc = NewFieldCache(FieldCacheOptions{Redis: o.Redis, Logger: o.Logger})
+	//
+	// It needs a client that honours context deadlines. Upstream's shared client
+	// leaves ContextTimeoutEnabled off, so L2ReadTimeout would not cut a blocked
+	// read short and a slow Redis could stall the request path for the client's
+	// own read timeout (3s by default). Clone the options the way the rate
+	// limiter does, and close the clone in Stop.
+	cacheRedis := o.Redis
+	if o.Redis != nil && !o.Redis.Options().ContextTimeoutEnabled {
+		ro := *o.Redis.Options()
+		ro.ContextTimeoutEnabled = true
+		svc.ownCacheRedis = redis.NewClient(&ro)
+		cacheRedis = svc.ownCacheRedis
+	}
+	svc.fc = NewFieldCache(FieldCacheOptions{Redis: cacheRedis, Logger: o.Logger})
 	return svc
 }
 

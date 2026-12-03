@@ -210,6 +210,7 @@
                   data-test="guard-policy-attachment-action"
                   @update:model-value="(v) => (draft.attachment_config.action = v as Action)"
                 />
+                <p class="gx-form-help">{{ t('guard.policy.attachmentActionHint') }}</p>
               </div>
               <GxInput
                 id="guard-policy-attachment-level"
@@ -464,9 +465,9 @@ const failModeOptions = computed<SelectOption[]>(() => [
   { value: 'fail_open', label: t('guard.runtime.failOpen') },
   { value: 'fail_closed', label: t('guard.runtime.failClosed') }
 ])
-/** 敏感处置只有三种；标签走 guard.enums.action，与规则表共用一套中文名。 */
+/** 敏感处置三选一：审计是固定前提，文案只区分对流量的路由与拦截动作，避免与规则表里的「放行并记录」混淆。 */
 const sensitiveActionOptions = computed<SelectOption[]>(() =>
-  SENSITIVE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+  SENSITIVE_ACTIONS.map((action) => ({ value: action, label: t(`guard.policy.sensitiveActions.${action}`) }))
 )
 
 /** GxInput 只回传字符串：统一转成整数并校验区间，null 表示不合法。 */

@@ -177,6 +177,7 @@
           max="7"
           step="1"
           :label="t('guard.compliance.keyForm.defaultLevel')"
+          :hint="t('guard.compliance.keyForm.defaultLevelHint')"
           data-test="guard-compliance-key-form-level"
         />
         <div>

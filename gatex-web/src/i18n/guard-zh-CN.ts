@@ -83,7 +83,8 @@ export default {
     policy: {
       title: '全局策略',
       subtitle: '总开关、分级阈值、附件识别与审计参数',
-      quickStart: '快速上手：1. 开启安全防护 → 2. 勾选规则与词表 → 3. 点击右上角「发布生效」',
+      quickStart:
+        '快速上手：1. 开启安全防护并保存（立即生效）→ 2. 在「规则与词表」勾选需要启用的规则 → 3. 点击右上角「发布生效」让规则上线',
       quickStartDismiss: '不再提示',
       common: '常用配置',
       commonSubtitle: '控制网关入站检测的核心开关，保存后立即生效',
@@ -100,14 +101,21 @@ export default {
       piiEnabledHint: '关闭后跳过全部内置个人隐私（PII）识别器；密钥类不受影响。',
       grading: '分级与合规联动',
       threshold: '敏感等级阈值',
-      thresholdHint: '命中密级达到或超过该值时，将触发上方常用配置中的「敏感默认动作」。',
-      defaultAction: '敏感默认动作',
+      thresholdHint: '命中密级达到或超过该值时，将触发上方常用配置中的「敏感请求兜底动作」。',
+      defaultAction: '敏感请求兜底动作',
       defaultActionHint:
-        '限定内网合规账号：仅适用于公网+内网混合部署（无达标账号时将拒绝请求）；阻断：直接拒绝；放行并记录：不拦截不改写，仅写入审计日志并在响应头透出（纯内网部署建议选此项或阻断）。',
+        '遵循从严取重：若命中的规则本身已配「阻断」，则直接阻断，不会被此项放行。此项仅对达到敏感密级（默认 ≥ L4）但规则未阻断的请求生效，且全部 100% 写入审计并透出响应头。纯内网部署建议选「正常放行（不限账号）」或「直接阻断」。',
+      sensitiveActions: {
+        hard_filter: '仅放行至内网合规账号',
+        warn: '正常放行（不限账号）',
+        block: '直接阻断'
+      },
       recalculate: '遮挡后重新评估等级',
-      recalculateHint: '仅当命中被完整替换（replace）时，遮挡后的文本才不再计入等级。',
+      recalculateHint:
+        '开启后，采用「整体替换」彻底脱敏的命中项不再计入密级（例如身份证替换为 *** 后可降级放行公网模型）；「保留前 3 后 4」等部分遮挡仍保留原密级。',
       headerLevelEnabled: '信任请求头密级',
-      headerLevelEnabledHint: '开启后，网关读取下方请求头里的 1–7 级作为请求密级。',
+      headerLevelEnabledHint:
+        '开启后读取请求头中的 1–7 级参与定级（只升不降，无法用于降级绕过）；仅建议在内网可信上游透传密级时开启。',
       headerLevelName: '请求头名称',
       attachment: '附件识别',
       attachmentEnabled: '启用附件识别',
@@ -117,6 +125,7 @@ export default {
       extensions: '扩展名',
       extensionsHint: '例如 pdf、docx、xlsx，回车添加。',
       attachmentAction: '附件动作',
+      attachmentActionHint: '命中附件同样遵循「从严取重」：取附件动作、文本规则动作与敏感兜底动作中最严的一项。',
       attachmentLevel: '附件密级',
       block: '阻断响应',
       blockStatus: 'HTTP 状态码',
@@ -124,7 +133,8 @@ export default {
       blockMessage: '阻断提示文案',
       audit: '审计与保留期',
       sampleRate: '审计采样率',
-      sampleRateHint: '设为 0 时不记录纯净放行请求原文；命中请求始终 100% 记录。',
+      sampleRateHint:
+        '仅控制「未命中任何规则的放行请求」抽样保留前 256 字用于漏报排查（默认 100%）；若要求严格零原文落库请设为 0。命中请求始终 100% 记录（且已脱敏）。',
       retentionDays: '审计保留天数',
       retentionDaysHint: '1–3650 天，默认 90 天。',
       save: '保存配置',
@@ -220,7 +230,8 @@ export default {
       maskReplacementHint: '仅「替换」样式生效，留空默认 ***。',
       dataLevel: '密级',
       priority: '优先级',
-      priorityHint: '数值越小优先级越高。',
+      priorityHint:
+        '数值越小优先级越高；仅在多条「遮挡」规则命中重叠文本时决定采用哪条样式，不影响「阻断优先」的仲裁原则。',
       enabled: '启用',
       remark: '备注',
       save: '保存',
@@ -268,7 +279,8 @@ export default {
     },
     dryRun: {
       title: '在线演练',
-      subtitle: '用当前生效的快照试跑一段文本，不写审计日志',
+      subtitle:
+        '基于当前「已发布生效」的快照试跑，不写审计日志；若刚修改过规则或词表，请先点击「发布生效」再演练。',
       input: '测试输入',
       text: '测试文本',
       textHint: '最多 256 KiB。',
@@ -333,6 +345,7 @@ export default {
         apiKeyID: 'API Key ID',
         apiKeyIDHint: '编辑时不可修改。',
         defaultLevel: '默认密级',
+        defaultLevelHint: '作为该 Key 所有请求的最低起步密级（只升不降；例如高密业务专属 Key 可设为 L5 强制走内网）。',
         exemptMode: '豁免模式',
         categories: '豁免分类',
         categoriesHint: '点击下方常用分类快捷添加，或输入自定义分类标识后回车。',

@@ -192,6 +192,14 @@ var errTable = []errEntry{
 	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code", kind: kindWithData},
+	// Aliases (映射): data.field "aliases" (or "model_id"), data.alias, data.reason
+	// and, for a conflict, data.conflict_with. After ErrCodeTaken: a code taken
+	// by an alias is a code error.
+	{err: catalog.ErrAliasConflict, status: http.StatusConflict, reason: "GATEX_ALIAS_CONFLICT", msg: "the alias is already a name of another model, or a variant of one with other access", kind: kindWithData},
+	{err: catalog.ErrAliasInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_INVALID", msg: "invalid alias", kind: kindWithData},
+	{err: catalog.ErrAliasTargetInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_TARGET_INVALID", msg: "an alias must point to an existing standard model", kind: kindWithData},
+	{err: catalog.ErrAliasNotFound, status: http.StatusNotFound, reason: "GATEX_ALIAS_NOT_FOUND", msg: "alias not found"},
+	{err: catalog.ErrAliasStale, status: http.StatusConflict, reason: "GATEX_ALIAS_CHANGED", msg: "the alias was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeLocked, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_LOCKED", msg: "code and platform cannot change after the model was published"},
 	{err: catalog.ErrVersionFrozen, status: http.StatusConflict, reason: "GATEX_MODEL_VERSION_FROZEN", msg: "the version was published in the meantime; reload and try again"},
 	// Source errors carry data.account_id (the row they are about); checked

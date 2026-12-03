@@ -1086,6 +1086,7 @@ export default {
       actualCost: '实际费用',
       firstToken: '首 Token 延迟',
       duration: '总耗时',
+      outputRate: '输出速率',
       images: '图片数',
       ip: '来源 IP',
       userAgent: 'User-Agent',
@@ -1142,7 +1143,8 @@ export default {
       actualCost: '实际费用',
       rate: '费率倍数',
       firstToken: '首 Token 延迟(毫秒)',
-      duration: '总耗时(毫秒)'
+      duration: '总耗时(毫秒)',
+      outputRate: '输出 Token/s'
     },
     prev: '上一页',
     next: '下一页',

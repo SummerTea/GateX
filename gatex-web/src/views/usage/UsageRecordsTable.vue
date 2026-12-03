@@ -105,8 +105,27 @@
         </template>
         <span v-else-if="c.key === 'stream'">{{ streamLabel(row) }}</span>
         <span v-else-if="c.key === 'kind'">{{ kindLabel(row) }}</span>
-        <span v-else-if="c.key === 'ttft'" class="font-mono text-caption tabular-nums">{{ ttftLabel(row) }}</span>
-        <span v-else-if="c.key === 'duration'" class="font-mono text-caption tabular-nums">{{ latencyLabel(row.duration_ms) }}</span>
+
+        <!-- Upstream's 延迟 cell: the first token, the total time and the output rate, one under the other. The bar on the
+             left runs from the first token's tier (top) to the total time's (bottom); a call without a first token has the
+             total time's tier alone. -->
+        <div v-else-if="c.key === 'latency'" class="flex items-stretch gap-2" data-test="latency-cell">
+          <span
+            class="w-1 shrink-0 rounded-full"
+            :class="row.first_token_ms != null ? ['bg-gradient-to-b from-40% to-60%', LATENCY_BAR_FROM[firstTokenSeverity(row.first_token_ms)], LATENCY_BAR_TO[durationSeverity(row.duration_ms ?? 0)]] : LATENCY_BAR[durationSeverity(row.duration_ms ?? 0)]"
+            aria-hidden="true"
+            data-test="latency-bar"
+          ></span>
+          <div class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-caption" data-field="latency">
+            <span class="text-fg-muted">{{ t('usageAll.latency.firstToken') }}</span>
+            <span v-if="row.first_token_ms != null" class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[firstTokenSeverity(row.first_token_ms)]" data-test="latency-first">{{ latencyLabel(row.first_token_ms) }}</span>
+            <span v-else class="text-fg-muted" data-test="latency-first">-</span>
+            <span class="text-fg-muted">{{ t('usageAll.latency.duration') }}</span>
+            <span class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[durationSeverity(row.duration_ms ?? 0)]" data-test="latency-duration">{{ latencyLabel(row.duration_ms) }}</span>
+            <span class="text-fg-muted" :title="t('usageAll.latency.rateHint')">{{ t('usageAll.latency.rate') }}</span>
+            <span class="font-mono font-medium tabular-nums text-fg" data-test="latency-rate">{{ outputRateLabel(row) }}</span>
+          </div>
+        </div>
 
         <!-- All the input (the cache included) and the output; a call that used the cache adds its mix (命中 / 写入 /
              未缓存) and its hit rate on a second line. The split is on hover; the ⓘ's label reads it out.
@@ -168,7 +187,8 @@ import { GxIcon } from '@/components/icons'
 import { cacheUsage, hitRateText, usedCache, type CacheUsage } from './cacheUsage'
 import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
-import { billingTypeLabel, imageParts, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId, ttftLabel } from './usageLabels'
+import { billingTypeLabel, imageParts, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId } from './usageLabels'
+import { durationSeverity, firstTokenSeverity, LATENCY_BAR, LATENCY_BAR_FROM, LATENCY_BAR_TO, LATENCY_TEXT, outputRateLabel } from './usageLatency'
 
 /**
  * The call table of every scope (AIStack's call-details table): the columns the settings show, in their order and

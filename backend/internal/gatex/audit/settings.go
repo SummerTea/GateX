@@ -28,12 +28,18 @@ type Settings struct {
 	// ScheduleHour is the hour (Beijing time) the daily run of the day before
 	// is queued.
 	ScheduleHour int `json:"schedule_hour"`
+	// KeepDays: a finished run whose window ended longer ago is deleted with
+	// its sources; KeepRequestDays (at most KeepDays): its request ids are
+	// (the call list's audit verdict filter no longer finds its calls).
+	KeepDays        int `json:"keep_days"`
+	KeepRequestDays int `json:"keep_request_days"`
 }
 
 // DefaultSettings: 5 samples of the top 20 sources scoring 30 or more and of
-// the 5 biggest, at most 200 000 requests a run, no schedule (03:00 when on).
+// the 5 biggest, at most 200 000 requests a run, no schedule (03:00 when on);
+// runs kept a year, their request ids 90 days.
 func DefaultSettings() Settings {
-	return Settings{Samples: 5, Top: 20, MinScore: 30, Biggest: 5, MaxDocs: 200000, ScheduleHour: 3}
+	return Settings{Samples: 5, Top: 20, MinScore: 30, Biggest: 5, MaxDocs: 200000, ScheduleHour: 3, KeepDays: 365, KeepRequestDays: 90}
 }
 
 // Limits of the settings.
@@ -43,6 +49,7 @@ const (
 	MaxBiggest  = 20
 	MinMaxDocs  = 1000
 	MaxMaxDocs  = 1000000
+	MaxKeepDays = 3650
 	maxURLLen   = 2048
 	maxModelLen = 200
 	maxKeyLen   = 4096
@@ -60,6 +67,8 @@ type View struct {
 	MaxDocs         int    `json:"max_docs"`
 	ScheduleEnabled bool   `json:"schedule_enabled"`
 	ScheduleHour    int    `json:"schedule_hour"`
+	KeepDays        int    `json:"keep_days"`
+	KeepRequestDays int    `json:"keep_request_days"`
 	// Reviewable: a model is set (base URL and model name), so runs ask it.
 	Reviewable bool `json:"reviewable"`
 }
@@ -67,7 +76,7 @@ type View struct {
 func (s Settings) View() View {
 	return View{LLMBaseURL: s.LLMBaseURL, LLMModel: s.LLMModel, LLMAPIKeySet: s.LLMAPIKey != "", Samples: s.Samples, Top: s.Top,
 		MinScore: s.MinScore, Biggest: s.Biggest, MaxDocs: s.MaxDocs, ScheduleEnabled: s.ScheduleEnabled, ScheduleHour: s.ScheduleHour,
-		Reviewable: s.Reviewable()}
+		KeepDays: s.KeepDays, KeepRequestDays: s.KeepRequestDays, Reviewable: s.Reviewable()}
 }
 
 // Reviewable: a model is set.
@@ -120,6 +129,10 @@ func (s *Settings) normalize() error {
 		return &FieldError{Field: "max_docs"}
 	case s.ScheduleHour < 0 || s.ScheduleHour > 23:
 		return &FieldError{Field: "schedule_hour"}
+	case s.KeepDays < 1 || s.KeepDays > MaxKeepDays:
+		return &FieldError{Field: "keep_days"}
+	case s.KeepRequestDays < 1 || s.KeepRequestDays > s.KeepDays:
+		return &FieldError{Field: "keep_request_days"}
 	}
 	return nil
 }
@@ -167,11 +180,18 @@ func (st *SettingsStore) Get(ctx context.Context) (Settings, error) {
 // its origin (sameOrigin).
 func (st *SettingsStore) Set(ctx context.Context, u Update) (Settings, error) {
 	s := u.Settings
-	if err := s.normalize(); err != nil {
-		return Settings{}, err
-	}
 	old, err := st.Get(ctx)
 	if err != nil {
+		return Settings{}, err
+	}
+	// A writer that does not know the retention (0) keeps the stored one.
+	if s.KeepDays == 0 {
+		s.KeepDays = old.KeepDays
+	}
+	if s.KeepRequestDays == 0 {
+		s.KeepRequestDays = min(old.KeepRequestDays, s.KeepDays)
+	}
+	if err := s.normalize(); err != nil {
 		return Settings{}, err
 	}
 	s.LLMAPIKey = "" // the key comes from u.APIKey or the stored one only

@@ -448,7 +448,121 @@ func TestSettingsStoreKeepsTheKey(t *testing.T) {
 	_, err = s.SetSettings(ctx, Update{Settings: moved})
 	require.NoError(t, err)
 	require.Equal(t, "sk-typed", mustSettings(t, s).LLMAPIKey, "the same host keeps it")
+
+	// The retention: the request ids at most as long as the runs; a writer that sends none keeps the stored one.
+	ret := mustSettings(t, s)
+	ret.KeepDays, ret.KeepRequestDays = 30, 31
+	_, err = s.SetSettings(ctx, Update{Settings: ret})
+	require.ErrorIs(t, err, ErrInvalid)
+	var fe *FieldError
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "keep_request_days", fe.Field)
+	ret.KeepDays, ret.KeepRequestDays = 3651, 1
+	_, err = s.SetSettings(ctx, Update{Settings: ret})
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "keep_days", fe.Field)
+	ret.KeepDays, ret.KeepRequestDays = 200, 60
+	_, err = s.SetSettings(ctx, Update{Settings: ret})
+	require.NoError(t, err)
+	ret.KeepDays, ret.KeepRequestDays = 0, 0
+	v, err = s.SetSettings(ctx, Update{Settings: ret})
+	require.NoError(t, err)
+	require.Equal(t, [2]int{200, 60}, [2]int{v.KeepDays, v.KeepRequestDays})
+	ret.KeepDays = 30
+	v, err = s.SetSettings(ctx, Update{Settings: ret})
+	require.NoError(t, err)
+	require.Equal(t, [2]int{30, 30}, [2]int{v.KeepDays, v.KeepRequestDays}, "a stored request retention longer than the new one is cut to it")
 	rv.fail = errors.New("down")
 	require.Error(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "http://other/v1", LLMModel: "m2"}}))
 	require.ErrorIs(t, s.TestModel(ctx, Update{Settings: Settings{}}), ErrNotReviewable)
+}
+
+// oldRun records a run of status whose window ended `ago` before now, with
+// one candidate source holding n request ids.
+func oldRun(t *testing.T, s *Service, status string, ago time.Duration, n int) int64 {
+	t.Helper()
+	ctx := context.Background()
+	end := s.now().Add(-ago)
+	var run, src int64
+	require.NoError(t, s.store.db.QueryRowContext(ctx, `INSERT INTO gatex_audit_runs (status, window_start, window_end) VALUES ($1, $2, $3) RETURNING id`,
+		status, end.Add(-24*time.Hour), end).Scan(&run))
+	require.NoError(t, s.store.db.QueryRowContext(ctx, `INSERT INTO gatex_audit_sources (run_id, fingerprint, requests, first_at, last_at, candidate, verdict)
+VALUES ($1, 'abcdefabcdef', $2, $3, $3, TRUE, 'farming') RETURNING id`, run, n, end).Scan(&src))
+	_, err := s.store.db.ExecContext(ctx, `INSERT INTO gatex_audit_requests (request_id, source_id) SELECT 'client:r-' || $1::bigint || '-' || g, $1 FROM generate_series(1, $2::int) g`, src, n)
+	require.NoError(t, err)
+	return run
+}
+
+func requestsOf(t *testing.T, s *Service, run int64) int {
+	t.Helper()
+	var n int
+	require.NoError(t, s.store.db.QueryRow(`SELECT COUNT(*) FROM gatex_audit_requests q JOIN gatex_audit_sources s ON s.id = q.source_id WHERE s.run_id = $1`, run).Scan(&n))
+	return n
+}
+
+func TestRetention(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t, newFakeScan())
+	day := 24 * time.Hour
+	set := mustSettings(t, s)
+	require.Equal(t, 365, set.KeepDays)
+	require.Equal(t, 90, set.KeepRequestDays)
+
+	ancient := oldRun(t, s, StatusDone, 400*day, 7)
+	middle := oldRun(t, s, StatusFailed, 100*day, 5)
+	recent := oldRun(t, s, StatusDone, 10*day, 3)
+	stuck := oldRun(t, s, StatusQueued, 400*day, 2)
+	running := oldRun(t, s, StatusRunning, 400*day, 2)
+
+	// Small batches and a small round: the backlog is worked off over rounds.
+	purgeBatch, cleanRows = 2, 4
+	t.Cleanup(func() { purgeBatch, cleanRows = 20000, 500000 })
+	s.Clean(ctx, set)
+	require.Equal(t, 3, requestsOf(t, s, ancient), "one round deletes about cleanRows")
+	r, err := s.GetRun(ctx, ancient)
+	require.NoError(t, err)
+	require.Nil(t, r.RequestsPurgedAt, "not yet marked: ids remain")
+	for i := 0; i < 5; i++ {
+		s.Clean(ctx, set)
+	}
+
+	// Past the record retention: gone with its sources.
+	_, err = s.GetRun(ctx, ancient)
+	require.ErrorIs(t, err, ErrNotFound)
+	var sources int
+	require.NoError(t, s.store.db.QueryRow(`SELECT COUNT(*) FROM gatex_audit_sources WHERE run_id = $1`, ancient).Scan(&sources))
+	require.Zero(t, sources)
+	// Past the request retention only: the run and its verdicts stay, the ids go.
+	r, err = s.GetRun(ctx, middle)
+	require.NoError(t, err)
+	require.NotNil(t, r.RequestsPurgedAt)
+	require.Zero(t, requestsOf(t, s, middle))
+	src, err := s.ListSources(ctx, middle, SourceFilter{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, VerdictFarming, *src[0].Verdict)
+	// Recent, queued and running runs are not touched.
+	for _, id := range []int64{recent, stuck, running} {
+		r, err := s.GetRun(ctx, id)
+		require.NoError(t, err)
+		require.Nil(t, r.RequestsPurgedAt)
+		require.NotZero(t, requestsOf(t, s, id))
+	}
+
+	// A shorter retention takes effect at the next round: through Tick, once an hour, with the request log off too.
+	set.KeepDays, set.KeepRequestDays = 30, 5
+	_, err = s.SetSettings(ctx, Update{Settings: set})
+	require.NoError(t, err)
+	off := New(s.store, s.settings, nil, s.log)
+	now := s.now()
+	off.now = func() time.Time { return now }
+	off.Tick(ctx)
+	require.Zero(t, requestsOf(t, s, recent), "the ids of a run older than 5 days")
+	_, err = off.GetRun(ctx, middle)
+	require.ErrorIs(t, err, ErrNotFound, "a run older than 30 days")
+	again := oldRun(t, s, StatusDone, 10*day, 1)
+	off.Tick(ctx)
+	require.Equal(t, 1, requestsOf(t, s, again), "not again within the hour")
+	off.now = func() time.Time { return now.Add(time.Hour) }
+	off.Tick(ctx)
+	require.Zero(t, requestsOf(t, s, again))
 }

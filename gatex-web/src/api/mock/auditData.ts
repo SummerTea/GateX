@@ -34,6 +34,8 @@ const defaultSettings = (): UsageAuditSettings => ({
   max_docs: 200000,
   schedule_enabled: true,
   schedule_hour: 3,
+  keep_days: 365,
+  keep_request_days: 90,
   reviewable: true
 })
 
@@ -75,6 +77,7 @@ function runOf(id: number, over: Partial<AuditRun>): AuditRun {
     suspicious: 0,
     truncated: false,
     error: '',
+    requests_purged_at: null,
     ...over
   }
 }
@@ -197,6 +200,11 @@ export function setMockAuditReviewVerdict(v: AuditSource['verdict']): void {
   reviewVerdict = v
 }
 export const mockAuditRuns = (): AuditRun[] => runs.map((r) => ({ ...r }))
+/** The retention deleted a run's request ids at `at`. */
+export function setMockAuditRequestsPurged(id: number, at: string): void {
+  const r = runs.find((x) => x.id === id)
+  if (r) r.requests_purged_at = at
+}
 export const mockAuditKey = (): string => apiKey
 export const mockAuditAllowlist = (): AuditAllowEntry[] => allowlist.map((a) => ({ ...a }))
 
@@ -218,6 +226,8 @@ export function auditRoutes(ctx: AuditCtx): Record<string, Handler> {
     n(b.biggest, 0, 20, 'biggest')
     n(b.max_docs, 1000, 1000000, 'max_docs')
     n(b.schedule_hour, 0, 23, 'schedule_hour')
+    const keep = n(b.keep_days, 1, 3650, 'keep_days')
+    n(b.keep_request_days, 1, keep, 'keep_request_days')
     return url.replace(/\/+$/, '')
   }
   const run = (c: Req) => {
@@ -248,6 +258,8 @@ export function auditRoutes(ctx: AuditCtx): Record<string, Handler> {
         max_docs: b.max_docs!,
         schedule_enabled: !!b.schedule_enabled,
         schedule_hour: b.schedule_hour!,
+        keep_days: b.keep_days!,
+        keep_request_days: b.keep_request_days!,
         reviewable: false
       }
       settings.reviewable = !!settings.llm_base_url && !!settings.llm_model

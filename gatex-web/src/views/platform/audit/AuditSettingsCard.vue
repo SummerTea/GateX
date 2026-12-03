@@ -28,6 +28,8 @@
         <GxInput id="audit-min-score" v-model="draft.min_score" :label="t('usageAudit.settings.minScore')" :hint="t('usageAudit.settings.minScoreHint')" :error="errors.min_score" inputmode="numeric" data-test="audit-min-score" />
         <GxInput id="audit-biggest" v-model="draft.biggest" :label="t('usageAudit.settings.biggest')" :hint="t('usageAudit.settings.biggestHint')" :error="errors.biggest" inputmode="numeric" data-test="audit-biggest" />
         <GxInput id="audit-max-docs" v-model="draft.max_docs" :label="t('usageAudit.settings.maxDocs')" :hint="t('usageAudit.settings.maxDocsHint')" :error="errors.max_docs" inputmode="numeric" data-test="audit-max-docs" />
+        <GxInput id="audit-keep-days" v-model="draft.keep_days" :label="t('usageAudit.settings.keepDays')" :hint="t('usageAudit.settings.keepDaysHint')" :error="errors.keep_days" inputmode="numeric" data-test="audit-keep-days" />
+        <GxInput id="audit-keep-request-days" v-model="draft.keep_request_days" :label="t('usageAudit.settings.keepRequestDays')" :hint="t('usageAudit.settings.keepRequestDaysHint')" :error="errors.keep_request_days" inputmode="numeric" data-test="audit-keep-request-days" />
         <div>
           <span class="gx-form-label">{{ t('usageAudit.settings.schedule') }}</span>
           <div class="flex min-h-ctl flex-wrap items-center gap-3">
@@ -67,7 +69,7 @@ const emit = defineEmits<{ (e: 'saved', state: UsageAuditState): void }>()
 const { t } = useI18n()
 const toast = useToast()
 
-const draft = reactive({ llm_base_url: '', llm_model: '', llm_api_key: '', clearKey: false, samples: '', top: '', min_score: '', biggest: '', max_docs: '', schedule_enabled: false, schedule_hour: 3 })
+const draft = reactive({ llm_base_url: '', llm_model: '', llm_api_key: '', clearKey: false, samples: '', top: '', min_score: '', biggest: '', max_docs: '', keep_days: '', keep_request_days: '', schedule_enabled: false, schedule_hour: 3 })
 const saving = ref(false)
 const testing = ref(false)
 const busy = computed(() => saving.value || testing.value)
@@ -86,6 +88,8 @@ function fill(s: UsageAuditSettings): void {
     min_score: String(s.min_score),
     biggest: String(s.biggest),
     max_docs: String(s.max_docs),
+    keep_days: String(s.keep_days),
+    keep_request_days: String(s.keep_request_days),
     schedule_enabled: s.schedule_enabled,
     schedule_hour: s.schedule_hour
   })
@@ -101,12 +105,14 @@ const keyDropped = computed(() => props.current.llm_api_key_set && !draft.clearK
 
 const hourOptions = Array.from({ length: 24 }, (_x, h) => ({ value: h, label: `${String(h).padStart(2, '0')}:00` }))
 
-const LIMITS: Record<'samples' | 'top' | 'min_score' | 'biggest' | 'max_docs', [number, number]> = {
+const LIMITS: Record<'samples' | 'top' | 'min_score' | 'biggest' | 'max_docs' | 'keep_days' | 'keep_request_days', [number, number]> = {
   samples: [1, 10],
   top: [1, 50],
   min_score: [0, 100],
   biggest: [0, 20],
-  max_docs: [1000, 1000000]
+  max_docs: [1000, 1000000],
+  keep_days: [1, 3650],
+  keep_request_days: [1, 3650]
 }
 const errorsNow = computed(() => {
   const out: Record<string, string> = {}
@@ -116,6 +122,8 @@ const errorsNow = computed(() => {
     const v = draft[k as keyof typeof LIMITS].trim()
     if (!/^\d+$/.test(v) || Number(v) < lo || Number(v) > hi) out[k] = t('usageAudit.settings.range', { lo, hi })
   }
+  // The request ids are kept at most as long as the runs.
+  if (!out.keep_days && !out.keep_request_days && Number(draft.keep_request_days) > Number(draft.keep_days)) out.keep_request_days = t('usageAudit.settings.keepRequestTooLong')
   return out
 })
 const errors = computed<Record<string, string | undefined>>(() => {
@@ -134,6 +142,8 @@ function input(): UsageAuditSettingsInput {
     min_score: Number(draft.min_score),
     biggest: Number(draft.biggest),
     max_docs: Number(draft.max_docs),
+    keep_days: Number(draft.keep_days),
+    keep_request_days: Number(draft.keep_request_days),
     schedule_enabled: draft.schedule_enabled,
     schedule_hour: draft.schedule_hour,
     ...(key ? { llm_api_key: key } : draft.clearKey ? { llm_api_key: '' } : {})

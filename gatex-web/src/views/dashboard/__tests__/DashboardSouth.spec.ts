@@ -352,9 +352,9 @@ describe('南向 Provider 分布: the model and the window', () => {
     expect($('[data-test=dash-south-table]')).toBeNull()
     expect(providers()).toHaveLength(0)
     expect($('[data-test=dash-models-table]')).toBeTruthy()
-    expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
-    // the error days follow the whole window, as before
-    expect(gx('error-days')).toHaveLength(1)
+    await waitFor(() => !!$('[data-test=ops-latency] [data-test=chart-bar]'))
+    // the error summary follows the whole window, as before
+    expect(gx('error-summary')).toHaveLength(1)
   })
 
   it('exactly 31 days is asked; shortening the window from longer reads the block', async () => {
@@ -637,7 +637,8 @@ describe('南向 Provider 分布: each block on its own', () => {
     await mount(WIN, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/model-providers', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
     expect($('[data-test=dash-south-error]')).toBeTruthy()
     expect($('[data-test=dash-users-table]')).toBeTruthy()
-    expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
+    // (the ops panels read on their own: `ready` does not wait for them)
+    await waitFor(() => !!$('[data-test=ops-latency] [data-test=chart-bar]'))
     expect($('[data-test=dash-models-table]')).toBeTruthy()
     click($('[data-test=dash-south-error] button'))
     await waitFor(() => $$('[data-test=south-row]').length > 0)
@@ -729,7 +730,7 @@ describe('南向 Provider 分布: the model page', () => {
 })
 
 describe('南向 Provider 分布: the platform tab only', () => {
-  const none = () => cap.calls.filter((c) => /model-providers|active-members|error-days/.test(c.url))
+  const none = () => cap.calls.filter((c) => /model-providers|active-members|error-summary/.test(c.url))
   it('the team dashboard never reads them', async () => {
     cap = captureRequests()
     await mountView(TeamDashboardView, '/team/dashboard', 'alice@gatex.dev', 0, '/team/dashboard', async () => {})

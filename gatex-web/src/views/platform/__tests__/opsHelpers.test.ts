@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { OpsAlertEvent, OpsErrorDetail } from '@/api/ops'
 import { lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
-import { categoryOf, categorise } from '../ops/errorCategories'
+import { ERROR_CLASSES, type ErrorClassCounts } from '@/api/dashboardAdmin'
+import { bucketText, CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
 import { displayModel, hasModelMapping, meaningful, payloadSections, pretty, rootCause, upstreamPreview } from '../ops/errorDetail'
 import { bucketLabel, defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery } from '../ops/opsFilters'
 import { latencyLabel } from '../ops/latency'
@@ -21,29 +22,58 @@ describe('short labels and ids', () => {
   })
 })
 
-describe('error categories (upstream\'s split of the status codes)', () => {
-  it('502/503/504 are upstream, 4xx client, 500 system, the rest other', () => {
-    expect([502, 503, 504, 400, 429, 499, 500, 529, 200].map(categoryOf)).toEqual(['upstream', 'upstream', 'upstream', 'client', 'client', 'client', 'system', 'other', 'other'])
+describe('error summary helpers (the classes and reasons of the window)', () => {
+  const counts = (o: Partial<ErrorClassCounts> = {}): ErrorClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0, ...o })
+
+  it('the five classes that count against the SLA come first; each class keeps its colour', () => {
+    expect(SLA_CLASSES).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client'])
+    expect(ERROR_CLASSES.filter((c) => !isSla(c))).toEqual(['business_limited', 'stream_blocked'])
+    expect(new Set(Object.values(CLASS_COLOUR)).size).toBe(ERROR_CLASSES.length)
   })
 
-  it('counts what counts against the SLA, with the codes behind each category, biggest first; business-limited only rows are not an error', () => {
-    const d = {
-      total: 12,
-      items: [
-        { status_code: 429, total: 5, sla: 0, business_limited: 5 },
-        { status_code: 502, total: 3, sla: 3, business_limited: 0 },
-        { status_code: 503, total: 2, sla: 2, business_limited: 0 },
-        { status_code: 400, total: 1, sla: 1, business_limited: 0 },
-        { status_code: 500, total: 1, sla: 4, business_limited: 0 }
-      ]
-    }
-    expect(categorise(d)).toEqual([
-      { category: 'upstream', count: 5, codes: [502, 503] },
-      { category: 'system', count: 4, codes: [500] },
-      { category: 'client', count: 1, codes: [400] }
+  it('the class split: only the classes with errors, in the fixed order, with their share', () => {
+    expect(classRows(counts({ client: 1, upstream: 3 }))).toEqual([
+      { cls: 'upstream', count: 3, share: 0.75 },
+      { cls: 'client', count: 1, share: 0.25 }
     ])
-    expect(categorise(null)).toEqual([])
-    expect(categorise({ total: 0, items: null })).toEqual([])
+    expect(classRows(null)).toEqual([])
+    expect(classRows(counts())).toEqual([])
+  })
+
+  it('a reason opens the list at its codes, in the view its errors are in', () => {
+    expect(listOf({ codes: [502, 500], count: 4, sla: 4 })).toEqual({ codes: [502, 500], view: 'errors' })
+    expect(listOf({ codes: [429], count: 4, sla: 0 })).toEqual({ codes: [429], view: 'excluded' })
+    expect(listOf({ codes: [503], count: 4, sla: 1 })).toEqual({ codes: [503], view: 'all' })
+  })
+
+  it('buckets: a day as MM-DD; hours of one day as HH:00, of several with the date', () => {
+    expect(bucketText('2026-11-20', false)).toBe('11-20')
+    expect(bucketText('2026-11-20 14:00', true)).toBe('14:00')
+    expect(bucketText('2026-11-20 14:00', false)).toBe('11-20 14:00')
+    expect(bucketText('week 3', true)).toBe('week 3')
+    const cols = columnsOf([
+      { start: '2026-11-20 23:00', total: 3, classes: counts({ upstream: 1, business_limited: 2 }), recovered: 0 },
+      { start: '2026-11-21 00:00', total: 0, classes: counts(), recovered: 1 }
+    ])
+    expect(cols).toEqual([
+      { key: '2026-11-20 23:00', label: '11-20 23:00', total: 3, parts: [{ cls: 'upstream', count: 1 }, { cls: 'business_limited', count: 2 }] },
+      { key: '2026-11-21 00:00', label: '11-21 00:00', total: 0, parts: [] }
+    ])
+    expect(columnsOf([{ start: '2026-11-20 09:00', total: 0, classes: counts(), recovered: 0 }])[0].label).toBe('09:00')
+  })
+
+  it('the totals are null while the log cannot be trusted (never zeros)', () => {
+    const errors = { available: true, reason: '' as const, retention_days: 30, dropped_attempts: 0 }
+    const base = { start: '', end: '', granularity: 'day' as const, reasons: [], trend: [] }
+    expect(totalsOf({ ...base, errors, total: 5, sla: 3, classes: counts({ upstream: 3, business_limited: 2 }), recovered: { total: 2, upstream: 2, upstream_429: 0, upstream_529: 0 } })).toEqual({ total: 5, sla: 3, recovered: 2 })
+    expect(totalsOf({ ...base, errors: { ...errors, available: false, reason: 'ops_disabled' }, total: null, sla: null, classes: null, recovered: null })).toBeNull()
+    expect(totalsOf(null)).toBeNull()
+  })
+
+  it('the ops page asks for its window as a start and an end, hours up to seven days, with its platform and group', () => {
+    const now = new Date('2026-11-20T10:00:00Z')
+    expect(summaryQuery({ ...defaultFilters(), range: '6h', platform: 'openai', groupId: 2 }, now)).toEqual({ start_time: '2026-11-20T04:00:00.000Z', end_time: '2026-11-20T10:00:00.000Z', granularity: 'hour', platform: 'openai', group_id: 2 })
+    expect(summaryQuery({ ...defaultFilters(), range: 'custom', start: '2026-11-01T00:00:00.000Z', end: '2026-11-20T00:00:00.000Z' }, now)).toEqual({ start_time: '2026-11-01T00:00:00.000Z', end_time: '2026-11-20T00:00:00.000Z', granularity: 'day' })
   })
 })
 

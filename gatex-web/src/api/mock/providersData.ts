@@ -1,6 +1,6 @@
 /**
  * Mock of the south-bound reads (GET /gatex/admin/dashboard/model-providers, model-providers/:account_id,
- * active-members, error-days; backend/internal/gatex/usage/model_providers.go, error_days.go, active_members.go).
+ * active-members, error-summary; backend/internal/gatex/usage/model_providers.go, error_summary.go, active_members.go).
  *
  * Unlike the dashboard's other mocks this one is not made of the few request rows of dashboardData.ts: a model
  * is served by several accounts with hundreds of requests each, bucket by bucket, from a fixed pseudo-random
@@ -281,17 +281,82 @@ export function activeMembers(zone: string, now = Date.now()) {
   return { today_active: 9, yesterday_active: 14, month_active: 31, today: dayText(now, zone), month_start: `${w.y}-${pad(w.mo)}-01`, timezone: zone }
 }
 
-/** The request errors by day and status code, as the server answers: the top codes, the rest as `other`; unavailable: nothing. */
-export function errorDays(start: number, end: number, zone: string) {
-  const base = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), errors: info() }
-  if (!availableNow()) return { ...base, total: null, codes: [] as number[], days: [] as Array<{ day: string; total: number; counts: number[]; other: number }> }
-  const codes = [502, 429, 500, 401]
-  const days = bucketKeysOf(start, end, zone, false).map((day, i) => {
-    const counts = [((i * 3 + 5) % 7) + 2, ((i * 2) % 5) + 1, (i + 1) % 3, (i * 5) % 4]
-    const other = i % 4 === 0 ? 1 : 0
-    return { day, total: counts.reduce((s, n) => s + n, 0) + other, counts, other }
+type ErrorClass = 'upstream' | 'upstream_429' | 'upstream_529' | 'platform' | 'client' | 'business_limited' | 'stream_blocked'
+type ClassCounts = Record<ErrorClass, number>
+const ERROR_CLASSES: ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked']
+const SLA_CLASSES: ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client']
+const noClasses = (): ClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0 })
+const sumOf = (c: ClassCounts, of: ErrorClass[] = ERROR_CLASSES): number => of.reduce((s, k) => s + c[k], 0)
+
+/** What fails in an hour of traffic (each reason in the class and with the code the server would give it), on average. */
+const ERROR_RECIPE: Array<{ reason: string; cls: ErrorClass; code: number; rate: number }> = [
+  { reason: 'upstream_server_error', cls: 'upstream', code: 502, rate: 3 },
+  { reason: 'upstream_rate_limited', cls: 'upstream_429', code: 429, rate: 2 },
+  { reason: 'upstream_overloaded', cls: 'upstream_529', code: 529, rate: 0.7 },
+  { reason: 'upstream_timeout', cls: 'upstream', code: 504, rate: 1 },
+  { reason: 'upstream_auth', cls: 'upstream', code: 401, rate: 0.3 },
+  { reason: 'no_available_account', cls: 'business_limited', code: 503, rate: 0.8 },
+  { reason: 'no_available_account', cls: 'platform', code: 503, rate: 0.3 },
+  { reason: 'platform_internal', cls: 'platform', code: 500, rate: 0.3 },
+  { reason: 'client_closed', cls: 'platform', code: 499, rate: 0.4 },
+  { reason: 'invalid_request', cls: 'client', code: 400, rate: 1 },
+  { reason: 'user_limit', cls: 'business_limited', code: 429, rate: 1.6 },
+  { reason: 'balance', cls: 'business_limited', code: 403, rate: 0.3 },
+  { reason: 'model_not_found', cls: 'business_limited', code: 404, rate: 0.3 },
+  { reason: 'content_blocked', cls: 'stream_blocked', code: 200, rate: 0.15 },
+  { reason: 'other', cls: 'client', code: 418, rate: 0.1 }
+]
+/** The part of the errors of a model / a platform (claude-haiku-4-5 and gemini have none: an empty, available answer). */
+const ERROR_SHARE: Record<string, number> = { 'claude-sonnet-4-5': 0.6, 'gpt-5': 0.4, anthropic: 0.6, openai: 0.4 }
+
+/**
+ * GET /gatex/admin/dashboard/error-summary (usage/error_summary.go): the errors of the window by class, by reason and
+ * by hour or day, the same numbers for the same buckets whatever the window around them (each bucket's from its key);
+ * every third hour is a bad one. Unavailable: null counts, empty lists.
+ */
+export function errorSummary(start: number, end: number, zone: string, hourly: boolean, f: { model?: string; platform?: string; groupId?: number } = {}) {
+  const base = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), granularity: hourly ? 'hour' : 'day', errors: info() }
+  if (!availableNow()) return { ...base, total: null, sla: null, classes: null, recovered: null, reasons: [], trend: [] }
+  let share = 1
+  if (f.model) share *= ERROR_SHARE[f.model] ?? 0
+  if (f.platform) share *= ERROR_SHARE[f.platform] ?? 0
+  if (f.groupId) share *= 0.5
+  const classes = noClasses()
+  const recovered = { total: 0, upstream: 0, upstream_429: 0, upstream_529: 0 }
+  const reasons = new Map<string, { key: string; count: number; sla: number; codes: Set<number>; classes: ClassCounts }>()
+  const trend = bucketKeysOf(start, end, zone, hourly).map((key) => {
+    const h = hashOf(key)
+    // a day is 24 hours of it; a bad hour fails five times as often
+    const hours = hourly ? 1 : 24
+    const bad = hourly ? h % 3 === 0 : true
+    const b = { start: key, total: 0, classes: noClasses(), recovered: 0 }
+    ERROR_RECIPE.forEach((r, j) => {
+      const n = Math.round(r.rate * hours * (bad ? 2.5 : 0.5) * share * (0.4 + rnd(h, j + 1)))
+      if (n <= 0) return
+      b.classes[r.cls] += n
+      classes[r.cls] += n
+      const acc = reasons.get(r.reason) ?? { key: r.reason, count: 0, sla: 0, codes: new Set<number>(), classes: noClasses() }
+      acc.count += n
+      if (SLA_CLASSES.includes(r.cls)) acc.sla += n
+      acc.codes.add(r.code)
+      acc.classes[r.cls] += n
+      reasons.set(r.reason, acc)
+    })
+    b.total = sumOf(b.classes)
+    const rec = [502, 429, 529].map((code, j) => ({ code, n: Math.round(hours * share * (bad ? 1.5 : 0.3) * rnd(h, 40 + j) * (code === 502 ? 2 : 1)) }))
+    for (const { code, n } of rec) {
+      b.recovered += n
+      recovered.total += n
+      if (code === 429) recovered.upstream_429 += n
+      else if (code === 529) recovered.upstream_529 += n
+      else recovered.upstream += n
+    }
+    return b
   })
-  return { ...base, total: days.reduce((s, d) => s + d.total, 0), codes, days }
+  const list = [...reasons.values()]
+    .map((r) => ({ key: r.key, count: r.count, sla: r.sla, codes: [...r.codes].sort((a, b) => a - b), classes: r.classes }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+  return { ...base, total: sumOf(classes), sla: sumOf(classes, SLA_CLASSES), classes, recovered, reasons: list, trend }
 }
 
 /* ---- GET /gatex/admin/dashboard/live: the requests in flight now (handlers_live.go, gatex/live/summary.go) ---- */

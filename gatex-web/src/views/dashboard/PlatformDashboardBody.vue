@@ -20,7 +20,7 @@
 
     <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" :page="rankPage" :page-size="RANK_PAGE" :total="rankTotal" @update:sort="(s) => (sort = s)" @update:page="(p) => ((rankPage = p), loadRanking())" @retry="loadRanking" @open="openUser" />
 
-    <OpsPanels :range="range" :refresh-token="opsToken" />
+    <OpsPanels :range="range" :refresh-token="opsToken" :granularity="granularity" :model="model" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>

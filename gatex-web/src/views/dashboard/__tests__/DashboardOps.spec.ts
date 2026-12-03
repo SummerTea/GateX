@@ -10,8 +10,10 @@ import { mockFireAlert } from '@/api/mock/platformData'
 import { useFeaturesStore } from '@/stores/features'
 import { setServerZone } from '@/utils/serverZone'
 import { browserZone, dayText, offsetAt } from '@/utils/zoned'
-import { setMockProviderErrors } from '@/api/mock/providersData'
+import { errorSummary, setMockProviderErrors } from '@/api/mock/providersData'
+import { formatNumber } from '@/components/house'
 import { opsWindow, zonedBucketLabel } from '../dashboardOps'
+import { regroupSnapshot, zonedDayLabel } from '../opsRegroup'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
@@ -22,14 +24,19 @@ vi.setConfig({ testTimeout: 15000 })
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-/** The reads of the block: upstream's ops reads, and `error-days` (GateX's own, of the dashboard's window). */
-const ops = (name: string) => (name === 'error-days' ? cap.where('GET', '/gatex/admin/dashboard/error-days') : cap.where('GET', `/admin/ops/${name}`))
+/** The reads of the block: upstream's ops reads, and `error-summary` (GateX's own, of the dashboard's window). */
+const ops = (name: string) => (name === 'error-summary' ? cap.where('GET', ERROR_SUMMARY) : cap.where('GET', `/admin/ops/${name}`))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const HOUR = 3600_000
 const DAY = 24 * HOUR
 const UPSTREAM_READS = ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'alert-events']
-const OPS_READS = [...UPSTREAM_READS, 'error-days']
-const ERROR_DAYS = '/gatex/admin/dashboard/error-days'
+const OPS_READS = [...UPSTREAM_READS, 'error-summary']
+const ERROR_SUMMARY = '/gatex/admin/dashboard/error-summary'
+const buckets = () => $$('[data-test=ops-error-dist] [data-test=ops-error-bucket]')
+/** The first line of each column's title: its bucket key and its errors. */
+const bucketTitles = () => buckets().map((c) => c.getAttribute('title')!.split('\n')[0])
+/** The labels of the x axis of a trend (its hover zones). */
+const axisOf = (card: string) => $$(`[data-test=${card}] [data-test=chart-hover]`).map((h) => h.getAttribute('title')!.split(' · ')[0])
 
 /** The dashboard has answered: its own blocks and the ops panels are no longer reading. */
 const ready = async () => {
@@ -58,23 +65,25 @@ afterEach(() => {
 })
 
 describe('仪表盘 · 运维面板', () => {
-  it('five panels under Top 10, in AIStack\'s order', async () => {
+  it('five panels under Top 10: the trends, the errors, then latency and alerts', async () => {
     await mount()
     const dom = (sel: string) => $(sel)!
-    for (const sel of ['[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]', '[data-test=ops-latency]', '[data-test=dash-error-days]', '[data-test=dash-alerts]']) expect($(sel), sel).toBeTruthy()
+    for (const sel of ['[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]', '[data-test=ops-latency]', '[data-test=ops-error-dist]', '[data-test=dash-alerts]']) expect($(sel), sel).toBeTruthy()
     const after = (a: string, b: string) => !!(dom(a).compareDocumentPosition(dom(b)) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(after('[data-test=dash-users]', '[data-test=ops-throughput-trend]')).toBe(true)
     expect(after('[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]')).toBe(true)
-    expect(after('[data-test=ops-error-trend]', '[data-test=ops-latency]')).toBe(true)
-    expect(after('[data-test=ops-latency]', '[data-test=dash-error-days]')).toBe(true)
-    expect(after('[data-test=dash-error-days]', '[data-test=dash-alerts]')).toBe(true)
+    expect(after('[data-test=ops-error-trend]', '[data-test=ops-error-dist]')).toBe(true)
+    expect(after('[data-test=ops-error-dist]', '[data-test=ops-latency]')).toBe(true)
+    expect(after('[data-test=ops-latency]', '[data-test=dash-alerts]')).toBe(true)
     expect(text('[data-test=ops-throughput-trend]')).toContain('实时吞吐')
     expect(text('[data-test=ops-error-trend]')).toContain('错误趋势')
     expect(text('[data-test=ops-latency]')).toContain('延迟分布')
-    expect(text('[data-test=dash-error-days]')).toContain('错误分布')
+    expect(text('[data-test=ops-error-dist]')).toContain('错误分布')
     expect(text('[data-test=dash-alerts]')).toContain('告警事件')
-    // the dashboard has no platform / group filter: the trends carry no chips
+    // the dashboard has no platform / group filter: the trends carry no chips; the error list is the ops page's
     expect($$('[data-test=ops-chip]')).toHaveLength(0)
+    expect($('[data-test=ops-all-errors]')).toBeNull()
+    expect($('[data-test=ops-error-reason-open]')).toBeNull()
   })
 
   it('the alert table: time, level and state, the rule, title and description, how long', async () => {
@@ -96,46 +105,163 @@ describe('仪表盘 · 运维面板', () => {
     expect(times).toEqual([...times].sort().reverse())
   })
 
-  it('the error distribution: a column a day, the status codes as the legend', async () => {
-    await mount()
-    // the rolling 24 hours touch two days
-    expect($$('[data-test=dash-error-day]')).toHaveLength(2)
-    const legend = text('[data-test=dash-error-days-legend]')
-    for (const code of ['502', '429', '500', '401']) expect(legend).toContain(code)
-    const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title') ?? '')
-    expect(titles[0]).toMatch(/^\d{4}-\d{2}-\d{2}\n502: \d/)
-  })
-
-  it('the day columns are the server\'s own days and counts, not a split made here', async () => {
+  it('the errors of the window: the total, what counts against the SLA and what does not, by class; the server\'s figures', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
-    expect(ops('error-days')).toHaveLength(1)
-    expect(ops('error-days')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-23T00:00' })
-    expect(typeof ops('error-days')[0].params.timezone).toBe('string')
-    // the three days the mock answers: 502 counts (i * 3 + 5) % 7 + 2 = 7, 3, 6
-    const cols = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title')!)
-    expect(cols).toHaveLength(3)
-    expect(cols[0]).toContain('2026-11-20')
-    expect(cols.map((c) => Number(/502: (\d+)/.exec(c)![1]))).toEqual([7, 3, 6])
-    // no request-errors list is read any more
+    const zone = getZone()
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false)
+    expect(text('[data-test=ops-error-total]')).toBe(formatNumber(want.total!))
+    expect(text('[data-test=ops-error-sla]')).toBe(formatNumber(want.sla!))
+    expect(text('[data-test=ops-error-not-sla]')).toBe(formatNumber(want.total! - want.sla!))
+    // every class is named, with its count, under the figure it belongs to
+    const classes = $$('[data-test=ops-error-class]')
+    expect(classes.map((c) => c.getAttribute('data-class'))).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'])
+    expect(classes.map((c) => c.textContent!.replace(/\s+/g, ''))).toEqual(
+      (['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'] as const).map((k, i) => `${['上游错误', '上游429', '上游529', '平台错误', '请求错误', '业务限制', '流中拦截'][i]}${formatNumber(want.classes![k])}`)
+    )
+    expect($('[data-test=ops-error-sla]')!.closest('div')!.parentElement!.textContent).toContain('上游 429')
+    expect($('[data-test=ops-error-not-sla]')!.closest('div')!.parentElement!.textContent).toContain('业务限制')
+    expect($('[data-test=ops-error-split]')).toBeTruthy()
+    expect(text('[data-test=ops-error-recovered]')).toContain(`另有 ${formatNumber(want.recovered!.total)} 次上游失败`)
+    // no request-errors list nor upstream's distribution is read
     expect(ops('request-errors')).toHaveLength(0)
+    expect(ops('dashboard/error-distribution')).toHaveLength(0)
   })
 
-  it('errors unavailable: a dash with the reason, never "no errors"; the other panels are as they are', async () => {
-    await mount('/platform/dashboard?range=24h',() => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
-    const box = $('[data-test=dash-error-days-unavailable]')!
-    expect(box.textContent!.trim()).toBe('—')
-    expect(box.getAttribute('title')).toContain('运维监控未开启')
-    expect($('[data-test=dash-error-days-empty]')).toBeNull()
+  it('the reasons: a plain name and what it means, the count, share, codes and classes; the rest is 其他（HTTP …）', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
+    const zone = getZone()
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false)
+    const rows = $$('[data-test=ops-error-reason]')
+    expect(rows.map((r) => r.getAttribute('data-reason'))).toEqual(want.reasons.map((r) => r.key))
+    const row = (key: string) => rows.find((r) => r.getAttribute('data-reason') === key)!
+    const server = row('upstream_server_error')
+    const cells = [...server.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
+    expect(server.querySelector('td > span')!.textContent).toBe('上游服务出错')
+    expect(server.querySelector('td > div')!.textContent).toBe('上游服务商返回 5xx，问题在服务商一侧。')
+    const stat = want.reasons.find((r) => r.key === 'upstream_server_error')!
+    expect(cells[1]).toBe(formatNumber(stat.count))
+    expect(cells[2]).toBe(`${((stat.count / want.total!) * 100).toFixed(1)}%`)
+    expect(cells[3]).toBe('502')
+    expect(cells[4]).toBe('上游错误')
+    // a reason of two classes names both
+    expect(row('no_available_account').textContent).toContain('平台错误')
+    expect(row('no_available_account').textContent).toContain('业务限制')
+    expect(row('other').textContent).toContain('其他（HTTP 418）')
+    expect(row('content_blocked').textContent).toContain('内容被拦截')
+  })
+
+  it('a column a day of the server, or an hour: the request carries the granularity and the server\'s zone', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
+    expect(ops('error-summary')).toHaveLength(1)
+    expect(ops('error-summary')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-23T00:00', granularity: 'day' })
+    expect(typeof ops('error-summary')[0].params.timezone).toBe('string')
+    expect(ops('error-summary')[0].params.model).toBeUndefined()
+    expect(bucketTitles().map((t) => t.slice(0, 10))).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
+    expect(text('[data-test=ops-error-axis]')).toContain('11-20')
+
+    cap.stop()
+    cleanup()
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
+    expect(ops('error-summary')[0].params).toMatchObject({ granularity: 'hour' })
+    expect(bucketTitles()).toHaveLength(24)
+    expect(bucketTitles()[0]).toMatch(/^2026-11-20 00:00: \d/)
+    expect(bucketTitles()[23]).toMatch(/^2026-11-20 23:00: \d/)
+    // the hours of one day are written without the date
+    expect(text('[data-test=ops-error-axis]')).toContain('00:00')
+    expect(text('[data-test=ops-error-axis]')).not.toContain('11-20')
+  })
+
+  it('the model of the dashboard narrows the errors: read again with it, and named beside the title', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day&model=gpt-5')
+    expect(ops('error-summary')[0].params).toMatchObject({ model: 'gpt-5' })
+    expect(text('[data-test=ops-error-scope]')).toBe('gpt-5')
+    const zone = getZone()
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false, { model: 'gpt-5' })
+    expect(text('[data-test=ops-error-total]')).toBe(formatNumber(want.total!))
+  })
+
+  it('no errors in the window: zeros and "no errors" (the log is there)', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day&model=claude-haiku-4-5')
+    expect(text('[data-test=ops-error-total]')).toBe('0')
+    expect($('[data-test=ops-dist-empty]')).toBeTruthy()
+    expect($('[data-test=ops-error-chart]')).toBeNull()
+    expect($('[data-test=ops-error-unavailable]')).toBeNull()
+  })
+
+  it('errors unavailable: a dash with the reason, never 0 nor "no errors"; the other panels are as they are', async () => {
+    await mount('/platform/dashboard?range=24h', () => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
+    for (const sel of ['ops-error-total', 'ops-error-sla', 'ops-error-not-sla']) {
+      expect(text(`[data-test=${sel}]`), sel).toBe('—')
+      expect($(`[data-test=${sel}]`)!.getAttribute('title'), sel).toContain('运维监控未开启')
+    }
+    expect(text('[data-test=ops-error-unavailable]')).toContain('运维监控未开启')
+    expect($('[data-test=ops-dist-empty]')).toBeNull()
+    expect($('[data-test=ops-error-chart]')).toBeNull()
+    expect($('[data-test=ops-error-reasons]')).toBeNull()
     expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
   })
 
-  it('the error days fail: only that panel is an error, and its retry reads it again', async () => {
-    await mount('/platform/dashboard?range=24h',() => setMockFault({ method: 'GET', path: ERROR_DAYS, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
-    expect($('[data-test=dash-error-days-error]')).toBeTruthy()
+  it('a window older than the error log is kept: the dash says so', async () => {
+    await mount('/platform/dashboard?range=24h', () => setMockProviderErrors({ available: false, reason: 'before_retention', retention_days: 30 }))
+    expect(text('[data-test=ops-error-total]')).toBe('—')
+    expect(text('[data-test=ops-error-unavailable]')).toContain('保留期')
+  })
+
+  it('the error summary fails: only that panel is an error, and its retry reads it again', async () => {
+    await mount('/platform/dashboard?range=24h', () => setMockFault({ method: 'GET', path: ERROR_SUMMARY, status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=ops-dist-error]')).toBeTruthy()
     expect($('[data-test=ops-latency] [data-test=chart-bar]')).toBeTruthy()
-    click($('[data-test=dash-error-days-error] button'))
-    await waitFor(() => $$('[data-test=dash-error-day]').length > 0)
-    expect(ops('error-days')).toHaveLength(2)
+    click($('[data-test=ops-dist-error] button'))
+    await waitFor(() => buckets().length > 0)
+    expect(ops('error-summary')).toHaveLength(2)
+  })
+})
+
+describe('仪表盘 · 运维面板: the trends follow 按小时 / 按天', () => {
+  it('by day: the throughput and error trends are a point a day of the server, their counts kept', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
+    expect(axisOf('ops-throughput-trend')).toEqual(['11-20', '11-21', '11-22'])
+    expect(axisOf('ops-error-trend')).toEqual(['11-20', '11-21', '11-22'])
+  })
+
+  it('by hour: a point an hour of the server (upstream\'s five-minute buckets gathered)', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
+    const axis = axisOf('ops-throughput-trend')
+    expect(axis).toHaveLength(24)
+    expect(axis[0]).toBe('11-20 00:00')
+    expect(axis[23]).toBe('11-20 23:00')
+    expect(axisOf('ops-error-trend')).toEqual(axis)
+  })
+
+  it('switching the granularity gathers the trends again without reading them again', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=hour')
+    expect(axisOf('ops-throughput-trend')).toHaveLength(72)
+    await pickOption('dash-granularity', '按天')
+    await waitFor(() => axisOf('ops-throughput-trend').length === 3)
+    expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
+  })
+
+  it('regroupSnapshot: counts add up, rates are the average, the breakdowns stay', () => {
+    setServerZone('Asia/Shanghai')
+    const p = (iso: string, requests: number, qps: number) => ({ bucket_start: iso, request_count: requests, token_consumed: requests * 10, switch_count: 1, qps, tps: qps * 10 })
+    const e = (iso: string, n: number) => ({ bucket_start: iso, error_count_total: n, business_limited_count: 0, error_count_sla: n, upstream_error_count_excl_429_529: n, upstream_429_count: 0, upstream_529_count: 0 })
+    // 15:55 UTC and 16:05 UTC are 23:55 on the 20th and 00:05 on the 21st in Shanghai
+    const snap = {
+      generated_at: '',
+      overview: {} as never,
+      throughput_trend: { bucket: '5m', points: [p('2026-11-20T15:50:00Z', 2, 1), p('2026-11-20T15:55:00Z', 4, 3), p('2026-11-20T16:05:00Z', 6, 5)], by_platform: [{ platform: 'openai', request_count: 12, token_consumed: 1 }] },
+      error_trend: { bucket: '5m', points: [e('2026-11-20T15:50:00Z', 1), e('2026-11-20T15:55:00Z', 2), e('2026-11-20T16:05:00Z', 3)] }
+    }
+    const byDay = regroupSnapshot(snap, 'day')!
+    expect(byDay.throughput_trend.points!.map((x) => [zonedDayLabel(x.bucket_start), x.request_count, x.token_consumed, x.switch_count, x.qps])).toEqual([
+      ['11-20', 6, 60, 2, 2],
+      ['11-21', 6, 60, 1, 5]
+    ])
+    expect(byDay.error_trend.points!.map((x) => x.error_count_sla)).toEqual([3, 3])
+    expect(byDay.throughput_trend.by_platform).toEqual(snap.throughput_trend.by_platform)
+    const byHour = regroupSnapshot(snap, 'hour')!
+    expect(byHour.throughput_trend.points!.map((x) => zonedBucketLabel(x.bucket_start, true))).toEqual(['11-20 23:00', '11-21 00:00'])
+    expect(regroupSnapshot(null, 'day')).toBeNull()
   })
 })
 
@@ -150,9 +276,9 @@ describe('仪表盘 · 运维面板: the window', () => {
       expect(ops(name)[0].params, name).toMatchObject({ start_time: start, end_time: end })
       expect(ops(name)[0].params.time_range, name).toBeUndefined()
     }
-    // the errors by day are GateX's read: the window as the dashboard's other GateX reads take it
-    expect(ops('error-days')).toHaveLength(1)
-    expect(ops('error-days')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
+    // the error summary is GateX's read: the window as the dashboard's other GateX reads take it
+    expect(ops('error-summary')).toHaveLength(1)
+    expect(ops('error-summary')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', granularity: 'hour' })
     expect(ops('alert-events')[0].params).toMatchObject({ limit: 50 })
     // and nothing is asked of the ops reads the panels do not show
     expect(ops('dashboard/error-distribution')).toHaveLength(0)
@@ -174,26 +300,29 @@ describe('仪表盘 · 运维面板: the window', () => {
     expect(Date.parse(String(ops('alert-events')[0].params.start_time))).toBe(Date.parse(String(q.start_time)))
   })
 
-  it('the granularity and the model do not read the panels again; a refresh of a fixed window does', async () => {
+  it('the granularity and the model read the error summary again, not upstream\'s panels; a refresh of a fixed window reads all', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
     const counts = () => OPS_READS.map((n) => ops(n).length)
     expect(counts()).toEqual([1, 1, 1, 1])
-    // the granularity: the trends of the dashboard are read again, the ops panels are not
+    // the granularity: the trends of the dashboard and the error summary are read again, upstream's ops panels are not
     await pickOption('dash-granularity', '按天')
     await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/latency-trend').length === 2)
     await flushPromises()
-    expect(counts()).toEqual([1, 1, 1, 1])
-    // the model: the summary and the ranking are read again, the ops panels are not
+    expect(counts()).toEqual([1, 1, 1, 2])
+    expect(ops('error-summary')[1].params).toMatchObject({ granularity: 'day' })
+    // the model: the summary, the ranking and the error summary are read again, upstream's ops panels are not
     const before = cap.where('GET', '/gatex/admin/dashboard/users-ranking').length
-    await pickOption('dash-model', $$('[data-test=dash-model-link]')[0].textContent!.trim())
+    const model = $$('[data-test=dash-model-link]')[0].textContent!.trim()
+    await pickOption('dash-model', model)
     await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/users-ranking').length === before + 1)
     await flushPromises()
-    expect(counts()).toEqual([1, 1, 1, 1])
+    expect(counts()).toEqual([1, 1, 1, 3])
+    expect(ops('error-summary')[2].params).toMatchObject({ granularity: 'day', model })
     // the refresh
     click($('[data-test=dash-refresh]'))
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
     await flushPromises()
-    expect(counts()).toEqual([2, 2, 2, 2])
+    expect(counts()).toEqual([2, 2, 2, 4])
   })
 
   it('a rolling window refreshed moves to now and reads the panels again, once each', async () => {
@@ -254,7 +383,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
     expect($('[data-test=ops-latency-error]')).toBeTruthy()
     expect($('[data-test=ops-throughput-trend] [data-test=chart-multi]')).toBeTruthy()
     expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
-    expect($$('[data-test=dash-error-day]').length).toBeGreaterThan(0)
+    expect(buckets().length).toBeGreaterThan(0)
     expect($('[data-test=dash-users-table]')).toBeTruthy()
     click($('[data-test=ops-latency-error] button'))
     await waitFor(() => !$('[data-test=ops-latency-error]'))
@@ -274,11 +403,11 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
   })
 
   it('the errors fail: the distribution is an error, the trends are not', async () => {
-    await mount('/platform/dashboard?range=24h',() => boom(ERROR_DAYS))
-    expect($('[data-test=dash-error-days-error]')).toBeTruthy()
+    await mount('/platform/dashboard?range=24h',() => boom(ERROR_SUMMARY))
+    expect($('[data-test=ops-dist-error]')).toBeTruthy()
     expect($('[data-test=ops-error-trend-error]')).toBeNull()
-    click($('[data-test=dash-error-days-error] button'))
-    await waitFor(() => $$('[data-test=dash-error-day]').length > 0)
+    click($('[data-test=ops-dist-error] button'))
+    await waitFor(() => buckets().length > 0)
   })
 
   it('the snapshot fails: the two trends (one read) are errors, each with its retry; the other three are whole', async () => {
@@ -356,16 +485,22 @@ describe('仪表盘 · 运维面板: the server\'s zone', () => {
   })
 
   it('the day columns are the days of the server', async () => {
-    await mount('/platform/dashboard?range=24h',() => setMockServerTimezone(SERVER))
-    const titles = $$('[data-test=dash-error-day]').map((c) => c.getAttribute('title')!.split('\n')[0])
-    expect(titles).toContain(dayText(Date.now() - 3 * 60_000, SERVER))
+    await mount('/platform/dashboard?range=24h&granularity=day', () => setMockServerTimezone(SERVER))
+    expect(bucketTitles().map((t) => t.slice(0, 10))).toContain(dayText(Date.now() - 3 * 60_000, SERVER))
+  })
+
+  it('the hour columns and the trends are the hours of the server', async () => {
+    await mount('/platform/dashboard?start=2026-11-21T00:00&end=2026-11-22T00:00&granularity=hour', () => setMockServerTimezone(SERVER))
+    expect(bucketTitles()[0]).toMatch(/^2026-11-21 00:00: /)
+    expect(axisOf('ops-throughput-trend')[0]).toBe('11-21 00:00')
+    expect(axisOf('ops-throughput-trend')).toHaveLength(24)
   })
 
   it('the chart says its numbers to a reader that does not see it', async () => {
     await mount()
-    const label = $('[data-test=dash-error-chart]')!.getAttribute('aria-label')!
-    expect(label).toContain('错误分布')
-    expect(label).toMatch(/\d{4}-\d{2}-\d{2} 502: \d/)
+    const label = $('[data-test=ops-error-chart]')!.getAttribute('aria-label')!
+    expect(label).toContain('错误趋势（按类别）')
+    expect(label).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:00: [\d,]+ 上游错误: \d/)
   })
 })
 
@@ -375,7 +510,7 @@ describe('仪表盘 · 运维面板: while the page is open', () => {
     expect($('[data-test=dash-ops]')).toBeNull()
     setMockFlags({ ops_monitoring_enabled: true })
     await useFeaturesStore().refreshAdmin()
-    await waitFor(() => $$('[data-test=dash-alert]').length > 0 && !!$('[data-test=dash-error-days]'))
+    await waitFor(() => $$('[data-test=dash-alert]').length > 0 && buckets().length > 0)
     for (const name of OPS_READS) expect(ops(name), name).toHaveLength(1)
   })
 

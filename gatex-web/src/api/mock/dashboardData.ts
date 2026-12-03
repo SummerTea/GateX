@@ -17,7 +17,7 @@
  *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
 import { dayText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
-import { activeMembers, errorDays, liveDashboard, modelProviders, providerDetail } from './providersData'
+import { activeMembers, errorSummary, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
@@ -327,9 +327,13 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       admin(c)
       return activeMembers(mockServerZone())
     },
-    'GET /gatex/admin/dashboard/error-days': (c) => {
+    'GET /gatex/admin/dashboard/error-summary': (c) => {
       const { start, end, zone } = gatexWindow(c)
-      return errorDays(start, end, zone)
+      const gran = String(q(c).granularity ?? '') || 'day'
+      if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
+      if (gran === 'hour' && end - start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+      const groupId = Number(q(c).group_id ?? 0)
+      return errorSummary(start, end, zone, gran === 'hour', { model: String(q(c).model ?? '').trim(), platform: String(q(c).platform ?? '').trim().toLowerCase(), groupId: groupId > 0 ? groupId : undefined })
     },
 
     'GET /gatex/admin/dashboard/users-ranking': (c) => {

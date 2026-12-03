@@ -1,14 +1,14 @@
 <template>
   <div v-if="!disabled" class="space-y-4" data-test="dash-ops">
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <OpsThroughputCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
-      <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
+      <OpsThroughputCard :snapshot="trends" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" heading :label="label" @retry="loadSnapshot" />
+      <OpsErrorTrendCard :snapshot="trends" :error="snapshot.error" :long-window="long" :stale="''" heading :label="label" @retry="loadSnapshot" />
     </div>
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <OpsErrorDistCard :state="errorsView" :scope="model" @retry="loadErrors" />
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
       <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="''" @retry="loadLatency" />
-      <DashErrorDays :state="errorsView" @retry="loadErrors" />
+      <DashAlertEvents class="xl:col-span-2" :state="alertsView" @retry="loadAlerts" />
     </div>
-    <DashAlertEvents :state="alertsView" @retry="loadAlerts" />
   </div>
 </template>
 
@@ -16,34 +16,39 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey } from '@/api/errors'
-import { getErrorDays, type ErrorDays } from '@/api/dashboardAdmin'
+import { getErrorSummary, type ErrorSummary } from '@/api/dashboardAdmin'
 import { getOpsLatency, getOpsSnapshot, listOpsAlertEventsQuery, listOpsAlertRules, type OpsLatencyHistogram, type OpsSnapshot } from '@/api/ops'
 import { useFeaturesStore } from '@/stores/features'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
+import OpsErrorDistCard from '@/views/platform/ops/OpsErrorDistCard.vue'
 import OpsErrorTrendCard from '@/views/platform/ops/OpsErrorTrendCard.vue'
 import OpsLatencyCard from '@/views/platform/ops/OpsLatencyCard.vue'
 import OpsThroughputCard from '@/views/platform/ops/OpsThroughputCard.vue'
 import { alertRows, longWindow, opsAlertsQuery, opsQuery, zonedBucketLabel, type AlertRow } from '../dashboardOps'
-import { gatexWindow, type DashRange } from '../dashboardRange'
+import { gatexWindow, hourlyAllowed, type DashRange, type Granularity } from '../dashboardRange'
+import { regroupSnapshot, zonedDayLabel } from '../opsRegroup'
 import { runPanel, type PanelView } from '../panel'
 import DashAlertEvents from './DashAlertEvents.vue'
-import DashErrorDays from './DashErrorDays.vue'
 
 /**
  * The operations panels of the 全平台 dashboard, read only: 实时吞吐 and 错误趋势 (the ops page's own cards),
- * 延迟分布, 错误分布 by day and 告警事件. They follow the dashboard's window (an explicit start and end, at most
- * the last 30 days: what the ops reads answer) and are read again with `refreshToken`. Each reads, fails and
- * retries on its own (the two trends share one read, as on the ops page). Where ops monitoring is switched off the
- * whole block is absent.
+ * 错误分布 (the ops page's card: classes, reasons, a column an hour or a day), 延迟分布 and 告警事件. They follow
+ * the dashboard's window (the ops reads an explicit start and end, at most the last 30 days: what they answer; the
+ * error summary the whole window) and are read again with `refreshToken`. The trends follow the granularity
+ * (upstream's buckets gathered into the server's hours or days, opsRegroup.ts); the error summary is read again for
+ * another granularity or model. Each reads, fails and retries on its own (the two trends share one read, as on the
+ * ops page). Where ops monitoring is switched off the whole block is absent.
  */
-const props = defineProps<{ range: DashRange; refreshToken: number }>()
+const props = withDefaults(defineProps<{ range: DashRange; refreshToken: number; granularity?: Granularity; model?: string }>(), { granularity: 'day', model: '' })
 const { t } = useI18n()
 const features = useFeaturesStore()
 
 const snapshot = reactive(loaded<OpsSnapshot>())
 const latency = reactive(loaded<OpsLatencyHistogram>())
-const errors = reactive(loaded<ErrorDays>())
+const errors = reactive(loaded<ErrorSummary>())
 const alerts = reactive(loaded<AlertRow[]>())
+/** Hours only where the server gives them (a window of at most 7 days). */
+const gran = computed<Granularity>(() => (props.granularity === 'hour' && hourlyAllowed(props.range) ? 'hour' : 'day'))
 
 /** A read answered 404 OPS_DISABLED: the switch is off, whatever the flags said. */
 const refused = ref(false)
@@ -62,8 +67,8 @@ async function guard<T>(read: () => Promise<T>): Promise<T> {
 
 const loadSnapshot = () => runPanel(snapshot, (s) => guard(() => getOpsSnapshot(opsQuery(props.range), s)), failed())
 const loadLatency = () => runPanel(latency, (s) => guard(() => getOpsLatency(opsQuery(props.range), s)), failed())
-/** The errors by day are GateX's own read, of the dashboard's whole window (up to 93 days); where the error log cannot be trusted it says so. */
-const loadErrors = () => runPanel(errors, (s) => getErrorDays(gatexWindow(props.range), s), failed())
+/** The error summary is GateX's own read, of the dashboard's whole window (up to 93 days) and model; where the error log cannot be trusted it says so. */
+const loadErrors = () => runPanel(errors, (s) => getErrorSummary({ ...gatexWindow(props.range), granularity: gran.value, ...(props.model ? { model: props.model } : {}) }, s), failed())
 const loadAlerts = () =>
   runPanel(
     alerts,
@@ -92,7 +97,15 @@ onMounted(async () => {
   ready.value = true
   loadAll()
 })
-watch(() => [props.range, props.refreshToken], loadAll)
+// Another window or a refresh: every panel. Another granularity or model alone: the error summary only (the
+// trends are gathered again on the page).
+watch(
+  () => [props.range, props.refreshToken, gran.value, props.model] as const,
+  (now, was) => {
+    if (now[0] !== was[0] || now[1] !== was[1]) loadAll()
+    else if (ready.value && !disabled.value) void loadErrors()
+  }
+)
 // The switch is turned on while the page is open (the settings were read again): what said "off" is no more, and the panels read.
 watch(
   () => features.flags.ops_monitoring_enabled,
@@ -109,6 +122,8 @@ onBeforeUnmount(() => {
 })
 
 const long = computed(() => longWindow(props.range))
-const errorsView = computed<PanelView<ErrorDays>>(() => ({ loading: errors.loading, error: errors.error, data: errors.data }))
+const trends = computed(() => regroupSnapshot(snapshot.data, gran.value))
+const label = computed(() => (gran.value === 'day' ? zonedDayLabel : zonedBucketLabel))
+const errorsView = computed<PanelView<ErrorSummary>>(() => ({ loading: errors.loading, error: errors.error, data: errors.data }))
 const alertsView = computed<PanelView<AlertRow[]>>(() => ({ loading: alerts.loading, error: alerts.error, data: alerts.data }))
 </script>

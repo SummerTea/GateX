@@ -163,21 +163,70 @@ describe('运维监控: 并发 / 排队', () => {
 })
 
 describe('运维监控: 错误分布 and 错误明细', () => {
-  it('the distribution is a donut of four categories; a category opens the list at its status codes, and the codes can be dropped', async () => {
-    await mount()
-    expect($$('[data-test=ops-error-dist] [data-test=chart-arc]')).toHaveLength(3)
-    // a category keeps its colour: upstream (502...) orange, client (4xx) blue, system (500) red
-    const arcClass = $$('[data-test=ops-error-dist] [data-test=chart-arc]').map((a) => a.getAttribute('class'))
-    expect(arcClass[0]).toContain('stroke-warning-400')
-    expect(arcClass.join(' ')).toContain('stroke-brand-500')
-    click($$('[data-test=ops-error-dist] [data-test=chart-legend-item]')[0])
+  const counts = (o: Record<string, number> = {}) => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0, ...o })
+  /** A summary of known numbers: three reasons, one all SLA, one none, one both. */
+  const FIXED = {
+    start: '',
+    end: '',
+    granularity: 'hour',
+    errors: { available: true, reason: '', retention_days: null, dropped_attempts: 0 },
+    total: 6,
+    sla: 4,
+    classes: counts({ upstream: 3, platform: 1, business_limited: 2 }),
+    recovered: { total: 2, upstream: 2, upstream_429: 0, upstream_529: 0 },
+    reasons: [
+      { key: 'upstream_server_error', count: 3, sla: 3, codes: [502], classes: counts({ upstream: 3 }) },
+      { key: 'no_available_account', count: 2, sla: 1, codes: [503], classes: counts({ platform: 1, business_limited: 1 }) },
+      { key: 'user_limit', count: 1, sla: 0, codes: [429], classes: counts({ business_limited: 1 }) }
+    ],
+    trend: [{ start: '2026-11-20 10:00', total: 6, classes: counts({ upstream: 3, platform: 1, business_limited: 2 }), recovered: 2 }]
+  }
+  const fixed = () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/error-summary', body: { code: 0, message: 'success', data: FIXED } })
+  const openReason = (key: string) => click($(`[data-test=ops-error-reason][data-reason=${key}] [data-test=ops-error-reason-open]`))
+
+  it('the distribution: the total, SLA or not by class, the reasons; a reason opens the list at its codes in its view, and the codes can be dropped', async () => {
+    await mount('/platform/ops', fixed)
+    await waitFor(() => $$('[data-test=ops-error-reason]').length === 3)
+    expect(text('[data-test=ops-error-total]')).toBe('6')
+    expect(text('[data-test=ops-error-sla]')).toBe('4')
+    expect(text('[data-test=ops-error-not-sla]')).toBe('2')
+    expect(text('[data-test=ops-error-recovered]')).toContain('另有 2 次上游失败')
+    // a class keeps its colour wherever it is drawn: upstream red, platform light red, business-limited grey
+    expect($('[data-test=ops-error-class][data-class=upstream] span')!.className).toContain('bg-danger-400')
+    expect($('[data-test=ops-error-class][data-class=business_limited] span')!.className).toContain('bg-ink-400')
+    expect($$('[data-test=ops-error-split] span').map((s) => s.getAttribute('style'))).toEqual(['width: 50%;', 'width: 16.666666666666664%;', 'width: 33.33333333333333%;'])
+
+    // every error of the reason counts against the SLA: 计入 SLA
+    openReason('upstream_server_error')
     await waitFor(() => errorRows().length === 3)
     expect(text('[data-test=ops-errors-codes]')).toContain('状态码：502')
-    expect(ops('request-errors')[0].params).toMatchObject({ status_codes: '502', view: 'errors' })
+    expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '502', view: 'errors' })
+    // none does: 不计入 SLA (the business-limited 429 of the mock)
+    openReason('user_limit')
+    await waitFor(() => ops('request-errors').at(-1)!.params.view === 'excluded' && errorRows().length === 1)
+    expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '429', view: 'excluded' })
+    expect(errorRows()[0].textContent).toContain('429')
+    // some do: 全部
+    openReason('no_available_account')
+    await waitFor(() => ops('request-errors').at(-1)!.params.view === 'all')
+    expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '503' })
+
+    openReason('upstream_server_error')
+    await waitFor(() => ops('request-errors').at(-1)!.params.status_codes === '502' && errorRows().length === 3)
     click($('[data-test=ops-errors-codes-clear]'))
     await waitFor(() => errorRows().length === 5)
     expect(ops('request-errors').at(-1)!.params.status_codes).toBeUndefined()
     expect($('[data-test=ops-errors-codes]')).toBeNull()
+  })
+
+  it('全部错误请求 opens the list in the SLA view, without codes, after a reason opened it elsewhere', async () => {
+    await mount('/platform/ops', fixed)
+    await waitFor(() => $$('[data-test=ops-error-reason]').length === 3)
+    openReason('user_limit')
+    await waitFor(() => errorRows().length === 1)
+    click($('[data-test=ops-all-errors]'))
+    await waitFor(() => ops('request-errors').at(-1)!.params.view === 'errors' && errorRows().length === 5)
+    expect(ops('request-errors').at(-1)!.params.status_codes).toBeUndefined()
   })
 
   it('请求错误 from the card: search, status, phase, owner, view and sort are asked of the server; reset goes back to the default view', async () => {

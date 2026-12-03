@@ -82,18 +82,20 @@
         />
       </div>
 
-      <!-- Third row: how long, which errors, how many errors. -->
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <!-- Third row: how long, how many errors. -->
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="staleOf(latency, stale)" @retry="loadLatency" />
-        <OpsErrorDistCard :dist="dist.data" :loading="dist.loading" :error="dist.error" :stale="staleOf(dist, stale)" @open="(codes) => openErrors('request', codes)" @retry="loadDist" />
         <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="longWindow" :stale="staleOf(snapshot, stale)" @retry="loadSnapshot" />
       </div>
+
+      <!-- Which errors: by class and reason, an hour a column; a reason opens the list at its status codes. -->
+      <OpsErrorDistCard :state="dist" :stale="staleOf(dist, stale)" selectable @open="(at) => openErrors('request', at.codes, at.view)" @retry="loadDist" />
 
       <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" @configure="alertSettings = true" />
     </template>
 
     <template v-if="!disabled">
-      <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
+      <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" :open-view="errors.view" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
       <OpsRequestList :show="requests.open" :open="requests.preset" :filters="filters" @close="requests.open = false" @open-error="(id) => openDetail('request', id)" @refused="refused = true" />
       <OpsErrorDetailDrawer :show="detail.open" :kind="detail.kind" :id="detail.id" @close="detail.open = false" @refused="refused = true" />
       <OpsAlertSettings :show="alertSettings" :groups="groups" @close="alertSettings = false" />
@@ -107,16 +109,16 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { errorKey, errorMessage } from '@/api/errors'
+import { getErrorSummary, type ErrorSummary } from '@/api/dashboardAdmin'
 import {
-  getOpsErrorDistribution,
   getOpsLatency,
   getOpsMetricThresholds,
   getOpsRealtime,
   getOpsSnapshot,
   getOpsThroughputTrend,
   OPS_TIME_RANGES,
-  type OpsErrorDistribution,
   type OpsErrorKind,
+  type OpsErrorView,
   type OpsLatencyHistogram,
   type OpsMetricThresholds,
   type OpsRealtime,
@@ -133,6 +135,7 @@ import { usePolling } from '@/composables/usePolling'
 import LiveInflight from '@/views/dashboard/parts/LiveInflight.vue'
 import { useLiveDashboard } from '@/views/dashboard/useLiveDashboard'
 import { useFeaturesStore } from '@/stores/features'
+import { summaryQuery } from './ops/errorCategories'
 import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
 import OpsAlertEvents from './ops/OpsAlertEvents.vue'
@@ -226,7 +229,8 @@ const realtime = reactive(loaded<OpsRealtime>())
 const snapshot = reactive(loaded<OpsSnapshot>())
 const switchTrend = reactive(loaded<OpsThroughputTrend>())
 const latency = reactive(loaded<OpsLatencyHistogram>())
-const dist = reactive(loaded<OpsErrorDistribution>())
+/** 错误分布: GateX's error summary of the page's window, platform and group. */
+const dist = reactive(loaded<ErrorSummary>())
 const thresholds = reactive(loaded<OpsMetricThresholds>())
 const groups = ref<GroupOption[]>([])
 /** 告警设置 is open. */
@@ -278,7 +282,7 @@ const loadRealtime = () => run(realtime, (s) => getOpsRealtime(realtimeWindow.va
 const loadSnapshot = () => run(snapshot, (s) => getOpsSnapshot(queryOf(filters.value), s))
 const loadSwitch = () => run(switchTrend, (s) => getOpsThroughputTrend(switchQuery(filters.value), s))
 const loadLatency = () => run(latency, (s) => getOpsLatency(queryOf(filters.value), s))
-const loadDist = () => run(dist, (s) => getOpsErrorDistribution(queryOf(filters.value), s))
+const loadDist = () => run(dist, (s) => getErrorSummary(summaryQuery(filters.value), s))
 /** The thresholds only colour the cards: a read that fails leaves them as "none known". */
 const loadThresholds = async (): Promise<void> => {
   try {
@@ -406,12 +410,12 @@ function setRealtimeWindow(w: OpsRealtimeWindow): void {
 onBeforeUnmount(() => sources().forEach((s) => s.controller?.abort()))
 
 /* ---- the lists behind the figures ---- */
-const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null }>({ open: false, kind: 'request', codes: null })
+const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null; view: OpsErrorView }>({ open: false, kind: 'request', codes: null, view: 'errors' })
 const requests = reactive<{ open: boolean; preset: RequestPreset }>({ open: false, preset: 'all' })
 const detail = reactive<{ open: boolean; kind: OpsErrorKind; id: number | null }>({ open: false, kind: 'request', id: null })
 
-function openErrors(kind: OpsErrorKind, codes: number[] | null = null): void {
-  Object.assign(errors, { open: true, kind, codes })
+function openErrors(kind: OpsErrorKind, codes: number[] | null = null, view: OpsErrorView = 'errors'): void {
+  Object.assign(errors, { open: true, kind, codes, view })
 }
 function openRequests(preset: RequestPreset): void {
   Object.assign(requests, { open: true, preset })

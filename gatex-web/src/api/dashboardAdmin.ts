@@ -292,28 +292,67 @@ export async function getActiveMembers(signal?: AbortSignal): Promise<ActiveMemb
   return (await http.get<ActiveMembers>(`${BASE}/active-members`, { signal })).data
 }
 
-export interface ErrorDay {
-  day: string
+/**
+ * The classes of the errors (backend/internal/gatex/usage/error_reasons.go): who an error is put on and whether it counts
+ * against the SLA. They are upstream's ops overview split so that each error has one: the five first count against the
+ * SLA (upstream's `error_count_sla`), `business_limited` is upstream's `business_limited_count`, `stream_blocked` is a
+ * stream a content policy cut after it had started (HTTP 200; upstream's overview counts it nowhere).
+ */
+export const ERROR_CLASSES = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'] as const
+export type ErrorClass = (typeof ERROR_CLASSES)[number]
+export type ErrorClassCounts = Record<ErrorClass, number>
+
+/**
+ * Upstream failures the request survived (another account answered): not errors of the window, but upstream's overview
+ * counts them in its upstream errors (`upstream_error_count_excl_429_529` = class `upstream` + `recovered.upstream`, and
+ * likewise 429 and 529).
+ */
+export interface RecoveredCounts {
   total: number
-  /** Follows `codes`. */
-  counts: number[]
-  /** Every code that is not in `codes`. */
-  other: number
+  upstream: number
+  upstream_429: number
+  upstream_529: number
 }
 
-/** GET /gatex/admin/dashboard/error-days: the request errors by day and status code (the most frequent codes, the rest as `other`). Unavailable: no codes or days, `total` null. */
-export interface ErrorDays {
+/** One reason: its errors, those of them that count against the SLA, the status codes behind them, and their classes. */
+export interface ErrorReasonStat {
+  key: string
+  count: number
+  sla: number
+  codes: number[]
+  classes: ErrorClassCounts
+}
+
+/** One hour (`YYYY-MM-DD HH:00`) or day (`YYYY-MM-DD`) of the window, on the server's wall clock. */
+export interface ErrorSummaryBucket {
+  start: string
+  total: number
+  classes: ErrorClassCounts
+  recovered: number
+}
+
+/**
+ * GET /gatex/admin/dashboard/error-summary: the errors of the window by class, by reason and by hour or day. Unavailable
+ * (`errors.available` false: ops logging off, or the window older than the error log is kept): the counts null and the
+ * lists empty, never zeros.
+ */
+export interface ErrorSummary {
   start: string
   end: string
+  granularity: 'day' | 'hour'
   errors: ErrorsInfo
   total: number | null
-  codes: number[]
-  days: ErrorDay[]
+  sla: number | null
+  classes: ErrorClassCounts | null
+  recovered: RecoveredCounts | null
+  reasons: ErrorReasonStat[]
+  trend: ErrorSummaryBucket[]
 }
 
-export async function getErrorDays(p: DashboardWindow & { group_id?: number; platform?: string }, signal?: AbortSignal): Promise<ErrorDays> {
-  const data = (await http.get<ErrorDays>(`${BASE}/error-days`, { params: withZone(p), signal })).data
-  return { ...data, codes: data.codes ?? [], days: (data.days ?? []).map((d) => ({ ...d, counts: d.counts ?? [] })) }
+/** `model` is the raw model column (the dashboard's filter); `platform` and `group_id` are the ops page's. */
+export async function getErrorSummary(p: DashboardWindow & { granularity: 'day' | 'hour'; model?: string; group_id?: number; platform?: string }, signal?: AbortSignal): Promise<ErrorSummary> {
+  const data = (await http.get<ErrorSummary>(`${BASE}/error-summary`, { params: withZone(p), signal })).data
+  return { ...data, reasons: (data.reasons ?? []).map((r) => ({ ...r, codes: r.codes ?? [] })), trend: data.trend ?? [] }
 }
 
 /**

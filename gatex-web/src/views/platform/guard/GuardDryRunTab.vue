@@ -72,18 +72,19 @@
             :disabled="submitting"
             data-test="guard-dry-run-api-key"
           />
-          <GxInput
-            v-model="headerLevelModel"
-            type="number"
-            inputmode="numeric"
-            min="0"
-            max="7"
-            step="1"
-            :label="t('guard.dryRun.headerLevel')"
-            :hint="t('guard.dryRun.headerLevelHint')"
-            :disabled="submitting"
-            data-test="guard-dry-run-header-level"
-          />
+          <div>
+            <span class="gx-form-label">{{ t('guard.dryRun.headerLevel') }}</span>
+            <GxSelect
+              :model-value="headerLevel"
+              :options="headerLevelOptions"
+              :searchable="false"
+              :disabled="submitting"
+              :aria-label="t('guard.dryRun.headerLevel')"
+              data-test="guard-dry-run-header-level"
+              @update:model-value="(v) => (headerLevel = String(v ?? '0'))"
+            />
+            <p class="gx-form-help">{{ t('guard.dryRun.headerLevelHint') }}</p>
+          </div>
         </div>
       </div>
 
@@ -175,7 +176,9 @@
             <template #cell-action="{ row }">
               <GxTag :tone="actionTone(row.action)">{{ t(`guard.enums.action.${row.action}`) }}</GxTag>
             </template>
-            <template #cell-level="{ row }">{{ t('guard.common.level', { level: row.data_level }) }}</template>
+            <template #cell-level="{ row }">
+              <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+            </template>
             <template #cell-range="{ row }">
               <span class="tabular-nums">{{ row.offset }} + {{ row.length }}</span>
             </template>
@@ -196,6 +199,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   MAX_DRY_RUN_ATTACHMENTS,
   MAX_DRY_RUN_TEXT,
   dryRun,
@@ -210,10 +214,12 @@ import {
   GxDataTable,
   GxEmptyState,
   GxInput,
+  GxSelect,
   GxTag,
   GxTextArea,
   useToast,
-  type Column
+  type Column,
+  type SelectOption
 } from '@/components/base'
 import { copyText, formatNumber } from '@/components/house'
 
@@ -270,15 +276,11 @@ const apiKeyIDModel = computed({
   }
 })
 
-const headerLevel = ref('')
-/** 0–7：0 表示不提供请求头密级。 */
-const headerLevelModel = computed({
-  get: () => headerLevel.value,
-  set: (value: string) => {
-    const digits = digitsOnly(value)
-    headerLevel.value = digits === '' ? '' : String(Math.min(7, Number(digits)))
-  }
-})
+/** 0–7：0 表示不提供请求头密级。下拉只有这 8 个值，不需要再夹取。 */
+const headerLevel = ref('0')
+const headerLevelOptions = computed<SelectOption[]>(() =>
+  [0, ...DATA_LEVELS].map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
+)
 
 const submitting = ref(false)
 const error = ref('')
@@ -311,7 +313,7 @@ async function submit(): Promise<void> {
       text: text.value,
       attachments: attachments.map((item) => ({ filename: item.filename, mime_type: item.mime_type })),
       api_key_id: apiKeyID.value === '' ? 0 : Number(apiKeyID.value),
-      header_level: headerLevel.value === '' ? 0 : Number(headerLevel.value)
+      header_level: Number(headerLevel.value)
     })
   } catch (e) {
     result.value = null

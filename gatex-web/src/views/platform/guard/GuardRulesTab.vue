@@ -157,7 +157,9 @@
           <span :title="row.pattern" data-test="guard-rules-pattern">{{ preview(row.pattern) }}</span>
         </template>
         <template #cell-action="{ row }">{{ t(`guard.enums.action.${row.action}`) }}</template>
-        <template #cell-data_level="{ row }">{{ t('guard.common.level', { level: row.data_level }) }}</template>
+        <template #cell-data_level="{ row }">
+          <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+        </template>
         <template #cell-priority="{ row }"><span class="tabular-nums">{{ row.priority }}</span></template>
         <template #cell-remark="{ row }">{{ row.remark || t('guard.common.none') }}</template>
         <template #cell-enabled="{ row }">
@@ -253,6 +255,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   MAX_BATCH_DELETE,
   MAX_RULE_KEYWORD,
   RULE_ACTIONS,
@@ -293,7 +296,6 @@ const toast = useToast()
 /** 内容列截断长度：表格里只给一眼能认出的前缀，完整内容在 title 里。 */
 const PATTERN_PREVIEW = 40
 
-const LEVELS = [1, 2, 3, 4, 5, 6, 7] as const
 
 /** 分段：规则类型。四类规则读法差别太大，用分段而不是一个下拉。 */
 const segment = ref<RuleType>('builtin')
@@ -344,7 +346,7 @@ const actionOptions = computed(() => [
 ])
 const levelOptions = computed(() => [
   { value: '', label: t('guard.rules.filter.all') },
-  ...LEVELS.map((level) => ({ value: level, label: t('guard.common.level', { level }) }))
+  ...DATA_LEVELS.map((level) => ({ value: level, label: t(`guard.enums.dataLevelShort.${level}`) }))
 ])
 const enabledOptions = computed(() => [
   { value: '', label: t('guard.rules.filter.all') },

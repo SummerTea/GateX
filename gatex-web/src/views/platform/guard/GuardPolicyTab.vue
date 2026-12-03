@@ -147,19 +147,20 @@
           <div class="space-y-3 border-t border-border pt-4">
             <h3 class="gx-section-title">{{ t('guard.policy.grading') }}</h3>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <GxInput
-                id="guard-policy-threshold"
-                v-model="draft.sensitive_level_threshold"
-                type="number"
-                inputmode="numeric"
-                :min="LEVEL_MIN"
-                :max="LEVEL_MAX"
-                step="1"
-                :label="t('guard.policy.threshold')"
-                :hint="t('guard.policy.thresholdHint')"
-                :error="thresholdError"
-                data-test="guard-policy-threshold"
-              />
+              <div>
+                <label for="guard-policy-threshold" class="gx-form-label">{{ t('guard.policy.threshold') }}</label>
+                <GxSelect
+                  id="guard-policy-threshold"
+                  :model-value="draft.sensitive_level_threshold"
+                  :options="levelOptions"
+                  :searchable="false"
+                  :error="!!thresholdError"
+                  :aria-label="t('guard.policy.threshold')"
+                  data-test="guard-policy-threshold"
+                  @update:model-value="(v) => (draft.sensitive_level_threshold = String(v ?? ''))"
+                />
+                <p class="gx-form-help">{{ t('guard.policy.thresholdHint') }}</p>
+              </div>
               <div>
                 <label for="guard-policy-recalculate" class="gx-form-label">{{ t('guard.policy.recalculate') }}</label>
                 <div class="flex min-h-ctl items-center">
@@ -212,18 +213,19 @@
                 />
                 <p class="gx-form-help">{{ t('guard.policy.attachmentActionHint') }}</p>
               </div>
-              <GxInput
-                id="guard-policy-attachment-level"
-                v-model="draft.attachment_config.data_level"
-                type="number"
-                inputmode="numeric"
-                :min="LEVEL_MIN"
-                :max="LEVEL_MAX"
-                step="1"
-                :label="t('guard.policy.attachmentLevel')"
-                :error="attachmentLevelError"
-                data-test="guard-policy-attachment-level"
-              />
+              <div>
+                <label for="guard-policy-attachment-level" class="gx-form-label">{{ t('guard.policy.attachmentLevel') }}</label>
+                <GxSelect
+                  id="guard-policy-attachment-level"
+                  :model-value="draft.attachment_config.data_level"
+                  :options="levelOptions"
+                  :searchable="false"
+                  :error="!!attachmentLevelError"
+                  :aria-label="t('guard.policy.attachmentLevel')"
+                  data-test="guard-policy-attachment-level"
+                  @update:model-value="(v) => (draft.attachment_config.data_level = String(v ?? ''))"
+                />
+              </div>
             </div>
 
             <!-- 标签输入：回车添加、点 × 删除。MIME 前缀与扩展名都是自由词表，用标签比逗号分隔的文本框更不容易填错 -->
@@ -357,6 +359,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   SENSITIVE_ACTIONS,
   getPolicy,
   updatePolicy,
@@ -465,6 +468,11 @@ const failModeOptions = computed<SelectOption[]>(() => [
   { value: 'fail_open', label: t('guard.runtime.failOpen') },
   { value: 'fail_closed', label: t('guard.runtime.failClosed') }
 ])
+/** 密级下拉：完整中文说明，运维不用背 1–7 的含义。值仍是数字字符串，提交时转回数字。 */
+const levelOptions = computed<SelectOption[]>(() =>
+  DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
+)
+
 /** 敏感处置三选一：审计是固定前提，文案只区分对流量的路由与拦截动作，避免与规则表里的「放行并记录」混淆。 */
 const sensitiveActionOptions = computed<SelectOption[]>(() =>
   SENSITIVE_ACTIONS.map((action) => ({ value: action, label: t(`guard.policy.sensitiveActions.${action}`) }))

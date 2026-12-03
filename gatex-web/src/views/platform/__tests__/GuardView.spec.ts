@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useToast } from '@/components/base'
-import { $, cleanup, mountReal } from '@/components/base/__tests__/real'
+import { $, $$, cleanup, mountReal } from '@/components/base/__tests__/real'
 import {
   dryRun,
   getAccountCompliance,
@@ -216,6 +216,18 @@ async function mountGuard(url = '/platform/guard') {
 async function pickSegment(w: Awaited<ReturnType<typeof mountGuard>>['w'], value: string): Promise<void> {
   await waitFor(() => w.find('[data-test=guard-rules-segments]').exists())
   await w.find(`[data-test=guard-rules-segments] button[data-value="${value}"]`).trigger('click')
+  await flushPromises()
+}
+
+/** 打开 GxSelect 并点选指定文案的选项（下拉被 teleport 到 body）。 */
+async function pickLevel(selector: string, label: string): Promise<void> {
+  const trigger = $(`${selector} button[aria-haspopup="listbox"]`)
+  if (!trigger) throw new Error(`未找到下拉：${selector}`)
+  trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  await flushPromises()
+  const option = $$('.select-dropdown-portal .select-option-label').find((el) => el.textContent?.trim() === label)
+  if (!option) throw new Error(`未找到选项：${label}`)
+  option.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
   await flushPromises()
 }
 
@@ -527,6 +539,24 @@ describe('GuardView: 策略页', () => {
     await w.find('[data-test=guard-policy-advanced-toggle]').trigger('click')
     await flushPromises()
     expect(w.find('[data-test=guard-policy-advanced-body]').isVisible()).toBe(true)
+  })
+
+  it('敏感等级阈值是带中文说明的下拉，选中后提交数字', async () => {
+    const { w } = await mountGuard()
+    await waitFor(() => w.find('[data-test=guard-policy-form]').exists())
+
+    // 不再是手填数字框：控件是 GxSelect，选项带中文分级说明
+    const trigger = $('[data-test=guard-policy-threshold] button[aria-haspopup="listbox"]')
+    expect(trigger).not.toBeNull()
+    expect($('[data-test=guard-policy-threshold] input')).toBeNull()
+
+    await pickLevel('[data-test=guard-policy-threshold]', 'L5 · 高敏（身份证、银行卡、多模态附件、高危敏感词）')
+    expect($('[data-test=guard-policy-threshold]')!.textContent).toContain('L5 · 高敏')
+
+    await w.find('[data-test=guard-policy-form]').trigger('submit')
+    await waitFor(() => updatePolicyMock.mock.calls.length === 1)
+    // 提交给后端的仍是数字，不是下拉的字符串值
+    expect(updatePolicyMock.mock.calls[0][0].sensitive_level_threshold).toBe(5)
   })
 
   it('409 版本冲突时给出提示，重新加载后再次读策略', async () => {

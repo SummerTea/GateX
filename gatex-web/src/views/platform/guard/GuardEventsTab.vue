@@ -25,7 +25,15 @@
       <template #more>
         <QueryField :label="t('guard.events.filter.dataLevel')" :active="filters.dataLevel !== ''">
           <template #default="{ id }">
-            <GxInput :id="id" v-model="dataLevelModel" type="number" inputmode="numeric" min="1" max="7" step="1" data-test="guard-events-filter-level" />
+            <GxSelect
+              :id="id"
+              :model-value="filters.dataLevel"
+              :options="levelOptions"
+              :searchable="false"
+              :aria-label="t('guard.events.filter.dataLevel')"
+              data-test="guard-events-filter-level"
+              @update:model-value="(v) => (filters.dataLevel = String(v ?? ''))"
+            />
           </template>
         </QueryField>
         <QueryField :label="t('guard.events.filter.apiKeyID')" :active="filters.apiKeyID !== ''">
@@ -56,7 +64,9 @@
         <template #cell-final_action="{ row }">
           <GxTag :tone="actionTone(row.final_action)">{{ t(`guard.enums.action.${row.final_action}`) }}</GxTag>
         </template>
-        <template #cell-data_level="{ row }">{{ t('guard.common.level', { level: row.data_level }) }}</template>
+        <template #cell-data_level="{ row }">
+          <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+        </template>
         <template #cell-sensitive_content="{ row }">
           {{ row.sensitive_content ? t('guard.common.yes') : t('guard.common.no') }}
         </template>
@@ -129,7 +139,9 @@
                 <template #cell-action="{ row }">
                   <GxTag :tone="actionTone(row.action)">{{ row.action }}</GxTag>
                 </template>
-                <template #cell-level="{ row }">{{ t('guard.common.level', { level: row.data_level }) }}</template>
+                <template #cell-level="{ row }">
+                  <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+                </template>
                 <template #cell-range="{ row }">
                   <span class="tabular-nums">{{ row.offset }} + {{ row.length }}</span>
                 </template>
@@ -153,6 +165,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ACTIONS,
+  DATA_LEVELS,
   MAX_EVENT_RANGE_DAYS,
   getEvent,
   listEvents,
@@ -207,13 +220,6 @@ const filters = reactive({
   userID: ''
 })
 
-const dataLevelModel = computed({
-  get: () => filters.dataLevel,
-  set: (value: string) => {
-    const digits = digitsOnly(value)
-    filters.dataLevel = digits === '' ? '' : String(Math.min(7, Math.max(1, Number(digits))))
-  }
-})
 const apiKeyIDModel = computed({
   get: () => filters.apiKeyID,
   set: (value: string) => {
@@ -261,6 +267,11 @@ const filtered = computed(
 const actionOptions = computed(() => [
   { value: '', label: t('guard.events.filter.all') },
   ...ACTIONS.map((action) => ({ value: action, label: action }))
+])
+/** 密级筛选：简短中文标签，避免把「更多」面板撑宽。 */
+const levelOptions = computed(() => [
+  { value: '', label: t('guard.events.filter.all') },
+  ...DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelShort.${level}`) }))
 ])
 
 const rows = ref<GuardEvent[]>([])

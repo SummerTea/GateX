@@ -28,6 +28,15 @@ export const MAX_EVENT_RANGE_DAYS = 93
 /** guard.MaxUnanchoredRegex: enabled regex rules without an anchor prefix. */
 export const MAX_UNANCHORED_REGEX = 50
 
+/**
+ * The data levels the guard grades against, lowest first. One list for every
+ * level control in the console: the policy threshold, the attachment level, a
+ * rule's level, a key's default level, an account's ceiling and the dry run's
+ * header level all pick from here, so a level added later cannot appear in one
+ * form and be missing from another.
+ */
+export const DATA_LEVELS = [1, 2, 3, 4, 5, 6, 7] as const
+
 export const RULE_TYPES = ['keyword', 'whitelist', 'builtin', 'regex'] as const
 export type RuleType = (typeof RULE_TYPES)[number]
 

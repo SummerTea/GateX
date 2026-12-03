@@ -70,16 +70,17 @@
               />
               <p v-if="common.rule_type === 'whitelist'" class="gx-form-help">{{ t('guard.rules.whitelistForced') }}</p>
             </div>
-            <GxInput
-              v-model="common.data_level"
-              type="number"
-              inputmode="numeric"
-              :min="1"
-              :max="7"
-              step="1"
-              :label="t('guard.ruleForm.dataLevel')"
-              data-test="guard-import-data-level"
-            />
+            <div>
+              <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
+              <GxSelect
+                :model-value="common.data_level"
+                :options="levelOptions"
+                :searchable="false"
+                :aria-label="t('guard.ruleForm.dataLevel')"
+                data-test="guard-import-data-level"
+                @update:model-value="(v) => (common.data_level = String(v ?? ''))"
+              />
+            </div>
             <div>
               <span class="gx-form-label">{{ t('guard.ruleForm.matchMode') }}</span>
               <GxSelect
@@ -134,6 +135,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   MASK_STYLES,
   MATCH_MODES,
   MAX_BATCH_IMPORT,
@@ -148,7 +150,7 @@ import {
   type RuleType
 } from '@/api/guard'
 import { errorKey, errorMessage } from '@/api/errors'
-import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, useToast, type SelectOption } from '@/components/base'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [show: boolean]; imported: [] }>()
@@ -186,6 +188,11 @@ const lineTypeOptions = computed(() => LINE_TYPES.map((type) => ({ value: type, 
 const actionOptions = computed(() => RULE_ACTIONS.map((action) => ({ value: action, label: action })))
 const matchModeOptions = computed(() =>
   MATCH_MODES.map((m) => ({ value: m, label: m === 'auto' ? t('guard.ruleForm.matchModeAuto') : m }))
+)
+
+/** 密级下拉：完整中文说明，值仍是数字字符串。 */
+const levelOptions = computed<SelectOption[]>(() =>
+  DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
 )
 
 /** 密级 1–7：输入框里可能是空串或小数。 */

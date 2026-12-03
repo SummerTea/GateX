@@ -114,7 +114,12 @@
             <span v-else-if="complianceOf(row.id) === 'error'" class="text-fg-muted" :data-test="`guard-compliance-account-level-${row.id}`">
               {{ t('guard.common.none') }}
             </span>
-            <span v-else class="tabular-nums" :data-test="`guard-compliance-account-level-${row.id}`">
+            <span
+              v-else
+              class="tabular-nums"
+              :title="t(`guard.enums.dataLevelOptions.${(complianceOf(row.id) as GuardAccountCompliance).max_data_level || 1}`)"
+              :data-test="`guard-compliance-account-level-${row.id}`"
+            >
               {{ t('guard.common.level', { level: (complianceOf(row.id) as GuardAccountCompliance).max_data_level || 1 }) }}
             </span>
           </template>
@@ -169,17 +174,18 @@
           :disabled="keyForm.editing"
           data-test="guard-compliance-key-form-id"
         />
-        <GxInput
-          v-model="defaultLevelModel"
-          type="number"
-          inputmode="numeric"
-          min="1"
-          max="7"
-          step="1"
-          :label="t('guard.compliance.keyForm.defaultLevel')"
-          :hint="t('guard.compliance.keyForm.defaultLevelHint')"
-          data-test="guard-compliance-key-form-level"
-        />
+        <div>
+          <span class="gx-form-label">{{ t('guard.compliance.keyForm.defaultLevel') }}</span>
+          <GxSelect
+            :model-value="keyForm.defaultLevel"
+            :options="levelOptions"
+            :searchable="false"
+            :aria-label="t('guard.compliance.keyForm.defaultLevel')"
+            data-test="guard-compliance-key-form-level"
+            @update:model-value="(v) => (keyForm.defaultLevel = String(v ?? ''))"
+          />
+          <p class="gx-form-help">{{ t('guard.compliance.keyForm.defaultLevelHint') }}</p>
+        </div>
         <div>
           <span class="gx-form-label">{{ t('guard.compliance.keyForm.exemptMode') }}</span>
           <GxSelect
@@ -282,17 +288,18 @@
         </p>
         <GxSkeleton v-if="accountForm.loading" height="72px" />
         <template v-else>
-          <GxInput
-            v-model="accountLevelModel"
-            type="number"
-            inputmode="numeric"
-            min="1"
-            max="7"
-            step="1"
-            :label="t('guard.compliance.accountForm.maxLevel')"
-            :hint="t('guard.compliance.accountForm.maxLevelHint')"
-            data-test="guard-compliance-account-form-level"
-          />
+          <div>
+            <span class="gx-form-label">{{ t('guard.compliance.accountForm.maxLevel') }}</span>
+            <GxSelect
+              :model-value="accountForm.maxLevel"
+              :options="levelOptions"
+              :searchable="false"
+              :aria-label="t('guard.compliance.accountForm.maxLevel')"
+              data-test="guard-compliance-account-form-level"
+              @update:model-value="(v) => (accountForm.maxLevel = String(v ?? ''))"
+            />
+            <p class="gx-form-help">{{ t('guard.compliance.accountForm.maxLevelHint') }}</p>
+          </div>
           <div class="flex items-center gap-2">
             <GxToggle
               v-model="accountForm.isInternal"
@@ -334,6 +341,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   EXEMPT_MODES,
   KNOWN_CATEGORIES,
   deleteKeyPolicy,
@@ -364,7 +372,8 @@ import {
   GxTag,
   GxToggle,
   useToast,
-  type Column
+  type Column,
+  type SelectOption
 } from '@/components/base'
 import { CardHeader, formatDateTime } from '@/components/house'
 
@@ -383,13 +392,6 @@ const ACCOUNT_STORE_UNAVAILABLE = 'GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE'
 function categoryLabel(category: string): string {
   const key = `guard.enums.category.${category}`
   return te(key) ? t(key) : category
-}
-
-/** 1–7 的整数输入：只保留数字并夹在区间内。 */
-function clampLevel(value: string, min: number, max: number): string {
-  const digits = value.replace(/\D/g, '')
-  if (digits === '') return ''
-  return String(Math.min(max, Math.max(min, Number(digits))))
 }
 
 /* ---- 1. API Key 豁免 ---- */
@@ -457,12 +459,10 @@ const exemptModeOptions = computed(() =>
   EXEMPT_MODES.map((mode) => ({ value: mode, label: t(`guard.compliance.exemptModes.${mode}`) }))
 )
 
-const defaultLevelModel = computed({
-  get: () => keyForm.defaultLevel,
-  set: (value: string) => {
-    keyForm.defaultLevel = clampLevel(value, 1, 7)
-  }
-})
+/** 密级下拉：完整中文说明，值仍是数字字符串。 */
+const levelOptions = computed<SelectOption[]>(() =>
+  DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
+)
 
 /** 按分类豁免时至少要有一个分类，否则保存按钮禁用。 */
 const categoriesError = computed(() =>
@@ -642,13 +642,6 @@ const accountForm = reactive({
   loading: false,
   saving: false,
   error: ''
-})
-
-const accountLevelModel = computed({
-  get: () => accountForm.maxLevel,
-  set: (value: string) => {
-    accountForm.maxLevel = clampLevel(value, 1, 7)
-  }
 })
 
 /** 503 统一处理：置卡片级告警并禁用保存。 */

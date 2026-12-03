@@ -120,16 +120,17 @@
           data-test="guard-rule-mask-replacement"
         />
 
-        <GxInput
-          v-model="form.data_level"
-          type="number"
-          inputmode="numeric"
-          :min="1"
-          :max="7"
-          step="1"
-          :label="t('guard.ruleForm.dataLevel')"
-          data-test="guard-rule-data-level"
-        />
+        <div>
+          <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
+          <GxSelect
+            :model-value="form.data_level"
+            :options="levelOptions"
+            :searchable="false"
+            :aria-label="t('guard.ruleForm.dataLevel')"
+            data-test="guard-rule-data-level"
+            @update:model-value="(v) => (form.data_level = String(v ?? ''))"
+          />
+        </div>
 
         <GxInput
           v-model="form.priority"
@@ -169,6 +170,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  DATA_LEVELS,
   DETECTOR_CODES,
   EDITABLE_RULE_TYPES,
   MASK_STYLES,
@@ -185,7 +187,7 @@ import {
   type RuleType
 } from '@/api/guard'
 import { errorKey, errorMessage } from '@/api/errors'
-import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, GxToggle, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, GxToggle, useToast, type SelectOption } from '@/components/base'
 
 const props = defineProps<{
   show: boolean
@@ -255,6 +257,10 @@ const detectorOptions = computed(() =>
   })
 )
 const actionOptions = computed(() => RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) })))
+/** 密级下拉：完整中文说明，值仍是数字字符串。 */
+const levelOptions = computed<SelectOption[]>(() =>
+  DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
+)
 const maskStyleOptions = computed(() => MASK_STYLES.map((style) => ({ value: style, label: t(`guard.enums.maskStyle.${style}`) })))
 const matchModeOptions = computed(() =>
   MATCH_MODES.map((mode) => ({

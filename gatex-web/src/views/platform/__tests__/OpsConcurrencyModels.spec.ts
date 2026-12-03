@@ -1,0 +1,296 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { cleanup } from '@/components/base/__tests__/real'
+import { getCatalogServing } from '@/api/catalogServing'
+import { setMockFault } from '@/api/mock'
+import OpsView from '../OpsView.vue'
+import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
+
+/**
+ * 运维监控 并发 / 排队 below a group: the catalog's public group lists its models in service (from the catalog), each
+ * with what is in flight and waiting now (GateX's live requests) and its providers (the source accounts, with
+ * upstream's concurrency and availability of the account). The mock world (api/mock/platformData.ts): the public
+ * group is 41; gpt-5 runs on siliconflow-pool (6 in flight) and azure-openai (1, overloaded); siliconflow-pool also
+ * serves deepseek-v4.1-flash-1017 and glm-5.3; glm-5.3 has a disabled source; glm-5.3-flash is being delisted;
+ * claude-sonnet-4-5 is the public group's anthropic model.
+ */
+vi.setConfig({ testTimeout: 20000 })
+
+let cap: ReturnType<typeof captureRequests>
+let con: ReturnType<typeof spyConsole>
+let page: Awaited<ReturnType<typeof mountView>>
+
+const squash = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim()
+/** The text of an element as words: every text node apart (what is on screen as separate pieces). */
+function words(el: Element | null | undefined): string {
+  if (!el) return ''
+  const out: string[] = []
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  while (walk.nextNode()) out.push(walk.currentNode.textContent ?? '')
+  return out.join(' ').replace(/\s+/g, ' ').trim()
+}
+const text = (sel: string) => squash($(sel))
+const level = () => text('[data-test=ops-conc-level]')
+const rows = () => $$('[data-test=ops-conc-row]').map(squash)
+const pick = (name: string) => $$('[data-test=ops-conc-pick]').find((b) => squash(b) === name)
+const crumbs = () => $$('[data-test=ops-conc-crumbs] li').map(words)
+const crumb = (name: string) => $$('[data-test=ops-conc-crumb]').find((b) => squash(b) === name)
+const codes = () => $$('[data-test=ops-conc-model-toggle]').map(squash)
+const modelRow = (code: string) => $$('[data-test=ops-conc-model]').find((r) => squash(r.querySelector('[data-test=ops-conc-model-toggle]')) === code)
+/** The model's own line: name, in flight and waiting, providers (not its open provider list). */
+const model = (code: string) => {
+  const r = modelRow(code)
+  return [squash(r?.querySelector('[data-test=ops-conc-model-toggle]')), squash(r?.querySelector('[data-test=ops-conc-model-live]')), squash(r?.querySelector('[data-test=ops-conc-providers]')), ...[...(r?.querySelectorAll('.gx-tag') ?? [])].filter((t) => !t.closest('[data-test=ops-conc-provider]')).map(squash)].join(' | ')
+}
+const toggle = (code: string) => modelRow(code)?.querySelector('[data-test=ops-conc-model-toggle]')
+const providerEls = (code: string) => [...(modelRow(code)?.querySelectorAll('[data-test=ops-conc-provider]') ?? [])]
+const providers = (code: string) => providerEls(code).map(words)
+const servingReads = () => cap.where('GET', '/gatex/admin/catalog/serving')
+/** The card's in-flight reads (the page's 实时在途 block reads the same endpoint without a window). */
+const cardLive = () => cap.where('GET', '/gatex/admin/dashboard/live').filter((c) => c.params.window_minutes === 1)
+const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
+const fault = (path: string, times?: number) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times })
+
+async function mount(url: string, setup?: () => void) {
+  cap = captureRequests()
+  page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, url, async () => setup?.())
+  await waitFor(() => !!$('[data-test=ops-conc-level]') || !!$('[data-test=ops-conc-error]'))
+  await flushPromises()
+}
+
+beforeEach(() => {
+  con = spyConsole()
+})
+afterEach(() => {
+  cap?.stop()
+  // The card renders every state without a Vue warning.
+  const warned = vi.mocked(console.warn).mock.calls.map((c) => c.map(String).join(' ')).filter((w) => w.includes('[Vue warn]') && w.includes('OpsConcurrencyCard'))
+  con.restore()
+  cleanup()
+  expect(warned).toEqual([])
+})
+
+describe('运维监控 并发 / 排队: platform -> group -> the public group\'s models -> their providers', () => {
+  it('a platform lists its groups (the composite public group too); the public group lists its models of that platform', async () => {
+    await mount('/platform/ops')
+    await waitFor(() => level() === '按平台' && rows().length === 2)
+    expect(crumbs()).toEqual(['全部平台'])
+    // Nothing of the catalog or the in-flight requests above the group level.
+    expect(servingReads()).toHaveLength(0)
+    expect(cardLive()).toHaveLength(0)
+
+    click(pick('OpenAI'))
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    // upstream's summary of the openai accounts in each group: 8 + 1 of 20 + 10 + 16 + 8, one overloaded and 1 queued
+    expect(rows()).toEqual(['gatex-public9 / 54 · 17%可用 3/4队列 1', 'OpenAI 标准4 / 30 · 13%可用 0/1异常 1'])
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI'])
+    expect(servingReads()).toHaveLength(0)
+
+    click(pick('gatex-public'))
+    await waitFor(() => level() === '按模型')
+    expect(page.router.currentRoute.value.query).toMatchObject({ platform: 'openai', group_id: '41' })
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ gatex-public'])
+    // The openai models only (claude-sonnet-4-5 is the group's anthropic model); the busy ones first, then by code.
+    expect(codes()).toEqual(['gpt-5', 'deepseek-v4.1-flash-1017', 'glm-5.3', 'glm-5.3-flash'])
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/2')
+    // No request now is 0, not missing; the disabled source of glm-5.3 is not one of its providers' count.
+    expect(model('deepseek-v4.1-flash-1017')).toBe('deepseek-v4.1-flash-1017 | 在途 0 · 排队 0 | Provider 可用 2/2')
+    expect(model('glm-5.3')).toBe('glm-5.3 | 在途 0 · 排队 0 | Provider 可用 2/2')
+    expect(model('glm-5.3-flash')).toBe('glm-5.3-flash | 在途 0 · 排队 0 | Provider 可用 1/1 | 下架中')
+    // No load percentage on a model: the limits are the accounts'.
+    expect(text('[data-test=ops-conc-models]')).not.toContain('%')
+    expect(toggle('gpt-5')!.getAttribute('title')).toBe('gpt-5 · GPT-5')
+    // This level's reads: the group's accounts, the catalog, then (the group now known) the in-flight requests.
+    expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 41 })
+    expect(ops('account-availability').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 41 })
+    expect(servingReads()).toHaveLength(1)
+    expect(cardLive()).toHaveLength(1)
+  })
+
+  it('a model opens to its providers: this model in flight on each, and the whole account (the same under every model it serves)', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41')
+    await waitFor(() => level() === '按模型')
+    expect(providerEls('gpt-5')).toHaveLength(0)
+    expect(toggle('gpt-5')!.getAttribute('aria-expanded')).toBe('false')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(toggle('gpt-5')!.getAttribute('aria-expanded')).toBe('true')
+    expect(providers('gpt-5')).toEqual([
+      'siliconflow-pool 硅基流动 可用 本模型在途 6 账号并发 8 / 20 · 排队 0 3 个模型共用',
+      'azure-openai Azure OpenAI 过载 40 秒 本模型在途 1 账号并发 1 / 10 · 排队 1'
+    ])
+    // The shared account says so, and why its figures repeat.
+    const shared = providerEls('gpt-5')[0].querySelector('[data-test=ops-conc-shared]')!
+    expect(shared.getAttribute('title')).toBe('该账号同时服务 3 个模型：账号的并发和排队是这些模型合计，在每个模型下显示的都是同一组数字')
+    expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-account]')!.getAttribute('title')).toBe('账号整体的并发和排队：该账号上所有模型合计')
+
+    click(toggle('deepseek-v4.1-flash-1017'))
+    await waitFor(() => providers('deepseek-v4.1-flash-1017').length === 2)
+    expect(providers('deepseek-v4.1-flash-1017')).toEqual([
+      'deepseek-official DeepSeek 可用 本模型在途 0 账号并发 0 / 16 · 排队 0',
+      'siliconflow-pool 硅基流动 可用 本模型在途 0 账号并发 8 / 20 · 排队 0 3 个模型共用'
+    ])
+    // glm-5.3: a private deployment, the shared pool, and its disabled source last.
+    click(toggle('glm-5.3'))
+    await waitFor(() => providers('glm-5.3').length === 3)
+    expect(providers('glm-5.3')[0]).toBe('glm-selfhost 私有部署 可用 本模型在途 0 账号并发 0 / 8 · 排队 0 2 个模型共用')
+    expect(providers('glm-5.3')[2]).toContain('deepseek-official')
+    expect(providers('glm-5.3')[2]).toContain('来源未启用')
+    expect(providerEls('glm-5.3')[0].querySelector('[title]')!.getAttribute('title')).toBe('glm-selfhost，上游模型 glm-5.3')
+
+    // A refresh keeps what is open, and asks the catalog and the in-flight requests at once (the group is known).
+    const before = { serving: servingReads().length, live: cardLive().length }
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => servingReads().length === before.serving + 1 && cardLive().length === before.live + 1)
+    await flushPromises()
+    expect(providers('gpt-5')).toHaveLength(2)
+    expect(providers('glm-5.3')).toHaveLength(3)
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 0)
+  })
+
+  it('the public group under another platform lists that platform\'s models; what waits for a slot is marked', async () => {
+    await mount('/platform/ops?platform=anthropic&group_id=41')
+    await waitFor(() => level() === '按模型')
+    expect(codes()).toEqual(['claude-sonnet-4-5'])
+    expect(model('claude-sonnet-4-5')).toBe('claude-sonnet-4-5 | 在途 32 · 排队 3 | Provider 可用 1/2')
+    expect(modelRow('claude-sonnet-4-5')!.querySelector('[data-test=ops-conc-model-live] .text-warning-700')).not.toBeNull()
+    click(toggle('claude-sonnet-4-5'))
+    await waitFor(() => providers('claude-sonnet-4-5').length === 2)
+    expect(providers('claude-sonnet-4-5')).toEqual([
+      'anthropic-main Anthropic 可用 本模型在途 16 账号并发 18 / 20 · 排队 2',
+      'anthropic-backup Anthropic 限流 2 分钟 本模型在途 13 账号并发 13 / 16 · 排队 0'
+    ])
+  })
+
+  it('a group that is not the public one lists its accounts; once known, it is not asked about again and nothing in flight is read', async () => {
+    await mount('/platform/ops?platform=openai&group_id=2')
+    await waitFor(() => level() === '按账号' && rows().length === 1)
+    expect(rows()[0]).toContain('openai-main')
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ OpenAI 标准'])
+    expect(servingReads()).toHaveLength(1)
+    expect(cardLive()).toHaveLength(0)
+    const before = ops('concurrency').length
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => ops('concurrency').length === before + 1)
+    await flushPromises()
+    expect(servingReads()).toHaveLength(1)
+    expect(cardLive()).toHaveLength(0)
+    expect($('[data-test^=ops-conc-note-]')).toBeNull()
+  })
+
+  it('the breadcrumb goes back up: to the platform, to all platforms', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41')
+    await waitFor(() => level() === '按模型')
+    click(crumb('OpenAI'))
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    expect(page.router.currentRoute.value.query.group_id).toBeUndefined()
+    expect(page.router.currentRoute.value.query.platform).toBe('openai')
+    click(crumb('全部平台'))
+    await waitFor(() => level() === '按平台' && rows().length === 2)
+    expect(page.router.currentRoute.value.query.platform).toBeUndefined()
+    expect($('[data-test=ops-conc-crumb]')).toBeNull()
+  })
+
+  it('another level never shows the old one under its name: the skeleton until its own reads are back', async () => {
+    await mount('/platform/ops?platform=openai')
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    // Into the public group, its catalog read slow: no group rows meanwhile.
+    setMockFault({ method: 'GET', path: '/gatex/admin/catalog/serving', delayMs: 400, times: 1 })
+    click(pick('gatex-public'))
+    await waitFor(() => !$('[data-test=ops-conc-rows]'))
+    expect($('[data-test=ops-concurrency] .gx-skeleton')).not.toBeNull()
+    expect($('[data-test=ops-conc-models]')).toBeNull()
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+
+    // Back up, the group read slow: no models (nor their providers) under the platform.
+    setMockFault({ method: 'GET', path: '/admin/ops/concurrency', delayMs: 400, times: 1 })
+    click(crumb('OpenAI'))
+    await waitFor(() => !$('[data-test=ops-conc-models]'))
+    expect($('[data-test=ops-concurrency] .gx-skeleton')).not.toBeNull()
+    expect($('[data-test=ops-conc-rows]')).toBeNull()
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+
+    // And down again: what was open was closed with its level.
+    click(pick('gatex-public'))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    expect(providerEls('gpt-5')).toHaveLength(0)
+  })
+})
+
+describe('运维监控 并发 / 排队: one read failing does not take the card down', () => {
+  it('the catalog: the group is listed by its accounts, and says why; the next refresh brings the models', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => fault('/gatex/admin/catalog/serving', 1))
+    await waitFor(() => level() === '按账号' && rows().length === 4)
+    expect(text('[data-test=ops-conc-note-catalog]')).toBe('模型目录读取失败，暂按账号列出。')
+    expect($('[data-test=ops-conc-error]')).toBeNull()
+    expect(cardLive()).toHaveLength(0)
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    expect($('[data-test=ops-conc-note-catalog]')).toBeNull()
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/2')
+  })
+
+  it('the in-flight requests: the models and their accounts stay, their in-flight figures are missing (not 0)', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => fault('/gatex/admin/dashboard/live'))
+    await waitFor(() => level() === '按模型' && !!$('[data-test=ops-conc-note-live]'))
+    expect(text('[data-test=ops-conc-note-live]')).toBe('实时在途读取失败：在途和排队暂缺。')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 - · 排队 - | Provider 可用 1/2')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')[0]).toBe('siliconflow-pool 硅基流动 可用 本模型在途 - 账号并发 8 / 20 · 排队 0 3 个模型共用')
+  })
+
+  it('upstream\'s concurrency: the models and what is in flight stay, the accounts\' figures and states are missing', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => fault('/admin/ops/concurrency', 1))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    expect(text('[data-test=ops-conc-note-upstream]')).toBe('上游并发读取失败：账号的并发、排队和状态暂缺。')
+    expect($('[data-test=ops-conc-error]')).toBeNull()
+    expect($('[data-test=ops-stale-concurrency]')).toBeNull()
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 2 个')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')[0]).toBe('siliconflow-pool 硅基流动 本模型在途 6 账号并发 - / - · 排队 - 3 个模型共用')
+    expect(providerEls('gpt-5')[0].querySelector('[data-test=ops-conc-provider-state]')).toBeNull()
+  })
+
+  it('a refresh that fails keeps the figures, and says from when they are', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41')
+    await waitFor(() => level() === '按模型' && model('gpt-5').includes('在途 7'))
+    fault('/gatex/admin/dashboard/live')
+    fault('/gatex/admin/catalog/serving', 1)
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => !!$('[data-test=ops-conc-note-live]') && !!$('[data-test=ops-conc-note-catalog]'))
+    expect(text('[data-test=ops-conc-note-live]')).toMatch(/^实时在途更新失败，显示的是 \d\d:\d\d 的数据$/)
+    expect(text('[data-test=ops-conc-note-catalog]')).toMatch(/^模型目录更新失败，显示的是 \d\d:\d\d 的数据$/)
+    expect(level()).toBe('按模型')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/2')
+  })
+
+  it('everything failing at a group: one error box with a retry', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      fault('/admin/ops/concurrency', 1)
+      fault('/gatex/admin/catalog/serving', 1)
+    })
+    await waitFor(() => !!$('[data-test=ops-conc-error]'))
+    click([...$('[data-test=ops-conc-error]')!.querySelectorAll('button')].find((b) => squash(b) === '重试'))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+  })
+})
+
+describe('GET /gatex/admin/catalog/serving: the mock answers what the handler does', () => {
+  it('the keys TestCatalogServingOverHTTP pins', async () => {
+    await mount('/platform/ops')
+    const s = await getCatalogServing()
+    const keys = (o: object) => Object.keys(o).sort()
+    expect(keys(s)).toEqual(['group_id', 'models'])
+    for (const m of s.models) {
+      expect(keys(m)).toEqual(['code', 'display_name', 'id', 'pending_action', 'platform', 'sources', 'status'])
+      for (const x of m.sources) expect(keys(x)).toEqual(['account_id', 'account_name', 'enabled', 'provider_kind', 'upstream_model', 'vendor_name'])
+    }
+    // By code, as the handler orders them.
+    expect(s.models.map((m) => m.code)).toEqual([...s.models.map((m) => m.code)].sort())
+  })
+})

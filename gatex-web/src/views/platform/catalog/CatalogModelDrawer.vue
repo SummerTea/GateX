@@ -84,6 +84,14 @@
           @update:model-value="(v) => addSource(Number(v))"
         />
       </section>
+
+      <!-- 映射 are managed from the list (新建映射); here they are only shown. -->
+      <section v-if="detail?.aliases?.length" class="space-y-2 border-t border-border pt-4" data-test="cf-aliases">
+        <span class="block text-body font-medium text-fg">{{ t('catalogAdmin.form.aliases') }}</span>
+        <div class="flex flex-wrap gap-1.5">
+          <GxTag v-for="a in detail.aliases" :key="a">{{ a }}</GxTag>
+        </div>
+      </section>
     </form>
 
     <template #footer>
@@ -110,7 +118,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BILLING_MODES, createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
 import { errorKey, errorMessage } from '@/api/errors'
-import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
+import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTag, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { PLATFORMS, platformName } from '../providers/labels'
 import { blankForm, createBody, defaultUpstream, editedVersion, formFromDetail, isDirty, TOKEN_PRICE_KEYS, updateBody, upstreamOptions, validateForm, type CatalogForm, type FormErrors } from './catalogForm'

@@ -96,8 +96,23 @@ describe('list (GET /gatex/admin/catalog/models)', () => {
     await mount()
     expect(lists()).toHaveLength(1)
     expect(lists()[0].params).toMatchObject({ page: 1, page_size: 20 })
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['模型', '平台', '价格（$ / 百万 Token）', '来源', '状态', '更新时间', '操作'])
-    expect(codes()).toEqual(['kimi-k2', 'gpt-4o', 'gemini-2.5-pro', 'claude-sonnet-5-5', 'gpt-5', 'gpt-image-1', 'claude-opus-5-5', 'text-embedding-3-large'])
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['模型', '类型', '平台', '价格（$ / 百万 Token）', '来源', '状态', '更新时间', '操作'])
+    // Standard models and 映射 (by their old name) in one list.
+    expect(codes()).toEqual([
+      'GPT-5',
+      'kimi-k2',
+      'Kimi-Latest',
+      'gpt5-legacy',
+      'gpt-4o',
+      'gemini-2.5-pro',
+      'Claude-Sonnet',
+      'claude-sonnet-5-5',
+      'gpt-5',
+      'gpt-image-1',
+      'claude-opus-5-5',
+      'Opus-Old',
+      'text-embedding-3-large'
+    ])
   })
 
   it('prices per million tokens (the unit is the column’s) or per request; sources usable out of all; tags', async () => {
@@ -355,6 +370,96 @@ describe('row actions', () => {
     await answered()
     expect(lists().length).toBe(2)
     expect(cell('gpt-5', 'row-status')).toBe('已发布')
+  })
+})
+
+describe('映射 (aliases)', () => {
+  const inlineByLabel = (code: string, label: string) => rowOf(code).querySelector(`[data-test=row-actions] button[aria-label="${label}"]`)
+  const dialogGone = () => waitFor(() => !$('#ca-target'))
+
+  async function pickTarget(prefix: string) {
+    click($('#ca-target'))
+    await waitFor(() => $$('[role=option]').some((o) => o.textContent!.trim().startsWith(prefix)))
+    click($$('[role=option]').find((o) => o.textContent!.trim().startsWith(prefix)))
+    await waitFor(() => $$('[role=option]').length === 0)
+  }
+
+  it('the type column tells the kinds apart; an alias row shows 旧名 → 标准模型 and whether it is in force', async () => {
+    await mount()
+    expect(cell('GPT-5', 'row-kind')).toBe('映射')
+    expect(cell('gpt-5', 'row-kind')).toBe('标准')
+    expect(cell('GPT-5', 'row-alias')).toBe('GPT-5→gpt-5')
+    expect(cell('GPT-5', 'row-status')).toBe('生效中')
+    expect(rowOf('GPT-5').querySelector('[data-test=row-alias-reason]')).toBeNull()
+    expect(cell('Opus-Old', 'row-status')).toBe('未生效仅授权成员')
+    expect(cell('Opus-Old', 'row-alias-reason')).toBe('标准模型已下架')
+    expect(cell('Kimi-Latest', 'row-alias-reason')).toBe('标准模型未发布')
+    // No price or sources of its own.
+    expect(cell('GPT-5', 'row-price')).toBe('—')
+    expect(cell('GPT-5', 'row-sources')).toBe('—')
+    expect([...rowOf('GPT-5').querySelectorAll('[data-test=row-actions] button')].map((b) => b.getAttribute('aria-label'))).toEqual(['修改指向', '删除映射'])
+  })
+
+  it('the type filter goes to the server', async () => {
+    await mount('/platform/models?kind=alias')
+    expect(lists()[0].params).toMatchObject({ kind: 'alias' })
+    expect(codes()).toEqual(['GPT-5', 'Kimi-Latest', 'gpt5-legacy', 'Claude-Sonnet', 'Opus-Old'])
+  })
+
+  it('新建映射: pick the model, one old name per line, kept with its case', async () => {
+    await mount()
+    click($('[data-test=catalog-alias-create]'))
+    await waitFor(() => !!$('#ca-target'))
+    // Checked before sending.
+    click($('[data-test=ca-save]'))
+    await waitFor(() => !!$('[data-test=ca-target-error]'))
+    expect($('[data-test=ca-target-error]')!.textContent).toBe('请选择标准模型')
+    expect($('.modal-content')!.textContent).toContain('请至少输入一个旧名称')
+    expect(cap.where('POST', '/catalog/aliases')).toHaveLength(0)
+
+    await pickTarget('gpt-4o（')
+    setInput($('#ca-names') as HTMLTextAreaElement, 'GPT-4o\n gpt4o-old \n')
+    click($('[data-test=ca-save]'))
+    await dialogGone()
+    await answered()
+    expect(cap.where('POST', '/catalog/aliases')[0].body).toEqual({ model_id: 2, aliases: ['GPT-4o', 'gpt4o-old'] })
+    expect(toasts()).toContain('已添加 2 个映射')
+    await waitFor(() => codes().includes('GPT-4o'))
+    expect(cell('GPT-4o', 'row-alias')).toBe('GPT-4o→gpt-4o')
+  })
+
+  it('a name the server refuses is named under the names', async () => {
+    await mount()
+    click($('[data-test=catalog-alias-create]'))
+    await waitFor(() => !!$('#ca-target'))
+    await pickTarget('gpt-4o（')
+    setInput($('#ca-names') as HTMLTextAreaElement, 'fine-name\ngpt5-LEGACY')
+    click($('[data-test=ca-save]'))
+    await waitFor(() => $('.modal-content')!.textContent!.includes('「gpt5-LEGACY」已被「gpt5-legacy」使用'))
+    expect($('#ca-target')).not.toBeNull()
+  })
+
+  it('修改指向 sends the row version; 删除映射 asks first', async () => {
+    await mount()
+    click(rowOf('gpt5-legacy').querySelector('[data-test=row-inline]'))
+    await waitFor(() => !!$('#ca-target'))
+    expect($('.modal-content')!.textContent).toContain('修改映射「gpt5-legacy」')
+    expect($('#ca-names')).toBeNull()
+    await pickTarget('gpt-4o（')
+    click($('[data-test=ca-save]'))
+    await dialogGone()
+    await answered()
+    expect(cap.where('PUT', '/catalog/aliases/2')[0].body).toEqual({ row_version: 1, model_id: 2 })
+    await waitFor(() => cell('gpt5-legacy', 'row-alias') === 'gpt5-legacy→gpt-4o')
+    expect(toasts()).toContain('映射已更新')
+
+    click(inlineByLabel('Claude-Sonnet', '删除映射'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('映射「Claude-Sonnet」将被删除')
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => !codes().includes('Claude-Sonnet'))
+    expect(cap.where('DELETE', '/catalog/aliases/3')[0].params).toEqual({ row_version: 1 })
+    expect(toasts()).toContain('映射已删除')
   })
 })
 

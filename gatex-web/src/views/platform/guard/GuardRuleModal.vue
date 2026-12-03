@@ -277,7 +277,17 @@ const detectorOptions = computed(() =>
     return { value: code, label: te(key) ? t(key) : code }
   })
 )
-const actionOptions = computed(() => RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) })))
+/**
+ * 白名单只表达「放行」，其余规则类型不能选 allow —— 后端
+ * chk_guard_non_whitelist_action 是 `rule_type = 'whitelist' OR action <> 'allow'`，
+ * 在这里放出来只会让用户选完再被数据库拒绝。
+ */
+const actionOptions = computed(() =>
+  RULE_ACTIONS.filter((action) => (whitelist.value ? action === 'allow' : action !== 'allow')).map((action) => ({
+    value: action,
+    label: t(`guard.enums.action.${action}`)
+  }))
+)
 /** 密级下拉：完整中文说明，值仍是数字字符串。 */
 const levelOptions = computed<SelectOption[]>(() =>
   DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))
@@ -332,7 +342,12 @@ watch(
 /** 白名单规则的处置固定为放行。 */
 function onTypeChange(type: RuleType): void {
   form.rule_type = type
-  if (type === 'whitelist') form.action = 'allow'
+  if (type === 'whitelist') {
+    form.action = 'allow'
+  } else if (form.action === 'allow') {
+    // 从白名单切回关键词/正则：allow 不再是合法动作，复位成默认的「放行并记录」
+    form.action = 'warn'
+  }
 }
 
 function close(): void {

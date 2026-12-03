@@ -202,9 +202,21 @@ const common = reactive<{
 const lineTypeOptions = computed(() =>
   LINE_TYPES.map((type) => ({ value: type, label: t(`guard.enums.ruleType.${type}`) }))
 )
+/** 与规则表单同一套约束：白名单只有「放行」，其余类型不能选 allow。 */
 const actionOptions = computed(() =>
-  RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+  RULE_ACTIONS.filter((action) =>
+    common.rule_type === 'whitelist' ? action === 'allow' : action !== 'allow'
+  ).map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
 )
+/** 切换规则类型时把 action 拉回合法值，否则白名单下会显示一个不在选项里的动作。 */
+watch(
+  () => common.rule_type,
+  (type) => {
+    if (type === 'whitelist') common.action = 'allow'
+    else if (common.action === 'allow') common.action = 'warn'
+  }
+)
+
 const matchModeOptions = computed(() =>
   MATCH_MODES.map((m) => ({
     value: m,
@@ -244,7 +256,7 @@ const lineItems = computed<GuardRuleInput[]>(() => {
     mask_style: 'replace' as MaskStyle,
     mask_replacement: '',
     data_level: level,
-    priority: 0,
+    priority: 100,
     enabled: true,
     remark: ''
   }))

@@ -164,6 +164,10 @@ func (a *API) dashboardLatencyTrend(c *gin.Context) {
 	})
 }
 
+// maxRankingOffset bounds the users-ranking offset (a page far past every user
+// is still an answer, an empty one).
+const maxRankingOffset = 1_000_000
+
 // userRankingResp is upstream's users-ranking payload (start_date/end_date are
 // the first and the last day of the range in the request's zone).
 type userRankingResp struct {
@@ -197,8 +201,16 @@ func (a *API) dashboardUserRanking(c *gin.Context) {
 	if limit > usage.MaxRankingLimit {
 		limit = usage.MaxRankingLimit + 1 // the service refuses it
 	}
-	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, f, sortBy, limit), func(ctx context.Context) (any, error) {
-		res, err := a.d.Usage.UserRanking(ctx, start, end, sortBy, int(limit), f)
+	// offset: the page of every user (GateX addition); digits only, 0 allowed.
+	var offset int64
+	if raw := c.Query("offset"); raw != "" && raw != "0" {
+		if offset, ok = parseID(raw); !ok || offset > maxRankingOffset {
+			failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid offset")
+			return
+		}
+	}
+	a.dashboardServe(c, dashboardKey("ranking", start, end, loc, f, sortBy, limit, offset), func(ctx context.Context) (any, error) {
+		res, err := a.d.Usage.UserRanking(ctx, start, end, sortBy, int(limit), int(offset), f)
 		if err != nil {
 			return nil, err
 		}

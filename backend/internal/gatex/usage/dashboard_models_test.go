@@ -86,7 +86,7 @@ func TestModelDrillDownIsConsistent(t *testing.T) {
 		require.Len(t, one, 1, m.Model)
 		require.Equal(t, m, one[0], m.Model)
 
-		rank, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByCost, 12, f)
+		rank, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByCost, 12, 0, f)
 		require.NoError(t, err)
 		require.Equal(t, m.Requests, rank.TotalRequests, "ranking: "+m.Model)
 		require.Equal(t, m.TotalTokens, rank.TotalTokens, "ranking tokens: "+m.Model)
@@ -144,14 +144,16 @@ func TestUserRankingFiltersAndTokenSplit(t *testing.T) {
 	ctx := context.Background()
 	rank := func(f usage.DashboardFilter) *usage.UserRanking {
 		t.Helper()
-		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByCost, 12, f)
+		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByCost, 12, 0, f)
 		require.NoError(t, err)
 		return r
 	}
 	all := rank(usage.DashboardFilter{})
 	// u2: out 100, cost 10; u1: in 50, out 125, cost 2.5; u3: out 1000, cost 0.2.
+	u1 := all.Ranking[1]
+	u1.Latency = usage.UserLatency{} // TestUserRankingOrders checks it
 	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175,
-		InputTokens: 50, OutputTokens: 125}, all.Ranking[1])
+		InputTokens: 50, OutputTokens: 125}, u1)
 	for _, r := range all.Ranking {
 		require.Equal(t, r.Tokens, r.InputTokens+r.OutputTokens+r.CacheCreationTokens+r.CacheReadTokens, "tokens is the sum of the split")
 	}
@@ -163,8 +165,10 @@ func TestUserRankingFiltersAndTokenSplit(t *testing.T) {
 	// Raw model filter: only A and B (u1); the totals follow the filter.
 	ma := rank(usage.DashboardFilter{Model: "m-a"})
 	require.Len(t, ma.Ranking, 1)
+	// The latency follows the filter too: rows A (ttft 100, tpot 50) and B (ttft 200, tpot 40) only.
 	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 1, Requests: 2, Tokens: 90,
-		InputTokens: 20, OutputTokens: 70}, ma.Ranking[0])
+		InputTokens: 20, OutputTokens: 70, Latency: usage.UserLatency{TTFTSamples: 2, TTFTP50: ptr(150), TTFTP90: ptr(190),
+			TPOTSamples: 2, TPOTP50: ptr(45), TPOTP90: ptr(49)}}, ma.Ranking[0])
 	require.EqualValues(t, []int64{2, 90, 20, 70}, []int64{ma.TotalRequests, ma.TotalTokens, ma.TotalInputTokens, ma.TotalOutputTokens})
 	require.Empty(t, rank(usage.DashboardFilter{Model: "nope"}).Ranking)
 
@@ -180,7 +184,7 @@ func TestUserRankingFiltersAndTokenSplit(t *testing.T) {
 	require.Len(t, rank(usage.DashboardFilter{UserID: e.u3}).Ranking, 3)
 
 	// The limit applies after the filter, the totals still cover the whole filtered set.
-	limited, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByRequests, 1, usage.DashboardFilter{})
+	limited, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByRequests, 1, 0, usage.DashboardFilter{})
 	require.NoError(t, err)
 	require.Len(t, limited.Ranking, 1)
 	require.EqualValues(t, 8, limited.TotalRequests)

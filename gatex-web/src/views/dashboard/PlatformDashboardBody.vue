@@ -14,11 +14,11 @@
     <!-- AIStack: the three charts side by side on a wide screen -->
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
       <ModelDistribution :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
-      <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
+      <TtftPrefillTrend :state="latView" @retry="loadLatTrend" />
       <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
     </div>
 
-    <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" @update:sort="(s) => (sort = s)" @retry="loadRanking" @open="openUser" />
+    <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" :page="rankPage" :page-size="RANK_PAGE" :total="rankTotal" @update:sort="(s) => (sort = s)" @update:page="(p) => ((rankPage = p), loadRanking())" @retry="loadRanking" @open="openUser" />
 
     <OpsPanels :range="range" :refresh-token="opsToken" />
 
@@ -50,7 +50,7 @@ import SouthSection from './parts/SouthSection.vue'
 import RangeMetrics from './parts/RangeMetrics.vue'
 import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
-import TokenTtftTrend from './parts/TokenTtftTrend.vue'
+import TtftPrefillTrend from './parts/TtftPrefillTrend.vue'
 import UserRanking from './parts/UserRanking.vue'
 
 /**
@@ -69,7 +69,7 @@ const granularity = ref<Granularity>(first(route.query.granularity) !== 'day' &&
 const model = ref(first(route.query.model))
 // `sort_by` as AIStack names it; the old `sort` is still read.
 const wantedSort = first(route.query.sort_by) || first(route.query.sort)
-const sort = ref<RankBy>(wantedSort === 'tokens' || wantedSort === 'cost' ? wantedSort : 'requests')
+const sort = ref<RankBy>(wantedSort === 'tokens' || wantedSort === 'cost' || wantedSort === 'ttft' ? wantedSort : 'requests')
 
 watch(
   [range, granularity, model, sort],
@@ -125,11 +125,16 @@ const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexW
 /** The split of every model: the window's figures, the distribution and the candidates of the model filter. */
 const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed(), { cache: modelsCache, key: windowKey(range.value) })
 const loadPrevModels = () => runPanel(prevModels, (s) => readModels(prevWindow.value, {}, s), failed(), { cache: modelsCache, key: windowKey(prevWindow.value) })
+/** 用户用量 pages through every user of the window, RANK_PAGE at a time; a new window, model or order starts at page 1. */
+const RANK_PAGE = 10
+const rankPage = ref(1)
+const rankTotal = ref(0)
 const loadRanking = () =>
   runPanel(
     ranking,
     async (s) => {
-      const res = await getUsersRanking({ ...gatexWindow(range.value), ...scope(), sort_by: sort.value, limit: 10 }, s)
+      const res = await getUsersRanking({ ...gatexWindow(range.value), ...scope(), sort_by: sort.value, limit: RANK_PAGE, offset: (rankPage.value - 1) * RANK_PAGE }, s)
+      rankTotal.value = res.total_users ?? res.ranking.length
       let people = new Map<number, ResolvedNativeUser | null>()
       unresolved.value = false
       try {
@@ -144,6 +149,7 @@ const loadRanking = () =>
   )
 /** Everything that follows the window (the cards of the system are "now" and do not). */
 function loadWindow(): void {
+  rankPage.value = 1
   void loadTrend()
   void loadSummary()
   void loadLatTrend()
@@ -165,11 +171,15 @@ watch([range, granularity, model], ([r, g, m], [pr, pg, pm]) => {
   // The model narrows the summary and the ranking too; the model split is of every model.
   if (m !== pm) {
     void loadSummary()
+    rankPage.value = 1
     void loadRanking()
     void loadPrevSummary()
   }
 })
-watch(sort, () => void loadRanking())
+watch(sort, () => {
+  rankPage.value = 1
+  void loadRanking()
+})
 onBeforeUnmount(() => [...panels(), prevModels, prevSummary].forEach((p) => (p as Loaded<unknown>).controller?.abort()))
 
 function onRange(r: DashRange): void {
@@ -203,6 +213,12 @@ function refresh(): void {
 const totals = computed<PanelView<TokenTotals>>(() => ({ loading: models.loading, error: models.error, data: models.data ? sumModels(models.data, model.value) : null }))
 const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? []) : null))
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
+/** The first-token chart's rows: GateX's latency trend alone on the window's grid (upstream's tokens play no part). */
+const latView = computed<PanelView<TrendRow[]>>(() => ({
+  loading: latTrend.loading,
+  error: latTrend.error,
+  data: latTrend.data ? trendRows(bucketKeys(range.value, granularity.value), [], latTrend.data.buckets) : null
+}))
 /** The comparison of the range cards: what the previous window read, and how to name it. Failed or still reading: no hint. */
 const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] }>(() => ({
   tokens: prevModels.data ? sumModels(prevModels.data, model.value) : null,

@@ -13,6 +13,7 @@
 import { withZone } from '@/utils/serverZone'
 import type { PlatformModelStat } from './adminDashboard'
 import { http } from './http'
+import type { UserLatency } from './types'
 
 export interface DashboardWindow {
   start_time: string
@@ -70,6 +71,14 @@ export interface LatencyBucket {
   average_ttft_ms: number | null
   ttft_sample_count: number
   average_duration_ms: number | null
+  /** First-token percentiles of the bucket's TTFT samples (absent from an older server). */
+  ttft_p50_ms?: number | null
+  ttft_p90_ms?: number | null
+  /**
+   * The mean prefill input of the same samples: uncached input plus cache writes, the part the model processes before
+   * its first token (a cache hit is not processed again). Absent from an older server.
+   */
+  prefill_input_avg?: number | null
 }
 
 export interface LatencyTrend {
@@ -77,7 +86,10 @@ export interface LatencyTrend {
   buckets: LatencyBucket[]
 }
 
-export type RankBy = 'cost' | 'requests' | 'tokens'
+/** `ttft`: the slowest first token first (P90, then P50); users without a streamed request last. */
+export type RankBy = 'cost' | 'requests' | 'tokens' | 'ttft'
+
+export type { UserLatency }
 
 /** One ranking row: an UPSTREAM user (a member row's e-mail is synthetic: resolve it to the person). */
 export interface RankedUser {
@@ -92,10 +104,13 @@ export interface RankedUser {
   output_tokens: number
   cache_creation_tokens: number
   cache_read_tokens: number
+  latency: UserLatency
 }
 
 export interface UsersRanking {
   ranking: RankedUser[]
+  /** Every user of the window (and filter): the pages of the ranking. */
+  total_users: number
   total_actual_cost: number
   total_requests: number
   total_tokens: number
@@ -125,8 +140,8 @@ export async function getModelStats(p: DashboardWindow & DashboardFilter, signal
   return (await http.get<{ models: PlatformModelStat[] | null }>(`${BASE}/models`, { params: withZone(p), signal })).data.models ?? []
 }
 
-/** The ranking of upstream users; `user_id` has no meaning here, the others narrow it. */
-export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter, 'user_id'> & { sort_by: RankBy; limit: number }, signal?: AbortSignal): Promise<UsersRanking> {
+/** The ranking of upstream users, a page of `limit` from `offset`; `user_id` has no meaning here, the others narrow it. */
+export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter, 'user_id'> & { sort_by: RankBy; limit: number; offset?: number }, signal?: AbortSignal): Promise<UsersRanking> {
   const data = (await http.get<UsersRanking>(`${BASE}/users-ranking`, { params: withZone(p), signal })).data
   return { ...data, ranking: data.ranking ?? [] }
 }

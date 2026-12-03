@@ -89,13 +89,14 @@
         <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="longWindow" :stale="staleOf(snapshot, stale)" @retry="loadSnapshot" />
       </div>
 
-      <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" />
+      <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" @configure="alertSettings = true" />
     </template>
 
     <template v-if="!disabled">
       <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
       <OpsRequestList :show="requests.open" :open="requests.preset" :filters="filters" @close="requests.open = false" @open-error="(id) => openDetail('request', id)" @refused="refused = true" />
       <OpsErrorDetailDrawer :show="detail.open" :kind="detail.kind" :id="detail.id" @close="detail.open = false" @refused="refused = true" />
+      <OpsAlertSettings :show="alertSettings" :groups="groups" @close="alertSettings = false" />
     </template>
   </Page>
 </template>
@@ -135,6 +136,7 @@ import { useFeaturesStore } from '@/stores/features'
 import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
 import OpsAlertEvents from './ops/OpsAlertEvents.vue'
+import OpsAlertSettings from './ops/OpsAlertSettings.vue'
 import OpsConcurrencyCard from './ops/OpsConcurrencyCard.vue'
 import OpsErrorDetailDrawer from './ops/OpsErrorDetailDrawer.vue'
 import OpsErrorDistCard from './ops/OpsErrorDistCard.vue'
@@ -153,8 +155,9 @@ import OpsThroughputCard from './ops/OpsThroughputCard.vue'
 import type { RequestPreset } from './ops/requestPresets'
 
 /**
- * 运维监控 (platform administrator, read only) over upstream's ops endpoints. Alert rules, silences, e-mail,
- * runtime settings and system logs have no GateX page (the upstream console is hidden).
+ * 运维监控 (platform administrator) over upstream's ops endpoints: read only, but for 告警设置 (the alert rules and
+ * who gets the alert e-mails, OpsAlertSettings). Silences, runtime settings and system logs have no GateX page (the
+ * upstream console is hidden).
  *
  * Filters (platform, group, window) reach every windowed read and the URL. Refresh: the realtime rate every
  * POLL_MS, the other panels every second tick; nothing is asked while the tab is hidden (usePolling). A
@@ -226,6 +229,8 @@ const latency = reactive(loaded<OpsLatencyHistogram>())
 const dist = reactive(loaded<OpsErrorDistribution>())
 const thresholds = reactive(loaded<OpsMetricThresholds>())
 const groups = ref<GroupOption[]>([])
+/** 告警设置 is open. */
+const alertSettings = ref(false)
 const overview = computed(() => snapshot.data?.overview ?? null)
 /** The QPS of each bucket of the window: the line under the realtime figures. */
 const qpsTrend = computed(() => (snapshot.data?.throughput_trend?.points ?? []).map((p) => num(p.qps)))

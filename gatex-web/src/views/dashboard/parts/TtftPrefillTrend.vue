@@ -11,10 +11,7 @@
     </CardHeader>
     <GxSkeleton v-if="state.loading && !state.data" height="280px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-ttft-trend-error" @retry="emit('retry')" />
-    <template v-else>
-      <LineChart :series="series" :height="220" :aria-label="t('dash.trend.ttft')" />
-      <PanelError v-if="latencyError" class="mt-2" :message="latencyError" data-test="dash-ttft-latency-error" @retry="emit('retry-latency')" />
-    </template>
+    <LineChart v-else :series="series" :height="220" :aria-label="t('dash.trend.ttft')" />
   </section>
 </template>
 
@@ -31,20 +28,25 @@ import type { PanelView } from '../panel'
 import PanelError from '../PanelError.vue'
 
 /**
- * 总 Token 与 TTFT 趋势: upstream's tokens per bucket (left axis) with GateX's mean first-token time per bucket
- * (right axis), merged by the bucket key. A bucket without a streamed sample is a gap in the TTFT line, not a zero.
- * When only the latency read fails the tokens are still drawn, with the error and its retry under the chart.
+ * 首 Token 延迟与 Prefill 输入: per bucket, the first-token P50 and P90 (left axis, ms) beside the mean prefill input of
+ * the same requests (right axis, tokens): the uncached input plus the cache writes, what the model processes before
+ * its first token. Read together they tell a slow first token that follows longer prompts from one that does not
+ * (queueing, a slow upstream). Only GateX's latency trend feeds it. A bucket without a streamed sample is a gap, not
+ * a zero.
  */
-const props = defineProps<{ state: PanelView<TrendRow[]>; latencyError: string }>()
-const emit = defineEmits<{ (e: 'retry'): void; (e: 'retry-latency'): void }>()
+const props = defineProps<{ state: PanelView<TrendRow[]> }>()
+const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()
+
+const gap = (v: number | null): number => v ?? Number.NaN
 
 const series = computed<ChartSeries[]>(() => {
   const rows = props.state.data ?? []
-  const nonEmpty = rows.some((r) => r.totalTokens > 0 || r.avgTtft !== null)
-  if (!nonEmpty) return []
-  const out: ChartSeries[] = [{ key: 'tokens', label: t('dash.trend.totalTokens'), points: rows.map((r) => ({ label: r.label, value: r.totalTokens })), formatValue: formatCompact, formatTick: formatTokens }]
-  if (!props.latencyError) out.push({ key: 'ttft', label: t('dash.trend.avgTtft'), axis: 'right', colour: 2, points: rows.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatValue: msText, formatTick: msTick })
-  return out
+  if (!rows.some((r) => r.ttftSamples > 0)) return []
+  return [
+    { key: 'p50', label: t('dash.trend.ttftP50'), points: rows.map((r) => ({ label: r.label, value: gap(r.ttftP50) })), formatValue: msText, formatTick: msTick },
+    { key: 'p90', label: t('dash.trend.ttftP90'), dashed: true, points: rows.map((r) => ({ label: r.label, value: gap(r.ttftP90) })), formatValue: msText, formatTick: msTick },
+    { key: 'prefill', label: t('dash.trend.prefill'), axis: 'right', colour: 2, points: rows.map((r) => ({ label: r.label, value: gap(r.prefillInput) })), formatValue: formatCompact, formatTick: formatTokens }
+  ]
 })
 </script>

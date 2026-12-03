@@ -346,9 +346,11 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, fmt.Errorf("gatex: unknown login captcha mode %q", string(o.LoginCaptcha))
 	}
 	var sys httpapi.SystemSettings
+	var smtp httpapi.SMTPSettings
 	if d.SystemSettings != nil {
 		m.sysSettings = syssettings.New(d.SystemSettings, !d.Config.Ops.Enabled)
 		sys = m.sysSettings
+		smtp = m.sysSettings
 	}
 	gopt := o.Grants
 	if gopt.Logger == nil {
@@ -395,7 +397,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, RequestLogEnabled: m.requestLogEnabled,
-		RequestLogRetention: m.retentionStore, SystemSettings: sys, Catalog: m.Catalog,
+		RequestLogRetention: m.retentionStore, SystemSettings: sys, SMTP: smtp, Catalog: m.Catalog,
 		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
@@ -698,7 +700,7 @@ func (m *Module) startRequestLog() {
 		m.retention = svc.NewRetention(m.retentionStore)
 		m.retention.Start()
 	}
-	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "team_admin_read", cfg.TeamAdminRead)
+	m.log.Info("gatex: request log enabled", "index_pattern", cfg.IndexPattern, "legacy_index_patterns", cfg.LegacyIndexPatterns, "team_admin_read", cfg.TeamAdminRead)
 }
 
 // startLogMirror applies the log mirror's current setting, starts its poll and

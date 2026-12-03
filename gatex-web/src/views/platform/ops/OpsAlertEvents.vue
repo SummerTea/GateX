@@ -7,6 +7,10 @@
         <GxSelect class="w-[120px]" :model-value="severity" :options="severityOptions" :aria-label="t('ops.alertSeverity')" :searchable="false" data-test="ops-alert-severity" @update:model-value="(v) => ((severity = String(v ?? '')), first())" />
         <GxSelect class="w-[110px]" :model-value="status" :options="statusOptions" :aria-label="t('ops.alertState')" :searchable="false" data-test="ops-alert-status" @update:model-value="(v) => ((status = String(v ?? '')), first())" />
         <GxSelect class="w-[110px]" :model-value="email" :options="emailOptions" :aria-label="t('ops.alertEmail')" :searchable="false" data-test="ops-alert-email" @update:model-value="(v) => ((email = String(v ?? '')), first())" />
+        <GxButton size="sm" data-test="ops-alert-settings-open" @click="emit('configure')">
+          <template #icon><GxIcon name="settings" /></template>
+          {{ t('ops.rules.open') }}
+        </GxButton>
       </div>
     </div>
     <p v-if="stale" class="border-b border-border px-4 py-2 text-caption text-warning-700" data-test="ops-stale-alerts">{{ stale }}</p>
@@ -69,17 +73,19 @@ import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsAlertEvent, listOpsAlertEventsQuery, type OpsAlertEvent } from '@/api/ops'
 import { GxButton, GxDrawer, GxSelect, GxSkeleton, GxTag, GxEmpty } from '@/components/base'
 import { formatDateTime, KeyValue, type KeyValueItem } from '@/components/house'
+import { GxIcon } from '@/components/icons'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { lifeSeconds, sameSource, severityText, severityTone, spanText } from './alerts'
 
 /**
- * 告警事件 (read only): the alerts of a window, newest first, filtered by severity, state and whether the e-mail
+ * 告警事件: the alerts of a window, newest first, filtered by severity, state and whether the e-mail
  * went out, paged by cursor (a page of 20 and 加载更多). A row opens the event with the history of the same
- * rule (events carry no scope). Silencing and resolving by hand stay in the console. Refreshed with the page
+ * rule (events carry no scope). 告警设置 (emit `configure`) opens the rules and the e-mail settings; silencing and
+ * resolving by hand stay in the console. Refreshed with the page
  * (`refreshToken`): the list starts over at the newest page.
  */
 const props = defineProps<{ refreshToken: number }>()
-const emit = defineEmits<{ (e: 'refused'): void }>()
+const emit = defineEmits<{ (e: 'refused'): void; (e: 'configure'): void }>()
 const { t, te } = useI18n()
 
 const PAGE = 20

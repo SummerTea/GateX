@@ -114,10 +114,11 @@ export function sanitise(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): Colum
 }
 
 /**
- * v2 settings made v3 ones: only what the user changed against v2's defaults is carried, on the columns both sets
- * have; everything else is v3's default (so a v2 default does not hide a column v3 shows). A column shown or hidden
- * against v2's default stays so, and a dragged width is kept. The order is v3's (AIStack's): v2's order was its own,
- * and one move there would carry the whole of it.
+ * v2 settings made current (v4) ones: only what the user changed against v2's defaults is carried, on the columns both
+ * sets have; everything else is the current default (so a v2 default does not hide a column v4 shows). A column shown
+ * or hidden against v2's default stays so, and a dragged width is kept. The order is the current one (AIStack's): v2's
+ * order was its own, and one move there would carry the whole of it. v2's 首 Token and 耗时 are not carried: 耗时 is
+ * always shown.
  */
 export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
   const def = defaultSettings(keys)

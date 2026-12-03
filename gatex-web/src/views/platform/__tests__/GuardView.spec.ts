@@ -550,7 +550,7 @@ describe('GuardView: 策略页', () => {
     expect(trigger).not.toBeNull()
     expect($('[data-test=guard-policy-threshold] input')).toBeNull()
 
-    await pickLevel('[data-test=guard-policy-threshold]', 'L5 · 高敏（身份证、银行卡、多模态附件、高危敏感词）')
+    await pickLevel('[data-test=guard-policy-threshold]', 'L5 · 高敏（身份证、银行卡、多模态输入、高危敏感词）')
     expect($('[data-test=guard-policy-threshold]')!.textContent).toContain('L5 · 高敏')
 
     await w.find('[data-test=guard-policy-form]').trigger('submit')

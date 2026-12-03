@@ -835,7 +835,10 @@ func TestGuardGatewayFieldCacheTruncatedFieldNotRewritten(t *testing.T) {
 
 	verdicts, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
 	require.NoError(t, err)
-	require.Equal(t, guard.ActionMask, agg.FinalAction)
+	// The engine wanted to mask, but it only saw a prefix. Rewriting would drop
+	// the tail and forwarding the original would leak the phone number, so the
+	// field is refused instead.
+	require.Equal(t, guard.ActionBlock, agg.FinalAction)
 
 	rewritten, _, changed := rewriteMasked([]byte(body), verdicts)
 	require.False(t, changed, "a truncated field must not be rewritten")

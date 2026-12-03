@@ -197,9 +197,21 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 	// other key that sends the same text, so such a key never writes back.
 	cacheable := fc != nil && !guardKeyExempt(svc, apiKeyID)
 	markClean := make([]string, 0, len(ex.Fields))
-	markSnapVer, markPolicyVer := snapVer, policyVer
 	scannedBytes := 0
 	budgetExhausted := false
+	// The warning has to survive the block short-circuit below, so it runs on
+	// the way out rather than at the end of the happy path.
+	defer func() {
+		if !budgetExhausted {
+			return
+		}
+		log := m.log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Warn("gatex: guard scan budget exhausted; the tail of the request was not scanned",
+			"fields", len(ex.Fields), "scanned_bytes", scannedBytes)
+	}()
 
 	for i, f := range ex.Fields {
 		hit := i < len(clean) && clean[i]
@@ -213,9 +225,7 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		case scannedBytes+len(text) > guard.MaxScanBytes:
 			text = guard.TruncateAtRune(text, guard.MaxScanBytes-scannedBytes)
 			truncated = true
-			if len(text) == 0 {
-				budgetExhausted = true
-			}
+			budgetExhausted = true
 		}
 		if !hit {
 			// Only a field that was really scanned spends the budget.
@@ -238,6 +248,34 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 			// forwarded, and the caller answers 503 rather than a block.
 			return nil, guard.EvalResult{}, err
 		}
+		// The cache lookup and the grade read the snapshot separately. If it
+		// moved in between, the hit was keyed on the old generation and the
+		// engine just graded under the new one: re-scan rather than trust it.
+		if hit && res.SnapshotVersion != snapVer {
+			hit = false
+			text = f.Text
+			truncated = f.Truncated
+			if scannedBytes+len(text) > guard.MaxScanBytes {
+				text = guard.TruncateAtRune(text, guard.MaxScanBytes-scannedBytes)
+				truncated = true
+				budgetExhausted = true
+			}
+			scannedBytes += len(text)
+			in.Text = text
+			res, err = svc.Evaluate(ctx, in)
+			if err != nil {
+				return nil, guard.EvalResult{}, err
+			}
+		}
+		// The engine wanted to mask, but it only saw a prefix. Rewriting would
+		// replace the field with that prefix and drop the tail; forwarding the
+		// original would leak exactly what the verdict says it masked. A guard
+		// that cannot mask must refuse, not pass the text through.
+		if truncated && res.Masked {
+			res.FinalAction = guard.ActionBlock
+			res.Masked = false
+			res.MaskedText = ""
+		}
 		verdicts = append(verdicts, fieldVerdict{path: f.Path, res: res, truncated: truncated})
 		results = append(results, res)
 		if res.FinalAction == guard.ActionBlock {
@@ -246,23 +284,13 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		// Only a field the engine read in full, found nothing in, and left
 		// untouched may be remembered. A truncated field was not fully graded,
 		// and a masked or graded one carries a verdict the cache cannot express.
-		if cacheable && !hit && !truncated &&
+		// The version check keeps a batch from being filed under a generation
+		// some of its fields were never graded against.
+		if cacheable && !hit && !truncated && res.SnapshotVersion == snapVer &&
 			res.FinalAction == guard.ActionAllow && res.HitCount == 0 &&
 			!res.Masked && !res.AttachmentHit && res.DataLevel <= 1 && !res.SensitiveContent {
 			markClean = append(markClean, f.Text)
-			// Key the write on the versions the engine actually graded against,
-			// not the ones read before the loop: a snapshot swap in between
-			// would otherwise file the verdict under the wrong generation.
-			markSnapVer, markPolicyVer = res.SnapshotVersion, res.PolicyVersion
 		}
-	}
-	if budgetExhausted {
-		log := m.log
-		if log == nil {
-			log = slog.Default()
-		}
-		log.Warn("gatex: guard scan budget exhausted; the tail of the request was not scanned",
-			"fields", len(ex.Fields), "scanned_bytes", scannedBytes)
 	}
 	if len(results) == 0 {
 		// No text fields but possibly attachments: evaluate once with none.
@@ -274,7 +302,7 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 	}
 	// GATEX-HOOK: field cache
 	if fc != nil && len(markClean) > 0 {
-		fc.MarkClean(markSnapVer, markPolicyVer, markClean)
+		fc.MarkClean(snapVer, policyVer, markClean)
 	}
 	return verdicts, guard.AggregateResults(results), nil
 }

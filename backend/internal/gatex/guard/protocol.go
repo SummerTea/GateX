@@ -35,12 +35,17 @@ const (
 	// sized for the worst case of grading every byte; it only has to bound the
 	// unpacking work. The per-field scan budget below is what bounds grading.
 	maxExtractedBytes = 1 << 20
-	// MaxScanBytes is the per-field scan budget. A field longer than this is
+	// MaxScanBytes is the per-request scan budget. A field longer than this is
 	// still extracted and still reported, but the caller grades only its first
 	// MaxScanBytes bytes and marks the field Truncated.
 	//
 	// GATEX-HOOK: field cache
 	MaxScanBytes = 256 << 10
+	// systemPromptCap bounds one system prompt's share of the scan budget. The
+	// system prompt is extracted first so a long chat keeps it, but without a
+	// cap a single oversized prompt would eat the whole request budget and
+	// starve the turn the user just sent.
+	systemPromptCap = MaxScanBytes / 4
 	// maxExtractedFields is a second, generous bound: it stops a body made of
 	// tens of thousands of tiny strings from turning into that many calls even
 	// when the byte budget is not reached.
@@ -246,7 +251,19 @@ func (e *extractor) walkChat(body []byte) {
 		if m.Get("role").String() != "system" {
 			continue
 		}
-		e.chatContent("messages."+strconv.Itoa(i)+".content", m.Get("content"))
+		base := "messages." + strconv.Itoa(i) + ".content"
+		content := m.Get("content")
+		// A system prompt gets a quarter of the scan budget: without a cap one
+		// oversized prompt would eat the whole request budget and starve the
+		// turn the user just sent.
+		if content.Type == gjson.String && len(content.Str) > systemPromptCap {
+			e.addField(base, TruncateAtRune(content.Str, systemPromptCap))
+			if n := len(e.fields); n > 0 && e.fields[n-1].Path == base {
+				e.fields[n-1].Truncated = true
+			}
+			continue
+		}
+		e.chatContent(base, content)
 	}
 	for i := len(arr) - 1; i >= 0; i-- {
 		if arr[i].Get("role").String() == "system" {

@@ -767,8 +767,8 @@ input[type='radio'].gx-radio:disabled {
   color: var(--color-text-secondary);
 }
 .gx-kpi-value {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: var(--font-size-heading-4);
+  line-height: 26px;
   font-weight: var(--font-weight-strong);
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
@@ -776,14 +776,15 @@ input[type='radio'].gx-radio:disabled {
 }
 /* 一张卡里最重要的那个数字 */
 .gx-kpi-value-lg {
-  font-size: 30px;
+  font-size: var(--font-size-heading-2);
   line-height: 36px;
 }
+/* 说明与标签同色（次要文字色，白底上达到 AA）；三级文字色对比度不够，不用在要读的字上 */
 .gx-kpi-hint {
   font-size: var(--font-size-sm);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 /* ===== 分段条：一个总量按几种状态的构成（每段 flex-grow = 数量，颜色由使用处给） ===== */
@@ -1019,6 +1020,13 @@ input[type='radio'].gx-radio:disabled {
   white-space: nowrap;
   border-bottom: 1px solid var(--table-border);
 }
+/* 表头跟随列的对齐：上面的规则特异性高于工具类，数字列的表头写了 text-right 也要生效 */
+.gx-table > thead > tr > th.text-right {
+  text-align: right;
+}
+.gx-table > thead > tr > th.text-center {
+  text-align: center;
+}
 .gx-table > thead > tr > th:not(:last-child)::before {
   content: '';
   position: absolute;
@@ -1067,15 +1075,16 @@ input[type='radio'].gx-radio:disabled {
   top: 0;
   z-index: 1;
 }
-/* 不带外框、直接放在卡片里的紧凑表：表头透明，只留一条发丝线 */
+/* 不带外框、直接放在卡片里的紧凑表：表头透明，只留表头下的一条发丝线，行与行之间不画线 */
 .gx-table-plain > thead > tr > th {
-  padding-inline: 0 12px;
+  padding-inline: 0 8px;
   background: transparent;
   color: var(--color-text-secondary);
   font-weight: 400;
 }
 .gx-table-plain > tbody > tr > td {
-  padding-inline: 0 12px;
+  padding-inline: 0 8px;
+  border-bottom: 0;
 }
 .gx-table-plain > thead > tr > th:last-child,
 .gx-table-plain > tbody > tr > td:last-child {

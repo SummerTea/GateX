@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { clearMockFaults, setMockFault } from '@/api/mock'
-import type { LatencyStats, LiveCounts } from '@/api/dashboardAdmin'
-import { ageText, coverageText, liveHealth, livePhases, liveTone, p99Lift } from '../liveMetrics'
+import type { LatencyStats, LiveCounts, LiveLatency } from '@/api/dashboardAdmin'
+import { ageText, coverageText, LIVE_PHASES, liftText, liveHealth, livePhases, liveTone, p99Lift, pairText } from '../liveMetrics'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import OpsView from '../../platform/OpsView.vue'
 import { $, $$, captureRequests, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -60,20 +60,36 @@ describe('实时在途: the helpers', () => {
     expect(ageText(null)).toBe('—')
   })
 
-  it('a request silent for the stall time is bad; a long one is a warning; else fine', () => {
+  it('silent for the stall time is bad; queued, or half the stall time without a first output, is a warning; a long answer is fine', () => {
     expect(liveTone(counts({ in_flight: 3 }))).toBe('ok')
-    expect(liveTone(counts({ in_flight: 3, over_1m: 1 }))).toBe('warn')
+    // how long a request has run is not judged: a long answer still producing output
+    expect(liveTone(counts({ in_flight: 3, over_1m: 2, over_5m: 1, over_30m: 1 }))).toBe('ok')
+    expect(liveTone(counts({ in_flight: 3, queued: 1 }))).toBe('warn')
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 29_999 }))).toBe('ok')
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 30_000 }))).toBe('warn')
+    // half of the stall time the answer names, not of a fixed minute
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 30_000 }), 120_000)).toBe('ok')
     expect(liveTone(counts({ in_flight: 3, silent: 1 }))).toBe('bad')
     expect(liveTone(counts({ in_flight: 3, stalled: 1 }))).toBe('bad')
     expect(liveTone(null)).toBe('ok')
   })
 
-  it('the verdict is idle with nothing in flight, else the tone; the phases keep their order', () => {
+  it('the verdict: stale first, idle with nothing in flight, else the tone, raised by a twofold P99 lift; the phases keep their order', () => {
+    const d = (over: Partial<LiveCounts>, liftTo: number | null = null) => ({
+      totals: counts(over),
+      stall_after_ms: 60_000,
+      latency: liftTo === null ? null : ({ completed: { ttft: stats(500), tpot: stats(10), duration: stats(900) }, with_in_flight: { ttft: stats(liftTo), tpot: stats(10), duration: stats(900) } } as LiveLatency)
+    })
     expect(liveHealth(null)).toBe('idle')
-    expect(liveHealth(counts({}))).toBe('idle')
-    expect(liveHealth(counts({ in_flight: 2 }))).toBe('ok')
-    expect(liveHealth(counts({ in_flight: 2, over_1m: 1 }))).toBe('warn')
-    expect(liveHealth(counts({ in_flight: 2, stalled: 1 }))).toBe('bad')
+    expect(liveHealth(d({}))).toBe('idle')
+    expect(liveHealth(d({ in_flight: 2 }))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2, over_1m: 1 }))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2, queued: 1 }))).toBe('warn')
+    expect(liveHealth(d({ in_flight: 2 }, 999))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2 }, 1000))).toBe('warn')
+    expect(liveHealth(d({ in_flight: 2, stalled: 1 }, 1000))).toBe('bad')
+    expect(liveHealth(d({ in_flight: 2, stalled: 1 }), true)).toBe('stale')
+    expect(LIVE_PHASES).toEqual(['queued', 'waiting', 'streaming', 'stalled', 'finishing'])
     expect(livePhases(counts({ in_flight: 6, queued: 1, waiting: 2, streaming: 3 }))).toEqual([
       { key: 'queued', value: 1 },
       { key: 'waiting', value: 2 },
@@ -86,6 +102,20 @@ describe('实时在途: the helpers', () => {
   it('the P99 lift of the in-flight requests, and a coverage', () => {
     expect(p99Lift(stats(500), stats(60_000))).toBe(120)
     expect(p99Lift(stats(null), stats(60_000))).toBeNull()
+    expect(liftText(null)).toBe('—')
+    expect(liftText(1)).toBe('×1.0')
+    expect(liftText(9.94)).toBe('×9.9')
+    expect(liftText(9.96)).toBe('×10')
+    expect(liftText(12.4)).toBe('×12')
+    expect(liftText(2180.6)).toBe('×2,181')
+  })
+
+  it('a P50 / P99 pair is written as ages: minutes as minutes, never thousands of seconds', () => {
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 510, p90_ms: 0, p95_ms: 0, p99_ms: 889 })).toBe('510ms / 889ms')
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 2400, p90_ms: 0, p95_ms: 0, p99_ms: 1_939_200 })).toBe('2.4s / 32m19s')
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 4.4, p90_ms: 0, p95_ms: 0, p99_ms: 3_725_000 })).toBe('4ms / 1h02m')
+    expect(pairText(stats(null))).toBe('—')
+    expect(pairText(null)).toBe('—')
     expect(coverageText(12, 40)).toBe('12/40 (30%)')
     expect(coverageText(0, 0)).toBe('—')
     expect(coverageText(undefined, 10)).toBe('—')

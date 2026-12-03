@@ -1,6 +1,7 @@
 <template>
   <!-- AIStack (admin)/layout: grey sidebar, white content column; the layout gives the scroll box, the page its gutter. -->
-  <div class="flex h-dvh overflow-hidden bg-surface text-fg">
+  <!-- `relative` here too: what is absolute in the sidebar or the top bar is laid out against the shell, never the document. -->
+  <div class="relative flex h-dvh overflow-hidden bg-surface text-fg">
     <div v-if="menuOpen" class="fixed inset-0 z-20 bg-ink-900/40 md:hidden" @click="menuOpen = false"></div>
     <AppSidebar :open="menuOpen" />
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">

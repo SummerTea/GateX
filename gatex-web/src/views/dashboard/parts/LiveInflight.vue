@@ -9,13 +9,14 @@
         <GxTag v-if="data && data.scope !== 'cluster'" tone="warning" data-test="live-scope">{{ t('dash.live.local') }}</GxTag>
         <span v-else-if="data" class="text-caption text-fg-muted tabular-nums" data-test="live-scope">{{ t('dash.live.cluster', { n: data.instances }) }}</span>
       </div>
-      <span class="text-caption text-fg-muted tabular-nums" data-test="live-updated">
+      <!-- Old figures say so where their time is written: the verdict beside the title already reads 数据过期. -->
+      <span v-if="stale" class="text-caption text-warning-700 tabular-nums" :title="state.error" data-test="live-stale">{{ t('dash.live.stale', { time: state.at }) }}</span>
+      <span v-else class="text-caption text-fg-muted tabular-nums" data-test="live-updated">
         <template v-if="state.at">{{ t('dash.live.updated', { time: state.at, seconds: LIVE_POLL_MS / 1000 }) }}</template>
       </span>
     </header>
 
-    <div v-if="data && (state.error || data.warning || data.unpublished > 0)" class="mt-3 space-y-2">
-      <GxAlert v-if="state.error" type="warning" data-test="live-stale">{{ t('dash.live.stale', { time: state.at }) }}</GxAlert>
+    <div v-if="data && (data.warning || data.unpublished > 0)" class="mt-3 space-y-2">
       <GxAlert v-if="data.warning" type="warning" data-test="live-warning">{{ t('dash.live.localWarning') }}</GxAlert>
       <GxAlert v-if="data.unpublished > 0" type="warning" data-test="live-unpublished">{{ t('dash.live.unpublished', { n: formatNumber(data.unpublished) }) }}</GxAlert>
     </div>
@@ -23,9 +24,10 @@
     <PanelError v-if="state.error && !data" class="mt-3" :message="state.error" data-test="live-error" @retry="emit('retry')" />
     <GxSkeleton v-else-if="!data" class="mt-4" height="132px" />
     <template v-else>
-      <div class="mt-4 grid grid-cols-1 xl:grid-cols-12">
+      <!-- Side by side from 1280px: 5 / 3 / 4, the latency table never narrower than its three figures need. -->
+      <div class="mt-4 grid grid-cols-1 xl:grid-cols-[minmax(0,5fr)_minmax(0,3fr)_minmax(356px,4fr)]">
         <!-- How many, and in which phase: the bar is the whole of what is in flight. -->
-        <div class="min-w-0 xl:col-span-5 xl:pr-5" data-test="live-counts">
+        <div class="min-w-0 xl:pr-5" data-test="live-counts">
           <div class="flex flex-wrap items-baseline gap-x-2" :title="t('dash.live.inFlightHelp')" data-test="live-in-flight">
             <span class="gx-kpi-value gx-kpi-value-lg" data-test="live-value">{{ formatNumber(totals.in_flight) }}</span>
             <span class="text-body text-fg-muted">{{ t('dash.live.inFlight') }}</span>
@@ -51,7 +53,7 @@
         </div>
 
         <!-- What is stuck or slow: nothing here is a figure of the phases above, each is a count across them. -->
-        <div :class="ZONE" class="xl:col-span-3 xl:px-5" data-test="live-attention">
+        <div :class="ZONE" class="xl:px-5" data-test="live-attention">
           <h4 class="gx-card-section">{{ t('dash.live.attention') }}</h4>
           <dl class="mt-1.5">
             <div v-for="r in attention" :key="r.key" class="flex items-baseline justify-between gap-3 py-1" :title="r.help" :data-test="`live-${r.key}`">
@@ -62,32 +64,50 @@
         </div>
 
         <!-- The last minutes' percentiles, alone and with the in-flight requests (lower bounds): a backlog lifts the right column first. -->
-        <div :class="ZONE" class="xl:col-span-4 xl:pl-5" data-test="live-latency">
-          <h4 class="gx-card-section flex items-center">
-            {{ t('dash.live.latencyHead', { minutes: data.window_minutes }) }}
-            <GxTooltip v-if="data.latency" width-class="w-80">
-              <span data-test="live-latency-note">{{ t('dash.live.latencyNote', { requests: formatNumber(data.latency.completed_requests), censored: formatNumber(data.latency.ttft_censored), incomplete: formatNumber(data.latency.incomplete), waiting: formatNumber(data.latency.in_flight_ttft_censored) }) }}</span>
-            </GxTooltip>
-          </h4>
+        <div :class="ZONE" class="xl:pl-5" data-test="live-latency">
+          <div class="flex items-center gap-1">
+            <h4 class="gx-card-section">{{ t('dash.live.latencyHead', { minutes: data.window_minutes }) }}</h4>
+            <!-- How the figures are counted: a button that opens the note under the table (mouse, touch and keyboard alike). -->
+            <button
+              v-if="data.latency"
+              type="button"
+              class="gx-btn gx-btn-text h-5 w-5 min-w-0 p-0 text-caption text-fg-muted hover:text-brand-500"
+              :aria-expanded="noteOpen"
+              :aria-controls="noteId"
+              :aria-label="t('dash.live.latencyNoteToggle')"
+              data-test="live-latency-note-toggle"
+              @click="noteOpen = !noteOpen"
+            >
+              <GxIcon name="info" />
+            </button>
+          </div>
           <GxAlert v-if="!data.latency" class="mt-2" type="error" data-test="live-latency-error">{{ t('dash.live.latencyFailed') }}</GxAlert>
-          <table v-else class="gx-table gx-table-compact gx-table-plain mt-0.5">
-            <thead>
-              <tr>
-                <th :aria-label="t('dash.live.metricLabel')"></th>
-                <th class="text-right">{{ t('dash.live.completedShort') }}</th>
-                <th class="text-right">{{ t('dash.live.withInFlightShort') }}</th>
-                <th class="text-right">{{ t('dash.live.lift') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in compare" :key="r.key" :data-test="`live-latency-${r.key}`">
-                <td class="text-fg-muted">{{ metricLabel(r.key) }}</td>
-                <td class="whitespace-nowrap text-right tabular-nums" :title="t('dash.live.samples', { n: formatNumber(r.completed.sample_count) })">{{ pairText(r.completed) }}</td>
-                <td class="whitespace-nowrap text-right tabular-nums" :class="lifted(r.lift) ? 'font-semibold text-danger-500' : 'text-fg'" :title="t('dash.live.samples', { n: formatNumber(r.all.sample_count) })">{{ pairText(r.all) }}</td>
-                <td class="whitespace-nowrap text-right tabular-nums" :class="lifted(r.lift) ? 'font-semibold text-danger-500' : 'text-tertiary'">{{ r.lift === null ? DASH : `×${r.lift.toFixed(r.lift >= 10 ? 0 : 1)}` }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <template v-else>
+            <div class="relative mt-0.5 overflow-x-auto">
+              <table class="gx-table gx-table-compact gx-table-plain">
+                <thead>
+                  <tr>
+                    <th><span class="sr-only">{{ t('dash.live.metricLabel') }}</span></th>
+                    <th class="text-right">{{ t('dash.live.completedShort') }}</th>
+                    <th class="text-right">{{ t('dash.live.withInFlightShort') }}</th>
+                    <th class="text-right">{{ t('dash.live.lift') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in compare" :key="r.key" :data-test="`live-latency-${r.key}`">
+                    <td class="whitespace-nowrap text-fg-muted">{{ metricLabel(r.key) }}</td>
+                    <td class="whitespace-nowrap text-right tabular-nums" :title="samples(r.completed.sample_count)">{{ pairText(r.completed) }}<span class="sr-only">（{{ samples(r.completed.sample_count) }}）</span></td>
+                    <td class="whitespace-nowrap text-right tabular-nums" :class="isLifted(r.lift) ? 'font-semibold text-danger-500' : 'text-fg'" :title="samples(r.all.sample_count)">{{ pairText(r.all) }}<span class="sr-only">（{{ samples(r.all.sample_count) }}）</span></td>
+                    <td class="whitespace-nowrap text-right tabular-nums" :class="isLifted(r.lift) ? 'font-semibold text-danger-500' : QUIET">{{ liftText(r.lift) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-show="noteOpen" :id="noteId" class="gx-kpi-hint mt-2" data-test="live-latency-note">
+              {{ t('dash.live.latencyNote', { requests: formatNumber(data.latency.completed_requests), censored: formatNumber(data.latency.ttft_censored), incomplete: formatNumber(data.latency.incomplete), waiting: formatNumber(data.latency.in_flight_ttft_censored) }) }}
+              {{ t('dash.live.latencySamples', { ttft: formatNumber(data.latency.completed.ttft.sample_count), tpot: formatNumber(data.latency.completed.tpot.sample_count), duration: formatNumber(data.latency.completed.duration.sample_count) }) }}
+            </p>
+          </template>
         </div>
       </div>
 
@@ -114,7 +134,7 @@
                 <tr class="font-medium" data-test="live-model-row">
                   <td class="max-w-[260px] truncate" :title="m.model">{{ m.model || t('dash.live.noModel') }}</td>
                   <LiveCells :c="m.counts" />
-                  <td class="text-right text-tertiary">{{ DASH }}</td>
+                  <td class="text-right text-fg-muted">{{ DASH }}</td>
                 </tr>
                 <tr v-for="a in m.accounts" :key="`${m.model}-${a.account_id}`" data-test="live-account-row">
                   <td class="max-w-[260px] truncate text-fg-muted" :title="accountLabel(a)"><span class="pl-4">{{ accountLabel(a) }}</span></td>
@@ -172,15 +192,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h } from 'vue'
+import { computed, defineComponent, h, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { LiveAccount, LiveCounts, LiveDashboard, LivePhase } from '@/api/dashboardAdmin'
-import { GxAlert, GxSkeleton, GxStatusBadge, GxTag, GxTooltip } from '@/components/base'
+import { GxAlert, GxSkeleton, GxStatusBadge, GxTag } from '@/components/base'
 import { formatNumber } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import type { Loaded } from '@/views/platform/ops/loaded'
 import { DASH } from '../dashboardMetrics'
-import { ageText, countTone, LIVE_POLL_MS, latencyCompare, liveHealth, livePhases, liveTone, pairText, TONE_TEXT, type LiveHealth } from '../liveMetrics'
+import { ageText, countTone, isLifted, LIVE_POLL_MS, LIVE_STALL_MS, latencyCompare, liftText, liveHealth, livePhases, liveTone, pairText, slowAfter, TONE_TEXT, type LiveHealth } from '../liveMetrics'
 import PanelError from '../PanelError.vue'
 
 /**
@@ -188,7 +208,8 @@ import PanelError from '../PanelError.vue'
  * seconds by the page: useLiveDashboard). Every other block of the dashboard and of 运维监控 counts a request when it
  * ENDS; a backlog of requests waiting for a stalled upstream shows here at once.
  *
- * Read in this order: the verdict beside the title (idle / fine / slow / stuck); how many are in flight and in which
+ * Read in this order: the verdict beside the title (idle / fine / queued or slow / stuck; "stale" when the refresh
+ * failed and the figures are old); how many are in flight and in which
  * phase (the bar); what is stuck or slow; the last minutes' percentiles with the in-flight requests folded in (their
  * waits so far, lower bounds); then per model and account, and last the longest-running requests (folded unless
  * something is stuck). Colour says state only: amber waits for a slot, red is stuck, the rest is the brand's or grey.
@@ -205,22 +226,28 @@ const { t } = useI18n()
 
 /** A zone after the first: a hairline above it when stacked, to its left when side by side. */
 const ZONE = 'mt-4 min-w-0 border-t border-border pt-4 xl:mt-0 xl:border-l xl:border-t-0 xl:pt-0'
-const HEALTH_STATUS: Record<LiveHealth, string> = { idle: 'neutral', ok: 'success', warn: 'warning', bad: 'danger' }
+const HEALTH_STATUS: Record<LiveHealth, string> = { stale: 'warning', idle: 'neutral', ok: 'success', warn: 'warning', bad: 'danger' }
 const PHASE_BAR: Record<LivePhase, string> = { queued: 'bg-warning-500', waiting: 'bg-brand-300', streaming: 'bg-brand-500', stalled: 'bg-danger-500', finishing: 'bg-ink-300' }
 const PHASE_STATUS: Record<LivePhase, string> = { queued: 'warning', waiting: 'neutral', streaming: 'neutral', stalled: 'danger', finishing: 'neutral' }
-/** A figure that is nought steps back, so the ones that are not stand out. */
-const QUIET = 'text-tertiary'
+/** A figure that is nought steps back (the muted text colour, still AA on white), so the ones that are not stand out. */
+const QUIET = 'text-fg-muted'
 
 const data = computed(() => props.state.data)
 const totals = computed<LiveCounts>(() => data.value!.totals)
-const tone = computed(() => liveTone(data.value?.totals))
-const health = computed(() => liveHealth(data.value?.totals))
+const stallMs = computed(() => data.value?.stall_after_ms || LIVE_STALL_MS)
+/** What is on screen is old: the last refresh failed. */
+const stale = computed(() => !!props.state.error && !!data.value)
+const tone = computed(() => liveTone(data.value?.totals, stallMs.value))
+const health = computed(() => liveHealth(data.value, stale.value))
 const compare = computed(() => latencyCompare(data.value?.latency))
-const stallMs = computed(() => data.value?.stall_after_ms ?? 60_000)
 /** The stall time in seconds (`60s`): how the gateway's threshold is said. */
 const stallText = computed(() => `${Math.round(stallMs.value / 1000)}s`)
-/** The in-flight requests lift the P99 at least twofold: the finished ones no longer tell how long a request takes. */
-const lifted = (lift: number | null): boolean => lift !== null && lift >= 2
+/** The wait for a first output so far: amber from half the stall time, red from the stall time (the rule of the verdict). */
+const waitTone = (ms: number | null): string => (ms === null ? QUIET : ms >= stallMs.value ? TONE_TEXT.bad : ms >= slowAfter(stallMs.value) ? TONE_TEXT.warn : TONE_TEXT.ok)
+const samples = (n: number): string => t('dash.live.samples', { n: formatNumber(n) })
+/** The note on how the latency figures are counted is open. */
+const noteOpen = ref(false)
+const noteId = `live-latency-note-${useId()}`
 
 const phases = computed(() =>
   livePhases(totals.value).map((p) => ({
@@ -234,13 +261,14 @@ const phaseSummary = computed(() => phases.value.map((p) => `${p.label} ${format
 
 const attention = computed(() => {
   const c = totals.value
-  const count = (key: string, label: string, n: number, help: string) => ({ key, label, text: formatNumber(n), tone: n === 0 ? QUIET : TONE_TEXT.bad, help })
+  // Only what the verdict judges is coloured: how long a request has run is shown, not judged (a long answer still producing output is fine).
+  const count = (key: string, label: string, n: number, help: string, judged = false) => ({ key, label, text: formatNumber(n), tone: n === 0 ? QUIET : judged ? TONE_TEXT.bad : TONE_TEXT.ok, help })
   const oldest = c.oldest_without_output_ms
   return [
-    count('silent', t('dash.live.silent', { stall: stallText.value }), c.silent, t('dash.live.silentHelp', { stall: stallText.value })),
+    count('silent', t('dash.live.silent', { stall: stallText.value }), c.silent, t('dash.live.silentHelp', { stall: stallText.value }), true),
+    { key: 'oldest-silent', label: t('dash.live.oldestNoOutput'), text: ageText(oldest), tone: waitTone(oldest), help: t('dash.live.oldestNoOutputHelp') },
     count('over-5m', t('dash.live.over5m'), c.over_5m, t('dash.live.overHelp')),
     count('over-30m', t('dash.live.over30m'), c.over_30m, t('dash.live.overHelp')),
-    { key: 'oldest-silent', label: t('dash.live.oldestNoOutput'), text: ageText(oldest), tone: oldest === null ? QUIET : oldest >= stallMs.value ? TONE_TEXT.bad : TONE_TEXT.ok, help: t('dash.live.oldestNoOutputHelp') },
     ...(c.client_gone > 0 ? [{ key: 'client-gone', label: t('dash.live.gone'), text: formatNumber(c.client_gone), tone: TONE_TEXT.ok, help: t('dash.live.clientGoneHelp') }] : [])
   ]
 })
@@ -253,18 +281,15 @@ const LiveCells = defineComponent({
   props: { c: { type: Object as () => LiveCounts, required: true } },
   setup(p) {
     const cell = (v: number, cls = TONE_TEXT.ok) => h('td', { class: `text-right tabular-nums ${v === 0 ? QUIET : cls}` }, formatNumber(v))
-    return () => {
-      const oldest = p.c.oldest_without_output_ms
-      return [
-        cell(p.c.in_flight),
-        cell(p.c.queued, countTone(p.c.queued, false)),
-        cell(p.c.waiting),
-        cell(p.c.streaming),
-        cell(p.c.stalled, countTone(p.c.stalled)),
-        cell(p.c.over_5m, countTone(p.c.over_5m)),
-        h('td', { class: `text-right tabular-nums ${oldest === null ? QUIET : oldest >= stallMs.value ? TONE_TEXT.bad : TONE_TEXT.ok}` }, ageText(oldest))
-      ]
-    }
+    return () => [
+      cell(p.c.in_flight),
+      cell(p.c.queued, countTone(p.c.queued, false)),
+      cell(p.c.waiting),
+      cell(p.c.streaming),
+      cell(p.c.stalled, countTone(p.c.stalled)),
+      cell(p.c.over_5m),
+      h('td', { class: `text-right tabular-nums ${waitTone(p.c.oldest_without_output_ms)}` }, ageText(p.c.oldest_without_output_ms))
+    ]
   }
 })
 </script>

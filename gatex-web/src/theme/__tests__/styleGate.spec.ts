@@ -104,6 +104,10 @@ describe('style gate: one way to draw each thing', () => {
     const main = /<main\b[^>]*class="([^"]*)"/.exec(markup(layout))?.[1] ?? ''
     expect(main).toMatch(/\boverflow-auto\b/)
     expect(main).toMatch(/\brelative\b/)
+    // the shell around it too (the sidebar and the top bar are outside the scroll box)
+    const shell = /<div\b[^>]*class="([^"]*\bh-dvh\b[^"]*)"/.exec(markup(layout))?.[1] ?? ''
+    expect(shell).toMatch(/\boverflow-hidden\b/)
+    expect(shell).toMatch(/\brelative\b/)
   })
 
   it('form labels are .gx-form-label (no caption-size labels over a field)', () => {

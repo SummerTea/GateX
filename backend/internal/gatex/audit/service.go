@@ -288,12 +288,31 @@ func sourceRows(list []*Source, cands []*Source, allowed map[string]bool, sample
 		for _, r := range Sample(src.Rows, k) {
 			refs = append(refs, SampleRef{ID: r.ID, At: r.At})
 		}
-		out = append(out, SourceRow{Fingerprint: src.Fingerprint, Requests: int64(src.Requests), OutShare: src.OutShare, AvgOut: int64(src.AvgOut),
+		row := SourceRow{Fingerprint: src.Fingerprint, Requests: int64(src.Requests), OutShare: src.OutShare, AvgOut: int64(src.AvgOut),
 			Score: src.Score, Flags: src.Flags, Stats: src.Stats, Model: src.Model, Client: src.Client, FirstAt: src.First, LastAt: src.Last,
-			Samples: refs, Candidate: cand, Allowlisted: allowed[src.Fingerprint]})
+			Samples: refs, Candidate: cand, Allowlisted: allowed[src.Fingerprint]}
+		if cand {
+			row.RequestIDs = usageRequestIDs(src.Rows)
+		}
+		out = append(out, row)
 	}
 	// Candidates first (the order the model sees them), then by score.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Candidate && !out[j].Candidate })
+	return out
+}
+
+// usagePrefix is what usage_logs.request_id holds in front of a request log
+// document's id (reqlog.DocumentID).
+const usagePrefix = "client:"
+
+// usageRequestIDs are the requests of rows in usage_logs form.
+func usageRequestIDs(rows []Features) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.ID != "" {
+			out = append(out, usagePrefix+r.ID)
+		}
+	}
 	return out
 }
 

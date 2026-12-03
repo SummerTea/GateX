@@ -257,7 +257,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     await open()
     // jsdom measures nothing, so the row holds the first four fields: AIStack's first row
     const where = $$('[data-test=platform-filter] [data-field]').map((e) => `${e.getAttribute('data-field')}${e.closest('[data-test=fit-filter-more]') ? '+' : ''}`)
-    expect(where).toEqual(['time', 'request', 'response', 'key', ...['user', 'team', 'ip', 'model', 'status', 'stream', 'package', 'account', 'group', 'type', 'billing', 'mode', 'mismatch', 'duration', 'ttft', 'tokens'].map((k) => `${k}+`)])
+    expect(where).toEqual(['time', 'request', 'response', 'key', ...['user', 'team', 'ip', 'model', 'status', 'stream', 'package', 'account', 'group', 'type', 'billing', 'mode', 'mismatch', 'audit', 'duration', 'ttft', 'tokens'].map((k) => `${k}+`)])
     // the time range is one track, as wide as the others (AIStack), not a double one
     const track = (k: string) => $(`[data-test=platform-filter] [data-field=${k}]`)!.className
     expect(track('time')).toBe(track('request'))
@@ -385,7 +385,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
 
   it('every filter of a deep link reaches the server', async () => {
     await open(
-      '/usage/all?time_from=2026-11-20T08:00:00&time_to=2026-11-21T09:30:15&team=2&user=1004&key=7&model=gpt-4o&request=req_x&account=1&group=2&ip=10.24.4.10&type=stream&billing=0&mode=token&mismatch=1&dur_min=100&dur_max=5000&ttft_min=0&ttft_max=800&tok_min=10&tok_max=4000&sort_order=asc&sort_by=created_at'
+      '/usage/all?time_from=2026-11-20T08:00:00&time_to=2026-11-21T09:30:15&team=2&user=1004&key=7&model=gpt-4o&request=req_x&account=1&group=2&ip=10.24.4.10&type=stream&billing=0&mode=token&mismatch=1&audit=flagged&dur_min=100&dur_max=5000&ttft_min=0&ttft_max=800&tok_min=10&tok_max=4000&sort_order=asc&sort_by=created_at'
     )
     expect(last()).toMatchObject({
       start: parseWallSeconds('2026-11-20T08:00:00')!.toISOString(),
@@ -404,6 +404,7 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
       billing_type: 0,
       billing_mode: 'token',
       upstream_model_mismatch: 'true',
+      audit_verdict: 'flagged',
       duration_min: 100,
       duration_max: 5000,
       first_token_min: 0,
@@ -826,6 +827,24 @@ describe('the mock follows the server contract', () => {
     const svc = 'client:5e1f0000-0000-4000-8000-000000000003'
     for (const typed of [svc, svc.slice('client:'.length)]) expect((await listPlatformUsageRecords({ ...window24(), request_id: typed })).items.map((r) => r.request_id)).toEqual([svc])
     await expect(listPlatformUsageRecords({ ...window24(), tokens_min: 5, tokens_max: 1 })).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('审计结论: the calls whose source the usage audit judged farming, suspicious, or either', async () => {
+    await open('/usage/all?audit=farming')
+    expect(last()).toMatchObject({ audit_verdict: 'farming' })
+    expect(tableRows().length).toBeGreaterThan(0)
+    // the mock's audit: every 7th row's source farming, every 11th's suspicious
+    const farming = await listPlatformUsageRecords({ ...window24(), audit_verdict: 'farming', page_size: 100 })
+    const suspicious = await listPlatformUsageRecords({ ...window24(), audit_verdict: 'suspicious', page_size: 100 })
+    const flagged = await listPlatformUsageRecords({ ...window24(), audit_verdict: 'flagged', page_size: 100 })
+    expect(farming.items.length).toBeGreaterThan(0)
+    expect(suspicious.items.length).toBeGreaterThan(0)
+    expect(farming.items.every((r) => r.id % 7 === 0)).toBe(true)
+    expect(suspicious.items.every((r) => r.id % 11 === 0 && r.id % 7 !== 0)).toBe(true)
+    // either (one page of each: the lists run longer than a page)
+    expect(flagged.items.every((r) => r.id % 7 === 0 || r.id % 11 === 0)).toBe(true)
+    expect(flagged.items.some((r) => r.id % 7 === 0) && flagged.items.some((r) => r.id % 7 !== 0)).toBe(true)
+    await expect(listPlatformUsageRecords({ ...window24(), audit_verdict: 'legit' as never })).rejects.toMatchObject({ status: 400 })
   })
 
   it('a team administrator is refused', async () => {

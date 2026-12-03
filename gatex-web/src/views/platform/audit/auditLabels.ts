@@ -25,6 +25,15 @@ export function callLink(sample: AuditSource['samples'][number]): string {
   return `/usage/all?${q.toString()}`
 }
 
+/**
+ * The platform call list on the calls the audit judged farming or suspicious (审计结论 刷量或可疑) over a run's
+ * window, ten minutes past its end (a call's usage row is written as the call ends).
+ */
+export function verdictCallsLink(run: Pick<AuditRun, 'window_start' | 'window_end'>): string {
+  const q = new URLSearchParams({ time_from: local(Date.parse(run.window_start)), time_to: local(Date.parse(run.window_end) + 600000), audit: 'flagged' })
+  return `/usage/all?${q.toString()}`
+}
+
 /** `62%`, `0.4%`, `<0.1%` */
 export function shareText(x: number): string {
   const p = x * 100

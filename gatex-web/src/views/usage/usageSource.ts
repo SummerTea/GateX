@@ -238,6 +238,7 @@ export function toPlatformParams(f: PlatformUsageFilterValues, now = new Date())
     billing_type: billingOf(f.billing),
     billing_mode: f.mode || undefined,
     upstream_model_mismatch: f.mismatch === '' ? undefined : f.mismatch === '1',
+    audit_verdict: f.audit || undefined,
     duration_min: optNum(f.dur_min),
     duration_max: optNum(f.dur_max),
     first_token_min: optNum(f.ttft_min),

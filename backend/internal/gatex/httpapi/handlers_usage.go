@@ -271,6 +271,9 @@ func platformRecordFilter(c *gin.Context) (f usage.PlatformRecordFilter, ok bool
 	if f.BillingMode, ok = queryText(c, "billing_mode", 32); !ok {
 		return f, false
 	}
+	if f.AuditVerdict, ok = queryText(c, "audit_verdict", 32); !ok {
+		return f, false
+	}
 	if c.Query("upstream_model_mismatch") != "" {
 		v, ok := queryBool(c, "upstream_model_mismatch")
 		if !ok {

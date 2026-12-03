@@ -799,6 +799,7 @@ export default {
       summary: '{window}，读取 {read} 条请求，分成 {sources} 个来源，复核 {candidates} 个。',
       model: '复核模型：{model}。',
       noModel: '这次没有设置模型，只有规则打分。',
+      calls: '在调用明细中查看刷量和可疑来源的全部调用',
       view: '显示',
       views: { candidates: '复核来源', farming: '刷量', suspicious: '可疑', all: '全部来源' },
       empty: '没有符合条件的来源',

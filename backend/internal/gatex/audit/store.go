@@ -118,6 +118,10 @@ type SourceRow struct {
 	Reasons     []string    `json:"reasons"`
 	ReviewModel string      `json:"review_model"`
 	ReviewedAt  *time.Time  `json:"reviewed_at"`
+	// RequestIDs are the source's requests in usage_logs form ("client:" +
+	// the document id), kept for a candidate only (SaveSources); never read
+	// back with the row.
+	RequestIDs []string `json:"-"`
 }
 
 const sourceCols = `id, run_id, fingerprint, requests, out_share, avg_out, score, flags, stats, model, client, first_at, last_at, samples,
@@ -319,8 +323,9 @@ WHERE r.id = $1`, id)
 	return err
 }
 
-// SaveSources stores the sources of a run; it returns their ids by
-// fingerprint.
+// SaveSources stores the sources of a run, and the requests of its
+// candidates (gatex_audit_requests, read by the call list's audit verdict
+// filter); it returns their ids by fingerprint.
 func (st *Store) SaveSources(ctx context.Context, runID int64, rows []SourceRow) (map[string]int64, error) {
 	ids := make(map[string]int64, len(rows))
 	tx, err := st.db.BeginTx(ctx, nil)
@@ -344,9 +349,20 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`)
 			return nil, err
 		}
 		ids[r.Fingerprint] = id
+		for rest := r.RequestIDs; len(rest) > 0; {
+			n := min(len(rest), requestChunk)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gatex_audit_requests (request_id, source_id)
+SELECT DISTINCT unnest($1::text[]), $2::bigint ON CONFLICT DO NOTHING`, pq.Array(rest[:n]), id); err != nil {
+				return nil, err
+			}
+			rest = rest[n:]
+		}
 	}
 	return ids, tx.Commit()
 }
+
+// requestChunk is how many request ids one insert carries.
+const requestChunk = 5000
 
 // SaveVerdict records a review of a source.
 func (st *Store) SaveVerdict(ctx context.Context, sourceID int64, v Verdict, model string) error {

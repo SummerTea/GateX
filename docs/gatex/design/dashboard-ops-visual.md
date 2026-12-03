@@ -56,7 +56,7 @@
 └──────────────────────────────────────────────────────────────────────┘
 
 ── 所选时间范围（筛选条吸顶）──────────────────────────────────────────
-[今日|昨日|近7天|近30天]  ‹ 日期 – 日期 ›  [按小时▾]            [刷新]
+[近1小时|近6小时|今日|昨日|近7天|近30天] ‹ 12-04 00:00 – 12-04 14:00 › [按分钟|按小时|按天] [刷新]
 ┌ Token / 请求（3）┐┌ ISL / OSL（3）┐┌ 缓存命中率（3）┐┌ TTFT / TPOT（3）┐
 └─────────────────┘└───────────────┘└────────────────┘└────────────────┘
 ┌ 错误概览（4）──────┐┌ 错误原因（4）────────┐┌ 错误趋势 / 分布（4）──┐   ← 切片 A
@@ -188,6 +188,24 @@
 - 过期（刷新失败仍显示旧数据）：卡片标题行右侧一枚琥珀色小标签「数据截至 11:42」，悬停给出原因；整页过期用页面顶部一条 `GxAlert`。不再用标题下的一行琥珀色小字。
 - 读取失败且没有数据：`PanelError`（带重试）。
 
+### 5.6 时间筛选栏（仪表盘）
+
+功能由切片 E 实现（时间能选到小时、图能按分钟画），第二阶段统一外观。一行，从左到右：
+
+```
+[近 1 小时|近 6 小时|今日|昨日|近 7 天|近 30 天]  ‹ [2026-12-04 00:00 → 2026-12-04 14:00] ›  [按分钟|按小时|按天]      [⟳ 刷新]
+        快捷范围（分段）                              起止时间，精确到小时                      粒度（分段）           靠右
+```
+
+- **快捷范围**：分段控件（`Segmented`），六项：近 1 小时、近 6 小时、今日、昨日、近 7 天、近 30 天。选了自定义起止时间后六项都不高亮。
+- **起止时间**：一个范围框，显示到小时（`YYYY-MM-DD HH:00`），两侧是上一周期 / 下一周期的箭头按钮；已是最新周期时右箭头禁用。面板里日期和小时一起选，小时是 00–23 的一列，不出分钟。
+- **粒度**：从下拉改成分段控件，三档：按分钟、按小时、按天。当前范围不允许的档置灰并在悬停时说原因（例如范围超过若干小时不能按分钟、超过 7 天不能按小时，具体界限以切片 E 的规则为准），不隐藏，位置不跳动。切换范围导致当前档不可用时自动落到最近的可用档。
+- **刷新**：靠最右，`sm` 默认按钮，读取中显示加载态。
+- **吸顶**：作为「所选时间范围」一段的段头，`sticky top-0`，白底、下边一条发丝线，上下内边距 8px；吸顶后层级高于卡片、低于抽屉和浮层。
+- **窄屏**：`xl` 以下换成两行，第一行快捷范围（放不下时横向滚动，不换行），第二行起止时间、粒度、刷新。
+- 控件高度统一 30px（`--control-height`），组与组间距 12px，组内无额外标签（名称进 `aria-label`）。
+- 下钻页（模型、用户）沿用同一条筛选栏。
+
 ## 6. 第 8 项：滚动空白的根因与修法
 
 现象：仪表盘、运维监控滚到底后还能继续滚，露出空白，左侧菜单栏背景中途结束。
@@ -211,10 +229,11 @@
 | `views/dashboard/PlatformDashboardBody.vue` | 按 3.1 重排：分「现在 / 所选时间范围」两段；筛选条吸顶；图表行改 4 + 8、6 + 6；错误三件套排在区间指标下；告警事件挪到最后 |
 | `views/dashboard/parts/SystemMetrics.vue` | 四张 `GxStatCard` 合成一张四格 KPI 卡 |
 | `views/dashboard/parts/RangeMetrics.vue` | 去光晕和图标块，四卡等高；分位小表改浮层；环比写法 |
-| `views/dashboard/parts/DashFilterBar.vue` | 吸顶样式（白底、下边发丝线） |
+| `views/dashboard/parts/DashFilterBar.vue`（切片 E 合入后） | 按 5.6：六个快捷范围、到小时的起止时间、粒度改三档分段控件、吸顶样式（白底、下边发丝线）、窄屏两行 |
+| `views/dashboard/parts/DrillTrends.vue`（切片 E 合入后） | 按分钟的图：时间轴刻度写法、绘图区高度与卡片头同 5.3 |
 | `views/dashboard/parts/ModelDistribution.vue`、`TokenTrend.vue`、`TtftPrefillTrend.vue`、恢复的总 Token 与 TTFT 图 | 统一卡片头、图例位置、绘图区高度 |
 | `views/dashboard/parts/OpsPanels.vue`、`DashErrorDays.vue`、`DashAlertEvents.vue` | 错误概览 / 错误原因的 KPI 与列表样式；错误分布按小时的柱宽；告警事件空状态收成一行 |
-| `views/dashboard/parts/UserRanking.vue`、`SouthSection.vue` | 卡片头统一；表改 `gx-table-compact`；南向表首列固定 |
+| `views/dashboard/parts/UserRanking.vue`、`SouthSection.vue`（后者等切片 E 合入后） | 卡片头统一；表改 `gx-table-compact`；南向表首列固定 |
 | `views/platform/OpsView.vue` | 按 3.2 重排三行栅格；过期提示改成卡片头标签 |
 | `views/platform/ops/OpsOverviewCard.vue`、`OpsTile.vue`、`OpsMetricCards.vue`、`OpsSystemCards.vue`、`OpsHealthPanel.vue`、`OpsRealtimePanel.vue` | 去灰底块，改发丝线分格的 KPI 块；颜色只在越阈值时用；单位换算与千分位 |
 | `views/platform/ops/OpsCard.vue` | 标题统一为 `gx-card-title`，去掉 `heading` 两种写法；外框用 `gx-card` |

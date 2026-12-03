@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { clearMockFaults, setMockFault } from '@/api/mock'
-import type { LatencyStats, LiveCounts } from '@/api/dashboardAdmin'
-import { ageText, coverageText, liveTone, p99Lift } from '../liveMetrics'
+import type { LatencyStats, LiveCounts, LiveLatency } from '@/api/dashboardAdmin'
+import { ageText, coverageText, LIVE_PHASES, liftText, liveHealth, livePhases, liveTone, p99Lift, pairText } from '../liveMetrics'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import OpsView from '../../platform/OpsView.vue'
 import { $, $$, captureRequests, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -14,6 +14,8 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const text = (sel: string, root: ParentNode = document) => (root.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+/** The figure of one count of the live block (`in-flight`, a phase, `silent`…). */
+const value = (key: string) => text(`[data-test=live-${key}] [data-test=live-value]`)
 const live = () => cap.where('GET', '/gatex/admin/dashboard/live')
 const WIN = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day'
 
@@ -58,17 +60,62 @@ describe('实时在途: the helpers', () => {
     expect(ageText(null)).toBe('—')
   })
 
-  it('a request silent for the stall time is bad; a long one is a warning; else fine', () => {
+  it('silent for the stall time is bad; queued, or half the stall time without a first output, is a warning; a long answer is fine', () => {
     expect(liveTone(counts({ in_flight: 3 }))).toBe('ok')
-    expect(liveTone(counts({ in_flight: 3, over_1m: 1 }))).toBe('warn')
+    // how long a request has run is not judged: a long answer still producing output
+    expect(liveTone(counts({ in_flight: 3, over_1m: 2, over_5m: 1, over_30m: 1 }))).toBe('ok')
+    expect(liveTone(counts({ in_flight: 3, queued: 1 }))).toBe('warn')
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 29_999 }))).toBe('ok')
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 30_000 }))).toBe('warn')
+    // half of the stall time the answer names, not of a fixed minute
+    expect(liveTone(counts({ in_flight: 3, waiting: 1, oldest_without_output_ms: 30_000 }), 120_000)).toBe('ok')
     expect(liveTone(counts({ in_flight: 3, silent: 1 }))).toBe('bad')
     expect(liveTone(counts({ in_flight: 3, stalled: 1 }))).toBe('bad')
     expect(liveTone(null)).toBe('ok')
   })
 
+  it('the verdict: stale first, idle with nothing in flight, else the tone, raised by a twofold P99 lift; the phases keep their order', () => {
+    const d = (over: Partial<LiveCounts>, liftTo: number | null = null) => ({
+      totals: counts(over),
+      stall_after_ms: 60_000,
+      latency: liftTo === null ? null : ({ completed: { ttft: stats(500), tpot: stats(10), duration: stats(900) }, with_in_flight: { ttft: stats(liftTo), tpot: stats(10), duration: stats(900) } } as LiveLatency)
+    })
+    expect(liveHealth(null)).toBe('idle')
+    expect(liveHealth(d({}))).toBe('idle')
+    expect(liveHealth(d({ in_flight: 2 }))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2, over_1m: 1 }))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2, queued: 1 }))).toBe('warn')
+    expect(liveHealth(d({ in_flight: 2 }, 999))).toBe('ok')
+    expect(liveHealth(d({ in_flight: 2 }, 1000))).toBe('warn')
+    expect(liveHealth(d({ in_flight: 2, stalled: 1 }, 1000))).toBe('bad')
+    expect(liveHealth(d({ in_flight: 2, stalled: 1 }), true)).toBe('stale')
+    expect(LIVE_PHASES).toEqual(['queued', 'waiting', 'streaming', 'stalled', 'finishing'])
+    expect(livePhases(counts({ in_flight: 6, queued: 1, waiting: 2, streaming: 3 }))).toEqual([
+      { key: 'queued', value: 1 },
+      { key: 'waiting', value: 2 },
+      { key: 'streaming', value: 3 },
+      { key: 'stalled', value: 0 },
+      { key: 'finishing', value: 0 }
+    ])
+  })
+
   it('the P99 lift of the in-flight requests, and a coverage', () => {
     expect(p99Lift(stats(500), stats(60_000))).toBe(120)
     expect(p99Lift(stats(null), stats(60_000))).toBeNull()
+    expect(liftText(null)).toBe('—')
+    expect(liftText(1)).toBe('×1.0')
+    expect(liftText(9.94)).toBe('×9.9')
+    expect(liftText(9.96)).toBe('×10')
+    expect(liftText(12.4)).toBe('×12')
+    expect(liftText(2180.6)).toBe('×2,181')
+  })
+
+  it('a P50 / P99 pair is written as ages: minutes as minutes, never thousands of seconds', () => {
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 510, p90_ms: 0, p95_ms: 0, p99_ms: 889 })).toBe('510ms / 889ms')
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 2400, p90_ms: 0, p95_ms: 0, p99_ms: 1_939_200 })).toBe('2.4s / 32m19s')
+    expect(pairText({ sample_count: 3, avg_ms: 0, p50_ms: 4.4, p90_ms: 0, p95_ms: 0, p99_ms: 3_725_000 })).toBe('4ms / 1h02m')
+    expect(pairText(stats(null))).toBe('—')
+    expect(pairText(null)).toBe('—')
     expect(coverageText(12, 40)).toBe('12/40 (30%)')
     expect(coverageText(0, 0)).toBe('—')
     expect(coverageText(undefined, 10)).toBe('—')
@@ -90,11 +137,23 @@ describe('实时在途 on the platform dashboard', () => {
     expect(live()[0].params.model).toBeUndefined()
     expect(text('[data-test=live-scope]')).toBe('集群 · 2 个实例')
     // The mock scene: 39 in flight, 4 stalled after output, 3 waiting for a slot.
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('39')
-    expect(text('[data-test=live-stalled] .text-md')).toBe('4')
-    expect(text('[data-test=live-queued] .text-md')).toBe('3')
-    expect($('[data-test=live-stalled] .text-md')!.className).toContain('text-danger-500')
-    expect($('[data-test=live]')!.className).toContain('border-danger-500')
+    expect(value('in-flight')).toBe('39')
+    expect(value('stalled')).toBe('4')
+    expect(value('queued')).toBe('3')
+    expect($('[data-test=live-stalled] [data-test=live-value]')!.className).toContain('text-danger-500')
+    // The verdict comes first, in words beside the title (the frame stays the card's own: a state is never a border).
+    expect($('[data-test=live]')!.getAttribute('data-tone')).toBe('bad')
+    expect(text('[data-test=live-health]')).toBe('有请求卡住')
+    expect($('[data-test=live]')!.className).not.toContain('border-danger')
+    // The bar is the whole of what is in flight: one segment per phase that has requests, as wide as its share.
+    const phases = ['queued', 'waiting', 'streaming', 'stalled', 'finishing']
+    expect(phases.reduce((n, p) => n + Number(value(p)), 0)).toBe(39)
+    const bar = $$('[data-test=live-phase-bar] > span')
+    expect(bar.length).toBe(phases.filter((p) => value(p) !== '0').length)
+    expect(($('[data-test=live-bar-stalled]') as HTMLElement).style.flexGrow).toBe('4')
+    // What is stuck or slow, apart from the phases.
+    expect(Number(value('silent'))).toBeGreaterThan(0)
+    expect($('[data-test=live-silent] [data-test=live-value]')!.className).toContain('text-danger-500')
     // Without a model filter: per model and account, the backlogged account named.
     expect($$('[data-test=live-model-row]').length).toBe(2)
     expect($$('[data-test=live-account-row]').some((r) => r.textContent!.includes('anthropic-backup'))).toBe(true)
@@ -116,7 +175,7 @@ describe('实时在途 on the platform dashboard', () => {
   it('a model filter narrows the read and drops the per-model table', async () => {
     await mount(`${WIN}&model=gpt-5`)
     expect(live().at(-1)!.params.model).toBe('gpt-5')
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('7')
+    expect(value('in-flight')).toBe('7')
     expect($('[data-test=live-models]')).toBeNull()
     expect(text('[data-test=live-model]')).toBe('gpt-5')
   })
@@ -147,7 +206,7 @@ describe('实时在途 on 运维监控', () => {
     await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops')
     await waitFor(() => !!$('[data-test=live-counts]'))
     expect(live()[0].params.model).toBeUndefined()
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('39')
+    expect(value('in-flight')).toBe('39')
     expect($('[data-test=live-models]')).not.toBeNull()
   })
 })

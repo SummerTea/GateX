@@ -591,6 +591,10 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(chartTitle('dash-token-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
     expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
     expect($('[data-test=token-ttft-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
+    expect($('[data-test=token-ttft-help-trigger]')!.getAttribute('title')).toContain('始终没有首 Token 的流按其总耗时计入（下界）')
+    // the left axis is named in the unit of the tokens it measures (compact), the right one is the first-token time
+    expect(text('[data-test=dash-token-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
+    expect(text('[data-test=dash-token-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
   })
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
@@ -791,11 +795,13 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     expect($('[data-test=dash-ttft-trend-error]')).toBeNull()
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
     expect($('[data-test=dash-token-trend-error]')).not.toBeNull()
+    // the restored token and TTFT chart reads the same trend: it says so too, with its own retry
+    expect($('[data-test=dash-token-ttft-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-tokens-error]')).toBeNull()
     expect($('[data-test=dash-card-latency]')).not.toBeNull()
     expect($$('[data-test=dash-user-row]')).toHaveLength(4)
     click(btn('重试', $('[data-test=dash-token-trend-error]')!))
-    await waitFor(() => !$('[data-test=dash-token-trend-error]') && up('trend').length === 2)
+    await waitFor(() => !$('[data-test=dash-token-trend-error]') && !$('[data-test=dash-token-ttft-trend-error]') && up('trend').length === 2)
   })
 
   it('the model split fails: the token cards and the split say so; the latency card, the trends and the ranking are there', async () => {
@@ -848,6 +854,9 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token'])
     click(btn('重试', $('[data-test=dash-ttft-trend-error]')!))
     await waitFor(() => !$('[data-test=dash-ttft-trend-error]') && $$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').length === 3)
+    // the same read serves the total-token chart: its TTFT line is back and the note under it is gone
+    await waitFor(() => !$('[data-test=dash-token-ttft-latency-error]'))
+    expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
   })
 
   it('the system cards and the ranking each fail alone', async () => {

@@ -1,0 +1,371 @@
+//go:build integration
+
+package usage_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	"github.com/Wei-Shaw/sub2api/internal/repository"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// erow is one ops_error_logs row of the error-summary fixture; nil-able fields
+// are any (nil = NULL).
+type erow struct {
+	at                  time.Time
+	status              int
+	upstream            any
+	phase, typ, owner   string
+	limited, countToken bool
+	group, platform     any
+	model               string
+	msg, upstreamMsg    string
+	n                   int
+}
+
+func (e *env) eput(r erow) {
+	e.t.Helper()
+	if r.n == 0 {
+		r.n = 1
+	}
+	for i := 0; i < r.n; i++ {
+		_, err := e.db.Exec(`INSERT INTO ops_error_logs (created_at, status_code, upstream_status_code, error_phase, error_type, error_owner,
+  is_business_limited, is_count_tokens, group_id, platform, model, requested_model, error_message, upstream_error_message)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($11,''),$12,NULLIF($13,''))`,
+			r.at.Add(time.Duration(i)*time.Second), r.status, r.upstream, r.phase, r.typ, r.owner, r.limited, r.countToken, r.group, r.platform, r.model, r.msg, r.upstreamMsg)
+		require.NoError(e.t, err)
+	}
+}
+
+// seedErrorSummary writes, in [mpStart, mpEnd):
+//
+//	day 1 (mpT1), model m-a, no group or platform:
+//	  upstream: 3 x 502 (upstream 500), 2 x 429, 1 x 503 (upstream 529), 1 x 502 timeout (no upstream status), 1 x 502 (upstream 401)
+//	  platform: 1 no available accounts (routing), 1 internal, 1 x 499 context canceled
+//	  client:   2 x 400 bad body
+//	  business-limited: 2 user concurrency, 1 routing capacity, 1 balance, 1 upstream-owned GateX rate limit
+//	  stream_blocked: 1 cyber_policy with status 200
+//	  recovered: 2 (upstream 502), 1 (upstream 429)
+//	  counted nowhere: an in-band 200 of the client, a count_tokens 500
+//	day 2 (mpT2), model m-b:
+//	  group 7 / openai: 1 upstream 502 (upstream 500), 1 client 400, 1 recovered (upstream 529)
+//	  group 8 / anthropic: 1 business-limited 429 (model m-a)
+//	outside: one row before mpStart, one at mpEnd
+func seedErrorSummary(e *env) {
+	t1, t2 := mpT1, mpT2
+	up := func(status int, upstream any, typ string, n int, msg, upMsg string) erow {
+		return erow{at: t1, status: status, upstream: upstream, phase: "upstream", typ: typ, owner: "provider", model: "m-a", msg: msg, upstreamMsg: upMsg, n: n}
+	}
+	e.eput(up(502, 500, "upstream_error", 3, "Upstream service temporarily unavailable", "internal server error"))
+	e.eput(up(429, 429, "rate_limit_error", 2, "Upstream rate limit exceeded, please retry later", ""))
+	e.eput(up(503, 529, "overloaded_error", 1, "Upstream service overloaded, please retry later", ""))
+	e.eput(up(502, nil, "upstream_error", 1, "Upstream request failed", "stream data interval timeout"))
+	e.eput(up(502, 401, "upstream_error", 1, "Upstream authentication failed, please contact administrator", ""))
+
+	e.eput(erow{at: t1, status: 503, phase: "routing", typ: "api_error", owner: "platform", model: "m-a", msg: "No available accounts"})
+	e.eput(erow{at: t1, status: 500, phase: "internal", typ: "api_error", owner: "platform", model: "m-a", msg: "Internal server error"})
+	e.eput(erow{at: t1, status: 499, phase: "internal", typ: "api_error", owner: "platform", model: "m-a", msg: "context canceled"})
+	e.eput(erow{at: t1, status: 400, phase: "request", typ: "invalid_request_error", owner: "client", model: "m-a", msg: "Failed to parse request body", n: 2})
+
+	e.eput(erow{at: t1, status: 429, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, model: "m-a", msg: "Concurrency limit exceeded for user, please retry later", n: 2})
+	e.eput(erow{at: t1, status: 503, phase: "routing", typ: "api_error", owner: "platform", limited: true, model: "m-a", msg: "Service temporarily unavailable"})
+	e.eput(erow{at: t1, status: 403, phase: "request", typ: "billing_error", owner: "client", limited: true, model: "m-a", msg: "Insufficient account balance"})
+	e.eput(erow{at: t1, status: 429, phase: "upstream", typ: "rate_limit_error", owner: "provider", limited: true, upstream: 429, model: "m-a", msg: "rate limit policy exceeded: user requests, 60 per 60s"})
+	e.eput(erow{at: t1, status: 200, phase: "request", typ: "cyber_policy", owner: "provider", limited: true, model: "m-a", msg: "cyber_policy: flagged"})
+
+	e.eput(erow{at: t1, status: 200, upstream: 502, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a", msg: "Recovered upstream error 502", n: 2})
+	e.eput(erow{at: t1, status: 200, upstream: 429, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a", msg: "Recovered upstream error 429"})
+
+	e.eput(erow{at: t1, status: 200, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, model: "m-a", msg: "in-band notice"})
+	e.eput(erow{at: t1, status: 500, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", countToken: true, model: "m-a", msg: "count tokens failed"})
+
+	e.eput(erow{at: t2, status: 502, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", group: 7, platform: "openai", model: "m-b", msg: "Upstream service temporarily unavailable"})
+	e.eput(erow{at: t2, status: 400, phase: "request", typ: "invalid_request_error", owner: "client", group: 7, platform: "openai", model: "m-b", msg: "model is required"})
+	e.eput(erow{at: t2, status: 200, upstream: 529, phase: "upstream", typ: "upstream_error", owner: "provider", group: 7, platform: "openai", model: "m-b", msg: "Recovered upstream error 529"})
+	e.eput(erow{at: t2, status: 429, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, group: 8, platform: "anthropic", model: "m-a", msg: "Too many pending requests, please retry later"})
+
+	e.eput(erow{at: mpStart.Add(-time.Minute), status: 500, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a"})
+	e.eput(erow{at: mpEnd, status: 500, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a"})
+}
+
+func reasonOf(t *testing.T, res *usage.ErrorSummaryResult, key string) usage.ErrorReasonStat {
+	t.Helper()
+	for _, r := range res.Reasons {
+		if r.Key == key {
+			return r
+		}
+	}
+	t.Fatalf("no reason %s in %+v", key, res.Reasons)
+	return usage.ErrorReasonStat{}
+}
+
+func bucketOf(t *testing.T, res *usage.ErrorSummaryResult, key string) usage.ErrorSummaryBucket {
+	t.Helper()
+	for _, b := range res.Trend {
+		if b.Start == key {
+			return b
+		}
+	}
+	t.Fatalf("no bucket %s in %+v", key, res.Trend)
+	return usage.ErrorSummaryBucket{}
+}
+
+func TestErrorSummaryClassesAndReasons(t *testing.T) {
+	e := newEnv(t)
+	seedErrorSummary(e)
+	ctx := context.Background()
+
+	res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	require.True(t, res.Errors.Available, res.Errors.Reason)
+	require.Equal(t, usage.ErrorClassCounts{Upstream: 6, Upstream429: 2, Upstream529: 1, Platform: 3, Client: 3, BusinessLimited: 6, StreamBlocked: 1}, *res.Classes)
+	require.EqualValues(t, 22, *res.Total)
+	require.EqualValues(t, 15, *res.SLA)
+	require.Equal(t, usage.RecoveredCounts{Total: 4, Upstream: 2, Upstream429: 1, Upstream529: 1}, *res.Recovered)
+
+	// One reason per error: they add up to the total.
+	var sum int64
+	for _, r := range res.Reasons {
+		sum += r.Count
+		require.Equal(t, r.Classes.Total(), r.Count, r.Key)
+		require.Equal(t, r.Classes.SLA(), r.SLA, r.Key)
+	}
+	require.EqualValues(t, 22, sum)
+	for i := 1; i < len(res.Reasons); i++ {
+		require.GreaterOrEqual(t, res.Reasons[i-1].Count, res.Reasons[i].Count)
+	}
+
+	for key, want := range map[string]struct {
+		count, sla int64
+		codes      []int
+	}{
+		usage.ReasonUpstreamServerError: {4, 4, []int{500}},
+		usage.ReasonUpstreamRateLimited: {2, 2, []int{429}},
+		usage.ReasonUpstreamOverloaded:  {1, 1, []int{529}},
+		usage.ReasonUpstreamTimeout:     {1, 1, []int{502}},
+		usage.ReasonUpstreamAuth:        {1, 1, []int{401}},
+		usage.ReasonNoAvailableAccount:  {2, 1, []int{503}},
+		usage.ReasonPlatformInternal:    {1, 1, []int{500}},
+		usage.ReasonClientClosed:        {1, 1, []int{499}},
+		usage.ReasonInvalidRequest:      {3, 3, []int{400}},
+		usage.ReasonUserLimit:           {4, 0, []int{429}},
+		usage.ReasonBalance:             {1, 0, []int{403}},
+		usage.ReasonContentBlocked:      {1, 0, []int{200}},
+	} {
+		r := reasonOf(t, res, key)
+		require.Equal(t, want.count, r.Count, key)
+		require.Equal(t, want.sla, r.SLA, key)
+		require.Equal(t, want.codes, r.Codes, key)
+	}
+	require.Len(t, res.Reasons, 12)
+
+	// Every day of the window, in order, adding up.
+	loc := e.sessionLocation()
+	k1, k2 := mpT1.In(loc).Format("2006-01-02"), mpT2.In(loc).Format("2006-01-02")
+	require.NotEqual(t, k1, k2)
+	var total, recovered int64
+	for i, b := range res.Trend {
+		total += b.Total
+		recovered += b.Recovered
+		require.Equal(t, b.Classes.Total(), b.Total)
+		if i > 0 {
+			require.Less(t, res.Trend[i-1].Start, b.Start)
+		}
+	}
+	require.EqualValues(t, 22, total)
+	require.EqualValues(t, 4, recovered)
+	d2 := bucketOf(t, res, k2)
+	require.Equal(t, usage.ErrorClassCounts{Upstream: 1, Client: 1, BusinessLimited: 1}, d2.Classes)
+	require.EqualValues(t, 1, d2.Recovered)
+}
+
+func TestErrorSummaryHours(t *testing.T) {
+	e := newEnv(t)
+	seedErrorSummary(e)
+	loc := e.sessionLocation()
+	res, err := e.svc.ErrorSummary(context.Background(), mpStart, mpEnd, usage.GranularityHour, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	require.Equal(t, usage.GranularityHour, res.Granularity)
+	// every hour of the 48; the busy one holds day 1's 19 errors and 3 recovered failures
+	require.GreaterOrEqual(t, len(res.Trend), 48)
+	h1 := bucketOf(t, res, mpT1.In(loc).Format("2006-01-02 15:00"))
+	require.EqualValues(t, 19, h1.Total)
+	require.EqualValues(t, 3, h1.Recovered)
+	require.EqualValues(t, 3, bucketOf(t, res, mpT2.In(loc).Format("2006-01-02 15:00")).Total)
+	require.EqualValues(t, 0, bucketOf(t, res, mpStart.In(loc).Format("2006-01-02 15:00")).Total)
+
+	_, err = e.svc.ErrorSummary(context.Background(), mpStart, mpStart.Add(usage.MaxHourlyRange+time.Second), usage.GranularityHour, usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrHourlyRangeTooLarge)
+	_, err = e.svc.ErrorSummary(context.Background(), mpStart, mpEnd, "week", usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrInvalidGranularity)
+}
+
+func TestErrorSummaryFilters(t *testing.T) {
+	e := newEnv(t)
+	seedErrorSummary(e)
+	ctx := context.Background()
+	run := func(f usage.ErrorSummaryFilter) *usage.ErrorSummaryResult {
+		t.Helper()
+		res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, f)
+		require.NoError(t, err)
+		require.True(t, res.Errors.Available)
+		return res
+	}
+	for name, f := range map[string]usage.ErrorSummaryFilter{
+		"group":          {GroupID: 7},
+		"platform":       {Platform: "openai"},
+		"platform, case": {Platform: " OpenAI "},
+		"both":           {GroupID: 7, Platform: "openai"},
+		"model":          {Model: "m-b"},
+	} {
+		res := run(f)
+		require.Equal(t, usage.ErrorClassCounts{Upstream: 1, Client: 1}, *res.Classes, name)
+		require.Equal(t, usage.RecoveredCounts{Total: 1, Upstream529: 1}, *res.Recovered, name)
+	}
+	// the model filter is the raw model column: m-a has every day-1 row and the group 8 one
+	ma := run(usage.ErrorSummaryFilter{Model: "m-a"})
+	require.EqualValues(t, 20, *ma.Total)
+	require.EqualValues(t, 6, ma.Classes.BusinessLimited)
+
+	// A filter that matches nothing is an empty, available answer: zeros, not nulls.
+	none := run(usage.ErrorSummaryFilter{GroupID: 99})
+	require.EqualValues(t, 0, *none.Total)
+	require.Empty(t, none.Reasons)
+	require.NotNil(t, none.Reasons)
+	require.NotEmpty(t, none.Trend)
+}
+
+// The classes add up to upstream's own ops overview, window for window and
+// filter for filter (repository/ops_repo_dashboard.go, raw mode).
+func TestErrorSummaryMatchesOpsOverview(t *testing.T) {
+	e := newEnv(t)
+	seedErrorSummary(e)
+	ctx := context.Background()
+	ops := repository.NewOpsRepository(e.db.DB)
+	g7, g8 := int64(7), int64(8)
+	for name, c := range map[string]struct {
+		f   usage.ErrorSummaryFilter
+		ovf service.OpsDashboardFilter
+	}{
+		"all":                 {usage.ErrorSummaryFilter{}, service.OpsDashboardFilter{}},
+		"platform":            {usage.ErrorSummaryFilter{Platform: "openai"}, service.OpsDashboardFilter{Platform: "openai"}},
+		"group":               {usage.ErrorSummaryFilter{GroupID: 8}, service.OpsDashboardFilter{GroupID: &g8}},
+		"group and platform":  {usage.ErrorSummaryFilter{GroupID: 7, Platform: "openai"}, service.OpsDashboardFilter{GroupID: &g7, Platform: "openai"}},
+		"nothing of anything": {usage.ErrorSummaryFilter{Platform: "gemini"}, service.OpsDashboardFilter{Platform: "gemini"}},
+	} {
+		for _, w := range [][2]time.Time{{mpStart, mpEnd}, {mpT1, mpT1.Add(time.Hour)}, {mpT2.Add(-time.Hour), mpEnd}} {
+			res, err := e.svc.ErrorSummary(ctx, w[0], w[1], usage.GranularityHour, c.f)
+			require.NoError(t, err, name)
+			f := c.ovf
+			f.StartTime, f.EndTime, f.QueryMode = w[0], w[1], service.OpsQueryModeRaw
+			ov, err := ops.GetDashboardOverview(ctx, &f)
+			require.NoError(t, err, name)
+			cl, rc := res.Classes, res.Recovered
+			require.Equal(t, ov.BusinessLimitedCount, cl.BusinessLimited, name+": business_limited")
+			require.Equal(t, ov.ErrorCountSLA, cl.SLA(), name+": error_sla")
+			require.Equal(t, ov.ErrorCountTotal, *res.Total-cl.StreamBlocked, name+": error_total")
+			require.Equal(t, ov.UpstreamErrorCountExcl429529, cl.Upstream+rc.Upstream, name+": upstream_excl")
+			require.Equal(t, ov.Upstream429Count, cl.Upstream429+rc.Upstream429, name+": upstream_429")
+			require.Equal(t, ov.Upstream529Count, cl.Upstream529+rc.Upstream529, name+": upstream_529")
+		}
+	}
+	// (the fixture is not trivial: every figure of the whole window is non-zero)
+	f := service.OpsDashboardFilter{StartTime: mpStart, EndTime: mpEnd, QueryMode: service.OpsQueryModeRaw}
+	ov, err := ops.GetDashboardOverview(ctx, &f)
+	require.NoError(t, err)
+	for _, n := range []int64{ov.BusinessLimitedCount, ov.ErrorCountSLA, ov.UpstreamErrorCountExcl429529, ov.Upstream429Count, ov.Upstream529Count} {
+		require.Positive(t, n)
+	}
+}
+
+// The words of the messages reach the reasons through SQL (markerSQL).
+func TestErrorSummaryMessageMarkers(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	limited := func(status int, phase, typ, owner, msg string) erow {
+		return erow{at: mpT1, status: status, phase: phase, typ: typ, owner: owner, limited: true, msg: msg}
+	}
+	for _, r := range []erow{
+		limited(429, "request", "rate_limit_error", "client", "Concurrency limit exceeded for account, please retry later"),
+		limited(404, "request", "api_error", "client", `Model "x" is not supported by any configured account in this group`),
+		limited(403, "request", "api_error", "client", "this group is restricted to claude code clients"),
+		limited(429, "request", "api_error", "client", "API key 日限额已用完"),
+		limited(400, "request", "api_error", "client", "Request payload is too large"),
+		limited(401, "request", "api_error", "client", "Invalid API key"),
+		// LIKE wildcards in a word are literal: "client_disconnected" does not match "clientXdisconnected"
+		limited(400, "request", "api_error", "client", "clientXdisconnected"),
+		{at: mpT1, status: 400, upstream: 400, phase: "upstream", typ: "invalid_request_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: "prompt is too long: 250000 tokens"},
+		{at: mpT1, status: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: "dial tcp: connection refused"},
+	} {
+		e.eput(r)
+	}
+	res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, r := range res.Reasons {
+		got[r.Key] = r.Count
+	}
+	require.Equal(t, map[string]int64{
+		usage.ReasonNoAvailableAccount: 1,
+		usage.ReasonModelNotFound:      1,
+		usage.ReasonAccessDenied:       1,
+		usage.ReasonBalance:            1,
+		usage.ReasonRequestTooLarge:    2,
+		usage.ReasonAPIKey:             1,
+		usage.ReasonOther:              1,
+		usage.ReasonUpstreamTimeout:    1,
+	}, got)
+}
+
+func TestErrorSummaryUnavailable(t *testing.T) {
+	e := newEnv(t)
+	seedErrorSummary(e)
+	ctx := context.Background()
+	check := func(name, reason string) {
+		t.Helper()
+		res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
+		require.NoError(t, err, name)
+		require.False(t, res.Errors.Available, name)
+		require.Equal(t, reason, res.Errors.Reason, name)
+		require.Nil(t, res.Total, name+": null, never a zero that reads as no errors")
+		require.Nil(t, res.SLA, name)
+		require.Nil(t, res.Classes, name)
+		require.Nil(t, res.Recovered, name)
+		require.NotNil(t, res.Reasons, name)
+		require.Empty(t, res.Reasons, name)
+		require.NotNil(t, res.Trend, name)
+		require.Empty(t, res.Trend, name)
+	}
+	e.svc.SetOpsPolicy(usage.OpsPolicy{HardEnabled: false})
+	check("config disabled", usage.ErrorsReasonOpsDisabled)
+
+	e.svc.SetOpsPolicy(usage.OpsPolicy{HardEnabled: true})
+	_, err := e.db.Exec(`INSERT INTO settings (key, value) VALUES ('ops_monitoring_enabled', 'false') ON CONFLICT (key) DO UPDATE SET value = 'false'`)
+	require.NoError(t, err)
+	check("runtime setting off", usage.ErrorsReasonOpsDisabled)
+	_, err = e.db.Exec(`UPDATE settings SET value = 'true' WHERE key = 'ops_monitoring_enabled'`)
+	require.NoError(t, err)
+
+	e.svc.SetOpsPolicy(usage.OpsPolicy{HardEnabled: true, CleanupEnabled: true, RetentionDays: 30})
+	e.svc.SetNowForTest(func() time.Time { return mpStart.Add(40 * 24 * time.Hour) })
+	check("before retention", usage.ErrorsReasonBeforeRetention)
+
+	e.svc.SetNowForTest(func() time.Time { return mpStart.Add(10 * 24 * time.Hour) })
+	res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	require.True(t, res.Errors.Available, "inside the retention")
+	require.EqualValues(t, 22, *res.Total)
+}
+
+func TestErrorSummaryInvalidRange(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.svc.ErrorSummary(context.Background(), mpEnd, mpStart, usage.GranularityDay, usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrInvalidRange)
+	_, err = e.svc.ErrorSummary(context.Background(), mpStart, mpStart.Add(usage.MaxRange+time.Hour), usage.GranularityDay, usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrRangeTooLarge)
+}

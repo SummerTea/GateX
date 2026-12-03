@@ -1,0 +1,145 @@
+//go:build unit
+
+package usage
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lib/pq"
+	"github.com/stretchr/testify/require"
+)
+
+// The rows the gateway really writes (handler/ops_error_logger.go and the
+// handlers it records for), each with the class and the reason it gets.
+func TestClassifyRealRows(t *testing.T) {
+	up := func(status, code int, typ, marker string) errorSignature {
+		return errorSignature{Status: status, Code: code, Phase: "upstream", Type: typ, Owner: "provider", Marker: marker}
+	}
+	limited := func(status int, phase, typ, owner, marker string) errorSignature {
+		return errorSignature{Status: status, Code: status, Phase: phase, Type: typ, Owner: owner, Limited: true, Marker: marker}
+	}
+	own := func(status int, phase, typ, owner, marker string) errorSignature {
+		return errorSignature{Status: status, Code: status, Phase: phase, Type: typ, Owner: owner, Marker: marker}
+	}
+	for name, c := range map[string]struct {
+		sig           errorSignature
+		class, reason string
+	}{
+		// failover exhausted: the gateway answers 502, the upstream said 500 (mapUpstreamError)
+		"upstream 500":               {up(502, 500, "upstream_error", ""), ClassUpstream, ReasonUpstreamServerError},
+		"upstream 503":               {up(502, 503, "upstream_error", ""), ClassUpstream, ReasonUpstreamServerError},
+		"upstream 429":               {up(429, 429, "rate_limit_error", ""), ClassUpstream429, ReasonUpstreamRateLimited},
+		"upstream 529":               {up(503, 529, "overloaded_error", ""), ClassUpstream529, ReasonUpstreamOverloaded},
+		"upstream overloaded 503":    {up(503, 503, "overloaded_error", ""), ClassUpstream, ReasonUpstreamOverloaded},
+		"upstream overloaded words":  {up(502, 500, "upstream_error", markOverloaded), ClassUpstream, ReasonUpstreamOverloaded},
+		"upstream 401":               {up(502, 401, "upstream_error", ""), ClassUpstream, ReasonUpstreamAuth},
+		"upstream 403":               {up(502, 403, "upstream_error", ""), ClassUpstream, ReasonUpstreamAuth},
+		"upstream out of credit 400": {up(400, 400, "invalid_request_error", markBalance), ClassUpstream, ReasonUpstreamAuth},
+		"account credential failure": {errorSignature{Status: 502, Code: 502, Phase: "account_auth", Type: "upstream_error", Owner: "provider"}, ClassUpstream, ReasonUpstreamAuth},
+		"upstream 504":               {up(502, 504, "upstream_error", ""), ClassUpstream, ReasonUpstreamTimeout},
+		"stream interval timeout":    {up(502, 502, "upstream_error", markTimeout), ClassUpstream, ReasonUpstreamTimeout},
+		"connection refused":         {up(502, 502, "upstream_error", markConnection), ClassUpstream, ReasonUpstreamTimeout},
+		"upstream status 0":          {up(502, 0, "upstream_error", ""), ClassUpstream, ReasonUpstreamTimeout},
+		"upstream prompt too long":   {up(400, 400, "invalid_request_error", markTooLarge), ClassUpstream, ReasonRequestTooLarge},
+		"upstream 413":               {up(413, 413, "invalid_request_error", ""), ClassUpstream, ReasonRequestTooLarge},
+		"upstream 400":               {up(400, 400, "invalid_request_error", ""), ClassUpstream, ReasonUpstreamRejected},
+		"upstream 404 model":         {up(404, 404, "not_found_error", markModelMissing), ClassUpstream, ReasonUpstreamRejected},
+		"upstream content policy":    {up(403, 403, "permission_error", markContent), ClassUpstream, ReasonContentBlocked},
+		"left after upstream failed": {up(499, 502, "upstream_error", ""), ClassUpstream, ReasonClientClosed},
+		"upstream strange code":      {up(502, 302, "upstream_error", ""), ClassUpstream, ReasonOther},
+
+		// business-limited (outside the SLA)
+		"user concurrency":       {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"queue full":             {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"gatex rate limit":       {limited(429, "request", "api_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"account concurrency":    {limited(429, "request", "rate_limit_error", "client", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"routing capacity":       {limited(503, "routing", "api_error", "platform", ""), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"all accounts limited":   {limited(429, "routing", "rate_limit_error", "platform", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"model not configured":   {limited(404, "routing", "model_not_found", "platform", markModelMissing), ClassBusinessLimited, ReasonModelNotFound},
+		"insufficient balance":   {limited(403, "request", "billing_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
+		"key quota exhausted":    {limited(429, "request", "subscription_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
+		"invalid api key":        {limited(401, "auth", "authentication_error", "client", markAPIKey), ClassBusinessLimited, ReasonAPIKey},
+		"group restricted":       {limited(403, "request", "permission_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"query api key":          {limited(400, "request", "invalid_request_error", "client", ""), ClassBusinessLimited, ReasonInvalidRequest},
+		"cyber non-stream":       {errorSignature{Status: 400, Code: 400, Phase: "request", Type: "cyber_policy", Owner: "provider", Limited: true}, ClassBusinessLimited, ReasonContentBlocked},
+		"cyber session blocked":  {limited(403, "request", "cyber_policy_session_blocked", "platform", ""), ClassBusinessLimited, ReasonContentBlocked},
+		"limited, nothing known": {limited(418, "request", "api_error", "client", ""), ClassBusinessLimited, ReasonOther},
+
+		// the gateway's own (SLA)
+		"no available accounts": {own(503, "routing", "api_error", "platform", markNoAccount), ClassPlatform, ReasonNoAvailableAccount},
+		"internal error":        {own(500, "internal", "api_error", "platform", ""), ClassPlatform, ReasonPlatformInternal},
+		"waiting, caller left":  {own(499, "internal", "api_error", "platform", markClientClosed), ClassPlatform, ReasonClientClosed},
+		"routing, model 404":    {own(404, "routing", "model_not_found", "platform", markModelMissing), ClassPlatform, ReasonModelNotFound},
+
+		// the request's own (SLA, as upstream counts it)
+		"bad body":         {own(400, "request", "invalid_request_error", "client", ""), ClassClient, ReasonInvalidRequest},
+		"not found":        {own(404, "request", "not_found_error", "client", ""), ClassClient, ReasonInvalidRequest},
+		"payload too big":  {own(413, "request", "invalid_request_error", "client", markTooLarge), ClassClient, ReasonRequestTooLarge},
+		"feature disabled": {own(403, "request", "permission_error", "client", markAccess), ClassClient, ReasonAccessDenied},
+		"forbidden":        {own(403, "request", "api_error", "client", ""), ClassClient, ReasonAccessDenied},
+		"auth, not local":  {own(401, "auth", "authentication_error", "client", ""), ClassClient, ReasonAPIKey},
+		"model missing":    {own(404, "request", "model_not_found", "client", ""), ClassClient, ReasonModelNotFound},
+		"billing":          {own(402, "request", "billing_error", "client", ""), ClassClient, ReasonBalance},
+		"user rate limit":  {own(429, "request", "rate_limit_error", "client", ""), ClassClient, ReasonUserLimit},
+		"client gone":      {own(499, "request", "api_error", "client", ""), ClassClient, ReasonClientClosed},
+		"no owner, 500":    {own(500, "", "", "", ""), ClassClient, ReasonOther},
+		"content, client":  {own(400, "request", "invalid_request_error", "client", markContent), ClassClient, ReasonContentBlocked},
+
+		// status < 400
+		"recovered failover":     {errorSignature{Status: 200, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, classRecovered, ""},
+		"recovered 429":          {errorSignature{Status: 200, Code: 429, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, classRecovered, ""},
+		"cyber in a stream":      {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "cyber_policy", Owner: "provider", Limited: true}, ClassStreamBlocked, ReasonContentBlocked},
+		"in-band notice, client": {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "rate_limit_error", Owner: "client", Limited: true}, "", ""},
+		"in-band, platform":      {errorSignature{Status: 200, Code: 200, Phase: "internal", Type: "api_error", Owner: "platform"}, "", ""},
+	} {
+		class, reason := classify(c.sig)
+		require.Equal(t, c.class, class, name)
+		require.Equal(t, c.reason, reason, name)
+	}
+}
+
+// The classes follow upstream's overview predicates exactly.
+func TestClassOfMatchesUpstreamPredicates(t *testing.T) {
+	for _, status := range []int{0, 200, 399, 400, 429, 499, 500, 502, 529} {
+		for _, code := range []int{0, 200, 400, 429, 500, 529} {
+			for _, owner := range []string{"", "client", "platform", "provider", "other"} {
+				for _, limited := range []bool{false, true} {
+					for _, typ := range []string{"upstream_error", "cyber_policy"} {
+						s := errorSignature{Status: status, Code: code, Owner: owner, Limited: limited, Type: typ}
+						class := classOf(s)
+						failed := status >= 400
+						upstreamRow := owner == "provider" && !limited
+						// upstream's error_total, business_limited, error_sla
+						require.Equal(t, failed && limited, class == ClassBusinessLimited)
+						sla := class == ClassUpstream || class == ClassUpstream429 || class == ClassUpstream529 || class == ClassPlatform || class == ClassClient
+						require.Equal(t, failed && !limited, sla)
+						// upstream's upstream_429 / 529 / excl: the failed ones in a class, the others recovered
+						is429 := class == ClassUpstream429 || (class == classRecovered && code == 429)
+						is529 := class == ClassUpstream529 || (class == classRecovered && code == 529)
+						excl := class == ClassUpstream || (class == classRecovered && code != 429 && code != 529)
+						require.Equal(t, upstreamRow && code == 429, is429)
+						require.Equal(t, upstreamRow && code == 529, is529)
+						require.Equal(t, upstreamRow && code != 429 && code != 529, excl)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMarkerSQL(t *testing.T) {
+	expr, args := markerSQL([]any{"a", "b"})
+	require.Len(t, args, 2+len(errorMarkers))
+	require.True(t, strings.HasPrefix(expr, "CASE WHEN "))
+	require.Contains(t, expr, "LIKE ANY ($3::text[]) THEN '"+errorMarkers[0].key+"'")
+	require.Contains(t, expr, " ELSE '' END")
+	// LIKE wildcards in a word are literal
+	words := []string(*args[2].(*pq.StringArray))
+	require.Contains(t, words, `%client\_disconnected%`)
+	for _, m := range errorMarkers {
+		for _, w := range m.words {
+			require.Equal(t, strings.ToLower(w), w, "words are lower case: %q", w)
+		}
+	}
+}

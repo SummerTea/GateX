@@ -283,7 +283,7 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/model-providers", a.d.Heavy, a.modelProviders)
 	ad.GET("/dashboard/model-providers/:account_id", a.d.Heavy, a.modelProviderDetail)
 	ad.GET("/dashboard/active-members", a.d.Heavy, a.activeMembers)
-	ad.GET("/dashboard/error-days", a.d.Heavy, a.errorDays)
+	ad.GET("/dashboard/error-summary", a.d.Heavy, a.errorSummary)
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
 	if a.d.Live != nil {
 		// Not Heavy: a few minutes of rows and a Redis read, polled by the pages.

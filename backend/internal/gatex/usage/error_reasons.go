@@ -1,0 +1,329 @@
+package usage
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/lib/pq"
+)
+
+// Classes and reasons of the error summary (error_summary.go).
+//
+// A CLASS is who the failure is put on and whether it counts against the SLA.
+// The classes are those of upstream's ops overview
+// (repository/ops_repo_dashboard.go queryErrorCounts), split so that every row
+// has exactly one:
+//
+//	business_limited = status >= 400 AND is_business_limited
+//	SLA errors (status >= 400 AND NOT is_business_limited) are, by error_owner:
+//	  provider -> upstream_429 / upstream_529 by COALESCE(upstream_status_code, status_code, 0), else upstream
+//	  platform -> platform
+//	  anything else (client, empty) -> client
+//	stream_blocked   = status < 400 AND error_type = 'cyber_policy': a stream the
+//	                   upstream's content policy cut after it had started (the
+//	                   wire status was already 200; handler/openai_gateway_handler.go
+//	                   buildCyberPolicyOpsErrorEntry). Upstream's error lists show
+//	                   it, its overview counts it nowhere.
+//	recovered        = status < 400 AND error_owner = 'provider' AND NOT is_business_limited:
+//	                   an upstream failure the request survived (failover to
+//	                   another account, handler/ops_error_logger.go
+//	                   logOpsRecoveredUpstream). Not an error of the request, but
+//	                   upstream's "upstream errors" (upstream_excl / 429 / 529)
+//	                   count it, so it is kept apart with its own 429 / 529 split.
+//	anything else with status < 400 (an in-band notice that did not fail the
+//	request) is counted nowhere, as upstream does.
+//
+// So, for one window and filter: overview.business_limited = business_limited;
+// overview.error_sla = upstream + upstream_429 + upstream_529 + platform + client;
+// overview.error_total = that + business_limited; overview.upstream_excl =
+// upstream + recovered.upstream, and likewise for 429 and 529.
+//
+// A REASON is what happened, in words a reader without the technical background
+// understands (the page names and explains each key). It is decided per class
+// from the row's status, upstream status, phase, type and a few words of its
+// messages (errorMarkers), after what writes the rows: handler/ops_error_logger.go
+// (classifyOpsErrorLog and its helpers), handler/concurrency_error_response.go,
+// handler/no_account_error.go, handler/gateway_handler.go mapUpstreamError, the
+// API key middleware (server/middleware/api_key_auth.go) and GateX's rate limits
+// (service.GatexRateLimitMessagePrefix).
+
+// Classes.
+const (
+	ClassUpstream        = "upstream"
+	ClassUpstream429     = "upstream_429"
+	ClassUpstream529     = "upstream_529"
+	ClassPlatform        = "platform"
+	ClassClient          = "client"
+	ClassBusinessLimited = "business_limited"
+	ClassStreamBlocked   = "stream_blocked"
+	// classRecovered is a row of RecoveredCounts, never of ErrorClassCounts.
+	classRecovered = "recovered"
+)
+
+// Reasons.
+const (
+	ReasonUpstreamRateLimited = "upstream_rate_limited"
+	ReasonUpstreamOverloaded  = "upstream_overloaded"
+	ReasonUpstreamServerError = "upstream_server_error"
+	ReasonUpstreamTimeout     = "upstream_timeout"
+	ReasonUpstreamAuth        = "upstream_auth"
+	ReasonUpstreamRejected    = "upstream_rejected"
+	ReasonContentBlocked      = "content_blocked"
+	ReasonNoAvailableAccount  = "no_available_account"
+	ReasonPlatformInternal    = "platform_internal"
+	ReasonClientClosed        = "client_closed"
+	ReasonInvalidRequest      = "invalid_request"
+	ReasonAPIKey              = "api_key"
+	ReasonAccessDenied        = "access_denied"
+	ReasonModelNotFound       = "model_not_found"
+	ReasonRequestTooLarge     = "request_too_large"
+	ReasonUserLimit           = "user_limit"
+	ReasonBalance             = "balance"
+	ReasonOther               = "other"
+)
+
+// Message markers: words of a row's messages that say more than its status.
+const (
+	markClientClosed = "client_closed"
+	markNoAccount    = "no_account"
+	markUserLimit    = "user_limit"
+	markBalance      = "balance"
+	markAPIKey       = "api_key"
+	markModelMissing = "model_missing"
+	markAccess       = "access"
+	markTooLarge     = "too_large"
+	markContent      = "content"
+	markOverloaded   = "overloaded"
+	markTimeout      = "timeout"
+	markConnection   = "connection"
+)
+
+// errorMarkers are matched in this order against the lower-cased start of the
+// row's error_message and upstream_error_message; the first that has one of its
+// words wins. The words are lower case.
+var errorMarkers = []struct {
+	key   string
+	words []string
+}{
+	// "context canceled" is concurrency_error_response.go's 499; the others are the
+	// gateway's own words for a client that went away mid-stream.
+	{markClientClosed, []string{"context canceled", "client disconnected", "client_disconnected", "client gone", "client closed"}},
+	// Before user_limit: "Concurrency limit exceeded for account" is the accounts
+	// being full, not the caller's limit.
+	{markNoAccount, []string{"no available", "available accounts", "accounts exhausted", "no eligible", "concurrency limit exceeded for account"}},
+	{markUserLimit, []string{"rate limit policy exceeded", "concurrency limit exceeded", "too many pending requests", "requests-per-minute limit exceeded",
+		"too many open websocket connections", "live concurrency limit reached"}},
+	{markBalance, []string{"insufficient balance", "insufficient account balance", "insufficient_quota", "额度已用完", "限额已用完", "usage limit exceeded",
+		"quota exhausted", "no active subscription", "subscription is invalid or expired", "credit balance"}},
+	{markAPIKey, []string{"invalid api key", "api key is required", "api key is disabled", "api key 已过期", "user associated with api key not found",
+		"user account is not active", "api key 所属", "api key is not assigned", "api key group is required", "too many invalid authentication attempts"}},
+	// Before access: "Model "x" is not supported by any configured account" is a
+	// model nobody serves, not a refusal.
+	{markModelMissing, []string{"model not found", "model_not_found", "is not supported by any configured account", "model is not supported", "unknown model",
+		"does not exist"}},
+	{markAccess, []string{"not in whitelist", "not allowed", "not enabled", "restricted to", "exceeds this group's limit", "access denied", "only allows",
+		"only available for", "is not supported for this platform", "do not have access", "does not have access"}},
+	{markTooLarge, []string{"too large", "too long", "context_length_exceeded", "maximum context length", "context length"}},
+	{markContent, []string{"cyber_policy", "content_policy", "content policy", "content_filter", "moderation"}},
+	{markOverloaded, []string{"overloaded"}},
+	{markTimeout, []string{"timeout", "timed out", "deadline exceeded"}},
+	{markConnection, []string{"connection refused", "connection reset", "no such host", "unexpected eof", "stream disconnected", "upstream disconnected",
+		"broken pipe", "network is unreachable", "tls handshake", "server closed"}},
+}
+
+// markerMessageChars is how much of each message is searched.
+const markerMessageChars = 300
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// markerSQL is the SQL expression of a row's marker (ops_error_logs e), its word
+// lists as parameters numbered from after args.
+func markerSQL(args []any) (string, []any) {
+	n := strconv.Itoa(markerMessageChars)
+	msg := `LOWER(LEFT(COALESCE(e.error_message, ''), ` + n + `) || ' ' || LEFT(COALESCE(e.upstream_error_message, ''), ` + n + `))`
+	var b strings.Builder
+	b.WriteString("CASE")
+	for _, m := range errorMarkers {
+		patterns := make([]string, len(m.words))
+		for i, w := range m.words {
+			patterns[i] = "%" + likeEscaper.Replace(w) + "%"
+		}
+		args = append(args, pq.Array(patterns))
+		b.WriteString(" WHEN " + msg + " LIKE ANY ($" + strconv.Itoa(len(args)) + "::text[]) THEN '" + m.key + "'")
+	}
+	b.WriteString(" ELSE '' END")
+	return b.String(), args
+}
+
+// errorSignature is what the summary query groups the rows by.
+type errorSignature struct {
+	// Status is status_code (0 when null); Code is COALESCE(upstream_status_code,
+	// status_code, 0), the code upstream's lists and 429 / 529 split go by.
+	Status  int
+	Code    int
+	Phase   string
+	Type    string
+	Owner   string
+	Limited bool
+	// Marker is the errorMarkers key of the messages, "" for none.
+	Marker string
+}
+
+// classOf is the row's class, "" for a row counted nowhere.
+func classOf(s errorSignature) string {
+	provider := s.Owner == "provider"
+	switch {
+	case s.Status < 400:
+		if provider && !s.Limited {
+			return classRecovered
+		}
+		if s.Type == "cyber_policy" {
+			return ClassStreamBlocked
+		}
+		return ""
+	case s.Limited:
+		return ClassBusinessLimited
+	case provider && s.Code == 429:
+		return ClassUpstream429
+	case provider && s.Code == 529:
+		return ClassUpstream529
+	case provider:
+		return ClassUpstream
+	case s.Owner == "platform":
+		return ClassPlatform
+	default:
+		return ClassClient
+	}
+}
+
+// classify is the row's class and reason; a row counted nowhere and a recovered
+// one have no reason.
+func classify(s errorSignature) (class, reason string) {
+	class = classOf(s)
+	switch class {
+	case "", classRecovered:
+		return class, ""
+	case ClassStreamBlocked:
+		return class, ReasonContentBlocked
+	case ClassUpstream, ClassUpstream429, ClassUpstream529:
+		return class, providerReason(s)
+	case ClassBusinessLimited:
+		return class, limitedReason(s)
+	case ClassPlatform:
+		return class, platformReason(s)
+	default:
+		return class, clientReason(s)
+	}
+}
+
+func isCyber(s errorSignature) bool {
+	return s.Type == "cyber_policy" || s.Type == "cyber_policy_session_blocked" || s.Marker == markContent
+}
+
+func isClientClosed(s errorSignature) bool {
+	return s.Status == 499 || s.Marker == markClientClosed
+}
+
+// providerReason: a failure put on the upstream (it counts against the SLA).
+// The upstream's own status decides first; the gateway maps 401/403 to 502 and
+// 5xx to 502 (gateway_handler.go mapUpstreamError), the code keeps the original.
+func providerReason(s errorSignature) string {
+	switch {
+	case isClientClosed(s):
+		// The upstream failed and the caller left before another account answered.
+		return ReasonClientClosed
+	case s.Code == 429:
+		return ReasonUpstreamRateLimited
+	case s.Code == 529 || s.Type == "overloaded_error" || s.Marker == markOverloaded:
+		return ReasonUpstreamOverloaded
+	case isCyber(s):
+		return ReasonContentBlocked
+	case s.Phase == "account_auth" || s.Code == 401 || s.Code == 402 || s.Code == 403 || s.Marker == markBalance:
+		// The credential of the platform's upstream account: invalid, refused, or out of credit.
+		return ReasonUpstreamAuth
+	case s.Code == 408 || s.Code == 504 || s.Code == 524 || s.Marker == markTimeout || s.Marker == markConnection || s.Code == 0:
+		return ReasonUpstreamTimeout
+	case s.Code == 413 || s.Marker == markTooLarge:
+		return ReasonRequestTooLarge
+	case s.Code >= 400 && s.Code < 500:
+		return ReasonUpstreamRejected
+	case s.Code >= 500:
+		return ReasonUpstreamServerError
+	default:
+		return ReasonOther
+	}
+}
+
+// limitedReason: a request the platform's business rules stopped (quota,
+// balance, concurrency, policy, a model the group does not serve); outside the SLA.
+func limitedReason(s errorSignature) string {
+	switch {
+	case isCyber(s):
+		return ReasonContentBlocked
+	case isClientClosed(s):
+		return ReasonClientClosed
+	case s.Type == "model_not_found" || s.Marker == markModelMissing:
+		// handler/no_account_error.go: no account of the group is configured for the model.
+		return ReasonModelNotFound
+	case s.Phase == "routing" || s.Marker == markNoAccount:
+		// Routing capacity: every account that could serve it is cooling down,
+		// rate-limited or full.
+		return ReasonNoAvailableAccount
+	case s.Marker == markBalance || s.Type == "billing_error" || s.Type == "subscription_error":
+		return ReasonBalance
+	case s.Marker == markAPIKey || s.Phase == "auth":
+		return ReasonAPIKey
+	case s.Marker == markUserLimit || s.Type == "rate_limit_error":
+		return ReasonUserLimit
+	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error":
+		return ReasonAccessDenied
+	case s.Marker == markTooLarge || s.Status == 413:
+		return ReasonRequestTooLarge
+	case s.Type == "invalid_request_error":
+		return ReasonInvalidRequest
+	default:
+		return ReasonOther
+	}
+}
+
+// platformReason: the gateway's own failure (it counts against the SLA).
+func platformReason(s errorSignature) string {
+	switch {
+	case isClientClosed(s):
+		// concurrency_error_response.go: the caller left while waiting for a slot
+		// (an api_error the phase rules put on the platform).
+		return ReasonClientClosed
+	case s.Type == "model_not_found" || s.Marker == markModelMissing:
+		return ReasonModelNotFound
+	case s.Phase == "routing" || s.Marker == markNoAccount:
+		return ReasonNoAvailableAccount
+	default:
+		return ReasonPlatformInternal
+	}
+}
+
+// clientReason: the request itself (it counts against the SLA, as upstream counts it).
+func clientReason(s errorSignature) string {
+	switch {
+	case isClientClosed(s):
+		return ReasonClientClosed
+	case isCyber(s):
+		return ReasonContentBlocked
+	case s.Marker == markAPIKey || s.Phase == "auth" || s.Type == "authentication_error":
+		return ReasonAPIKey
+	case s.Marker == markBalance || s.Type == "billing_error" || s.Type == "subscription_error":
+		return ReasonBalance
+	case s.Marker == markUserLimit || s.Type == "rate_limit_error":
+		return ReasonUserLimit
+	case s.Type == "model_not_found" || s.Marker == markModelMissing:
+		return ReasonModelNotFound
+	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error" || s.Status == 403:
+		return ReasonAccessDenied
+	case s.Marker == markTooLarge || s.Status == 413:
+		return ReasonRequestTooLarge
+	case s.Type == "invalid_request_error" || s.Type == "not_found_error" || (s.Status >= 400 && s.Status < 500):
+		return ReasonInvalidRequest
+	default:
+		return ReasonOther
+	}
+}

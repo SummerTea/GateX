@@ -2,6 +2,7 @@
 
 ## ★★★★★★★ 12-02 / 12-03（云端会话，以本节为准）
 
+- **12-03 调用明细按审计结论筛选**（已按用户要求以 `--no-ff` 合入 main）：审计时把候选来源的全部请求号存进 `gatex_audit_requests`（迁移 `gatex_0019_audit_requests.sql`，`client:` 形式）；`GET /admin/usage-records` 加 `audit_verdict=farming|suspicious|flagged`（时间范围内任何一次审计判为该结论、未标已知业务的来源的调用，按 request_id 半连接，计划仍走 created_at 索引）；前台调用明细「审计结论」筛选（地址参数 `audit`），审计结果抽屉加「在调用明细中查看刷量和可疑来源的全部调用」。请求号表没有自动清理，见 `audit-tokenmaxxing.md` 第 6 节。
 - **12-03 用户要求「审计也合并到 main」**：分支 `claude/compassionate-wozniak-hxjcwx`（已包含 main `aa90c89`）以 `--no-ff` 合入 main，合并后的代码与该分支完全一致，验证结果沿用分支上的。
 - **12-03 审计产品化（已合入 main）**：系统 →「用量审计」（`/platform/usage-audit`，平台管理员）：审计设置（私有化模型、抽样与阈值、每日自动审计）、发起审计 / 进度 / 取消、结果抽屉（结论、信号、理由、样本链到调用明细、重新复核、标记已知业务）、已知业务列表。后端 `internal/gatex/audit` + `reqlog.ScanDocs` + 迁移 `gatex_0018_usage_audit.sql`，详见 `docs/gatex/audit-tokenmaxxing.md` 第 6 节。独立评审后修了：ES 排序加 `unmapped_type`（别的管道建的索引缺字段不再整页失败）；截断改为精确判断（读满上限后再探一条）；是否复核以执行时的设置为准并记在任务上，复核失败单独计数（`review_errors`），不算已复核；心跳超时按数据库时钟判断，被判超时的任务原实例不能再写回结果（`errLost`）；已保存的模型 Key 只发给保存时的协议+主机，地址换主机就不带过去（测试模型同规则，清除 Key 时测试也不带）；推理模型的 `<think>` 被忽略、取最后一个带 verdict 的 JSON，回答上限 2048 Token；前台离开页面后不再轮询、已知业务列表只认最后一次读取、日期按日历天加减。**还没在真实 ES 和真实私有化模型上跑过。**
 - **12-03 用户要求「除了审查（刷 Token 审计），合并到 main；审计要产品化、能在前台操作」**：下面 1、2、3、5、6 项（以及评审修复）逐个 cherry-pick 到 main 再 `--no-ff` 合并，第 4 项审计（方案文档、验证脚本）不进 main，留在分支 `claude/compassionate-wozniak-hxjcwx` 上继续做成平台管理员页面。

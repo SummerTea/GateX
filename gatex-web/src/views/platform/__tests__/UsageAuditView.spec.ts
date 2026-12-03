@@ -141,6 +141,21 @@ describe('用量审计: runs', () => {
 })
 
 describe('用量审计: a result', () => {
+  it('opens the call list on the calls of the farming and suspicious sources (审计结论 刷量或可疑) over the run\'s window', async () => {
+    await open()
+    await openResult()
+    const run = mockAuditRuns().find((r) => r.id === 1)!
+    expect(run.farming + run.suspicious).toBeGreaterThan(0)
+    const link = $<HTMLAnchorElement>('[data-test=audit-result-calls]')!
+    expect(text(link)).toBe('在调用明细中查看刷量和可疑来源的全部调用')
+    const url = new URL(link.getAttribute('href')!, 'http://x')
+    expect(url.pathname).toBe('/usage/all')
+    expect(url.searchParams.get('audit')).toBe('flagged')
+    // wall times of the browser's clock, the end ten minutes past the window (a usage row is written as the call ends)
+    expect(Date.parse(url.searchParams.get('time_from')!)).toBe(Date.parse(run.window_start))
+    expect(Date.parse(url.searchParams.get('time_to')!)).toBe(Date.parse(run.window_end) + 600000)
+  })
+
   it('shows each reviewed source: verdict, figures, signals, reasons and sample requests linked to the call list', async () => {
     await open()
     await openResult()

@@ -170,6 +170,19 @@ func TestRunEndToEnd(t *testing.T) {
 	require.Equal(t, "farm-0", c.Samples[0].ID)
 	require.Contains(t, c.Flags, FlagTimed)
 	require.NotNil(t, c.Stats.GapCV)
+	// The candidate keeps its requests (usage_logs form) for the call list's verdict filter; the others do not.
+	var kept []string
+	rows, err := s.store.db.QueryContext(ctx, `SELECT q.request_id FROM gatex_audit_requests q JOIN gatex_audit_sources s ON s.id = q.source_id
+WHERE s.run_id = $1 ORDER BY q.request_id`, run.ID)
+	require.NoError(t, err)
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		kept = append(kept, id)
+	}
+	require.NoError(t, rows.Close())
+	require.Len(t, kept, 60)
+	require.Equal(t, "client:farm-0", kept[0])
 	all, err := s.ListSources(ctx, run.ID, SourceFilter{View: "all", Limit: 50})
 	require.NoError(t, err)
 	require.Len(t, all, 2)

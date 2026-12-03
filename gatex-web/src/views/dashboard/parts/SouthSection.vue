@@ -46,7 +46,8 @@
                 <div v-if="p.upstream_model && p.upstream_model !== model" class="truncate text-fg-muted" :title="p.upstream_model" data-test="south-upstream">→ {{ p.upstream_model }}<span v-if="p.other_upstream_models > 0"> +{{ p.other_upstream_models }}</span></div>
                 <div v-else-if="p.other_upstream_models > 0" class="text-fg-muted" data-test="south-upstream">+{{ p.other_upstream_models }}</div>
               </td>
-              <td class="w-40"><TimeBar :buckets="p.bar" /></td>
+              <!-- (the bar's cells have no width of their own: without a minimum the column shrinks to its heading) -->
+              <td class="w-40"><div class="min-w-[9rem]"><TimeBar :buckets="p.bar" /></div></td>
               <td v-for="c in numeric" :key="c.key" class="whitespace-nowrap text-right tabular-nums text-fg" :data-test="`south-${c.key}`">
                 <template v-if="c.key === 'share'">
                   <span class="inline-flex items-center justify-end gap-2">

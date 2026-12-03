@@ -561,21 +561,23 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(text('[data-test=dash-cmp-cache]')).toBe('环比 -')
   })
 
-  it('the TTFT trend: upstream tokens and GateX latency meet on the bucket key; a bucket with no latency is a gap, not a zero; the help says tokens include cache', async () => {
+  it('the first-token chart: TTFT P50 / P90 beside the mean prefill input of the same requests, by bucket; a bucket without a sample is a gap', async () => {
     await mount()
     const lat = await getLatencyTrend({ ...WIN, granularity: 'hour' })
     const nine = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!
-    expect(nine.average_ttft_ms).not.toBeNull()
-    const ms = nine.average_ttft_ms!
-    const shown = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+    expect(nine.ttft_p50_ms).not.toBeNull()
+    expect(nine.prefill_input_avg).not.toBeNull()
     expect($$('[data-test=dash-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
-    expect(chartTitle('dash-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${shown}`)
-    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
-    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
-    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
-    // the left axis is named in the unit of the tokens it measures (compact), not as a raw count
-    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
-    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
+    const title = chartTitle('dash-ttft-trend', '11-20 09:00')
+    expect(title).toContain(`TTFT P50 ${msText(nine.ttft_p50_ms)}`)
+    expect(title).toContain(`TTFT P90 ${msText(nine.ttft_p90_ms)}`)
+    expect(title).toContain(`平均 Prefill 输入 ${formatCompact(nine.prefill_input_avg!)}`)
+    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/TTFT P50 - · TTFT P90 - · 平均 Prefill 输入 -/)
+    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['TTFT P50', 'TTFT P90', '平均 Prefill 输入'])
+    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('Prefill 输入 = 未缓存输入 + 缓存写入')
+    // the left axis is the first-token time, the right one the prefill input in compact tokens
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
+    expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
   })
 
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
@@ -667,22 +669,47 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(gx('users-ranking')[2].params.sort_by).toBe('tokens')
   })
 
-  it('the ranking\'s columns as AIStack\'s: requests, input, output, total Token; the cost only when the order is by cost', async () => {
+  it('the user table: requests, input, output, total Token (AIStack), each user\'s TTFT and TPOT; the cost only when the order is by cost', async () => {
     await mount()
     const heads = () => $$('[data-test=dash-users-table] thead th').map((h) => h.textContent!.trim())
-    expect(heads()).toEqual(['排名', '用户', '调用次数', '输入 Token', '输出 Token', '合计 Token'])
+    expect(heads()).toEqual(['排名', '用户', '调用次数', '输入 Token', '输出 Token', '合计 Token', '首 Token P50', '首 Token P90', 'TPOT P50'])
+    expect($('[data-test=dash-users-ttft50-head]')!.getAttribute('title')).toContain('只统计输出不少于 10 个 Token 的流式请求')
     const res = await getUsersRanking({ ...WIN, sort_by: 'requests', limit: 10 })
     const top = res.ranking[0]
     const row = $$('[data-test=dash-user-row]')[0]
     expect(row.querySelector('[data-test=dash-user-input]')!.textContent).toBe(compact(top.input_tokens + top.cache_creation_tokens + top.cache_read_tokens))
     expect(row.querySelector('[data-test=dash-user-output]')!.textContent).toBe(compact(top.output_tokens))
     expect(row.querySelector('[data-test=dash-user-total]')!.textContent).toBe(compact(top.tokens))
+    expect(top.latency.ttft_p50_ms).not.toBeNull()
+    expect(row.querySelector('[data-test=dash-user-ttft50]')!.textContent).toBe(msText(top.latency.ttft_p50_ms))
+    expect(row.querySelector('[data-test=dash-user-ttft90]')!.textContent).toBe(msText(top.latency.ttft_p90_ms))
+    expect(row.querySelector('[data-test=dash-user-tpot50]')!.textContent).toBe(msText(top.latency.tpot_p50_ms))
     expect($('[data-test=dash-user-cost]')).toBeNull()
+    expect($('[data-test=dash-users-pagination]')).toBeNull() // every user fits one page
     click($('[data-test=dash-users-sort] [data-value=cost]'))
     await waitFor(() => !!$('[data-test=dash-users-cost-head]'))
     await ready()
-    expect(heads().at(-1)).toBe('费用')
+    expect(heads()[6]).toBe('费用')
     expect($$('[data-test=dash-user-cost]')[0].textContent).toMatch(/^\$\d/)
+  })
+
+  it('the user table pages through every user; by first-token delay the slowest come first; a new order starts at page 1', async () => {
+    const many = await getUsersRanking({ ...WIN, sort_by: 'requests', limit: 10 })
+    const page1 = { ...many, total_users: 25, ranking: Array.from({ length: 10 }, (_x, i) => ({ ...many.ranking[0], user_id: 5000 + i, email: `u${i}@x.co`, username: `U${i}` })) }
+    await mount(DAY, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/users-ranking', status: 200, body: { code: 0, message: 'success', data: page1 }, times: 1 }))
+    expect(gx('users-ranking')[0].params).toMatchObject({ limit: 10, offset: 0 })
+    await waitFor(() => !!$('[data-test=dash-users-pagination]'))
+    click(btn('2', $('[data-test=dash-users-pagination]')!))
+    await waitFor(() => gx('users-ranking').length === 2)
+    expect(gx('users-ranking')[1].params).toMatchObject({ sort_by: 'requests', limit: 10, offset: 10 })
+    click($('[data-test=dash-users-sort] [data-value=ttft]'))
+    await waitFor(() => gx('users-ranking').length === 3)
+    expect(gx('users-ranking')[2].params).toMatchObject({ sort_by: 'ttft', offset: 0 })
+    await ready()
+    const byTtft = await getUsersRanking({ ...WIN, sort_by: 'ttft', limit: 10 })
+    const p90 = byTtft.ranking.map((u) => u.latency.ttft_p90_ms).filter((v): v is number => v !== null)
+    expect(p90).toEqual([...p90].sort((a, b) => b - a))
+    expect($$('[data-test=dash-user-ttft90]')[0].textContent).toBe(msText(byTtft.ranking[0].latency.ttft_p90_ms))
   })
 
   it('the ranking order is `sort_by` in the address; the old `sort` is still read', async () => {
@@ -746,9 +773,10 @@ describe('PlatformDashboardView: what is shown', () => {
 describe('PlatformDashboardView: a block fails on its own', () => {
   const fault = (path: string, times = 1) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times })
 
-  it('the trend fails: both trend blocks say so, with a retry; the cards and the rest are there', async () => {
+  it('the trend fails: the token trend says so, with a retry; the first-token chart (GateX\'s latency alone), the cards and the rest are there', async () => {
     await mount(DAY, () => fault('/admin/dashboard/trend'))
-    expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
+    expect($('[data-test=dash-ttft-trend-error]')).toBeNull()
+    expect($$('[data-test=dash-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
     expect($('[data-test=dash-token-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-tokens-error]')).toBeNull()
     expect($('[data-test=dash-card-latency]')).not.toBeNull()
@@ -797,13 +825,13 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     await waitFor(() => !!$('[data-test=dash-card-latency]') && gx('latency-summary').length === 3)
   })
 
-  it('the latency trend fails: the tokens are still drawn, the error is under the chart', async () => {
+  it('the latency trend fails: the first-token chart says so, with a retry; the token trend is drawn', async () => {
     await mount(DAY, () => fault('/gatex/admin/dashboard/latency-trend'))
-    expect($('[data-test=dash-ttft-latency-error]')).not.toBeNull()
-    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token'])
+    expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-token-trend-error]')).toBeNull()
-    click(btn('重试', $('[data-test=dash-ttft-latency-error]')!))
-    await waitFor(() => !$('[data-test=dash-ttft-latency-error]'))
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    click(btn('重试', $('[data-test=dash-ttft-trend-error]')!))
+    await waitFor(() => !$('[data-test=dash-ttft-trend-error]') && $$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').length === 3)
   })
 
   it('the system cards and the ranking each fail alone', async () => {

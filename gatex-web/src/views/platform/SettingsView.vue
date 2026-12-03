@@ -37,6 +37,9 @@
 
     <!-- AIStack: 现场日志镜像 (LogMirrorSettings) -->
     <LogMirrorCard />
+
+    <!-- The mail server upstream sends its e-mails through (the ops alert e-mails of 运维监控 · 告警设置). -->
+    <SmtpCard />
   </Page>
 </template>
 
@@ -52,6 +55,7 @@ import { useFeaturesStore } from '@/stores/features'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import LogMirrorCard from './LogMirrorCard.vue'
 import RequestLogRetentionCard from './RequestLogRetentionCard.vue'
+import SmtpCard from './SmtpCard.vue'
 
 /**
  * 系统设置 (platform administrator): the few upstream switches GateX needs now that the upstream console is

@@ -140,6 +140,15 @@ function statsOf(values: number[], descending: boolean, unit: 'ms' | 'rate') {
 }
 const sum = (list: Row[], f: (r: Row) => number): number => list.reduce((s, r) => s + f(r), 0)
 
+/** A user's TTFT and TPOT (the server's UserLatency): the dashboard's sample rules, P50 and P90. */
+function latencyOf(list: Row[]) {
+  const ttft = list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b)
+  const tpot = list.filter((r) => r.stream && r.ttft > 0 && r.output >= 10 && r.duration > r.ttft).map((r) => (r.duration - r.ttft) / r.output).sort((a, b) => a - b)
+  return { ttft_samples: ttft.length, ttft_p50_ms: percentile(ttft, 0.5), ttft_p90_ms: percentile(ttft, 0.9), tpot_samples: tpot.length, tpot_p50_ms: percentile(tpot, 0.5), tpot_p90_ms: percentile(tpot, 0.9) }
+}
+/** Descending with null last. */
+const desc = (a: number | null, b: number | null): number => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : b - a)
+
 export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
   const admin = (c: Req) => {
     if (!ctx.platform(c)) ctx.fail(403, 'FORBIDDEN', 'Admin access required')
@@ -259,7 +268,10 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
             date,
             average_ttft_ms: mean(list.filter((r) => r.ttft > 0).map((r) => r.ttft)),
             ttft_sample_count: list.filter((r) => r.ttft > 0).length,
-            average_duration_ms: mean(list.filter((r) => r.duration > 0).map((r) => r.duration))
+            average_duration_ms: mean(list.filter((r) => r.duration > 0).map((r) => r.duration)),
+            ttft_p50_ms: percentile(list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b), 0.5),
+            ttft_p90_ms: percentile(list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b), 0.9),
+            prefill_input_avg: mean(list.filter((r) => r.ttft > 0).map((r) => r.input + r.cacheCreation))
           }))
       }
     },
@@ -310,11 +322,16 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     'GET /gatex/admin/dashboard/users-ranking': (c) => {
       const { start, end, zone } = gatexWindow(c)
       const sortBy = String(q(c).sort_by ?? '') || 'cost'
-      if (!['cost', 'requests', 'tokens'].includes(sortBy)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'sort_by must be cost, requests or tokens')
+      if (!['cost', 'requests', 'tokens', 'ttft'].includes(sortBy)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'sort_by must be cost, requests, tokens or ttft')
       let limit = 12
       if (q(c).limit !== undefined) {
         if (!/^\d+$/.test(String(q(c).limit)) || Number(q(c).limit) < 1 || Number(q(c).limit) > 50) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'limit must be between 1 and 50')
         limit = Number(q(c).limit)
+      }
+      let offset = 0
+      if (q(c).offset !== undefined) {
+        if (!/^\d+$/.test(String(q(c).offset)) || Number(q(c).offset) > 1000000) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid offset')
+        offset = Number(q(c).offset)
       }
       // user_id has no meaning for a per-user ranking and is ignored; model and api_key_id narrow it.
       const f = { ...filterOf(c), user: undefined }
@@ -330,16 +347,20 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         input_tokens: sum(rs, (r) => r.input),
         output_tokens: sum(rs, (r) => r.output),
         cache_creation_tokens: sum(rs, (r) => r.cacheCreation),
-        cache_read_tokens: sum(rs, (r) => r.cacheRead)
+        cache_read_tokens: sum(rs, (r) => r.cacheRead),
+        latency: latencyOf(rs)
       }))
       // The measure first, then upstream's own order (cost, tokens), then the id.
       const order: Record<string, (a: (typeof all)[number], b: (typeof all)[number]) => number> = {
         cost: (a, b) => b.actual_cost - a.actual_cost || b.tokens - a.tokens || a.user_id - b.user_id,
         requests: (a, b) => b.requests - a.requests || b.actual_cost - a.actual_cost || b.tokens - a.tokens || a.user_id - b.user_id,
-        tokens: (a, b) => b.tokens - a.tokens || b.actual_cost - a.actual_cost || a.user_id - b.user_id
+        tokens: (a, b) => b.tokens - a.tokens || b.actual_cost - a.actual_cost || a.user_id - b.user_id,
+        // NULLS LAST: a user without a streamed request sorts after every one with
+        ttft: (a, b) => desc(a.latency.ttft_p90_ms, b.latency.ttft_p90_ms) || desc(a.latency.ttft_p50_ms, b.latency.ttft_p50_ms) || b.requests - a.requests || a.user_id - b.user_id
       }
       return {
-        ranking: all.sort(order[sortBy]).slice(0, limit),
+        ranking: all.sort(order[sortBy]).slice(offset, offset + limit),
+        total_users: all.length,
         total_actual_cost: round2(all.reduce((s, u) => s + u.actual_cost, 0)),
         total_requests: all.reduce((s, u) => s + u.requests, 0),
         total_tokens: all.reduce((s, u) => s + u.tokens, 0),

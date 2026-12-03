@@ -86,7 +86,7 @@
 
 ## 请求体日志（ES，AIStack 格式）
 
-请求的元数据仍然在 PostgreSQL：计费请求在 `usage_logs`，失败请求在 `ops_error_logs`。请求体和响应体写进 Elasticsearch，文档格式、索引命名、查询方式和前台展示都与 AIStack 的网关请求体日志（`sub2api-gateway-body-log`）一致，两边按客户端请求号对上。代码在 `backend/internal/gatex/reqlog`。
+请求的元数据仍然在 PostgreSQL：计费请求在 `usage_logs`，失败请求在 `ops_error_logs`。请求体和响应体写进 Elasticsearch，文档格式、查询方式和前台展示都与 AIStack 的网关请求体日志一致，两边按客户端请求号对上。索引名 2026-12 起默认是 GateX 自己的 `gatex-body-log-{yyyy.mm}`（此前与 AIStack 同名 `sub2api-gateway-body-log-{yyyy.mm}`，见 `index_pattern`）。代码在 `backend/internal/gatex/reqlog`。
 
 ### 配置
 
@@ -103,7 +103,7 @@
 | `es.proxy_url` | 空 | 只有这里配了才走代理；环境变量 `HTTP(S)_PROXY` 一律不用 |
 | `es.manage_template` | `true` | 关闭后 GateX 不写索引模板，映射由运维负责（正文字段不能被索引，`@timestamp` 必须是日期类型） |
 | `es.number_of_replicas` | 不设 | 写进索引模板的副本数，0 到 10。不设时模板不带这个设置，用 ES 的默认值 1。单节点 ES 设 `0`。`manage_template` 关闭时无效 |
-| `index_pattern` | `sub2api-gateway-body-log-{yyyy.mm}` | AIStack 的按月索引：小写前缀（以 `-` 结尾）加 `{yyyy.mm}`，月份取文档 `@timestamp` 的 UTC 月份 |
+| `index_pattern` | `gatex-body-log-{yyyy.mm}` | 按月索引：小写前缀（以 `-` 结尾）加 `{yyyy.mm}`，月份取文档 `@timestamp` 的 UTC 月份。没设过这一项的部署，升级后新文档写进新名字，旧默认名 `sub2api-gateway-body-log-*` 里的文档仍然能在调用明细里查看，也按「日志清理」的保留期删除，但不再写入；显式设置了这一项（哪怕设成旧名）就只用设置的名字 |
 | `queue_size` | `2048` | 待写队列长度，满了丢新文档 |
 | `max_request_bytes` | `20971520`（20 MB） | 请求正文保留上限，与 AIStack 的 `gateway.body_log.max_entry_mb: 20` 一致。硬上限 32 MB，配得更大按 32 MB |
 | `max_response_bytes` | `20971520`（20 MB） | 响应正文开头保留上限；流式响应另留最后 16 KB。硬上限 32 MB |
@@ -134,7 +134,7 @@ AIStack 是网关写 `bodylogs/*.ndjson`、Filebeat 送进 ES；GateX 由网关�
 - 文档 `_id` 是**不带前缀的客户端请求号**（`ops_error_logs.client_request_id`；`usage_logs.request_id` 是 `client:` 加它）。
 - 字段（AIStack 的字段名）：`@timestamp` / `created_at`（完成时间）、`started_at`、`client_request_id`、`request_id`（服务端请求号，即响应头 `X-Request-Id`）、`user_id`、`api_key_id`、`group_id`、`account_id`、`platform`、`method`、`path`、`model`、`requested_model`、`upstream_model`、`status_code`、`response_id`（发给客户端的应答里的 id，见下文「响应 ID 与状态码」；没有时不写这个字段）、`stream`、`client_aborted`、`duration_ms`、`request_header`、`response_header`（对象）、`request_content_type`、`request_body`、`request_body_bytes`、`request_body_truncated`、`response_body`、`response_body_bytes`、`response_body_truncated`，以及 GateX 多出的 `response_body_tail`（截断的流式响应最后 16 KB）、`path_truncated`、`body_omitted_reason`。
 - token 和费用不写进 ES，以 PostgreSQL 为准。
-- 索引模板（`es.manage_template` 打开时）：名字是 `gatex-` 加前缀（默认 `gatex-sub2api-gateway-body-log`），匹配 `前缀*`，优先级 200，`dynamic: false`；请求号、模型、平台是 keyword，各种 id 是 long，正文 `index: false`，请求头/响应头 `enabled: false`（只存不索引）。同一个集群里如果已有别的管道给同样的索引建了同优先级的模板，ES 会拒绝 GateX 的模板（日志里能看到），这时关掉 `manage_template`，用已有的映射。
+- 索引模板（`es.manage_template` 打开时）：名字是 `gatex-` 加前缀（去掉末尾的 `-`）；默认名的模板是 `gatex-body-log`。显式设置的名字沿用以前的模板名（如 `gatex-reqlog-{yyyy.mm}` 仍是 `gatex-gatex-reqlog`），否则同一组索引会有两个同优先级的模板，ES 会拒绝。旧默认名的模板 `gatex-sub2api-gateway-body-log` 升级后留在集群里，只匹配旧索引，可以手动删，匹配 `前缀*`，优先级 200，`dynamic: false`；请求号、模型、平台是 keyword，各种 id 是 long，正文 `index: false`，请求头/响应头 `enabled: false`（只存不索引）。同一个集群里如果已有别的管道给同样的索引建了同优先级的模板，ES 会拒绝 GateX 的模板（日志里能看到），这时关掉 `manage_template`，用已有的映射。
 
 已定的做法：
 

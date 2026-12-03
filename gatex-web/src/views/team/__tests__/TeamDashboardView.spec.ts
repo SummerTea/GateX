@@ -3,6 +3,8 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
+import { teamUsage } from '@/api/team'
+import { msText } from '@/views/dashboard/dashboardMetrics'
 import TeamDashboardView from '../TeamDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from './helpers'
 
@@ -242,9 +244,35 @@ describe('TeamDashboardView: totals, members and teams', () => {
     const stats = $('[data-test=usage-stats]')!.textContent!
     for (const s of ['请求数', 'Token', '费用', '成员数']) expect(stats).toContain(s)
     expect(memberRows().map((r) => cells(r)[0])).toEqual(expect.arrayContaining([expect.stringContaining('alice@gatex.dev')]))
-    expect($$('[data-test=usage-members] thead th').map((th) => th.textContent!.trim())).toEqual(['成员', '请求数', '输入 Token', '缓存命中率', '输出 Token', 'Token', '费用'])
+    expect($$('[data-test=usage-members] thead th').map((th) => th.textContent!.trim())).toEqual(['成员', '请求数', '输入 Token', '缓存命中率', '输出 Token', 'Token', '费用', '首 Token P50', '首 Token P90', 'TPOT P50'])
     expect(router.currentRoute.value.query).toEqual({}) // defaults are not written to the URL
     expect($('[data-test=usage-teams]')).toBeNull()
+  })
+
+  it('each member\'s TTFT and TPOT from the answer; a dash without a sample or without a request', async () => {
+    await mount('alice@gatex.dev', 0)
+    const res = await teamUsage(2, { start: dayStr(-29), end: dayStr(0) })
+    const byName = new Map(memberRows().map((r) => [cells(r)[0], r]))
+    for (const m of res.by_member) {
+      const row = [...byName.entries()].find(([name]) => name.includes(m.email))![1]
+      const l = m.latency
+      expect(row.querySelector('[data-test=member-ttft50]')!.textContent).toBe(msText(l?.ttft_p50_ms ?? null))
+      expect(row.querySelector('[data-test=member-ttft90]')!.textContent).toBe(msText(l?.ttft_p90_ms ?? null))
+      expect(row.querySelector('[data-test=member-tpot50]')!.textContent).toBe(msText(l?.tpot_p50_ms ?? null))
+    }
+    expect(res.by_member.some((m) => m.latency?.ttft_p50_ms)).toBe(true)
+
+    // A member without a request (no latency) and one without a streamed request (null percentiles) read `-`.
+    cleanup()
+    cap.stop()
+    const [first, second, ...rest] = res.by_member
+    const none = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
+    const body = { ...res, by_member: [{ ...first, latency: undefined }, { ...second, latency: none }, ...rest] }
+    await mount('alice@gatex.dev', 0, undefined, async () => setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage', status: 200, body: { code: 0, message: 'success', data: body }, times: 1 }))
+    for (const m of [first, second]) {
+      const row = memberRows().find((r) => cells(r)[0].includes(m.email))!
+      expect([row.querySelector('[data-test=member-ttft50]')!.textContent, row.querySelector('[data-test=member-ttft90]')!.textContent, row.querySelector('[data-test=member-tpot50]')!.textContent]).toEqual(Array(3).fill(msText(null)))
+    }
   })
 
   it('输入 is all the input (the cache in it); thousands separators; input + output is the Token column', async () => {

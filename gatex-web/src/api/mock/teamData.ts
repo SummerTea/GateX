@@ -980,7 +980,14 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
           const x = scale(metricsOf(m.id))
           const mt = team(m.team_id)!
           const p = person(m.gatex_user_id)
-          return { member_id: m.id, native_user_id: m.native_user_id, gatex_user_id: m.gatex_user_id, email: p.email, display_name: p.display_name, team_id: mt.id, team_code: mt.code, member_status: m.status, today_cost: +(x.cost / 30).toFixed(4), ...x }
+          // The member's TTFT / TPOT (usage.go Latency): none without a request in the range; member 4 never streamed.
+          const latency =
+            x.requests === 0
+              ? undefined
+              : m.id === 4
+                ? { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
+                : { ttft_samples: x.requests, ttft_p50_ms: 300 + (m.id % 5) * 120, ttft_p90_ms: 900 + (m.id % 5) * 300, tpot_samples: x.requests, tpot_p50_ms: 20 + (m.id % 3) * 7, tpot_p90_ms: 40 + (m.id % 3) * 9 }
+          return { member_id: m.id, native_user_id: m.native_user_id, gatex_user_id: m.gatex_user_id, email: p.email, display_name: p.display_name, team_id: mt.id, team_code: mt.code, member_status: m.status, today_cost: +(x.cost / 30).toFixed(4), ...x, ...(latency ? { latency } : {}) }
         })
       const purged = listed.filter((m) => m.purged).map((m) => scale(metricsOf(m.id)))
       const unlistedUsage = purged.reduce<UsageMetrics>((acc, r) => addM(acc, pickMetrics(r)), zero())

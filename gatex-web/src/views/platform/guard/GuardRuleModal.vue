@@ -28,13 +28,27 @@
           <p class="gx-form-help">{{ t('guard.ruleForm.typeHint') }}</p>
         </div>
 
-        <GxInput
-          v-model="form.category"
-          :label="t('guard.ruleForm.category')"
-          :hint="t('guard.ruleForm.categoryHint')"
-          autocomplete="off"
-          data-test="guard-rule-category"
-        />
+        <div>
+          <GxInput
+            v-model="form.category"
+            :label="t('guard.ruleForm.category')"
+            :hint="t('guard.ruleForm.categoryHint')"
+            autocomplete="off"
+            data-test="guard-rule-category"
+          />
+          <div class="mt-2 flex flex-wrap gap-1" data-test="guard-rule-category-shortcuts">
+            <GxButton
+              v-for="category in RULE_CATEGORIES"
+              :key="category"
+              size="sm"
+              :disabled="form.category === category"
+              :data-test="`guard-rule-category-${category}`"
+              @click="form.category = category"
+            >
+              {{ t(`guard.enums.category.${category}`) }}
+            </GxButton>
+          </div>
+        </div>
 
         <GxInput v-model="form.name" :label="t('guard.ruleForm.name')" autocomplete="off" data-test="guard-rule-name" />
 
@@ -50,12 +64,11 @@
           />
         </div>
 
-        <div class="md:col-span-2">
+        <div v-if="showPattern" class="md:col-span-2">
           <GxTextArea
             v-model="form.pattern"
             :label="t('guard.ruleForm.pattern')"
             :hint="t('guard.ruleForm.patternHint')"
-            :readonly="builtin"
             :rows="2"
             data-test="guard-rule-pattern"
           />
@@ -71,7 +84,7 @@
           />
         </div>
 
-        <div>
+        <div v-if="showMatchMode">
           <span class="gx-form-label">{{ t('guard.ruleForm.matchMode') }}</span>
           <GxSelect
             :model-value="form.match_mode"
@@ -120,7 +133,7 @@
           data-test="guard-rule-mask-replacement"
         />
 
-        <div>
+        <div v-if="showLevel">
           <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
           <GxSelect
             :model-value="form.data_level"
@@ -133,6 +146,7 @@
         </div>
 
         <GxInput
+          v-if="showPriority"
           v-model="form.priority"
           type="number"
           inputmode="numeric"
@@ -171,6 +185,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   DATA_LEVELS,
+  RULE_CATEGORIES,
   DETECTOR_CODES,
   EDITABLE_RULE_TYPES,
   MASK_STYLES,
@@ -220,7 +235,7 @@ interface FormState {
 
 const form = reactive<FormState>({
   rule_type: 'keyword',
-  category: '',
+  category: 'general',
   name: '',
   pattern: '',
   detector_code: '',
@@ -230,7 +245,7 @@ const form = reactive<FormState>({
   mask_style: 'replace',
   mask_replacement: '',
   data_level: '1',
-  priority: '0',
+  priority: '100',
   enabled: true,
   remark: ''
 })
@@ -244,6 +259,12 @@ const whitelist = computed(() => form.rule_type === 'whitelist')
 const showDetector = computed(() => form.rule_type === 'builtin')
 const showAnchor = computed(() => form.rule_type === 'regex')
 const showMask = computed(() => form.action === 'mask')
+/** 内置识别器没有内容（pattern 恒为空），匹配方式也不参与它的判定。 */
+const showPattern = computed(() => !builtin.value)
+const showMatchMode = computed(() => !builtin.value)
+/** 白名单只表达「放行」，密级与优先级对它没有意义，提交时固定为 1 / 100。 */
+const showLevel = computed(() => !whitelist.value)
+const showPriority = computed(() => !whitelist.value)
 
 /** 新建时只能选可创建的类型；内置规则由迁移预置。 */
 const typeOptions = computed(() =>
@@ -273,7 +294,7 @@ const matchModeOptions = computed(() =>
 function fill(): void {
   const r = props.rule
   form.rule_type = r?.rule_type ?? 'keyword'
-  form.category = r?.category ?? ''
+  form.category = r?.category ?? 'general'
   form.name = r?.name ?? ''
   form.pattern = r?.pattern ?? ''
   form.detector_code = r?.detector_code ?? ''
@@ -283,7 +304,7 @@ function fill(): void {
   form.mask_style = r?.mask_style ?? 'replace'
   form.mask_replacement = r?.mask_replacement ?? ''
   form.data_level = String(r?.data_level ?? 1)
-  form.priority = String(r?.priority ?? 0)
+  form.priority = String(r?.priority ?? 100)
   form.enabled = r?.enabled ?? true
   form.remark = r?.remark ?? ''
 
@@ -342,8 +363,9 @@ function buildInput(): GuardRuleInput {
     action: whitelist.value ? 'allow' : form.action,
     mask_style: form.mask_style,
     mask_replacement: form.mask_replacement,
-    data_level: toLevel(form.data_level),
-    priority: toPriority(form.priority),
+    // 白名单的密级与优先级在表单里是隐藏的，提交时钉死，避免沿用上一次编辑的残留值
+    data_level: whitelist.value ? 1 : toLevel(form.data_level),
+    priority: whitelist.value ? 100 : toPriority(form.priority),
     enabled: form.enabled,
     remark: form.remark
   }

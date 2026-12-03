@@ -85,6 +85,27 @@ export type EventSource = (typeof EVENT_SOURCES)[number]
 /** Categories the engine treats specially; the console offers them as shortcuts. */
 export const KNOWN_CATEGORIES = ['pii', 'secret', 'general'] as const
 
+/**
+ * The categories the console offers as one-click shortcuts when writing a rule.
+ * Every one of them has a Chinese name in guard.enums.category, so the buttons
+ * never show a raw key.
+ */
+export const RULE_CATEGORIES = [
+  'pii',
+  'secret',
+  'classified',
+  'infra',
+  'content_illegal',
+  'content_politics',
+  'content_violence',
+  'content_porn',
+  'prompt_injection',
+  'general'
+] as const
+
+/** The categories the rule list can be filtered by: the ones an operator picks by hand. */
+export const RULE_FILTER_CATEGORIES = ['pii', 'secret', 'classified', 'infra', 'general'] as const
+
 export interface AttachmentConfig {
   mime_prefixes: string[]
   extensions: string[]

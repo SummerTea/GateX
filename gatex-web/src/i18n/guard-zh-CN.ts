@@ -217,7 +217,7 @@ export default {
       type: '规则类型',
       typeHint: '内置规则由迁移预置，不能在这里新建。',
       category: '分类',
-      categoryHint: '用于业务分组与 Key 豁免，例如 pii、secret、general。',
+      categoryHint: '选择或输入业务分类，用于词表分组与 Key 按分类豁免。',
       name: '名称',
       pattern: '内容',
       patternHint: '关键词或正则表达式；内置规则没有内容。',
@@ -352,6 +352,7 @@ export default {
         exemptMode: '豁免模式',
         categories: '豁免分类',
         categoriesHint: '点击下方常用分类快捷添加，或输入自定义分类标识后回车。',
+        categoriesPlaceholder: '输入自定义分类后回车',
         categoriesRequired: '按分类豁免时必须填写至少一个分类',
         remark: '备注',
         save: '保存',
@@ -490,6 +491,14 @@ export default {
         5: 'L5 · 高敏（身份证、银行卡、多模态输入、高危敏感词）',
         6: 'L6 · 机密（JWT、数据库连接串、云 AK、机密公文）',
         7: 'L7 · 绝密（PEM 私钥、核心云凭证、绝密公文）'
+      },
+      /** 网关协议：列表与详情抽屉都显示这个友好名，未知协议回退原值。 */
+      protocol: {
+        openai_chat: 'OpenAI Chat',
+        openai_responses: 'OpenAI Responses',
+        anthropic: 'Anthropic Messages',
+        gemini: 'Gemini',
+        openai_media: 'OpenAI 媒体'
       },
       dataLevelShort: {
         1: 'L1 · 公开',

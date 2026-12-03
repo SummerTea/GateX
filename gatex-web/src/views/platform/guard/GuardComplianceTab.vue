@@ -216,7 +216,7 @@
           </div>
           <GxInput
             v-model="categoryDraft"
-            :placeholder="t('guard.compliance.keyForm.categoriesHint')"
+            :placeholder="t('guard.compliance.keyForm.categoriesPlaceholder')"
             :hint="t('guard.compliance.keyForm.categoriesHint')"
             data-test="guard-compliance-key-form-category-input"
             @enter="addCategoryDraft"

@@ -77,29 +77,30 @@
           />
         </template>
       </QueryField>
+      <QueryField :label="t('guard.rules.filter.dataLevel')" :active="filters.data_level !== ''">
+        <template #default="{ id }">
+          <GxSelect
+            :id="id"
+            :model-value="filters.data_level"
+            :options="levelOptions"
+            :searchable="false"
+            :aria-label="t('guard.rules.filter.dataLevel')"
+            data-test="guard-rules-filter-data-level"
+            @update:model-value="(v) => (filters.data_level = v as number | '')"
+          />
+        </template>
+      </QueryField>
       <template #more>
-        <QueryField :label="t('guard.rules.filter.dataLevel')" :active="filters.data_level !== ''">
+        <QueryField v-if="segment !== 'keyword'" :label="t('guard.rules.categoryFilter')" :active="!!filters.category">
           <template #default="{ id }">
             <GxSelect
               :id="id"
-              :model-value="filters.data_level"
-              :options="levelOptions"
-              :searchable="false"
-              :aria-label="t('guard.rules.filter.dataLevel')"
-              data-test="guard-rules-filter-data-level"
-              @update:model-value="(v) => (filters.data_level = v as number | '')"
-            />
-          </template>
-        </QueryField>
-        <QueryField v-if="segment !== 'keyword'" :label="t('guard.rules.categoryFilter')" :active="!!filters.category">
-          <template #default="{ id }">
-            <GxInput
-              :id="id"
               :model-value="filters.category"
-              :placeholder="t('guard.rules.filter.all')"
-              autocomplete="off"
+              :options="categoryFilterOptions"
+              :searchable="false"
+              :aria-label="t('guard.rules.categoryFilter')"
               data-test="guard-rules-filter-category"
-              @update:model-value="(v) => (filters.category = v)"
+              @update:model-value="(v) => (filters.category = String(v ?? ''))"
             />
           </template>
         </QueryField>
@@ -256,6 +257,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import {
   DATA_LEVELS,
+  RULE_FILTER_CATEGORIES,
   MAX_BATCH_DELETE,
   MAX_RULE_KEYWORD,
   RULE_ACTIONS,
@@ -343,6 +345,11 @@ const createLabel = computed(() => (segment.value === 'keyword' ? t('guard.rules
 const actionOptions = computed(() => [
   { value: '', label: t('guard.rules.filter.all') },
   ...RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+])
+/** 分类筛选：只列运维会手选的那几类，全部有中文名。 */
+const categoryFilterOptions = computed(() => [
+  { value: '', label: t('guard.rules.filter.all') },
+  ...RULE_FILTER_CATEGORIES.map((category) => ({ value: category, label: t(`guard.enums.category.${category}`) }))
 ])
 const levelOptions = computed(() => [
   { value: '', label: t('guard.rules.filter.all') },

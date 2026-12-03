@@ -50,13 +50,27 @@
                 @update:model-value="(v) => (common.rule_type = v as 'keyword' | 'whitelist')"
               />
             </div>
-            <GxInput
-              v-model="common.category"
-              :label="t('guard.ruleForm.category')"
-              :hint="t('guard.ruleForm.categoryHint')"
-              autocomplete="off"
-              data-test="guard-import-category"
-            />
+            <div>
+              <GxInput
+                v-model="common.category"
+                :label="t('guard.ruleForm.category')"
+                :hint="t('guard.ruleForm.categoryHint')"
+                autocomplete="off"
+                data-test="guard-import-category"
+              />
+              <div class="mt-2 flex flex-wrap gap-1" data-test="guard-import-category-shortcuts">
+                <GxButton
+                  v-for="category in RULE_CATEGORIES"
+                  :key="category"
+                  size="sm"
+                  :disabled="common.category === category"
+                  :data-test="`guard-import-category-${category}`"
+                  @click="common.category = category"
+                >
+                  {{ t(`guard.enums.category.${category}`) }}
+                </GxButton>
+              </div>
+            </div>
             <div>
               <span class="gx-form-label">{{ t('guard.ruleForm.action') }}</span>
               <GxSelect
@@ -136,6 +150,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   DATA_LEVELS,
+  RULE_CATEGORIES,
   MASK_STYLES,
   MATCH_MODES,
   MAX_BATCH_IMPORT,
@@ -184,10 +199,18 @@ const common = reactive<{
   match_mode: MatchMode
 }>({ rule_type: 'keyword', category: '', action: 'warn', data_level: '1', match_mode: 'auto' })
 
-const lineTypeOptions = computed(() => LINE_TYPES.map((type) => ({ value: type, label: type })))
-const actionOptions = computed(() => RULE_ACTIONS.map((action) => ({ value: action, label: action })))
+const lineTypeOptions = computed(() =>
+  LINE_TYPES.map((type) => ({ value: type, label: t(`guard.enums.ruleType.${type}`) }))
+)
+const actionOptions = computed(() =>
+  RULE_ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+)
 const matchModeOptions = computed(() =>
-  MATCH_MODES.map((m) => ({ value: m, label: m === 'auto' ? t('guard.ruleForm.matchModeAuto') : m }))
+  MATCH_MODES.map((m) => ({
+    value: m,
+    // auto 有更具体的说明（纯英文按词边界、含中文按子串），其余走通用枚举名
+    label: m === 'auto' ? t('guard.ruleForm.matchModeAuto') : t(`guard.enums.matchMode.${m}`)
+  }))
 )
 
 /** 密级下拉：完整中文说明，值仍是数字字符串。 */

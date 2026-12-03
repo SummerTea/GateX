@@ -22,20 +22,20 @@
           <GxDateRangePicker :id="id" v-model:start-date="rangeStart" v-model:end-date="rangeEnd" data-test="guard-events-filter-range" />
         </template>
       </QueryField>
+      <QueryField :label="t('guard.events.filter.dataLevel')" :active="filters.dataLevel !== ''">
+        <template #default="{ id }">
+          <GxSelect
+            :id="id"
+            :model-value="filters.dataLevel"
+            :options="levelOptions"
+            :searchable="false"
+            :aria-label="t('guard.events.filter.dataLevel')"
+            data-test="guard-events-filter-level"
+            @update:model-value="(v) => (filters.dataLevel = String(v ?? ''))"
+          />
+        </template>
+      </QueryField>
       <template #more>
-        <QueryField :label="t('guard.events.filter.dataLevel')" :active="filters.dataLevel !== ''">
-          <template #default="{ id }">
-            <GxSelect
-              :id="id"
-              :model-value="filters.dataLevel"
-              :options="levelOptions"
-              :searchable="false"
-              :aria-label="t('guard.events.filter.dataLevel')"
-              data-test="guard-events-filter-level"
-              @update:model-value="(v) => (filters.dataLevel = String(v ?? ''))"
-            />
-          </template>
-        </QueryField>
         <QueryField :label="t('guard.events.filter.apiKeyID')" :active="filters.apiKeyID !== ''">
           <template #default="{ id }">
             <GxInput :id="id" v-model="apiKeyIDModel" type="number" inputmode="numeric" min="1" step="1" data-test="guard-events-filter-api-key" />
@@ -59,7 +59,7 @@
           <span class="tabular-nums">{{ formatDateTime(row.created_at) }}</span>
         </template>
         <template #cell-source="{ row }">{{ t(`guard.events.sources.${row.source}`) }}</template>
-        <template #cell-protocol="{ row }">{{ row.protocol }}</template>
+        <template #cell-protocol="{ row }">{{ protocolLabel(row.protocol) }}</template>
         <template #cell-endpoint="{ row }">{{ row.endpoint }}</template>
         <template #cell-final_action="{ row }">
           <GxTag :tone="actionTone(row.final_action)">{{ t(`guard.enums.action.${row.final_action}`) }}</GxTag>
@@ -134,10 +134,10 @@
             <div class="overflow-hidden rounded-lg border border-border bg-surface">
               <GxDataTable :columns="hitColumns" :data="detail.event.hits" :column-settings="false">
                 <template #cell-rule="{ row }"><span class="tabular-nums">{{ row.rule_id }}</span></template>
-                <template #cell-type="{ row }">{{ row.rule_type }}</template>
-                <template #cell-category="{ row }">{{ row.category }}</template>
+                <template #cell-type="{ row }">{{ t(`guard.enums.ruleType.${row.rule_type}`) }}</template>
+                <template #cell-category="{ row }">{{ categoryLabel(row.category) }}</template>
                 <template #cell-action="{ row }">
-                  <GxTag :tone="actionTone(row.action)">{{ row.action }}</GxTag>
+                  <GxTag :tone="actionTone(row.action)">{{ t(`guard.enums.action.${row.action}`) }}</GxTag>
                 </template>
                 <template #cell-level="{ row }">
                   <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
@@ -193,7 +193,7 @@ import { CardHeader, QueryField, QueryFilter, TableEmpty, formatDateTime, format
  * 安全审计：GET /guard/events 与 GET /guard/events/:id。
  * 时间窗口默认最近 7 天，跨度（含首尾）不得超过 MAX_EVENT_RANGE_DAYS，超限时拦住查询并给出提示。
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 /** 动作的语义色：放行绿、影子灰、告警黄、遮挡品牌色、硬过滤与阻断红。 */
 const ACTION_TONES: Record<Action, 'neutral' | 'brand' | 'success' | 'warning' | 'danger'> = {
@@ -205,6 +205,18 @@ const ACTION_TONES: Record<Action, 'neutral' | 'brand' | 'success' | 'warning' |
   block: 'danger'
 }
 const actionTone = (action: Action) => ACTION_TONES[action] ?? 'neutral'
+
+/** 协议显示友好名；未知协议回退原值，不隐藏信息。 */
+function protocolLabel(protocol: string): string {
+  const key = `guard.enums.protocol.${protocol}`
+  return te(key) ? t(key) : protocol
+}
+
+/** 分类是自由文本（词表导入写 content_* 系列），未知分类回退显示原值。 */
+function categoryLabel(category: string): string {
+  const key = `guard.enums.category.${category}`
+  return te(key) ? t(key) : category
+}
 
 /** 只保留数字：数字输入框可能被粘贴或输入法带出非数字字符。 */
 const digitsOnly = (value: string): string => value.replace(/\D/g, '')
@@ -266,7 +278,7 @@ const filtered = computed(
 
 const actionOptions = computed(() => [
   { value: '', label: t('guard.events.filter.all') },
-  ...ACTIONS.map((action) => ({ value: action, label: action }))
+  ...ACTIONS.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
 ])
 /** 密级筛选：简短中文标签，避免把「更多」面板撑宽。 */
 const levelOptions = computed(() => [
@@ -389,7 +401,7 @@ const requestMeta = computed<Array<{ label: string; value: string }>>(() => {
   return [
     { label: t('guard.events.drawer.requestID'), value: event.request_id },
     { label: t('guard.events.drawer.source'), value: t(`guard.events.sources.${event.source}`) },
-    { label: t('guard.events.drawer.protocol'), value: event.protocol },
+    { label: t('guard.events.drawer.protocol'), value: protocolLabel(event.protocol) },
     { label: t('guard.events.drawer.endpoint'), value: event.endpoint },
     { label: t('guard.events.drawer.model'), value: event.model || t('guard.common.none') },
     {

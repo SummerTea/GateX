@@ -290,6 +290,17 @@ AND models @> '["glm5-old"]'`).Scan(&price))
 	// Platform admin only.
 	require.Equal(t, 403, g.call("POST", "/admin/catalog/aliases", g.as, map[string]any{"model_id": glm, "aliases": []string{"x"}}).Status)
 
+	// An alias route changed behind GateX's back is drift; 重新对账 restores it.
+	_, err = g.db.Exec(`UPDATE composite_model_routes SET upstream_model = 'pub-model' WHERE public_model = 'GLM-5.3' AND deleted_at IS NULL`)
+	require.NoError(t, err)
+	r = g.call("GET", "/admin/catalog/gateway", g.adm, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Contains(t, string(r.Data), `"kind":"route","ref":"GLM-5.3","detail":"route changed"`, r.raw)
+	r = g.call("POST", "/admin/catalog/reconcile", g.adm, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	require.Equal(t, "openai>glm-5.3", g.upstreamRoutes()["GLM-5.3"])
+	g.noDrift()
+
 	// Deleting a never-published model deletes its aliases with it.
 	r = g.call("POST", "/admin/catalog/models", g.adm, map[string]any{"code": "draft-only", "platform": "openai",
 		"billing_mode": "per_request", "prices": map[string]any{"per_request_price": 0.02}})

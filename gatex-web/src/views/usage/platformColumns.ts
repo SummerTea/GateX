@@ -128,8 +128,8 @@ export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnS
   if (Array.isArray(r.hidden)) {
     const was = new Set(r.hidden.filter(shared))
     hidden = keys.filter((k) => (shared(k) && was.has(k) !== V2_HIDDEN.includes(k) ? was.has(k) : def.hidden.includes(k)))
-    // v2's 首 Token and 耗时 were two columns: 耗时 is hidden only when both were (v2 hid the first token by default)
-    if (keys.includes('latency') && r.hidden.includes('ttft') && r.hidden.includes('duration')) hidden = [...hidden, 'latency']
+    // v2's 首 Token and 耗时 are not carried: v2 hid the first token by default, which is no choice of the user's, so as
+    // v2 → v3 → v4 would have it (v3 shows the first token) 耗时 is always shown.
   }
   return sanitise({ order: def.order, hidden, widths: r.widths }, keys)
 }

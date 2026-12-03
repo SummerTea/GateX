@@ -730,9 +730,11 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     // nothing stored, or nothing readable: the defaults; a team list has no account column
     expect(withLatency(null)).toEqual(defaultSettings())
     expect(withLatency({ order, hidden: [] }, SCOPE_COLUMNS.team).order).not.toContain('account')
-    // v2's own 首 Token and 耗时: both hidden there is a hidden 耗时 here, the v2 default (首 Token alone hidden) is not
-    expect(fromV2({ order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'duration', 'ip'] }).hidden).toContain('latency')
-    expect(fromV2({ order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'billing', 'ttft', 'ip'] }).hidden).not.toContain('latency')
+    // v2's own 首 Token and 耗时: v2 hid the first token by default, which is no choice of the user's, so as v2 → v3 → v4 would
+    // have it 耗时 is shown whatever v2 hid of the two
+    for (const hidden of [['ttft'], ['duration'], ['ttft', 'duration']]) {
+      expect(fromV2({ order: V2_ORDER, hidden: ['upstream', 'account', 'group', 'kind', 'billing', 'ip', ...hidden] }).hidden).not.toContain('latency')
+    }
   })
 
   it('the platform, team and own lists read the version before (the two columns) once, then remove it', async () => {

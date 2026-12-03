@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { OpsAlertEvent, OpsErrorDetail } from '@/api/ops'
 import { lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
 import { ERROR_CLASSES, type ErrorClassCounts } from '@/api/dashboardAdmin'
-import { bucketText, CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
+import { bucketLabel as dashBucketLabel } from '@/views/dashboard/dashboardRange'
+import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
 import { displayModel, hasModelMapping, meaningful, payloadSections, pretty, rootCause, upstreamPreview } from '../ops/errorDetail'
 import { bucketLabel, defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery } from '../ops/opsFilters'
 import { latencyLabel } from '../ops/latency'
@@ -46,20 +47,16 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
     expect(listOf({ codes: [503], count: 4, sla: 1 })).toEqual({ codes: [503], view: 'all' })
   })
 
-  it('buckets: a day as MM-DD; hours of one day as HH:00, of several with the date', () => {
-    expect(bucketText('2026-11-20', false)).toBe('11-20')
-    expect(bucketText('2026-11-20 14:00', true)).toBe('14:00')
-    expect(bucketText('2026-11-20 14:00', false)).toBe('11-20 14:00')
-    expect(bucketText('week 3', true)).toBe('week 3')
+  it('a column a bucket, split by class in the fixed order, labelled like every trend of the dashboard (bucketLabel)', () => {
     const cols = columnsOf([
-      { start: '2026-11-20 23:00', total: 3, classes: counts({ upstream: 1, business_limited: 2 }), recovered: 0 },
+      { start: '2026-11-20 23:00', total: 3, classes: counts({ business_limited: 2, upstream: 1 }), recovered: 0 },
       { start: '2026-11-21 00:00', total: 0, classes: counts(), recovered: 1 }
     ])
     expect(cols).toEqual([
-      { key: '2026-11-20 23:00', label: '11-20 23:00', total: 3, parts: [{ cls: 'upstream', count: 1 }, { cls: 'business_limited', count: 2 }] },
-      { key: '2026-11-21 00:00', label: '11-21 00:00', total: 0, parts: [] }
+      { key: '2026-11-20 23:00', label: dashBucketLabel('2026-11-20 23:00'), total: 3, parts: [{ cls: 'upstream', count: 1 }, { cls: 'business_limited', count: 2 }] },
+      { key: '2026-11-21 00:00', label: dashBucketLabel('2026-11-21 00:00'), total: 0, parts: [] }
     ])
-    expect(columnsOf([{ start: '2026-11-20 09:00', total: 0, classes: counts(), recovered: 0 }])[0].label).toBe('09:00')
+    expect(columnsOf([{ start: '2026-11-20', total: 0, classes: counts(), recovered: 0 }])[0].label).toBe(dashBucketLabel('2026-11-20'))
   })
 
   it('the totals are null while the log cannot be trusted (never zeros)', () => {

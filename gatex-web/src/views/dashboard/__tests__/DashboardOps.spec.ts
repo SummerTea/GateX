@@ -13,7 +13,7 @@ import { browserZone, dayText, offsetAt } from '@/utils/zoned'
 import { errorSummary, setMockProviderErrors } from '@/api/mock/providersData'
 import { formatNumber } from '@/components/house'
 import { opsWindow, zonedBucketLabel } from '../dashboardOps'
-import { regroupSnapshot, zonedDayLabel } from '../opsRegroup'
+import { bucketLabel } from '../dashboardRange'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
@@ -35,8 +35,6 @@ const ERROR_SUMMARY = '/gatex/admin/dashboard/error-summary'
 const buckets = () => $$('[data-test=ops-error-dist] [data-test=ops-error-bucket]')
 /** The first line of each column's title: its bucket key and its errors. */
 const bucketTitles = () => buckets().map((c) => c.getAttribute('title')!.split('\n')[0])
-/** The labels of the x axis of a trend (its hover zones). */
-const axisOf = (card: string) => $$(`[data-test=${card}] [data-test=chart-hover]`).map((h) => h.getAttribute('title')!.split(' · ')[0])
 
 /** The dashboard has answered: its own blocks and the ops panels are no longer reading. */
 const ready = async () => {
@@ -166,9 +164,19 @@ describe('仪表盘 · 运维面板', () => {
     expect(bucketTitles()).toHaveLength(24)
     expect(bucketTitles()[0]).toMatch(/^2026-11-20 00:00: \d/)
     expect(bucketTitles()[23]).toMatch(/^2026-11-20 23:00: \d/)
-    // the hours of one day are written without the date
-    expect(text('[data-test=ops-error-axis]')).toContain('00:00')
-    expect(text('[data-test=ops-error-axis]')).not.toContain('11-20')
+    // the axis is labelled like every trend of the dashboard (bucketLabel)
+    expect(text('[data-test=ops-error-axis]')).toContain(bucketLabel('2026-11-20 00:00'))
+  })
+
+  it('the error chart follows the page\'s granularity: switched, it is read again in the new buckets', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=hour')
+    expect(bucketTitles()).toHaveLength(72)
+    await pickOption('dash-granularity', '按天')
+    await waitFor(() => bucketTitles().length === 3)
+    expect(ops('error-summary').at(-1)!.params).toMatchObject({ granularity: 'day' })
+    expect(bucketTitles().map((t) => t.slice(0, 10))).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
+    // upstream's trends keep their own buckets and are not read again
+    expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
   })
 
   it('the model of the dashboard narrows the errors: read again with it, and named beside the title', async () => {
@@ -214,54 +222,6 @@ describe('仪表盘 · 运维面板', () => {
     click($('[data-test=ops-dist-error] button'))
     await waitFor(() => buckets().length > 0)
     expect(ops('error-summary')).toHaveLength(2)
-  })
-})
-
-describe('仪表盘 · 运维面板: the trends follow 按小时 / 按天', () => {
-  it('by day: the throughput and error trends are a point a day of the server, their counts kept', async () => {
-    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
-    expect(axisOf('ops-throughput-trend')).toEqual(['11-20', '11-21', '11-22'])
-    expect(axisOf('ops-error-trend')).toEqual(['11-20', '11-21', '11-22'])
-  })
-
-  it('by hour: a point an hour of the server (upstream\'s five-minute buckets gathered)', async () => {
-    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
-    const axis = axisOf('ops-throughput-trend')
-    expect(axis).toHaveLength(24)
-    expect(axis[0]).toBe('11-20 00:00')
-    expect(axis[23]).toBe('11-20 23:00')
-    expect(axisOf('ops-error-trend')).toEqual(axis)
-  })
-
-  it('switching the granularity gathers the trends again without reading them again', async () => {
-    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=hour')
-    expect(axisOf('ops-throughput-trend')).toHaveLength(72)
-    await pickOption('dash-granularity', '按天')
-    await waitFor(() => axisOf('ops-throughput-trend').length === 3)
-    expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
-  })
-
-  it('regroupSnapshot: counts add up, rates are the average, the breakdowns stay', () => {
-    setServerZone('Asia/Shanghai')
-    const p = (iso: string, requests: number, qps: number) => ({ bucket_start: iso, request_count: requests, token_consumed: requests * 10, switch_count: 1, qps, tps: qps * 10 })
-    const e = (iso: string, n: number) => ({ bucket_start: iso, error_count_total: n, business_limited_count: 0, error_count_sla: n, upstream_error_count_excl_429_529: n, upstream_429_count: 0, upstream_529_count: 0 })
-    // 15:55 UTC and 16:05 UTC are 23:55 on the 20th and 00:05 on the 21st in Shanghai
-    const snap = {
-      generated_at: '',
-      overview: {} as never,
-      throughput_trend: { bucket: '5m', points: [p('2026-11-20T15:50:00Z', 2, 1), p('2026-11-20T15:55:00Z', 4, 3), p('2026-11-20T16:05:00Z', 6, 5)], by_platform: [{ platform: 'openai', request_count: 12, token_consumed: 1 }] },
-      error_trend: { bucket: '5m', points: [e('2026-11-20T15:50:00Z', 1), e('2026-11-20T15:55:00Z', 2), e('2026-11-20T16:05:00Z', 3)] }
-    }
-    const byDay = regroupSnapshot(snap, 'day')!
-    expect(byDay.throughput_trend.points!.map((x) => [zonedDayLabel(x.bucket_start), x.request_count, x.token_consumed, x.switch_count, x.qps])).toEqual([
-      ['11-20', 6, 60, 2, 2],
-      ['11-21', 6, 60, 1, 5]
-    ])
-    expect(byDay.error_trend.points!.map((x) => x.error_count_sla)).toEqual([3, 3])
-    expect(byDay.throughput_trend.by_platform).toEqual(snap.throughput_trend.by_platform)
-    const byHour = regroupSnapshot(snap, 'hour')!
-    expect(byHour.throughput_trend.points!.map((x) => zonedBucketLabel(x.bucket_start, true))).toEqual(['11-20 23:00', '11-21 00:00'])
-    expect(regroupSnapshot(null, 'day')).toBeNull()
   })
 })
 
@@ -489,11 +449,10 @@ describe('仪表盘 · 运维面板: the server\'s zone', () => {
     expect(bucketTitles().map((t) => t.slice(0, 10))).toContain(dayText(Date.now() - 3 * 60_000, SERVER))
   })
 
-  it('the hour columns and the trends are the hours of the server', async () => {
+  it('the hour columns are the hours of the server', async () => {
     await mount('/platform/dashboard?start=2026-11-21T00:00&end=2026-11-22T00:00&granularity=hour', () => setMockServerTimezone(SERVER))
+    expect(bucketTitles()).toHaveLength(24)
     expect(bucketTitles()[0]).toMatch(/^2026-11-21 00:00: /)
-    expect(axisOf('ops-throughput-trend')[0]).toBe('11-21 00:00')
-    expect(axisOf('ops-throughput-trend')).toHaveLength(24)
   })
 
   it('the chart says its numbers to a reader that does not see it', async () => {

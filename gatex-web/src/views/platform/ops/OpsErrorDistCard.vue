@@ -44,7 +44,7 @@
 
         <GxEmpty v-if="totals.total <= 0" class="py-6" data-test="ops-dist-empty">{{ t('ops.noErrors') }}</GxEmpty>
         <div v-else class="mt-4 grid grid-cols-1 gap-6 xl:grid-cols-5">
-          <!-- A column an hour or a day of the window (the server's wall clock), split by class. -->
+          <!-- A column a bucket of the page's granularity (the server's wall clock), split by class. -->
           <div class="min-w-0 xl:col-span-2">
             <div class="mb-1 flex items-baseline justify-between text-caption text-fg-muted">
               <span>{{ t('ops.errorSummary.chart') }}</span>
@@ -117,7 +117,7 @@ import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsO
 
 /**
  * 错误分布 of a window (GET /gatex/admin/dashboard/error-summary), on the 全平台 dashboard and the ops page: how many
- * errors, how many of them count against the SLA, by class (who they are on); a column an hour or a day split by
+ * errors, how many of them count against the SLA, by class (who they are on); a column a bucket split by
  * class; and the reasons, each with its plain name, what it means, its count, share, status codes and classes.
  * Where the error log cannot be trusted for the window the figures are a dash and the card says why.
  *

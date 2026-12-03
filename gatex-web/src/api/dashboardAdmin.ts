@@ -11,6 +11,8 @@
  * window to both is `gatexWindow` / `upstreamDays` in views/dashboard/dashboardRange.ts.
  */
 import { withZone } from '@/utils/serverZone'
+// (a type only: the dashboard's granularities are the error summary's, whichever there are)
+import type { Granularity } from '@/views/dashboard/dashboardRange'
 import type { PlatformModelStat } from './adminDashboard'
 import { http } from './http'
 import type { UserLatency } from './types'
@@ -323,7 +325,7 @@ export interface ErrorReasonStat {
   classes: ErrorClassCounts
 }
 
-/** One hour (`YYYY-MM-DD HH:00`) or day (`YYYY-MM-DD`) of the window, on the server's wall clock. */
+/** One bucket of the window, keyed like the dashboard's other trends (`YYYY-MM-DD HH:00`, `YYYY-MM-DD`), on the server's wall clock. */
 export interface ErrorSummaryBucket {
   start: string
   total: number
@@ -332,14 +334,14 @@ export interface ErrorSummaryBucket {
 }
 
 /**
- * GET /gatex/admin/dashboard/error-summary: the errors of the window by class, by reason and by hour or day. Unavailable
+ * GET /gatex/admin/dashboard/error-summary: the errors of the window by class, by reason and by bucket. Unavailable
  * (`errors.available` false: ops logging off, or the window older than the error log is kept): the counts null and the
  * lists empty, never zeros.
  */
 export interface ErrorSummary {
   start: string
   end: string
-  granularity: 'day' | 'hour'
+  granularity: Granularity
   errors: ErrorsInfo
   total: number | null
   sla: number | null
@@ -350,7 +352,7 @@ export interface ErrorSummary {
 }
 
 /** `model` is the raw model column (the dashboard's filter); `platform` and `group_id` are the ops page's. */
-export async function getErrorSummary(p: DashboardWindow & { granularity: 'day' | 'hour'; model?: string; group_id?: number; platform?: string }, signal?: AbortSignal): Promise<ErrorSummary> {
+export async function getErrorSummary(p: DashboardWindow & { granularity: Granularity; model?: string; group_id?: number; platform?: string }, signal?: AbortSignal): Promise<ErrorSummary> {
   const data = (await http.get<ErrorSummary>(`${BASE}/error-summary`, { params: withZone(p), signal })).data
   return { ...data, reasons: (data.reasons ?? []).map((r) => ({ ...r, codes: r.codes ?? [] })), trend: data.trend ?? [] }
 }

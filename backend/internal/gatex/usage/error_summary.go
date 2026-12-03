@@ -131,7 +131,10 @@ type ErrorSummaryFilter struct {
 }
 
 // ErrorSummary reads the errors of [start, end) matching f, bucketed by
-// granularity (day or hour; hours at most MaxHourlyRange).
+// granularity: a key of the shared bucketFormat, the keys from the shared
+// bucketKeys, the range caps of the dashboard's trend (LatencyTrend: hours at
+// most MaxHourlyRange). A granularity added there (and its cap, added here like
+// in LatencyTrend) is one of this read too.
 func (s *Service) ErrorSummary(ctx context.Context, start, end time.Time, granularity string, f ErrorSummaryFilter) (*ErrorSummaryResult, error) {
 	if err := checkRange(start, end); err != nil {
 		return nil, err

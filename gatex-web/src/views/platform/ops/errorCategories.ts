@@ -1,5 +1,6 @@
 import { ERROR_CLASSES, type DashboardWindow, type ErrorClass, type ErrorClassCounts, type ErrorReasonStat, type ErrorSummary, type ErrorSummaryBucket } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
+import { bucketLabel, type Granularity } from '@/views/dashboard/dashboardRange'
 import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
 /**
@@ -45,20 +46,11 @@ export interface Column {
   parts: Array<{ cls: ErrorClass; count: number }>
 }
 
-/** `YYYY-MM-DD` as `MM-DD`; `YYYY-MM-DD HH:00` as `HH:00` when every bucket is of one day, else `MM-DD HH:00`. */
-export function bucketText(key: string, oneDay: boolean): string {
-  const m = /^\d{4}-(\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(key)
-  if (!m) return key
-  if (!m[2]) return m[1]
-  return oneDay ? m[2] : `${m[1]} ${m[2]}`
-}
-
-/** A column a bucket (an hour or a day of the server's wall clock), split by class. */
+/** A column a bucket (of the dashboard's granularity, on the server's wall clock), split by class; labelled like every trend's axis (bucketLabel). */
 export function columnsOf(trend: ErrorSummaryBucket[]): Column[] {
-  const oneDay = new Set(trend.map((b) => b.start.slice(0, 10))).size <= 1
   return trend.map((b) => ({
     key: b.start,
-    label: bucketText(b.start, oneDay),
+    label: bucketLabel(b.start),
     total: num(b.total),
     parts: ERROR_CLASSES.filter((c) => num(b.classes?.[c]) > 0).map((cls) => ({ cls, count: num(b.classes[cls]) }))
   }))
@@ -69,7 +61,7 @@ export function columnsOf(trend: ErrorSummaryBucket[]): Column[] {
  * the last so many minutes up to `now`, as the error list reads it), its platform and group, a column an hour (a
  * day beyond the seven days hours are given for).
  */
-export function summaryQuery(f: OpsFilters, now = new Date()): DashboardWindow & { granularity: 'hour' | 'day'; platform?: string; group_id?: number } {
+export function summaryQuery(f: OpsFilters, now = new Date()): DashboardWindow & { granularity: Granularity; platform?: string; group_id?: number } {
   const end = isCustom(f) ? Date.parse(f.end!) : now.getTime()
   const start = isCustom(f) ? Date.parse(f.start!) : end - rangeMinutes(f) * 60_000
   return {

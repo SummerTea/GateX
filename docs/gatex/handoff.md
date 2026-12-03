@@ -2,6 +2,7 @@
 
 ## ★★★★★★★ 12-02 / 12-03（云端会话，以本节为准）
 
+- **12-03 审计产品化（只在分支 `claude/compassionate-wozniak-hxjcwx`，未合 main）**：系统 →「用量审计」（`/platform/usage-audit`，平台管理员）：审计设置（私有化模型、抽样与阈值、每日自动审计）、发起审计 / 进度 / 取消、结果抽屉（结论、信号、理由、样本链到调用明细、重新复核、标记已知业务）、已知业务列表。后端 `internal/gatex/audit` + `reqlog.ScanDocs` + 迁移 `gatex_0018_usage_audit.sql`，详见 `docs/gatex/audit-tokenmaxxing.md` 第 6 节。**还没在真实 ES 和真实私有化模型上跑过。**
 - **12-03 用户要求「除了审查（刷 Token 审计），合并到 main；审计要产品化、能在前台操作」**：下面 1、2、3、5、6 项（以及评审修复）逐个 cherry-pick 到 main 再 `--no-ff` 合并，第 4 项审计（方案文档、验证脚本）不进 main，留在分支 `claude/compassionate-wozniak-hxjcwx` 上继续做成平台管理员页面。
 
 - **PR #5 已合并**：main = `cf3611e`（先把 main merge 进 `feature/user-concurrency`，提交 `03a6259`；没有文本冲突；`gatex_0017` 与 main 的 `gatex_0016` 不冲突）。

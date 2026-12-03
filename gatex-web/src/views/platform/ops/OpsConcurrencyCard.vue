@@ -12,7 +12,7 @@
       <div class="mb-2 flex items-center justify-between text-caption text-fg-muted">
         <span class="flex min-w-0 items-center gap-1">
           <template v-if="dimension === 'provider'">
-            <button type="button" class="gx-link" data-test="ops-conc-back" @click="emit('selectPlatform', '')">{{ t('ops.conc.allPlatforms') }}</button>
+            <button type="button" class="gx-link" data-test="ops-conc-back" @click="emit('selectPlatform', '')">{{ t('ops.allPlatforms') }}</button>
             <span aria-hidden="true">/</span>
             <span class="truncate font-medium text-fg" data-test="ops-conc-crumb">{{ platformLabel(platform) }}</span>
             <span aria-hidden="true">·</span>

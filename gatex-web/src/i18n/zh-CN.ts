@@ -476,8 +476,7 @@ export default {
       off: '已在设置中关闭实时监控。',
       rows: '共 {n} 项',
       empty: '暂无数据',
-      by: { platform: '按平台', provider: '按 Provider', account: '按账号', user: '按用户' },
-      allPlatforms: '全部平台',
+      by: { platform: '按平台', provider: '按模型供应商', account: '按账号', user: '按用户' },
       available: '可用 {a}/{n}',
       rateLimited: '限流 {count}',
       errorAccounts: '异常 {count}',
@@ -1144,7 +1143,7 @@ export default {
       rate: '费率倍数',
       firstToken: '首 Token 延迟(毫秒)',
       duration: '总耗时(毫秒)',
-      outputRate: '输出 Token/s'
+      outputRate: '输出速率(tok/s)'
     },
     prev: '上一页',
     next: '下一页',

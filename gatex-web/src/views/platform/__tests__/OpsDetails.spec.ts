@@ -58,7 +58,7 @@ describe('运维监控: 并发 / 排队', () => {
     expect(ops('account-availability')).toHaveLength(1)
 
     click($$('[data-test=ops-conc-pick]')[0])
-    await waitFor(() => text('[data-test=ops-conc-level]') === '按 Provider')
+    await waitFor(() => text('[data-test=ops-conc-level]') === '按模型供应商')
     expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(ops('account-availability').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(page.router.currentRoute.value.query.platform).toBe('anthropic')

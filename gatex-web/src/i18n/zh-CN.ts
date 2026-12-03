@@ -476,7 +476,7 @@ export default {
       off: '已在设置中关闭实时监控。',
       rows: '共 {n} 项',
       empty: '暂无数据',
-      by: { platform: '按平台', provider: '按模型供应商', account: '按账号', user: '按用户' },
+      by: { platform: '按平台', group: '按分组', account: '按账号', user: '按用户' },
       available: '可用 {a}/{n}',
       rateLimited: '限流 {count}',
       errorAccounts: '异常 {count}',

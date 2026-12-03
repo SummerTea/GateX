@@ -44,8 +44,10 @@ const (
 	// systemPromptCap bounds one system prompt's share of the scan budget. The
 	// system prompt is extracted first so a long chat keeps it, but without a
 	// cap a single oversized prompt would eat the whole request budget and
-	// starve the turn the user just sent.
-	systemPromptCap = MaxScanBytes / 4
+	// starve the turn the user just sent. The cap leaves a quarter of the
+	// budget for that turn, and is high enough that an ordinary prompt is never
+	// cut: cutting eagerly would turn a legitimate request into a 403.
+	systemPromptCap = MaxScanBytes - MaxScanBytes/4
 	// maxExtractedFields is a second, generous bound: it stops a body made of
 	// tens of thousands of tiny strings from turning into that many calls even
 	// when the byte budget is not reached.

@@ -184,7 +184,10 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 	snapVer, policyVer := svc.Versions()
 	fc := svc.FieldCache()
 	var clean []bool
-	if fc != nil && len(ex.Fields) > 0 {
+	// A zero snapshot version means the engine has not loaded a rule set yet:
+	// its verdicts are the cold-start fail-open answer, not a grade. Caching
+	// them would mark text clean that no rule ever saw.
+	if fc != nil && len(ex.Fields) > 0 && snapVer > 0 {
 		texts := make([]string, len(ex.Fields))
 		for i, f := range ex.Fields {
 			texts[i] = f.Text
@@ -284,9 +287,11 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		// Only a field the engine read in full, found nothing in, and left
 		// untouched may be remembered. A truncated field was not fully graded,
 		// and a masked or graded one carries a verdict the cache cannot express.
-		// The version check keeps a batch from being filed under a generation
-		// some of its fields were never graded against.
-		if cacheable && !hit && !truncated && res.SnapshotVersion == snapVer &&
+		// Both versions must match the ones the lookup used: a policy edit
+		// bumps policy_version without rebuilding the rule set, so checking the
+		// snapshot alone would file the verdict under the wrong policy.
+		if cacheable && snapVer > 0 && !hit && !truncated &&
+			res.SnapshotVersion == snapVer && res.PolicyVersion == policyVer &&
 			res.FinalAction == guard.ActionAllow && res.HitCount == 0 &&
 			!res.Masked && !res.AttachmentHit && res.DataLevel <= 1 && !res.SensitiveContent {
 			markClean = append(markClean, f.Text)

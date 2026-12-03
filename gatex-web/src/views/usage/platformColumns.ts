@@ -172,7 +172,7 @@ function read(storageKey: string): unknown {
   }
 }
 
-/** The stored settings of a list, its earlier ones carried over (and removed) the first time (LEGACY_COLUMNS). */
+/** The stored settings of a list; when it has none, its earlier ones are carried over (and removed) once (LEGACY_COLUMNS). */
 function initialSettings(storageKey: string, keys: UsageColumnKey[]): ColumnSettings {
   const current = read(storageKey)
   const legacy = LEGACY_COLUMNS[storageKey]
@@ -180,8 +180,11 @@ function initialSettings(storageKey: string, keys: UsageColumnKey[]): ColumnSett
   const prev = current === null ? read(legacy.prev) : null
   const old = current === null && prev === null && legacy.v2 ? read(legacy.v2) : null
   const state = current !== null ? sanitise(current, keys) : prev !== null ? withLatency(prev, keys) : old !== null ? fromV2(old, keys) : defaultSettings(keys)
+  // Only a carry done now removes the earlier keys: an older build still running (a rolling update) may write its own
+  // key again, and the one that is there beside a current key is not this load's to delete.
+  if (prev === null && old === null) return state
   try {
-    if (prev !== null || old !== null) window.localStorage.setItem(storageKey, JSON.stringify(state))
+    window.localStorage.setItem(storageKey, JSON.stringify(state))
     for (const k of [legacy.prev, ...(legacy.v2 ? [legacy.v2] : []), ...legacy.dropped]) window.localStorage.removeItem(k)
   } catch {
     /* storage not writable: read the same way next time */

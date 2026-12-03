@@ -684,13 +684,47 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     page.cap.stop()
     cleanup()
 
-    // v3 is there already: it stands, and the v2 left behind is removed unread
+    // the current version is there already: it stands, and the v2 beside it is neither read nor removed (this load carried nothing)
     await open('/usage/all', () => {
       showAllColumns()
       window.localStorage.setItem(V2, JSON.stringify({ ...v2, hidden: ['cost'] }))
     })
     expect(headers()).toEqual(ALL_HEADERS)
-    expect(window.localStorage.getItem(V2)).toBeNull()
+    expect(window.localStorage.getItem(V2)).not.toBeNull()
+  })
+
+  it('the current key there with a v3 left beside it (an older build, in a rolling update): the current one stands, the v3 stays', async () => {
+    const PREV = 'gatex.usage.platform.columns.v3'
+    const prev = JSON.stringify({ order: ['time', 'ttft', 'duration', 'actions'], hidden: ['model'], widths: {} })
+    await open('/usage/all', () => {
+      showAllColumns()
+      window.localStorage.setItem(PREV, prev)
+    })
+    expect(headers()).toEqual(ALL_HEADERS)
+    expect(window.localStorage.getItem(PREV)).toBe(prev)
+    expect(JSON.parse(window.localStorage.getItem(COLUMNS_KEY)!)).toEqual({ hidden: [] })
+  })
+
+  it('a stored value that is not JSON is the same as none: the defaults, or the version before when that one reads', async () => {
+    const PREV = 'gatex.usage.platform.columns.v3'
+    // the current key is garbage, the v3 is good: it is carried (and the garbage overwritten)
+    await open('/usage/all', () => {
+      window.localStorage.setItem(COLUMNS_KEY, '{nope')
+      window.localStorage.setItem(PREV, JSON.stringify({ order: ['time', 'ttft', 'duration', 'actions'], hidden: ['ttft', 'duration', 'ip'], widths: {} }))
+    })
+    expect(headers()).not.toContain('耗时')
+    expect(JSON.parse(window.localStorage.getItem(COLUMNS_KEY)!).hidden).toContain('latency')
+    expect(window.localStorage.getItem(PREV)).toBeNull()
+    page.cap.stop()
+    cleanup()
+    // both are garbage: the defaults, and nothing is removed or written
+    await open('/usage/all', () => {
+      window.localStorage.setItem(COLUMNS_KEY, '[1,')
+      window.localStorage.setItem(PREV, 'also {not json')
+    })
+    expect(headers()).toEqual(DEFAULT_HEADERS)
+    expect(window.localStorage.getItem(PREV)).toBe('also {not json')
+    expect(window.localStorage.getItem(COLUMNS_KEY)).toBe('[1,')
   })
 
   it('from v2 only the columns shown or hidden against its defaults and the dragged widths are kept; the order is AIStack\'s', () => {

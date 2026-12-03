@@ -4,7 +4,7 @@
  * sources: a farming script, a suspicious SDK source, a real agent (the biggest) and a small source that is not a
  * candidate. Run 1 is a finished scheduled run.
  */
-import type { AuditAllowEntry, AuditRun, AuditSource, UsageAuditSettings, UsageAuditSettingsInput } from '../usageAudit'
+import { sameOrigin, type AuditAllowEntry, type AuditRun, type AuditSource, type UsageAuditSettings, type UsageAuditSettingsInput } from '../usageAudit'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
 type Handler = (config: Req, body: unknown) => unknown
@@ -70,6 +70,7 @@ function runOf(id: number, over: Partial<AuditRun>): AuditRun {
     sources: 0,
     candidates: 0,
     reviewed: 0,
+    review_errors: 0,
     farming: 0,
     suspicious: 0,
     truncated: false,
@@ -118,17 +119,23 @@ function sourcesOf(run: AuditRun): AuditSource[] {
 
 function recount(run: AuditRun): void {
   const list = sources.get(run.id) ?? []
-  run.reviewed = list.filter((s) => s.verdict !== null).length
+  run.reviewed = list.filter((s) => s.verdict !== null && s.verdict !== 'error').length
+  run.review_errors = list.filter((s) => s.verdict === 'error').length
   run.farming = list.filter((s) => s.verdict === 'farming').length
   run.suspicious = list.filter((s) => s.verdict === 'suspicious').length
 }
 
+/** A run carried out: whether it reviews is the settings' now (as the server decides), a model down fails each review. */
 function finish(run: AuditRun): void {
   run.status = 'done'
   run.finished_at = iso(Date.now())
   run.docs_read = 2600
   run.docs_parsed = 2600
+  run.settings = { ...run.settings, review: settings.reviewable, model: settings.reviewable ? settings.llm_model : '' }
   const list = sourcesOf(run)
+  if (run.settings.review && modelDown) {
+    for (const s of list.filter((x) => x.verdict !== null)) Object.assign(s, { verdict: 'error', confidence: 0, reasons: ['模型调用失败：unreachable'] })
+  }
   sources.set(run.id, list)
   run.sources = 57
   run.candidates = list.filter((s) => s.candidate).length
@@ -229,6 +236,7 @@ export function auditRoutes(ctx: AuditCtx): Record<string, Handler> {
       const b = (raw ?? {}) as Partial<UsageAuditSettingsInput>
       const url = checkSettings(b)
       if (typeof b.llm_api_key === 'string') apiKey = b.llm_api_key.trim()
+      else if (!sameOrigin(settings.llm_base_url, url)) apiKey = ''
       settings = {
         llm_base_url: url,
         llm_model: String(b.llm_model ?? '').trim(),

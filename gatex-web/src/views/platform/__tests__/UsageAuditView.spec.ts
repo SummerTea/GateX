@@ -83,6 +83,30 @@ describe('用量审计: runs', () => {
     expect(cap.where('GET', `${BASE}/runs`)).toHaveLength(reads)
   })
 
+  it('a run whose model fails counts the failed reviews apart from the judged ones', async () => {
+    await open(() => setMockAuditModelDown(true))
+    click($('[data-test=audit-start-btn]'))
+    await waitFor(() => toasts().includes('审计已开始，完成后可查看结果'))
+    const id = mockAuditRuns().reduce((m, r) => Math.max(m, r.id), 0)
+    await waitFor(() => text(runRow(id).querySelector('[data-test=audit-run-status]')) === '已完成', 5000)
+    const run = mockAuditRuns().find((r) => r.id === id)!
+    expect(run.reviewed).toBe(0)
+    expect(run.review_errors).toBeGreaterThan(0)
+    expect(text(runRow(id).querySelector('[data-test=audit-run-review-errors]'))).toBe(`复核失败 ${run.review_errors} 个`)
+    expect(text(runRow(id).querySelector('[data-test=audit-run-findings]'))).not.toContain('未发现')
+    expect(text(runRow(id).querySelector('[data-test=audit-run-sources]'))).toContain('复核 0/')
+  })
+
+  it('a page left while a run is being started reads nothing more', async () => {
+    await open()
+    click($('[data-test=audit-start-btn]'))
+    cleanup()
+    await waitFor(() => cap.where('POST', `${BASE}/runs`).length === 1)
+    const reads = cap.where('GET', `${BASE}/runs`).length
+    await new Promise((r) => setTimeout(r, 200))
+    expect(cap.where('GET', `${BASE}/runs`)).toHaveLength(reads)
+  })
+
   it('refuses an inverted or too long window before asking; cancels a queued run', async () => {
     await open()
     setInput(input('audit-from'), '2026-11-20')
@@ -98,6 +122,8 @@ describe('用量审计: runs', () => {
     click($('[data-test=audit-yesterday]'))
     click($('[data-test=audit-start-btn]'))
     await waitFor(() => cap.where('POST', `${BASE}/runs`).length === 1)
+    await waitFor(() => toasts().some((m) => m.startsWith('审计已开始') || m.startsWith('发起审计失败')))
+    expect(toasts()).toContain('审计已开始，完成后可查看结果')
     const id = mockAuditRuns().reduce((m, r) => Math.max(m, r.id), 0)
     await waitFor(() => !!runRow(id)?.querySelector('[data-test=audit-run-cancel]'))
     click(runRow(id).querySelector('[data-test=audit-run-cancel]'))
@@ -196,7 +222,7 @@ describe('用量审计: settings', () => {
     click($('[data-test=audit-save]'))
     await waitFor(() => cap.where('PUT', `${BASE}/settings`).length === 2)
     expect(cap.where('PUT', `${BASE}/settings`)[1].body).toMatchObject({ llm_api_key: 'sk-new' })
-    expect(mockAuditKey()).toBe('sk-new')
+    await waitFor(() => mockAuditKey() === 'sk-new')
     await waitFor(() => input('audit-llm-key').value === '')
 
     click($('[data-test=audit-llm-key-clear]'))
@@ -204,6 +230,22 @@ describe('用量审计: settings', () => {
     await waitFor(() => cap.where('PUT', `${BASE}/settings`).length === 3)
     expect(cap.where('PUT', `${BASE}/settings`)[2].body).toMatchObject({ llm_api_key: '' })
     await waitFor(() => input('audit-llm-key').placeholder === '模型不需要密钥时可以留空')
+  })
+
+  it('an address moved to another host does not take the stored key along', async () => {
+    await open()
+    const form = () => text($('[data-test=audit-settings-form]'))
+    expect(form()).toContain('已保存密钥；输入新的会替换它')
+    setInput(input('audit-llm-url'), 'http://10.0.0.5:8000/v2')
+    await flushPromises()
+    expect(form()).not.toContain('换了主机')
+    setInput(input('audit-llm-url'), 'http://10.0.0.9:8000/v1')
+    await waitFor(() => form().includes('模型地址换了主机：已保存的 Key 不会发给新地址，需要时请重新输入'))
+    expect(input('audit-llm-key').placeholder).toBe('模型不需要密钥时可以留空')
+    click($('[data-test=audit-save]'))
+    await waitFor(() => toasts().includes('审计设置已保存'))
+    expect(cap.where('PUT', `${BASE}/settings`)[0].body).not.toHaveProperty('llm_api_key')
+    await waitFor(() => mockAuditKey() === '')
   })
 
   it('tests the model of the form without saving it', async () => {

@@ -126,6 +126,16 @@ func TestReviewMessagesAndVerdicts(t *testing.T) {
 		ParseVerdict(`结论：{"verdict":"farming","confidence":1.4,"reasons":["a","b","c","d"]}`))
 	require.Equal(t, VerdictError, ParseVerdict("nope").Verdict)
 	require.Equal(t, VerdictError, ParseVerdict(`{"verdict":"maybe"}`).Verdict)
+
+	// A reasoning model: its thinking (braces and drafts included) is left
+	// out, the last object with a verdict is the answer.
+	think := "<think>输出格式是 {\"verdict\": ...}；先写个草稿 {\"verdict\":\"legit\"} 再看看。</think>\n" +
+		"考虑后：{\"note\":1}\n```json\n{\"verdict\":\"suspicious\",\"confidence\":0.6,\"reasons\":[\"节奏均匀\"]}\n```"
+	require.Equal(t, Verdict{Verdict: VerdictSuspicious, Confidence: 0.6, Reasons: []string{"节奏均匀"}}, ParseVerdict(think))
+	require.Equal(t, VerdictFarming, ParseVerdict(`{"verdict":"legit"} 改正：{"verdict":"farming","reasons":[]}`).Verdict)
+	require.Equal(t, []string{"模型返回的 JSON 无法解析"}, ParseVerdict(`{"verdict": "farming", oops`).Reasons)
+	require.Equal(t, []string{"模型未返回 JSON"}, ParseVerdict("<think>{\"verdict\":\"legit\"}</think>没有结论").Reasons,
+		"a verdict only thought is no answer")
 }
 
 func TestLLMChat(t *testing.T) {

@@ -72,8 +72,8 @@ func (a *API) getUsageAudit(c *gin.Context) {
 }
 
 // usageAuditSettingsRequest is the body of PUT /admin/usage-audit/settings and
-// POST …/settings/test: every field; llm_api_key absent keeps the stored key,
-// "" clears it.
+// POST …/settings/test: every field; llm_api_key absent keeps the stored key
+// (while the address keeps its scheme and host), "" clears it.
 type usageAuditSettingsRequest struct {
 	LLMBaseURL      string  `json:"llm_base_url"`
 	LLMModel        string  `json:"llm_model"`

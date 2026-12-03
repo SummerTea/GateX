@@ -106,8 +106,8 @@ func (s *Service) SetSettings(ctx context.Context, u Update) (View, error) {
 	return v.View(), err
 }
 
-// TestModel checks that a model answers: the one given, or the stored one;
-// a key left empty is the stored one.
+// TestModel checks that the model given answers, with the key Set would
+// store for it (nothing is saved).
 func (s *Service) TestModel(ctx context.Context, u Update) error {
 	cur, err := s.settings.Get(ctx)
 	if err != nil {
@@ -122,10 +122,15 @@ func (s *Service) TestModel(ctx context.Context, u Update) error {
 	if !set.Reviewable() {
 		return ErrNotReviewable
 	}
+	// The key as Set would store it: the typed one ("" none), else the stored
+	// one while the address keeps its origin.
 	l := set.LLM()
-	l.APIKey = cur.LLMAPIKey
-	if u.APIKey != nil && strings.TrimSpace(*u.APIKey) != "" {
+	l.APIKey = ""
+	switch {
+	case u.APIKey != nil:
 		l.APIKey = strings.TrimSpace(*u.APIKey)
+	case sameOrigin(cur.LLMBaseURL, set.LLMBaseURL):
+		l.APIKey = cur.LLMAPIKey
 	}
 	return s.review.Ping(ctx, l)
 }

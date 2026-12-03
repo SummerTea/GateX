@@ -43,9 +43,15 @@ func (f *fakeAudit) CreateRun(_ context.Context, start, end time.Time, _ int64) 
 	f.created = append(f.created, [2]time.Time{start, end})
 	return &audit.Run{ID: 1, Status: audit.StatusQueued}, f.err
 }
-func (f *fakeAudit) ListRuns(context.Context, int, int64) ([]audit.Run, error) { return []audit.Run{}, f.err }
-func (f *fakeAudit) GetRun(context.Context, int64) (*audit.Run, error)         { return &audit.Run{ID: 1}, f.err }
-func (f *fakeAudit) CancelRun(context.Context, int64) (*audit.Run, error)      { return &audit.Run{ID: 1}, f.err }
+func (f *fakeAudit) ListRuns(context.Context, int, int64) ([]audit.Run, error) {
+	return []audit.Run{}, f.err
+}
+func (f *fakeAudit) GetRun(context.Context, int64) (*audit.Run, error) {
+	return &audit.Run{ID: 1}, f.err
+}
+func (f *fakeAudit) CancelRun(context.Context, int64) (*audit.Run, error) {
+	return &audit.Run{ID: 1}, f.err
+}
 func (f *fakeAudit) ListSources(_ context.Context, _ int64, sf audit.SourceFilter) ([]audit.SourceRow, error) {
 	f.views = append(f.views, sf)
 	return []audit.SourceRow{}, f.err
@@ -53,7 +59,9 @@ func (f *fakeAudit) ListSources(_ context.Context, _ int64, sf audit.SourceFilte
 func (f *fakeAudit) ReviewSource(context.Context, int64, int64) (*audit.SourceRow, error) {
 	return &audit.SourceRow{}, f.err
 }
-func (f *fakeAudit) Allowlist(context.Context) ([]audit.AllowEntry, error) { return []audit.AllowEntry{}, f.err }
+func (f *fakeAudit) Allowlist(context.Context) ([]audit.AllowEntry, error) {
+	return []audit.AllowEntry{}, f.err
+}
 func (f *fakeAudit) Allow(context.Context, string, string, int64) (*audit.AllowEntry, error) {
 	return &audit.AllowEntry{}, f.err
 }

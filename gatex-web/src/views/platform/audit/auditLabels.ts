@@ -38,6 +38,12 @@ export function dayStartMs(day: string): number {
   return new Date(y, m - 1, d).getTime()
 }
 
+/** The day `n` calendar days after `day` (`YYYY-MM-DD`; a day of 23 or 25 hours counts as one). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number)
+  return dayOf(new Date(y, m - 1, d + n).getTime())
+}
+
 /** `YYYY-MM-DD` of an instant on the browser's clock. */
 export function dayOf(ms: number): string {
   const d = new Date(ms)

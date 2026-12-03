@@ -74,7 +74,7 @@ func (s *Service) Tick(ctx context.Context) {
 	if set.ScheduleEnabled {
 		s.schedule(ctx, set)
 	}
-	if n, err := s.store.FailStale(ctx, s.now().Add(-s.stale), staleMessage); err != nil {
+	if n, err := s.store.FailStale(ctx, s.stale, staleMessage); err != nil {
 		s.log.Warn("gatex audit: stale runs not checked", "error", err)
 	} else if n > 0 {
 		s.log.Warn("gatex audit: runs failed after their worker stopped", "runs", n)
@@ -106,7 +106,11 @@ func (s *Service) schedule(ctx context.Context, set Settings) {
 	}
 }
 
-// process carries out a claimed run: scan, score, store, review.
+// process carries out a claimed run: scan, score, store, review. The scoring
+// figures are the run's (as it was queued); whether it reviews, and with which
+// model, is the settings' when it is carried out, and recorded on the run. A
+// run that stopped being this worker's (failed stale meanwhile) is left as it
+// is.
 func (s *Service) process(ctx context.Context, run *Run) {
 	log := s.log.With("run", run.ID)
 	log.Info("gatex audit: run started", "window_start", run.WindowStart, "window_end", run.WindowEnd)
@@ -144,6 +148,10 @@ func (s *Service) process(ctx context.Context, run *Run) {
 		}
 		return nil
 	})
+	if errors.Is(err, errLost) {
+		log.Warn("gatex audit: run taken away while scanning")
+		return
+	}
 	if errors.Is(err, errCancelled) {
 		s.finish(ctx, run, Outcome{Status: StatusCancelled, DocsRead: read, DocsParsed: parsed})
 		return
@@ -171,15 +179,27 @@ func (s *Service) process(ctx context.Context, run *Run) {
 		return
 	}
 	out := Outcome{Status: StatusDone, DocsRead: read, DocsParsed: parsed, Sources: len(list), Candidates: len(cands), Truncated: truncated}
-	if err := s.store.SetCounts(ctx, run.ID, read, parsed, out.Sources, out.Candidates, truncated); err != nil {
+	rs.Review, rs.Model = set.Reviewable(), set.LLMModel
+	if !rs.Review {
+		rs.Model = ""
+	}
+	if err := s.store.SetCounts(ctx, run.ID, read, parsed, out.Sources, out.Candidates, truncated, rs); errors.Is(err, errLost) {
+		log.Warn("gatex audit: run taken away before review")
+		return
+	} else if err != nil {
 		log.Warn("gatex audit: counts not recorded", "error", err)
 	}
-	if set.Reviewable() {
+	if rs.Review {
 		for _, row := range stored {
 			if !row.Candidate {
 				continue
 			}
-			if err := beat(); errors.Is(err, errCancelled) {
+			err := beat()
+			if errors.Is(err, errLost) {
+				log.Warn("gatex audit: run taken away while reviewing")
+				return
+			}
+			if errors.Is(err, errCancelled) {
 				out.Status = StatusCancelled
 				break
 			}
@@ -206,7 +226,10 @@ func sourceOf(list []*Source, fp string) *Source {
 }
 
 func (s *Service) finish(ctx context.Context, run *Run, o Outcome) {
-	if err := s.store.Finish(context.WithoutCancel(ctx), run.ID, o); err != nil {
+	if err := s.store.Finish(context.WithoutCancel(ctx), run.ID, o); errors.Is(err, errLost) {
+		s.log.Warn("gatex audit: run end not recorded, the run was taken away", "run", run.ID, "status", o.Status)
+		return
+	} else if err != nil {
 		s.log.Warn("gatex audit: run end not recorded", "run", run.ID, "error", err)
 		return
 	}

@@ -24,7 +24,10 @@ export interface UsageAuditSettings {
   reviewable: boolean
 }
 
-/** A write of the settings: every field; `llm_api_key` absent keeps the stored key, '' clears it. */
+/**
+ * A write of the settings: every field; `llm_api_key` absent keeps the stored key (only while the address keeps its
+ * scheme and host: see sameOrigin), '' clears it.
+ */
 export type UsageAuditSettingsInput = Omit<UsageAuditSettings, 'llm_api_key_set' | 'reviewable'> & { llm_api_key?: string }
 
 export interface UsageAuditState {
@@ -51,7 +54,10 @@ export interface AuditRun {
   docs_parsed: number
   sources: number
   candidates: number
+  /** Sources the model judged (farming, suspicious or legit). */
   reviewed: number
+  /** Sources whose review failed (model unreachable, samples gone). */
+  review_errors: number
   farming: number
   suspicious: number
   /** max_docs cut the window short. */
@@ -158,4 +164,18 @@ export async function allowAuditFingerprint(fingerprint: string, note: string): 
 
 export async function disallowAuditFingerprint(fingerprint: string): Promise<void> {
   await http.delete(`${BASE}/allowlist/${fingerprint}`)
+}
+
+/**
+ * Two model addresses name the same scheme and host: the server sends the stored key only to the address it was saved
+ * with, so moving the address to another host drops the key unless a new one is typed.
+ */
+export function sameOrigin(a: string, b: string): boolean {
+  try {
+    const x = new URL(a.trim())
+    const y = new URL(b.trim())
+    return x.host !== '' && x.protocol === y.protocol && x.host === y.host
+  } catch {
+    return false
+  }
 }

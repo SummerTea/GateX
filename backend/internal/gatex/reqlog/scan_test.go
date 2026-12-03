@@ -107,6 +107,19 @@ func TestScanDocsStopsAtMaxAndOnErrors(t *testing.T) {
 	require.True(t, truncated, "more documents remain past max")
 	require.Equal(t, 150, read)
 	require.EqualValues(t, 50, (*queries)[1]["size"], "the last page asks only for what max leaves")
+	require.Len(t, *queries, 3, "one more document is looked for past max")
+	require.EqualValues(t, 1, (*queries)[2]["size"])
+	require.Equal(t, "r-0149", (*queries)[2]["search_after"].([]any)[1])
+	// A window of exactly max documents is not cut short.
+	read, truncated, err = s.ScanDocs(context.Background(), from, to, 250, func(*Document) error { return nil })
+	require.NoError(t, err)
+	require.False(t, truncated, "nothing remains past the last document")
+	require.Equal(t, 250, read)
+	// The sort tolerates an index that lacks the fields.
+	require.Equal(t, []any{
+		map[string]any{"@timestamp": map[string]any{"order": "asc", "unmapped_type": "date"}},
+		map[string]any{"client_request_id": map[string]any{"order": "asc", "unmapped_type": "keyword"}},
+	}, (*queries)[0]["sort"])
 
 	// fn's error stops the scan as it is.
 	stop := errors.New("stop")

@@ -50,7 +50,8 @@
                   <GxTag v-if="r.farming" tone="danger">{{ t('usageAudit.runs.farming', { n: r.farming }) }}</GxTag>
                   <GxTag v-if="r.suspicious" tone="warning">{{ t('usageAudit.runs.suspicious', { n: r.suspicious }) }}</GxTag>
                 </span>
-                <span v-if="!r.farming && !r.suspicious" class="text-fg-muted">{{ t('usageAudit.runs.clean') }}</span>
+                <span v-if="!r.farming && !r.suspicious && !r.review_errors" class="text-fg-muted">{{ t('usageAudit.runs.clean') }}</span>
+                <p v-if="r.review_errors" class="text-caption text-warning-700" data-test="audit-run-review-errors">{{ t('usageAudit.runs.reviewErrors', { n: r.review_errors }) }}</p>
               </template>
               <span v-else-if="r.status === 'done'" class="text-fg-muted">{{ t('usageAudit.runs.notReviewed') }}</span>
               <span v-else class="text-fg-muted">—</span>
@@ -78,7 +79,7 @@ import { cancelAuditRun, createAuditRun, listAuditRuns, type AuditRun } from '@/
 import { GxButton, GxEmpty, GxInput, GxSkeleton, GxTag, useToast } from '@/components/base'
 import { CardHeader, formatDateTime, formatNumber } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
-import { auditPoll, dayOf, dayStartMs, STATUS_TONE, unfinished, windowText } from './auditLabels'
+import { addDays, auditPoll, dayOf, dayStartMs, STATUS_TONE, unfinished, windowText } from './auditLabels'
 
 /**
  * 发起审计 (POST …/runs) over whole days of the browser's clock (the last one up to now), at most 31; the server
@@ -92,14 +93,15 @@ const toast = useToast()
 
 const DAY = 86400000
 const MAX_DAYS = 31
-const from = ref(dayOf(Date.now() - DAY))
-const to = ref(dayOf(Date.now() - DAY))
+const today = () => dayOf(Date.now())
+const from = ref(addDays(today(), -1))
+const to = ref(addDays(today(), -1))
 const starting = ref(false)
 const windowError = ref('')
 
 function preset(days: number): void {
-  to.value = dayOf(Date.now() - DAY)
-  from.value = dayOf(Date.now() - days * DAY)
+  to.value = addDays(today(), -1)
+  from.value = addDays(today(), -days)
   windowError.value = ''
 }
 
@@ -111,7 +113,7 @@ async function start(): Promise<void> {
   }
   const startMs = dayStartMs(from.value)
   // The last day whole, or up to now when it is today.
-  const endMs = Math.min(dayStartMs(to.value) + DAY, Date.now())
+  const endMs = Math.min(dayStartMs(addDays(to.value, 1)), Date.now())
   if (startMs >= endMs) {
     windowError.value = t('usageAudit.runs.windowInverted')
     return
@@ -140,6 +142,8 @@ const hasMore = ref(false)
 const loadingMore = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 let controller: AbortController | null = null
+/** The card is gone: an answer still on its way schedules nothing. */
+let disposed = false
 
 async function reload(): Promise<void> {
   controller?.abort()
@@ -178,7 +182,7 @@ async function more(): Promise<void> {
 function schedule(): void {
   if (timer) clearTimeout(timer)
   timer = null
-  if (!(runs.value ?? []).some(unfinished)) return
+  if (disposed || !(runs.value ?? []).some(unfinished)) return
   timer = setTimeout(() => void reload(), auditPoll.ms)
 }
 
@@ -194,6 +198,7 @@ async function cancel(r: AuditRun): Promise<void> {
 
 onMounted(reload)
 onBeforeUnmount(() => {
+  disposed = true
   if (timer) clearTimeout(timer)
   controller?.abort()
 })

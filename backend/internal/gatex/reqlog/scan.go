@@ -54,7 +54,10 @@ func (s *Service) ScanDocs(ctx context.Context, from, to time.Time, max int, fn 
 		q := map[string]any{
 			"size":  size,
 			"query": map[string]any{"range": map[string]any{"@timestamp": map[string]any{"gte": from.UTC().Format(time.RFC3339Nano), "lt": to.UTC().Format(time.RFC3339Nano)}}},
-			"sort":  []any{map[string]any{"@timestamp": "asc"}, map[string]any{"client_request_id": "asc"}},
+			// unmapped_type: an index of the window that lacks a field (another
+			// pipeline's mapping) sorts it as missing instead of failing its shards.
+			"sort": []any{map[string]any{"@timestamp": map[string]any{"order": "asc", "unmapped_type": "date"}},
+				map[string]any{"client_request_id": map[string]any{"order": "asc", "unmapped_type": "keyword"}}},
 		}
 		if after != nil {
 			q["search_after"] = after
@@ -69,7 +72,24 @@ func (s *Service) ScanDocs(ctx context.Context, from, to time.Time, max int, fn 
 		}
 		after = last
 	}
-	return read, true, nil
+	// max is reached: whether documents remain is one more document away.
+	more, err := s.scanRest(ctx, path, from, to, after)
+	return read, more, err
+}
+
+// scanRest: a document of the window follows after.
+func (s *Service) scanRest(ctx context.Context, path string, from, to time.Time, after []any) (bool, error) {
+	if after == nil {
+		return false, nil
+	}
+	q := map[string]any{
+		"size":         1,
+		"query":        map[string]any{"range": map[string]any{"@timestamp": map[string]any{"gte": from.UTC().Format(time.RFC3339Nano), "lt": to.UTC().Format(time.RFC3339Nano)}}},
+		"sort":         []any{map[string]any{"@timestamp": map[string]any{"order": "asc", "unmapped_type": "date"}}, map[string]any{"client_request_id": map[string]any{"order": "asc", "unmapped_type": "keyword"}}},
+		"search_after": after,
+	}
+	n, _, err := s.scanPage(ctx, path, q, func(*Document) error { return nil })
+	return n > 0, err
 }
 
 // scanIndices are the exact monthly indices (UTC months) the window touches,

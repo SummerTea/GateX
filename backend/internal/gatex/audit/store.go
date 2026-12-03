@@ -35,7 +35,8 @@ type RunSettings struct {
 	MinScore int    `json:"min_score"`
 	Biggest  int    `json:"biggest"`
 	MaxDocs  int    `json:"max_docs"`
-	// Review: a model was set when the run was queued.
+	// Review: the run reviewed its candidates (a model was set when it was
+	// carried out), Model the one it asked.
 	Review bool `json:"review"`
 }
 
@@ -60,16 +61,19 @@ type Run struct {
 	DocsParsed      int64       `json:"docs_parsed"`
 	Sources         int         `json:"sources"`
 	Candidates      int         `json:"candidates"`
-	Reviewed        int         `json:"reviewed"`
-	Farming         int         `json:"farming"`
-	Suspicious      int         `json:"suspicious"`
-	Truncated       bool        `json:"truncated"`
-	Error           string      `json:"error"`
-	heartbeat       *time.Time
+	// Reviewed counts the sources the model judged; ReviewErrors those whose
+	// review failed (unreachable model, samples gone).
+	Reviewed     int    `json:"reviewed"`
+	ReviewErrors int    `json:"review_errors"`
+	Farming      int    `json:"farming"`
+	Suspicious   int    `json:"suspicious"`
+	Truncated    bool   `json:"truncated"`
+	Error        string `json:"error"`
+	heartbeat    *time.Time
 }
 
 const runCols = `id, status, trigger, window_start, window_end, created_by, created_at, started_at, finished_at, cancel_requested,
-settings, docs_read, docs_parsed, sources, candidates, reviewed, farming, suspicious, truncated, error, heartbeat_at`
+settings, docs_read, docs_parsed, sources, candidates, reviewed, review_errors, farming, suspicious, truncated, error, heartbeat_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -78,7 +82,7 @@ func scanRun(r scanner) (*Run, error) {
 	var settings []byte
 	if err := r.Scan(&run.ID, &run.Status, &run.Trigger, &run.WindowStart, &run.WindowEnd, &run.CreatedBy, &run.CreatedAt, &run.StartedAt,
 		&run.FinishedAt, &run.CancelRequested, &settings, &run.DocsRead, &run.DocsParsed, &run.Sources, &run.Candidates, &run.Reviewed,
-		&run.Farming, &run.Suspicious, &run.Truncated, &run.Error, &run.heartbeat); err != nil {
+		&run.ReviewErrors, &run.Farming, &run.Suspicious, &run.Truncated, &run.Error, &run.heartbeat); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(settings, &run.Settings)
@@ -234,18 +238,26 @@ WHERE id = (SELECT id FROM gatex_audit_runs WHERE status = 'queued' ORDER BY id 
 	return r, err
 }
 
-// Beat records progress and answers whether the run was asked to stop.
+// errLost: the run is no longer this worker's (failed stale meanwhile).
+var errLost = errors.New("audit: the run is no longer running")
+
+// Beat records progress and answers whether the run was asked to stop. A run
+// that is no longer running (failed stale) answers errLost.
 func (st *Store) Beat(ctx context.Context, id, read, parsed int64) (cancel bool, err error) {
 	err = st.db.QueryRowContext(ctx, `UPDATE gatex_audit_runs SET heartbeat_at = NOW(), docs_read = $2, docs_parsed = $3
-WHERE id = $1 RETURNING cancel_requested`, id, read, parsed).Scan(&cancel)
+WHERE id = $1 AND status = 'running' RETURNING cancel_requested`, id, read, parsed).Scan(&cancel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, errLost
+	}
 	return cancel, err
 }
 
-// FailStale fails the running runs whose worker stopped beating (an instance
-// that died or restarted).
-func (st *Store) FailStale(ctx context.Context, before time.Time, msg string) (int64, error) {
+// FailStale fails the running runs whose worker has not beaten for stale (an
+// instance that died or restarted), by the database's clock, the one the
+// beats are written with.
+func (st *Store) FailStale(ctx context.Context, stale time.Duration, msg string) (int64, error) {
 	res, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET status = 'failed', finished_at = NOW(), error = $2
-WHERE status = 'running' AND COALESCE(heartbeat_at, started_at, created_at) < $1`, before, msg)
+WHERE status = 'running' AND COALESCE(heartbeat_at, started_at, created_at) < NOW() - make_interval(secs => $1)`, stale.Seconds(), msg)
 	if err != nil {
 		return 0, err
 	}
@@ -263,29 +275,43 @@ type Outcome struct {
 	Error      string
 }
 
-// Finish records the end of a run; the review counts come from its sources.
+// Finish records the end of a running run (errLost when it is not running
+// any more: failed stale meanwhile, its outcome is not written over it); the
+// review counts come from its sources.
 func (st *Store) Finish(ctx context.Context, id int64, o Outcome) error {
-	_, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET status = $2, finished_at = NOW(), heartbeat_at = NOW(),
+	res, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET status = $2, finished_at = NOW(), heartbeat_at = NOW(),
   docs_read = $3, docs_parsed = $4, sources = $5, candidates = $6, truncated = $7, error = $8
-WHERE id = $1`, id, o.Status, o.DocsRead, o.DocsParsed, o.Sources, o.Candidates, o.Truncated, o.Error)
+WHERE id = $1 AND status = 'running'`, id, o.Status, o.DocsRead, o.DocsParsed, o.Sources, o.Candidates, o.Truncated, o.Error)
 	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errLost
 	}
 	return st.Recount(ctx, id)
 }
 
-// SetCounts records the source figures of a run before its reviews start.
-func (st *Store) SetCounts(ctx context.Context, id int64, read, parsed int64, sources, candidates int, truncated bool) error {
-	_, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET heartbeat_at = NOW(), docs_read = $2, docs_parsed = $3,
-  sources = $4, candidates = $5, truncated = $6 WHERE id = $1`, id, read, parsed, sources, candidates, truncated)
-	return err
+// SetCounts records the source figures of a running run before its reviews
+// start, and whether (and with which model) it reviews.
+func (st *Store) SetCounts(ctx context.Context, id int64, read, parsed int64, sources, candidates int, truncated bool, rs RunSettings) error {
+	raw, _ := json.Marshal(rs)
+	res, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET heartbeat_at = NOW(), docs_read = $2, docs_parsed = $3,
+  sources = $4, candidates = $5, truncated = $6, settings = $7 WHERE id = $1 AND status = 'running'`, id, read, parsed, sources, candidates, truncated, raw)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errLost
+	}
+	return nil
 }
 
 // Recount takes the review counts of a run from its sources.
 func (st *Store) Recount(ctx context.Context, id int64) error {
 	_, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs r SET
-  reviewed = c.reviewed, farming = c.farming, suspicious = c.suspicious
-FROM (SELECT COUNT(*) FILTER (WHERE verdict IS NOT NULL) AS reviewed,
+  reviewed = c.reviewed, review_errors = c.errors, farming = c.farming, suspicious = c.suspicious
+FROM (SELECT COUNT(*) FILTER (WHERE verdict IN ('farming', 'suspicious', 'legit')) AS reviewed,
+             COUNT(*) FILTER (WHERE verdict = 'error') AS errors,
              COUNT(*) FILTER (WHERE verdict = 'farming') AS farming,
              COUNT(*) FILTER (WHERE verdict = 'suspicious') AS suspicious
       FROM gatex_audit_sources WHERE run_id = $1) c

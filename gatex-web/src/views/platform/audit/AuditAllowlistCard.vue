@@ -33,12 +33,16 @@ const toast = useToast()
 const entries = ref<AuditAllowEntry[] | null>(null)
 const error = ref('')
 
+/** Reads may overlap (a mark while the first read is on its way): only the latest one's answer is shown. */
+let seq = 0
 async function load(): Promise<void> {
+  const mine = ++seq
   error.value = ''
   try {
-    entries.value = await listAuditAllowlist()
+    const list = await listAuditAllowlist()
+    if (mine === seq) entries.value = list
   } catch (e) {
-    error.value = t('usageAudit.allowlist.loadFailed', { message: errorMessage(e) })
+    if (mine === seq) error.value = t('usageAudit.allowlist.loadFailed', { message: errorMessage(e) })
   }
 }
 async function remove(fp: string): Promise<void> {

@@ -279,16 +279,47 @@ export function reviewMessages(src, picks) {
   ]
 }
 
-export function parseVerdict(text) {
-  const m = /\{[\s\S]*\}/.exec(String(text ?? ''))
-  if (!m) return { verdict: 'error', confidence: 0, reasons: ['模型未返回 JSON'] }
-  try {
-    const j = JSON.parse(m[0])
-    const verdict = ['farming', 'suspicious', 'legit'].includes(j.verdict) ? j.verdict : 'error'
-    return { verdict, confidence: Math.max(0, Math.min(1, Number(j.confidence) || 0)), reasons: (Array.isArray(j.reasons) ? j.reasons : []).map(String).slice(0, 3) }
-  } catch {
-    return { verdict: 'error', confidence: 0, reasons: ['模型返回的 JSON 无法解析'] }
+/** The balanced JSON object starting at s[i] (strings respected), or null. */
+function objectAt(s, i) {
+  let depth = 0
+  let str = false
+  let esc = false
+  for (let k = i; k < s.length; k++) {
+    const c = s[k]
+    if (str) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') str = false
+    } else if (c === '"') str = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return s.slice(i, k + 1)
   }
+  return null
+}
+
+/** The model's answer: a reasoning model's <think> left out, the last JSON object carrying a verdict. */
+export function parseVerdict(text) {
+  const s = String(text ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '')
+  let found = null
+  let braces = false
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '{') continue
+    braces = true
+    const raw = objectAt(s, i)
+    if (!raw) continue
+    try {
+      const j = JSON.parse(raw)
+      if (j && typeof j === 'object' && 'verdict' in j) {
+        found = j
+        i += raw.length - 1
+      }
+    } catch {
+      // not an object of its own: an inner one may be
+    }
+  }
+  if (!found) return { verdict: 'error', confidence: 0, reasons: [braces ? '模型返回的 JSON 无法解析' : '模型未返回 JSON'] }
+  const verdict = ['farming', 'suspicious', 'legit'].includes(found.verdict) ? found.verdict : 'error'
+  return { verdict, confidence: Math.max(0, Math.min(1, Number(found.confidence) || 0)), reasons: (Array.isArray(found.reasons) ? found.reasons : []).map(String).slice(0, 3) }
 }
 
 async function review(opts, src) {
@@ -296,7 +327,7 @@ async function review(opts, src) {
   const res = await fetch(`${opts.llmUrl.replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(process.env.LLM_API_KEY ? { authorization: `Bearer ${process.env.LLM_API_KEY}` } : {}) },
-    body: JSON.stringify({ model: opts.llmModel, temperature: 0, max_tokens: 400, messages: reviewMessages(src, picks) }),
+    body: JSON.stringify({ model: opts.llmModel, temperature: 0, max_tokens: 2048, messages: reviewMessages(src, picks) }),
     signal: AbortSignal.timeout(120000)
   })
   if (!res.ok) return { verdict: 'error', confidence: 0, reasons: [`模型接口 ${res.status}`], samples: picks.map((r) => r.id) }
@@ -482,6 +513,10 @@ async function selfTest() {
   assert(parseRequest(JSON.stringify({ input: 'hello', max_output_tokens: 10 })).lastUser === 'hello', 'responses input')
   assert(parseVerdict('结论：{"verdict":"farming","confidence":1.4,"reasons":["a","b","c","d"]}').confidence === 1, 'verdict clamp')
   assert(parseVerdict('nope').verdict === 'error', 'verdict error')
+  const thought = parseVerdict('<think>格式 {"verdict": ...}，草稿 {"verdict":"legit"}</think>\n{"note":"a}b"}\n```json\n{"verdict":"suspicious","confidence":0.6,"reasons":["x"]}\n```')
+  assert(thought.verdict === 'suspicious' && thought.confidence === 0.6, 'verdict after thinking')
+  assert(parseVerdict('{"verdict":"legit"} 改正：{"verdict":"farming"}').verdict === 'farming', 'the last verdict')
+  assert(parseVerdict('<think>{"verdict":"legit"}</think>没有结论').reasons[0] === '模型未返回 JSON', 'a verdict only thought')
   const msgs = reviewMessages(top, sample(top.rows, 3))
   assert(msgs[1].content.includes('越长越好') && msgs[1].content.length < 12000, 'review prompt carries the sample, bounded')
 

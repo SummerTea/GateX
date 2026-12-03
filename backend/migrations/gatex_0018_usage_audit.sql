@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS gatex_audit_runs (
   docs_parsed   BIGINT      NOT NULL DEFAULT 0,
   sources       INTEGER     NOT NULL DEFAULT 0,
   candidates    INTEGER     NOT NULL DEFAULT 0,
+  -- reviewed: sources the model judged; review_errors: sources whose review failed
   reviewed      INTEGER     NOT NULL DEFAULT 0,
+  review_errors INTEGER     NOT NULL DEFAULT 0,
   farming       INTEGER     NOT NULL DEFAULT 0,
   suspicious    INTEGER     NOT NULL DEFAULT 0,
   truncated     BOOLEAN     NOT NULL DEFAULT FALSE,

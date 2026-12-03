@@ -191,7 +191,8 @@ func TestRunEndToEnd(t *testing.T) {
 	require.Equal(t, []string{"模型调用失败：timeout"}, again.Reasons)
 	got, _ = s.GetRun(ctx, run.ID)
 	require.Equal(t, 0, got.Farming)
-	require.Equal(t, 1, got.Reviewed)
+	require.Equal(t, 0, got.Reviewed, "a failed review is no judgement")
+	require.Equal(t, 1, got.ReviewErrors)
 
 	_, err = s.ListSources(ctx, 9999, SourceFilter{Limit: 5})
 	require.ErrorIs(t, err, ErrNotFound)
@@ -210,9 +211,35 @@ func TestRunWithoutModelOnlyScores(t *testing.T) {
 	require.Equal(t, StatusDone, got.Status)
 	require.Equal(t, 2, got.Candidates, "the script scores, the agent is the biggest other")
 	require.Equal(t, 0, got.Reviewed)
+	require.False(t, got.Settings.Review)
 	require.Zero(t, rv.calls)
 	_, err = s.ReviewSource(ctx, run.ID, 1)
 	require.Error(t, err)
+
+	// Whether a run reviews is the settings' when it is carried out, and the
+	// run records it: queued without a model, carried out with one…
+	run2, _ := s.CreateRun(ctx, base, base.Add(24*time.Hour), 7)
+	require.False(t, run2.Settings.Review)
+	setModel(t, s, nil)
+	s.Tick(ctx)
+	got, _ = s.GetRun(ctx, run2.ID)
+	require.True(t, got.Settings.Review)
+	require.Equal(t, "qwen3", got.Settings.Model)
+	require.Equal(t, 2, got.Reviewed)
+	// …and the other way round.
+	run3, _ := s.CreateRun(ctx, base, base.Add(24*time.Hour), 7)
+	require.True(t, run3.Settings.Review)
+	set := mustSettings(t, s)
+	set.LLMModel = ""
+	_, err = s.SetSettings(ctx, Update{Settings: set})
+	require.NoError(t, err)
+	calls := rv.calls
+	s.Tick(ctx)
+	got, _ = s.GetRun(ctx, run3.ID)
+	require.Equal(t, StatusDone, got.Status)
+	require.False(t, got.Settings.Review)
+	require.Empty(t, got.Settings.Model)
+	require.Equal(t, calls, rv.calls)
 }
 
 func TestAllowlistKeepsAKnownSourceFromReview(t *testing.T) {
@@ -295,6 +322,27 @@ func TestRunCancelFailAndStale(t *testing.T) {
 	require.Equal(t, StatusFailed, c.Status)
 	require.Equal(t, staleMessage, c.Error)
 
+	// A run failed stale while its worker still works keeps the failure: the
+	// worker's beats, counts and end are refused, and it stops.
+	run5, _ := s.CreateRun(ctx, base, base.Add(24*time.Hour), 7)
+	scan.onPage = func(read int) {
+		if read == 10 {
+			_, _ = s.store.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET status = 'failed', error = 'stale' WHERE id = $1`, run5.ID)
+		}
+	}
+	s.Tick(ctx)
+	scan.onPage = nil
+	c, _ = s.GetRun(ctx, run5.ID)
+	require.Equal(t, StatusFailed, c.Status)
+	require.Equal(t, "stale", c.Error)
+	require.Zero(t, c.Sources, "nothing of the scan is written over it")
+	_, err = s.store.Beat(ctx, run5.ID, 1, 1)
+	require.ErrorIs(t, err, errLost)
+	require.ErrorIs(t, s.store.SetCounts(ctx, run5.ID, 1, 1, 1, 1, false, RunSettings{}), errLost)
+	require.ErrorIs(t, s.store.Finish(ctx, run5.ID, Outcome{Status: StatusDone}), errLost)
+	c, _ = s.GetRun(ctx, run5.ID)
+	require.Equal(t, StatusFailed, c.Status)
+
 	// Bad windows, and the request log off.
 	for _, w := range [][2]time.Time{{base, base}, {base, base.Add(32 * 24 * time.Hour)}, {time.Now(), time.Now().Add(time.Hour)}} {
 		_, err := s.CreateRun(ctx, w[0], w[1], 7)
@@ -305,10 +353,10 @@ func TestRunCancelFailAndStale(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 	list, err := off.ListRuns(ctx, 10, 0)
 	require.NoError(t, err)
-	require.Len(t, list, 4, "past runs stay readable")
+	require.Len(t, list, 5, "past runs stay readable")
 	older, err := off.ListRuns(ctx, 10, list[1].ID)
 	require.NoError(t, err)
-	require.Len(t, older, 2)
+	require.Len(t, older, 3)
 }
 
 func TestScheduleQueuesYesterdayOnce(t *testing.T) {
@@ -358,14 +406,35 @@ func TestSettingsStoreKeepsTheKey(t *testing.T) {
 	v, _ = s.SetSettings(ctx, Update{Settings: set, APIKey: &empty})
 	require.False(t, v.LLMAPIKeySet)
 
-	// TestModel: the form's model with the stored key unless one is typed.
+	// TestModel: the form's model with the key Set would store: the stored one
+	// while the address keeps its host, the typed one, none when cleared.
 	setModel(t, s, nil)
+	require.NoError(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "HTTP://LLM.internal/v2", LLMModel: "m2"}}))
+	require.Equal(t, LLM{BaseURL: "HTTP://LLM.internal/v2", Model: "m2", APIKey: "sk-audit"}, rv.llm[len(rv.llm)-1])
 	require.NoError(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "http://other/v1", LLMModel: "m2"}}))
-	require.Equal(t, LLM{BaseURL: "http://other/v1", Model: "m2", APIKey: "sk-audit"}, rv.llm[len(rv.llm)-1])
+	require.Empty(t, rv.llm[len(rv.llm)-1].APIKey, "the stored key never goes to another host")
+	require.NoError(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "https://llm.internal/v1", LLMModel: "m2"}}))
+	require.Empty(t, rv.llm[len(rv.llm)-1].APIKey, "nor to another scheme")
+	require.NoError(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "http://llm.internal/v1", LLMModel: "m2"}, APIKey: &empty}))
+	require.Empty(t, rv.llm[len(rv.llm)-1].APIKey, "a cleared key is not sent")
 	typed := "sk-typed"
 	require.NoError(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "http://other/v1", LLMModel: "m2"}, APIKey: &typed}))
 	require.Equal(t, "sk-typed", rv.llm[len(rv.llm)-1].APIKey)
 	require.Equal(t, "sk-audit", mustSettings(t, s).LLMAPIKey, "a test writes nothing")
+
+	// Saving another host drops the stored key unless one is typed with it.
+	moved := mustSettings(t, s)
+	moved.LLMBaseURL = "http://other/v1"
+	v, err = s.SetSettings(ctx, Update{Settings: moved})
+	require.NoError(t, err)
+	require.False(t, v.LLMAPIKeySet)
+	v, err = s.SetSettings(ctx, Update{Settings: moved, APIKey: &typed})
+	require.NoError(t, err)
+	require.True(t, v.LLMAPIKeySet)
+	moved.LLMBaseURL = "http://other/v1/"
+	_, err = s.SetSettings(ctx, Update{Settings: moved})
+	require.NoError(t, err)
+	require.Equal(t, "sk-typed", mustSettings(t, s).LLMAPIKey, "the same host keeps it")
 	rv.fail = errors.New("down")
 	require.Error(t, s.TestModel(ctx, Update{Settings: Settings{LLMBaseURL: "http://other/v1", LLMModel: "m2"}}))
 	require.ErrorIs(t, s.TestModel(ctx, Update{Settings: Settings{}}), ErrNotReviewable)

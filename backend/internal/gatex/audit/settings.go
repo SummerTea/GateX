@@ -124,6 +124,16 @@ func (s *Settings) normalize() error {
 	return nil
 }
 
+// sameOrigin: two model addresses name the same scheme and host. A stored key
+// goes only to the origin it was saved for: an address moved to another host
+// does not take the key along unless it is typed again.
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && ua.Host != "" &&
+		strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 // SettingsStore keeps the settings in upstream's settings table.
 type SettingsStore struct{ db *sql.DB }
 
@@ -152,7 +162,9 @@ func (st *SettingsStore) Get(ctx context.Context) (Settings, error) {
 	return s, nil
 }
 
-// Set writes the settings (normalized first) and returns them.
+// Set writes the settings (normalized first) and returns them. The key is
+// the one given ("" clears it), else the stored one while the address keeps
+// its origin (sameOrigin).
 func (st *SettingsStore) Set(ctx context.Context, u Update) (Settings, error) {
 	s := u.Settings
 	if err := s.normalize(); err != nil {
@@ -162,7 +174,10 @@ func (st *SettingsStore) Set(ctx context.Context, u Update) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s.LLMAPIKey = old.LLMAPIKey
+	s.LLMAPIKey = "" // the key comes from u.APIKey or the stored one only
+	if sameOrigin(old.LLMBaseURL, s.LLMBaseURL) {
+		s.LLMAPIKey = old.LLMAPIKey
+	}
 	if u.APIKey != nil {
 		k := strings.TrimSpace(*u.APIKey)
 		if len(k) > maxKeyLen || strings.ContainsAny(k, "\r\n") {

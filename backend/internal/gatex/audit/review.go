@@ -88,12 +88,40 @@ func ReviewMessages(s *Source, picks []Excerpt) []Message {
 	}
 }
 
-var jsonObject = regexp.MustCompile(`(?s)\{.*\}`)
+// thinkBlock is a reasoning model's thinking, written before its answer.
+var thinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
+
+// verdictObject is the last JSON object of text (thinking left out) that
+// carries a verdict: a reasoning model may quote braces, or a draft, before
+// its answer.
+func verdictObject(text string) (obj string, braces bool) {
+	text = thinkBlock.ReplaceAllString(text, "")
+	for i := 0; i < len(text); i++ {
+		if text[i] != '{' {
+			continue
+		}
+		braces = true
+		dec := json.NewDecoder(strings.NewReader(text[i:]))
+		var m map[string]json.RawMessage
+		if dec.Decode(&m) != nil {
+			continue
+		}
+		if _, ok := m["verdict"]; ok {
+			end := i + int(dec.InputOffset())
+			obj = text[i:end]
+			i = end - 1
+		}
+	}
+	return obj, braces
+}
 
 // ParseVerdict reads the model's answer; anything else is VerdictError.
 func ParseVerdict(text string) Verdict {
-	m := jsonObject.FindString(text)
+	m, braces := verdictObject(text)
 	if m == "" {
+		if braces {
+			return Verdict{Verdict: VerdictError, Reasons: []string{"模型返回的 JSON 无法解析"}}
+		}
 		return Verdict{Verdict: VerdictError, Reasons: []string{"模型未返回 JSON"}}
 	}
 	var j struct {
@@ -195,9 +223,13 @@ func (l LLM) Chat(ctx context.Context, msgs []Message, maxTokens int) (string, e
 	return out.Choices[0].Message.Content, nil
 }
 
+// reviewMaxTokens bounds the review answer.
+const reviewMaxTokens = 2048
+
 // Review asks the model about a source.
 func (l LLM) Review(ctx context.Context, s *Source, picks []Excerpt) (Verdict, error) {
-	text, err := l.Chat(ctx, ReviewMessages(s, picks), 400)
+	// Room for a reasoning model's thinking before the JSON.
+	text, err := l.Chat(ctx, ReviewMessages(s, picks), reviewMaxTokens)
 	if err != nil {
 		return Verdict{}, err
 	}

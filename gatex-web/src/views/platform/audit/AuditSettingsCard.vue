@@ -12,8 +12,8 @@
           type="password"
           class="md:col-span-2"
           :label="t('usageAudit.settings.llmKey')"
-          :placeholder="current.llm_api_key_set ? t('usageAudit.settings.llmKeyKeep') : t('usageAudit.settings.llmKeyNone')"
-          :hint="current.llm_api_key_set ? t('usageAudit.settings.llmKeySet') : undefined"
+          :placeholder="keyKept ? t('usageAudit.settings.llmKeyKeep') : t('usageAudit.settings.llmKeyNone')"
+          :hint="keyDropped ? t('usageAudit.settings.llmKeyMoved') : current.llm_api_key_set ? t('usageAudit.settings.llmKeySet') : undefined"
           autocomplete="new-password"
           data-test="audit-llm-key"
         />
@@ -51,7 +51,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
-import { setUsageAuditSettings, testUsageAuditModel, type UsageAuditSettings, type UsageAuditSettingsInput, type UsageAuditState } from '@/api/usageAudit'
+import { sameOrigin, setUsageAuditSettings, testUsageAuditModel, type UsageAuditSettings, type UsageAuditSettingsInput, type UsageAuditState } from '@/api/usageAudit'
 import { GxButton, GxInput, GxSelect, GxToggle, useToast } from '@/components/base'
 import { CardHeader } from '@/components/house'
 
@@ -59,7 +59,8 @@ import { CardHeader } from '@/components/house'
  * The audit's settings (PUT /gatex/admin/usage-audit/settings): the private OpenAI-compatible model (its address,
  * name and key; the key is write-only: left empty it stays, 清除 removes it), how many requests of a source it is
  * shown, which sources it reviews (the top ones scoring at least the minimum, and the biggest), the cap of requests a
- * run reads, and the daily run of the day before. 测试模型 tries the form's model without saving.
+ * run reads, and the daily run of the day before. 测试模型 tries the form's model without saving. The stored key goes
+ * only to the scheme and host it was saved with: an address moved elsewhere drops it unless a new one is typed.
  */
 const props = defineProps<{ current: UsageAuditSettings }>()
 const emit = defineEmits<{ (e: 'saved', state: UsageAuditState): void }>()
@@ -92,6 +93,11 @@ function fill(s: UsageAuditSettings): void {
   refused.value = ''
 }
 watch(() => props.current, fill, { immediate: true })
+
+/** The stored key stays with the address in the form (same scheme and host, nothing typed, not cleared). */
+const keyKept = computed(() => props.current.llm_api_key_set && !draft.clearKey && sameOrigin(props.current.llm_base_url, draft.llm_base_url))
+/** The address moved to another host: the stored key will not go with it. */
+const keyDropped = computed(() => props.current.llm_api_key_set && !draft.clearKey && !draft.llm_api_key.trim() && !keyKept.value)
 
 const hourOptions = Array.from({ length: 24 }, (_x, h) => ({ value: h, label: `${String(h).padStart(2, '0')}:00` }))
 

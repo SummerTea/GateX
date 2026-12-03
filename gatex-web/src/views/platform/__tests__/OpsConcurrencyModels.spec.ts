@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { getCatalogServing } from '@/api/catalogServing'
 import { setMockFault } from '@/api/mock'
+import { mockServingSeed, setMockServing } from '@/api/mock/platformData'
 import OpsView from '../OpsView.vue'
 import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -121,21 +122,22 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     ])
     // The shared account says so, and why its figures repeat.
     const shared = providerEls('gpt-5')[0].querySelector('[data-test=ops-conc-shared]')!
-    expect(shared.getAttribute('title')).toBe('该账号同时服务 3 个模型：账号的并发和排队是这些模型合计，在每个模型下显示的都是同一组数字')
+    expect(shared.getAttribute('title')).toBe('该账号列在 3 个模型下：账号的并发和排队是它上面所有模型合计，在每个模型下显示的都是同一组数字')
     expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-account]')!.getAttribute('title')).toBe('账号整体的并发和排队：该账号上所有模型合计')
 
     click(toggle('deepseek-v4.1-flash-1017'))
     await waitFor(() => providers('deepseek-v4.1-flash-1017').length === 2)
+    // deepseek-official is also glm-5.3's (disabled) source: listed under two models.
     expect(providers('deepseek-v4.1-flash-1017')).toEqual([
-      'deepseek-official DeepSeek 可用 本模型在途 0 账号并发 0 / 16 · 排队 0',
+      'deepseek-official DeepSeek 可用 本模型在途 0 账号并发 0 / 16 · 排队 0 2 个模型共用',
       'siliconflow-pool 硅基流动 可用 本模型在途 0 账号并发 8 / 20 · 排队 0 3 个模型共用'
     ])
-    // glm-5.3: a private deployment, the shared pool, and its disabled source last.
+    // glm-5.3: a private deployment, the shared pool, and its disabled source last (dimmed: nothing on it).
     click(toggle('glm-5.3'))
     await waitFor(() => providers('glm-5.3').length === 3)
     expect(providers('glm-5.3')[0]).toBe('glm-selfhost 私有部署 可用 本模型在途 0 账号并发 0 / 8 · 排队 0 2 个模型共用')
-    expect(providers('glm-5.3')[2]).toContain('deepseek-official')
-    expect(providers('glm-5.3')[2]).toContain('来源未启用')
+    expect(providers('glm-5.3')[2]).toBe('deepseek-official DeepSeek 来源未启用 本模型在途 0 账号并发 0 / 16 · 排队 0 2 个模型共用')
+    expect(providerEls('glm-5.3')[2].classList.contains('opacity-60')).toBe(true)
     expect(providerEls('glm-5.3')[0].querySelector('[title]')!.getAttribute('title')).toBe('glm-selfhost，上游模型 glm-5.3')
 
     // A refresh keeps what is open, and asks the catalog and the in-flight requests at once (the group is known).
@@ -147,6 +149,37 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(providers('glm-5.3')).toHaveLength(3)
     click(toggle('gpt-5'))
     await waitFor(() => providers('gpt-5').length === 0)
+  })
+
+  it('the model\'s requests on an account that is not its source are listed too, so the rows add up to the model', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      s.models.find((m) => m.code === 'gpt-5')!.sources.splice(1, 1)
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/1')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')).toEqual([
+      'siliconflow-pool 硅基流动 可用 本模型在途 6 账号并发 8 / 20 · 排队 0 3 个模型共用',
+      'azure-openai 非目录来源 本模型在途 1 账号并发 1 / 10 · 排队 1'
+    ])
+    expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')).toContain('不是该模型在模型目录里的来源')
+  })
+
+  it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      s.models.find((m) => m.code === 'gpt-5')!.sources[1].enabled = false
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/1')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')[1]).toBe('azure-openai Azure OpenAI 来源未启用 本模型在途 1 账号并发 1 / 10 · 排队 1')
+    expect(providerEls('gpt-5')[1].classList.contains('opacity-60')).toBe(false)
   })
 
   it('the public group under another platform lists that platform\'s models; what waits for a slot is marked', async () => {

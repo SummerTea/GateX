@@ -57,7 +57,7 @@
                 <GxTag v-if="m.pending === 'delist'" tone="warning">{{ t('ops.conc.delisting') }}</GxTag>
               </div>
               <ul v-if="isOpen(m.code)" :id="`ops-conc-providers-${m.id}`" class="ml-2 mt-2 space-y-2 border-l border-border pl-3" data-test="ops-conc-provider-list">
-                <li v-for="p in m.providers" :key="p.accountId" :class="!p.enabled && 'opacity-60'" data-test="ops-conc-provider">
+                <li v-for="p in m.providers" :key="p.accountId" :class="p.kind === 'off' && !p.inflight && 'opacity-60'" data-test="ops-conc-provider">
                   <div class="flex items-center justify-between gap-2">
                     <span class="min-w-0 truncate text-body text-fg" :title="p.title">
                       {{ p.name }} <span v-if="p.vendor" class="ml-0.5 text-caption text-fg-muted">{{ p.vendor }}</span>
@@ -65,7 +65,7 @@
                     <GxTag v-if="p.tag" :tone="p.tag.tone" :title="p.tag.title" class="shrink-0" data-test="ops-conc-provider-state">{{ p.tag.text }}</GxTag>
                   </div>
                   <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
-                    <span :class="['tabular-nums', p.inflight ? 'text-fg' : 'text-fg-muted']" data-test="ops-conc-provider-live">{{ t('ops.conc.modelInflight', { n: orDash(p.inflight) }) }}</span>
+                    <span :class="['tabular-nums', p.inflight ? 'text-fg' : 'text-fg-muted']" :title="t('ops.conc.modelInflightHint')" data-test="ops-conc-provider-live">{{ t('ops.conc.modelInflight', { n: orDash(p.inflight) }) }}</span>
                     <!-- The account's own figures (every model on it): the same under each model it serves. -->
                     <span class="tabular-nums text-fg-muted" :title="p.shared > 1 ? t('ops.conc.sharedHint', { n: p.shared }) : t('ops.conc.accountWide')" data-test="ops-conc-provider-account">
                       {{ t('ops.conc.accountLoad', { used: orDash(p.used), max: orDash(p.max) }) }} · {{ t('ops.conc.waiting', { n: orDash(p.waiting) }) }}
@@ -121,6 +121,7 @@ import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { getCatalogServing, type CatalogServing, type ServingSource } from '@/api/catalogServing'
 import { getLiveDashboard, type LiveDashboard, type LiveModel } from '@/api/dashboardAdmin'
+import { liveOnlyAccounts } from '@/views/dashboard/liveMetrics'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsAvailability, getOpsConcurrency, getOpsUserConcurrency, type OpsAvailability, type OpsConcurrency, type OpsUserConcurrency } from '@/api/ops'
 import { platformLabel } from '@/api/limits'
@@ -147,8 +148,11 @@ import { useOpsPeople } from './people'
  *   slot now, and how many of them are on each provider (cluster wide; a model without requests reads 0);
  * - upstream's concurrency and availability of the group's accounts: each provider account's slots in use, its
  *   limit and its queue (the whole account: the same under every model it serves) and whether it can take requests.
- * A model has no load percentage: the limits are the accounts'. Which group is the public one is known from the
- * catalog read; until then a group is read as accounts, and the in-flight requests are only asked for there.
+ * A model has no load percentage: the limits are the accounts'. Its providers are its catalog sources (the disabled
+ * ones listed last: an account still in the group with the code in its mapping can still be routed to) and any other
+ * account its requests are on now, so the in-flight figures of the rows add up to the model's (less what waits for
+ * an account). Which group is the public one is known from the catalog read; until then a group is read as accounts,
+ * and the in-flight requests are only asked for there.
  */
 const props = defineProps<{ platform: string; groupId: number | null; refreshToken: number }>()
 const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'selectGroup', id: number): void; (e: 'refused'): void }>()
@@ -444,10 +448,15 @@ interface Tag {
 
 interface ProviderRow {
   accountId: number
+  /**
+   * source: an enabled catalog source (a provider of the model); off: a disabled one (still listed: an account that
+   * stays in the group with the code in its mapping can still be routed to); extra: not a source, but the model's
+   * requests are in flight on it now (the in-flight figures of the rows then add up to the model's).
+   */
+  kind: 'source' | 'off' | 'extra'
   name: string
   vendor: string
   title: string
-  enabled: boolean
   available: boolean
   /** This model's requests in flight on the account; null: the in-flight read is missing. */
   inflight: number | null
@@ -457,7 +466,7 @@ interface ProviderRow {
   waiting: number | null
   /** Null: the availability read is missing. */
   tag: Tag | null
-  /** How many models of the group the account serves (enabled sources). */
+  /** Under how many models of the group the account is listed (its figures are the same under each). */
   shared: number
 }
 
@@ -481,56 +490,74 @@ function stateTag(s: AccountState): Tag {
   return { tone: 'neutral', text: t('ops.conc.unavailable') }
 }
 
-function providerRow(x: ServingSource, l: LiveModel | undefined, shared: number): ProviderRow {
-  const key = String(x.account_id)
+/** One account under one model: a catalog source, or an account the model's requests are on now (`extra`). */
+function providerRow(a: { id: number; name: string; vendor: string; upstream: string; kind: ProviderRow['kind'] }, l: LiveModel | undefined): ProviderRow {
+  const key = String(a.id)
   const load = conc.value ? conc.value.account?.[key] : undefined
   const av = avail.value ? avail.value.account?.[key] : undefined
-  const name = x.account_name || `#${x.account_id}`
+  const name = a.name || `#${a.id}`
   let tag: Tag | null = null
-  if (!x.enabled) tag = { tone: 'neutral', text: t('ops.conc.sourceOff') }
-  else if (!x.account_name) tag = { tone: 'danger', text: t('ops.conc.accountGone') }
+  if (a.kind === 'off') tag = { tone: 'neutral', text: t('ops.conc.sourceOff'), title: t('ops.conc.sourceOffHint') }
+  else if (a.kind === 'extra') tag = { tone: 'neutral', text: t('ops.conc.extraSource'), title: t('ops.conc.extraSourceHint') }
+  else if (!a.name) tag = { tone: 'danger', text: t('ops.conc.accountGone') }
   else if (avail.value) tag = av ? stateTag(stateOf(av)) : { tone: 'neutral', text: t('ops.conc.notInGroup') }
   const known = (v: number | undefined): number | null => (conc.value && load ? num(v) : null)
   return {
-    accountId: x.account_id,
+    accountId: a.id,
+    kind: a.kind,
     name,
-    vendor: x.provider_kind === 'self_hosted' ? t('ops.conc.selfHosted') : x.vendor_name,
-    title: t('ops.conc.upstreamModel', { name, upstream: x.upstream_model }),
-    enabled: x.enabled,
-    available: x.enabled && !!x.account_name && !!av?.is_available,
-    inflight: live.value ? num(l?.accounts.find((acc) => acc.account_id === x.account_id)?.counts.in_flight) : null,
+    vendor: a.vendor,
+    title: a.upstream ? t('ops.conc.upstreamModel', { name, upstream: a.upstream }) : name,
+    available: a.kind === 'source' && !!a.name && !!av?.is_available,
+    inflight: live.value ? num(l?.accounts.find((acc) => acc.account_id === a.id)?.counts.in_flight) : null,
     used: known(load?.current_in_use),
     max: known(load?.max_capacity),
     waiting: known(load?.waiting_in_queue),
     tag,
-    shared
+    shared: 0
   }
 }
+
+const sourceOf = (x: ServingSource) => ({
+  id: x.account_id,
+  name: x.account_name,
+  vendor: x.provider_kind === 'self_hosted' ? t('ops.conc.selfHosted') : x.vendor_name,
+  upstream: x.upstream_model,
+  kind: x.enabled ? ('source' as const) : ('off' as const)
+})
 
 const models = computed<ModelRow[]>(() => {
   const s = serving.value
   if (!s || dimension.value !== 'model') return []
   const inflight = new Map((live.value?.models ?? []).map((m) => [m.model, m]))
-  const servedBy = new Map<number, number>()
-  for (const m of s.models) for (const x of m.sources) if (x.enabled) servedBy.set(x.account_id, (servedBy.get(x.account_id) ?? 0) + 1)
-  return s.models
+  const all = s.models.map((m): ModelRow & { platform: string } => {
+    const l = inflight.get(m.code)
+    const sources = m.sources.map((x) => providerRow(sourceOf(x), l))
+    // The model's requests on an account that is not one of its sources (requests not yet on an account are 排队).
+    const extra = liveOnlyAccounts(live.value, m.code, m.sources.map((x) => x.account_id)).map((acc) =>
+      providerRow({ id: acc.account_id, name: conc.value?.account?.[String(acc.account_id)]?.account_name || acc.name, vendor: '', upstream: '', kind: 'extra' }, l)
+    )
+    // The catalog's order (the order the sources were added), then the extra accounts, the disabled sources last.
+    const providers = [...sources.filter((p) => p.kind === 'source'), ...extra, ...sources.filter((p) => p.kind === 'off')]
+    const on = providers.filter((p) => p.kind === 'source')
+    return {
+      id: m.id,
+      code: m.code,
+      platform: m.platform,
+      title: m.display_name && m.display_name !== m.code ? `${m.code} · ${m.display_name}` : m.code,
+      pending: m.pending_action,
+      inflight: live.value ? num(l?.counts.in_flight) : null,
+      queued: live.value ? num(l?.counts.queued) : null,
+      availability: avail.value ? t('ops.conc.providers', { a: on.filter((p) => p.available).length, n: on.length }) : t('ops.conc.providerCount', { n: on.length }),
+      providers
+    }
+  })
+  // An account listed under several models shows the same account figures under each: say under how many.
+  const listed = new Map<number, number>()
+  for (const m of all) for (const p of m.providers) listed.set(p.accountId, (listed.get(p.accountId) ?? 0) + 1)
+  for (const m of all) for (const p of m.providers) p.shared = listed.get(p.accountId) ?? 0
+  return all
     .filter((m) => !props.platform || m.platform === props.platform)
-    .map((m): ModelRow => {
-      const l = inflight.get(m.code)
-      // Catalog order (the order the sources were added), the disabled ones last.
-      const providers = m.sources.map((x) => providerRow(x, l, servedBy.get(x.account_id) ?? 0)).sort((p, q) => Number(q.enabled) - Number(p.enabled))
-      const on = providers.filter((p) => p.enabled)
-      return {
-        id: m.id,
-        code: m.code,
-        title: m.display_name && m.display_name !== m.code ? `${m.code} · ${m.display_name}` : m.code,
-        pending: m.pending_action,
-        inflight: live.value ? num(l?.counts.in_flight) : null,
-        queued: live.value ? num(l?.counts.queued) : null,
-        availability: avail.value ? t('ops.conc.providers', { a: on.filter((p) => p.available).length, n: on.length }) : t('ops.conc.providerCount', { n: on.length }),
-        providers
-      }
-    })
     .sort((x, y) => num(y.queued) - num(x.queued) || num(y.inflight) - num(x.inflight) || x.code.localeCompare(y.code))
 })
 

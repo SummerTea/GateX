@@ -17,7 +17,7 @@
  *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
 import { dayText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
-import { activeMembers, errorDays, modelProviders, providerDetail } from './providersData'
+import { activeMembers, errorDays, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
@@ -227,6 +227,15 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       return { trend, start_date: q(c).start_date, end_date: q(c).end_date, granularity: hourly ? 'hour' : 'day' }
     },
 
+    /** GateX: the requests in flight now (handlers_live.go); never cached, no time range. */
+    'GET /gatex/admin/dashboard/live': (c) => {
+      admin(c)
+      const raw = q(c).window_minutes
+      const w = raw === undefined || raw === '' ? 5 : Number(raw)
+      if (!Number.isInteger(w) || w < 1 || w > 60) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'window_minutes must be 1..60')
+      return liveDashboard(String(q(c).model ?? '').trim(), w)
+    },
+
     'GET /gatex/admin/dashboard/latency-summary': (c) => {
       const { start, end, zone } = gatexWindow(c)
       const list = rows(start, end, zone).filter((r) => matches(r, filterOf(c)))
@@ -236,7 +245,11 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         ttft: statsOf(list.map((r) => r.ttft), false, 'ms'),
         tpot: statsOf(sample.map((r) => (r.duration - r.ttft) / r.output), false, 'ms'),
         duration: statsOf(list.map((r) => r.duration), false, 'ms'),
-        tokens_per_second: statsOf(sample.map((r) => (r.output * 1000) / (r.duration - r.ttft)), true, 'rate')
+        tokens_per_second: statsOf(sample.map((r) => (r.output * 1000) / (r.duration - r.ttft)), true, 'rate'),
+        requests: list.length,
+        stream_requests: list.filter((r) => r.stream).length,
+        ttft_censored: 0,
+        incomplete: 0
       }
     },
 

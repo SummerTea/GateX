@@ -26,6 +26,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/grants"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/live"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logmirror"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
@@ -232,6 +233,12 @@ type Module struct {
 	// atomic load per request while it is off). nil in unit tests.
 	logMirror *logmirror.Mirror
 
+	// live tracks the gateway requests in flight (always built by New, its tap
+	// always installed); liveCluster publishes them to Redis and merges every
+	// instance's for /admin/dashboard/live. nil in unit tests.
+	live        *live.Tracker
+	liveCluster *live.Cluster
+
 	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
 	sysSettings *syssettings.Service
 
@@ -381,7 +388,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	if o.LogMirrorPoll > 0 {
 		m.logMirror.SetPollInterval(o.LogMirrorPoll)
 	}
-	m.api, err = httpapi.New(httpapi.Deps{LogMirror: m.logMirror, Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
+	m.live = live.NewTracker()
+	m.liveCluster = live.NewCluster(m.live, d.Redis, o.Logger)
+	m.api, err = httpapi.New(httpapi.Deps{Live: m.liveCluster, LogMirror: m.logMirror, Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
@@ -396,9 +405,10 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		return nil, err
 	}
 	m.logPreflight(ctx)
-	// The request log, the log mirror and the rate limits belong to the
-	// gateway, not to the team system: they run even when the team endpoints
-	// are unavailable.
+	// The live tracker, the request log, the log mirror and the rate limits
+	// belong to the gateway, not to the team system: they run even when the
+	// team endpoints are unavailable.
+	m.startLive()
 	m.startLogMirror(ctx)
 	m.startRequestLog()
 	m.startRateLimits(ctx)
@@ -644,6 +654,7 @@ func (m *Module) Stop(ctx context.Context) {
 		}
 		m.stopRequestLog(ctx)
 		m.stopLogMirror(ctx)
+		m.liveCluster.Stop(ctx)
 		m.stopRateLimits(ctx)
 		m.Grants.Stop(ctx)
 	})
@@ -702,13 +713,26 @@ func (m *Module) startLogMirror(ctx context.Context) {
 	m.installGatewayTap()
 }
 
+// startLive starts publishing the in-flight requests and installs the
+// tracker's gateway tap. Like the other taps it must run before the gateway
+// routes are registered.
+func (m *Module) startLive() {
+	if m.live == nil {
+		return
+	}
+	m.liveCluster.Start()
+	m.installGatewayTap()
+}
+
 // installGatewayTap installs the composition of the gateway taps that run:
-// the log mirror outermost, the request log inside it. Each tap passes the
-// request, the answer and its flushing through unchanged, so the order only
-// decides which one starts its clock first. With neither, no tap is installed.
+// the live tracker outermost (a request is in flight from the moment it
+// reaches the gateway), then the log mirror, the request log inside it. Each
+// tap passes the request, the answer and its flushing through unchanged, so
+// the order only decides which one starts its clock first. With none, no tap
+// is installed.
 func (m *Module) installGatewayTap() {
-	rl, mirror := m.reqlog, m.logMirror
-	if rl == nil && mirror == nil {
+	tracker, rl, mirror := m.live, m.reqlog, m.logMirror
+	if tracker == nil && rl == nil && mirror == nil {
 		servermiddleware.SetGatexGatewayTap(nil)
 		return
 	}
@@ -719,6 +743,9 @@ func (m *Module) installGatewayTap() {
 		}
 		if mirror != nil {
 			h = mirror.Tap(h)
+		}
+		if tracker != nil {
+			h = tracker.Tap(h)
 		}
 		return h
 	})

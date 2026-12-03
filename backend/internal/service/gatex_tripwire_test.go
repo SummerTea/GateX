@@ -452,7 +452,11 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/gateway_usage_billing.go":  2,
 		"internal/handler/gateway_handler.go":        1,
 		"internal/handler/openai_gateway_handler.go": 3, // + the member model grants on a WebSocket session's later turns
-		"internal/handler/ops_error_logger.go":       1,
+		"internal/handler/ops_error_logger.go":       3, // + the live in-flight tracker's model/stream and account notes
+		// Stream truth (gatex_stream_truth.go): the first token is the first output frame, and a stream
+		// the upstream left silent until the client gave up is an upstream failure, not a success.
+		"internal/service/openai_gateway_chat_completions_raw.go": 3,
+		"internal/service/openai_stream_read_error.go":            1,
 		// Gateway chains: the request-log tap and the member model grants around the group allowlist.
 		"internal/server/routes/gateway.go": 2,
 	}

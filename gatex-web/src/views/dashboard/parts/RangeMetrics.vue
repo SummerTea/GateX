@@ -47,6 +47,7 @@
       <template #hint>
         <p v-if="latencyRowsList.length === 0" data-test="dash-latency-none">{{ t('dash.range.noStream') }}</p>
         <PercentileGrid v-else :rows="latencyRowsList" />
+        <p v-if="population" class="mt-1 tabular-nums" data-test="dash-latency-population">{{ population }}</p>
         <p v-if="cmp?.latency" class="mt-1 tabular-nums" data-test="dash-cmp-latency">{{ cmp.latency }}</p>
       </template>
     </GxStatCard>
@@ -92,12 +93,11 @@ const cmp = computed(() => {
   const label = t(`dash.cmp.${p.label}`)
   const c = props.tokens.data
   const l = props.latency.data
-  const per = (n: number | undefined): number => n ?? 0
   const avg = (v: number | null | undefined): number => (typeof v === 'number' && v > 0 ? v : Number.NaN)
   return {
     tokens: p.tokens && c ? percentChangeHint(c.total, p.tokens.total, label, formatCompact, t) : '',
     requests: p.tokens && c ? percentChangeHint(c.requests, p.tokens.requests, label, formatNumber, t) : '',
-    sequence: p.tokens && c ? pairChangeHint([per(c.isl), per(c.osl)], [per(p.tokens.isl), per(p.tokens.osl)], label, formatCompact, t) : '',
+    sequence: p.tokens && c ? pairChangeHint(withUsage(c, l), withUsage(p.tokens, p.latency), label, formatCompact, t) : '',
     cache: p.tokens && c ? rateChangeHint(c.cacheHitRate, p.tokens.cacheHitRate, p.tokens.requests, label, t) : '',
     latency: p.latency && l ? pairChangeHint([avg(l.ttft.avg_ms), avg(l.tpot.avg_ms)], [avg(p.latency.ttft.avg_ms), avg(p.latency.tpot.avg_ms)], label, [msText, tpotText], t) : ''
   }
@@ -108,9 +108,34 @@ const tokenRows = computed(() => {
   // The whole input (cache included) and the output; they add up to the total, which is the headline.
   return d ? [{ label: t('dash.range.input'), value: d.totalInput }, { label: t('dash.range.output'), value: d.output }] : []
 })
+/**
+ * ISL / OSL per request that reported usage: the window's requests less the streams cut before their final chunk (the
+ * latency summary's `incomplete`, of the same rows). Such a stream has no tokens; counting it would shrink both, and
+ * hide exactly the requests that failed. Without the summary yet: per request.
+ */
+function withUsage(d: TokenTotals, l: LatencySummary | null | undefined): [number, number] {
+  const n = d.requests - (l?.incomplete ?? 0)
+  if (n <= 0) return [d.isl ?? 0, d.osl ?? 0]
+  return [d.totalInput / n, d.output / n]
+}
 const sequence = computed(() => {
   const d = props.tokens.data
-  return d?.isl === undefined ? `${DASH} / ${DASH}` : `${formatCompact(d.isl)} / ${formatCompact(d.osl ?? 0)}`
+  if (d?.isl === undefined) return `${DASH} / ${DASH}`
+  const [isl, osl] = withUsage(d, props.latency.data)
+  return `${formatCompact(isl)} / ${formatCompact(osl)}`
+})
+/** Which requests the latency figures cover (an older server does not say). */
+const population = computed(() => {
+  const l = props.latency.data
+  if (!l || l.requests === undefined || l.stream_requests === undefined) return ''
+  const coverage = l.stream_requests > 0 ? `${Math.round((l.tpot.sample_count / l.stream_requests) * 100)}%` : DASH
+  return t('dash.range.population', {
+    requests: formatNumber(l.requests),
+    streams: formatNumber(l.stream_requests),
+    coverage,
+    censored: formatNumber(l.ttft_censored ?? 0),
+    incomplete: formatNumber(l.incomplete ?? 0)
+  })
 })
 /** The average rate: 1000 / the average TPOT (the one the TTFT / TPOT card shows), so the two cards agree; a dash without a TPOT, `…` while it is read. */
 const averageRate = computed(() => (props.latency.data ? rateText(rateOfTpot(props.latency.data.tpot.avg_ms)) : props.latency.error ? DASH : '…'))

@@ -104,6 +104,9 @@ type Deps struct {
 	// Grants manages the member model grants. Optional: without it the
 	// /team/model-grants routes are not mounted.
 	Grants *grants.Service
+	// Live is the deployment's in-flight requests. Optional: without it
+	// /admin/dashboard/live is not mounted.
+	Live LiveSource
 }
 
 // API registers the GateX routes.
@@ -258,6 +261,10 @@ func (a *API) Register(r gin.IRouter) {
 	ad.GET("/dashboard/active-members", a.d.Heavy, a.activeMembers)
 	ad.GET("/dashboard/error-days", a.d.Heavy, a.errorDays)
 	ad.GET("/dashboard/users-ranking", a.d.Heavy, a.dashboardUserRanking)
+	if a.d.Live != nil {
+		// Not Heavy: a few minutes of rows and a Redis read, polled by the pages.
+		ad.GET("/dashboard/live", a.dashboardLive)
+	}
 	a.registerCatalog(ad)
 	a.registerProviders(ad)
 }

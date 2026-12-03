@@ -182,6 +182,10 @@ function statOf(model: string, a: Account, b: Bucket[], modelTokens: number) {
     cache_hit_rate: prompt > 0 ? cr / prompt : null,
     isl: requests > 0 ? round2(prompt / requests) : null,
     osl: requests > 0 ? round2(output / requests) : null,
+    stream_requests: ttftSamples,
+    ttft_censored: 0,
+    incomplete: 0,
+    usage_requests: requests,
     cost,
     actual_cost: round2(cost * 0.85),
     account_cost: round2(cost * 1.1),
@@ -289,3 +293,148 @@ export function errorDays(start: number, end: number, zone: string) {
   })
   return { ...base, total: days.reduce((s, d) => s + d.total, 0), codes, days }
 }
+
+/* ---- GET /gatex/admin/dashboard/live: the requests in flight now (handlers_live.go, gatex/live/summary.go) ---- */
+
+type LivePhase = 'queued' | 'waiting' | 'streaming' | 'stalled' | 'finishing'
+interface LiveReq {
+  model: string
+  account: number
+  stream: boolean
+  /** Ago, in ms: the start, the first and the last output (null: none yet). */
+  age: number
+  firstOut: number | null
+  lastOut: number | null
+  frames: number
+  terminal?: boolean
+  gone?: boolean
+  key: string
+}
+const STALL_MS = 60_000
+const MIN = 60_000
+
+/**
+ * The scene: anthropic-backup (3) of claude-sonnet-4-5 has a backlog, requests waiting minutes for a first token and
+ * streams that stopped; a few wait for a slot; anthropic-main and gpt-5 stream normally; nothing of claude-haiku-4-5.
+ */
+function liveScene(): LiveReq[] {
+  const out: LiveReq[] = []
+  const add = (n: number, f: (i: number) => LiveReq) => {
+    for (let i = 0; i < n; i++) out.push(f(i))
+  }
+  const m = 'claude-sonnet-4-5'
+  add(14, (i) => ({ model: m, account: 1, stream: true, age: 3000 + i * 900, firstOut: 2400 + i * 700, lastOut: 200 + (i % 4) * 150, frames: 40 + i * 6, key: 'Alice 主密钥' }))
+  add(2, (i) => ({ model: m, account: 1, stream: true, age: 9000 + i * 1000, firstOut: 8000, lastOut: 0, frames: 300, terminal: true, key: 'Bob 密钥' }))
+  add(9, (i) => ({ model: m, account: 3, stream: true, age: (2 + i * 4) * MIN, firstOut: null, lastOut: null, frames: 0, gone: i % 3 === 0, key: 'Alice 脚本' }))
+  add(4, (i) => ({ model: m, account: 3, stream: true, age: (6 + i * 9) * MIN, firstOut: (6 + i * 9) * MIN - 4000, lastOut: (4 + i * 8) * MIN, frames: 12 + i * 5, key: 'Bob 密钥' }))
+  add(3, (i) => ({ model: m, account: 0, stream: true, age: 20_000 + i * 35_000, firstOut: null, lastOut: null, frames: 0, key: 'Alice 主密钥' }))
+  add(6, (i) => ({ model: 'gpt-5', account: 5, stream: true, age: 1500 + i * 2200, firstOut: 1100 + i * 1800, lastOut: 300, frames: 20 + i * 9, key: 'Admin 密钥' }))
+  add(1, () => ({ model: 'gpt-5', account: 6, stream: false, age: 4200, firstOut: null, lastOut: null, frames: 0, key: 'Admin 密钥' }))
+  return out
+}
+
+function livePhase(r: LiveReq): LivePhase {
+  if (r.terminal) return 'finishing'
+  if (r.lastOut !== null) return r.lastOut >= STALL_MS ? 'stalled' : 'streaming'
+  return r.account > 0 ? 'waiting' : 'queued'
+}
+const pct = (sorted: number[], p: number): number | null => {
+  if (sorted.length === 0) return null
+  const pos = p * (sorted.length - 1)
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
+}
+function liveCounts(reqs: LiveReq[]) {
+  const ages = reqs.map((r) => r.age).sort((a, b) => a - b)
+  const by = (p: LivePhase) => reqs.filter((r) => livePhase(r) === p).length
+  const noOut = reqs.filter((r) => r.lastOut === null && !r.terminal)
+  return {
+    in_flight: reqs.length,
+    stream: reqs.filter((r) => r.stream).length,
+    queued: by('queued'),
+    waiting: by('waiting'),
+    streaming: by('streaming'),
+    stalled: by('stalled'),
+    finishing: by('finishing'),
+    silent: by('stalled') + noOut.filter((r) => r.age >= STALL_MS).length,
+    client_gone: reqs.filter((r) => r.gone).length,
+    over_1m: ages.filter((a) => a >= MIN).length,
+    over_5m: ages.filter((a) => a >= 5 * MIN).length,
+    over_30m: ages.filter((a) => a >= 30 * MIN).length,
+    age_p50_ms: pct(ages, 0.5),
+    age_p90_ms: pct(ages, 0.9),
+    age_p99_ms: pct(ages, 0.99),
+    age_max_ms: ages.length ? ages[ages.length - 1] : null,
+    oldest_without_output_ms: noOut.length ? Math.max(...noOut.map((r) => r.age)) : null
+  }
+}
+const stats = (values: number[]) => {
+  const v = [...values].sort((a, b) => a - b)
+  return { sample_count: v.length, avg_ms: v.length ? v.reduce((s, x) => s + x, 0) / v.length : null, p50_ms: pct(v, 0.5), p90_ms: pct(v, 0.9), p95_ms: pct(v, 0.95), p99_ms: pct(v, 0.99) }
+}
+
+export function liveDashboard(model: string, windowMinutes: number, now = Date.now()) {
+  const reqs = liveScene().filter((r) => !model || r.model === model)
+  const name = (id: number) => (id === 0 ? '' : (Object.values(ACCOUNTS).flat().find((a) => a.id === id)?.name ?? ''))
+  const models = [...new Set(reqs.map((r) => r.model))]
+    .map((m) => {
+      const mine = reqs.filter((r) => r.model === m)
+      const accounts = [...new Set(mine.map((r) => r.account))]
+        .map((id) => ({ account_id: id, name: name(id), platform: id === 5 || id === 6 ? 'openai' : 'anthropic', deleted: false, concurrency: id === 0 ? null : mine.filter((r) => r.account === id).length, counts: liveCounts(mine.filter((r) => r.account === id)) }))
+        .sort((a, b) => b.counts.in_flight - a.counts.in_flight || a.account_id - b.account_id)
+      return { model: m, counts: liveCounts(mine), accounts }
+    })
+    .sort((a, b) => b.counts.in_flight - a.counts.in_flight || a.model.localeCompare(b.model))
+  const oldest = [...reqs]
+    .sort((a, b) => b.age - a.age)
+    .slice(0, 20)
+    .map((r) => ({
+      instance: r.account === 5 ? 'gatex-1-3f9a2c1d' : 'gatex-0-8b1e6d47',
+      model: r.model,
+      path: '/v1/chat/completions',
+      stream: r.stream,
+      account_id: r.account,
+      account_name: name(r.account),
+      api_key_id: 11,
+      api_key_name: r.key,
+      user_id: 1002,
+      phase: livePhase(r),
+      started_at_ms: now - r.age,
+      age_ms: r.age,
+      ttft_ms: r.firstOut === null ? null : r.age - r.firstOut,
+      since_output_ms: r.lastOut,
+      output_frames: r.frames,
+      client_gone: !!r.gone
+    }))
+  // The finished requests of the window: fine. With the in-flight ones (lower bounds) the backlog shows.
+  const done = { ttft: [380, 420, 450, 510, 640, 720, 900], tpot: [8.8, 9.4, 10.1, 12], duration: [2100, 3400, 3900, 4600, 5200, 7800, 9100] }
+  const streams = reqs.filter((r) => r.stream && !r.terminal)
+  const ttftIn = streams.map((r) => (r.firstOut === null ? r.age : r.age - r.firstOut))
+  const tpotIn = streams.filter((r) => r.firstOut !== null && r.frames >= 10).map((r) => (r.firstOut as number) / r.frames)
+  const durIn = reqs.map((r) => r.age)
+  return {
+    at: new Date(now).toISOString(),
+    scope: 'cluster',
+    instances: 2,
+    unpublished: 0,
+    stall_after_ms: STALL_MS,
+    model,
+    window_minutes: windowMinutes,
+    totals: liveCounts(reqs),
+    models,
+    oldest,
+    latency: {
+      start: new Date(now - windowMinutes * MIN).toISOString(),
+      end: new Date(now).toISOString(),
+      completed: { ttft: stats(done.ttft), tpot: stats(done.tpot), duration: stats(done.duration) },
+      with_in_flight: { ttft: stats([...done.ttft, ...ttftIn]), tpot: stats([...done.tpot, ...tpotIn]), duration: stats([...done.duration, ...durIn]) },
+      completed_requests: done.duration.length,
+      stream_requests: done.ttft.length,
+      ttft_censored: 0,
+      incomplete: 0,
+      in_flight_ttft_censored: streams.filter((r) => r.firstOut === null).length
+    }
+  }
+}
+

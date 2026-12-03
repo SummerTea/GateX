@@ -195,7 +195,7 @@ describe('南向 Provider 分布: the block', () => {
   it('the columns, in AIStack\'s order', async () => {
     await mount()
     const heads = $$('[data-test=dash-south-table] thead th').map((h) => h.textContent!.trim())
-    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '成功率', '输入', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', 'TTFT', 'TPOT', '输出速率', '请求耗时', '费用'])
+    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '在途 · 停滞', '成功率', '输入', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', '样本覆盖', 'TTFT', 'TPOT', '输出速率', '请求耗时', '费用'])
     const main = row('anthropic-main')
     expect(cell(main, 'share')).toMatch(/^\d+\.\d%$/)
     expect(cell(main, 'cost')).toMatch(/^\$/)

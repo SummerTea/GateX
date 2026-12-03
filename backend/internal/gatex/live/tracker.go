@@ -34,9 +34,31 @@ const StallAfter = 60 * time.Second
 type Tracker struct {
 	now    func() time.Time
 	nextID atomic.Uint64
+	canon  atomic.Pointer[func(string) string]
 
 	mu      sync.Mutex
 	entries map[uint64]*entry
+}
+
+// SetCanonical installs the function that turns a requested model name into
+// the name the in-flight view counts it under (nil removes it): a catalog
+// alias (映射) is counted under its standard model, never on a row of its own.
+// The gateway normally reports the standard name already (an alias's
+// composite route rewrites the request before the handler notes it); this
+// covers any path that notes the name the client wrote.
+func (t *Tracker) SetCanonical(fn func(string) string) {
+	if fn == nil {
+		t.canon.Store(nil)
+		return
+	}
+	t.canon.Store(&fn)
+}
+
+func (t *Tracker) canonical(model string) string {
+	if p := t.canon.Load(); p != nil && model != "" {
+		return (*p)(model)
+	}
+	return model
 }
 
 // NewTracker returns an empty tracker.
@@ -51,6 +73,7 @@ type entry struct {
 	start  time.Time
 	path   string
 	client context.Context // the server's request context: done once the client is gone
+	t      *Tracker
 
 	mu           sync.Mutex
 	model        string
@@ -77,6 +100,9 @@ func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
 		if k, ok := servermiddleware.GetAPIKeyFromContext(c); ok && k != nil {
 			keyID, keyName, userID = k.ID, k.Name, k.UserID
 		}
+	}
+	if e.t != nil {
+		model = e.t.canonical(model)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -175,7 +201,7 @@ func (t *Tracker) Len() int {
 }
 
 func (t *Tracker) add(c *gin.Context) *entry {
-	e := &entry{id: t.nextID.Add(1), start: t.now(), path: c.Request.URL.Path, client: c.Request.Context()}
+	e := &entry{id: t.nextID.Add(1), start: t.now(), path: c.Request.URL.Path, client: c.Request.Context(), t: t}
 	t.mu.Lock()
 	t.entries[e.id] = e
 	t.mu.Unlock()

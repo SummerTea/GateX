@@ -42,11 +42,19 @@ type TargetModel struct {
 	Prices      Prices
 	// Sources are the enabled sources, by account.
 	Sources []TargetSource
+	// Aliases are the model's other public names (映射), served with it: a
+	// route that rewrites them to Code, Code's price and Code's access.
+	Aliases []string
 	// Pending: this is a queued publication (the pending version), not yet
 	// applied. Fallback is the published version it replaces (nil: the model
 	// was never served); a failed pending version falls back to it.
 	Pending  bool
 	Fallback *TargetModel
+}
+
+// Names are every public name of the model: its code, then its aliases.
+func (m TargetModel) Names() []string {
+	return append([]string{m.Code}, m.Aliases...)
 }
 
 // TargetSource is one enabled source of a target model.
@@ -65,21 +73,94 @@ type Target struct {
 	Models []TargetModel
 }
 
-// Allowlist is the group allowlist of the target: the codes open to everybody
-// only. It is the fail-closed backstop: where the hook is absent or bypassed
-// (an upstream listing that reads the group directly), a granted code is not
-// on it. Empty -> the sentinel.
+// Allowlist is the group allowlist of the target: the names (codes and their
+// aliases) open to everybody only. It is the fail-closed backstop: where the
+// hook is absent or bypassed (an upstream listing that reads the group
+// directly), a granted name is not on it. Upstream compares and stores the
+// allowlist without regard to case (normalizeGroupModelAllowlist keeps the
+// first of two case variants), so an alias that differs from its code by case
+// only is left out: the code admits it. Empty -> the sentinel.
 func (t Target) Allowlist() []string {
 	var out []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		if k := strings.ToLower(name); !seen[k] {
+			seen[k] = true
+			out = append(out, name)
+		}
+	}
 	for _, m := range t.Models {
 		if m.Access == AccessAll {
-			out = append(out, m.Code)
+			add(m.Code)
+		}
+	}
+	for _, m := range t.Models {
+		if m.Access == AccessAll {
+			for _, a := range m.Aliases {
+				add(a)
+			}
 		}
 	}
 	if len(out) == 0 {
 		return []string{NoModelsSentinel}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// RouteWant is the composite route one public name needs: an exact route to
+// the model's platform that sends Upstream (the model's code) on.
+type RouteWant struct {
+	Platform string
+	Upstream string
+}
+
+// RouteWants is, per public name (code or alias, compared with case as the
+// composite resolver does), the route it needs.
+func (t Target) RouteWants() map[string]RouteWant {
+	out := map[string]RouteWant{}
+	for _, m := range t.Models {
+		for _, name := range m.Names() {
+			out[name] = RouteWant{Platform: m.Platform, Upstream: m.Code}
+		}
+	}
+	return out
+}
+
+// AliasesOf is alias -> code for every alias served.
+func (t Target) AliasesOf() map[string]string {
+	out := map[string]string{}
+	for _, m := range t.Models {
+		for _, a := range m.Aliases {
+			if a != m.Code {
+				out[a] = m.Code
+			}
+		}
+	}
+	return out
+}
+
+// PricingWants is, per priced name, the channel pricing it needs: the code's,
+// and the same for every alias, so a call billed by the requested name (the
+// public channel's billing source) pays the model's price. Channel pricing is
+// looked up without regard to case and upstream refuses two entries that
+// differ by case only, so an alias that differs from a priced name by case is
+// priced by that name.
+func (t Target) PricingWants() map[string]PricingSummary {
+	out := map[string]PricingSummary{}
+	seen := map[string]bool{}
+	for _, m := range t.Models {
+		seen[strings.ToLower(m.Code)] = true
+		out[m.Code] = PricingSummary{Platform: m.Platform, BillingMode: m.BillingMode, Prices: m.Prices}
+	}
+	for _, m := range t.Models {
+		for _, a := range m.Aliases {
+			if k := strings.ToLower(a); !seen[k] {
+				seen[k] = true
+				out[a] = PricingSummary{Platform: m.Platform, BillingMode: m.BillingMode, Prices: m.Prices}
+			}
+		}
+	}
 	return out
 }
 
@@ -108,35 +189,49 @@ func (t Target) AccountWants() map[int64]map[string]string {
 	return out
 }
 
-// Pricing is the channel model pricing of the target: one entry per model, on
-// the model's platform (a composite group's channel prices per concrete
-// platform, channel_service.go lookupPricingAcrossPlatforms).
+// Pricing is the channel model pricing of the target: one entry per priced
+// name (PricingWants), on the model's platform (a composite group's channel
+// prices per concrete platform, channel_service.go
+// lookupPricingAcrossPlatforms), by name.
 func (t Target) Pricing() []service.ChannelModelPricing {
-	out := make([]service.ChannelModelPricing, 0, len(t.Models))
-	for _, m := range t.Models {
+	want := t.PricingWants()
+	out := make([]service.ChannelModelPricing, 0, len(want))
+	for _, name := range sortedKeys(want) {
+		p := want[name]
 		out = append(out, service.ChannelModelPricing{
-			Platform:        m.Platform,
-			Models:          []string{m.Code},
-			BillingMode:     service.BillingMode(m.BillingMode),
-			InputPrice:      m.Prices.InputPrice,
-			OutputPrice:     m.Prices.OutputPrice,
-			CacheWritePrice: m.Prices.CacheWritePrice,
-			CacheReadPrice:  m.Prices.CacheReadPrice,
-			PerRequestPrice: m.Prices.PerRequestPrice,
+			Platform:        p.Platform,
+			Models:          []string{name},
+			BillingMode:     service.BillingMode(p.BillingMode),
+			InputPrice:      p.Prices.InputPrice,
+			OutputPrice:     p.Prices.OutputPrice,
+			CacheWritePrice: p.Prices.CacheWritePrice,
+			CacheReadPrice:  p.Prices.CacheReadPrice,
+			PerRequestPrice: p.Prices.PerRequestPrice,
 		})
 	}
 	return out
 }
 
 // Summary is what the last reconciliation applied upstream
-// (gatex_public_gateway.applied_summary): the reference for drift.
+// (gatex_public_gateway.applied_summary): the reference for drift. Routes and
+// Pricing are keyed by public name (codes and aliases); Aliases says which
+// names are aliases and of which code (their route sends the code on).
 type Summary struct {
 	GroupID   int64                     `json:"group_id"`
 	ChannelID int64                     `json:"channel_id"`
 	Allowlist []string                  `json:"allowlist"`
-	Routes    map[string]string         `json:"routes"`   // code -> target platform
-	Pricing   map[string]PricingSummary `json:"pricing"`  // code -> pricing
-	Accounts  map[string]AccountSummary `json:"accounts"` // account id -> what the catalog relies on
+	Routes    map[string]string         `json:"routes"`            // name -> target platform
+	Pricing   map[string]PricingSummary `json:"pricing"`           // name -> pricing
+	Aliases   map[string]string         `json:"aliases,omitempty"` // alias -> code
+	Accounts  map[string]AccountSummary `json:"accounts"`          // account id -> what the catalog relies on
+}
+
+// routeUpstream is the model a summary's route for name sends on.
+func (s Summary) routeUpstream(name string) string {
+	if code, ok := s.Aliases[name]; ok {
+		return code
+	}
+	return name
 }
 
 // PricingSummary is one model's channel pricing as applied.

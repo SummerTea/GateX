@@ -71,12 +71,79 @@ func TestTargetAllowlistAndPricing(t *testing.T) {
 	require.Equal(t, map[int64]map[string]string{1: {"b": "b-up", "a": "a"}, 2: {"a": "a"}}, tg.AccountWants())
 	p := tg.Pricing()
 	require.Len(t, p, 2)
-	require.Equal(t, "openai", p[0].Platform)
-	require.Equal(t, []string{"b"}, p[0].Models)
-	require.Equal(t, "anthropic", p[1].Platform)
-	require.Equal(t, 0.1, *p[1].PerRequestPrice)
+	// One entry per priced name, by name.
+	require.Equal(t, "anthropic", p[0].Platform)
+	require.Equal(t, []string{"a"}, p[0].Models)
+	require.Equal(t, 0.1, *p[0].PerRequestPrice)
+	require.Equal(t, "openai", p[1].Platform)
+	require.Equal(t, []string{"b"}, p[1].Models)
 	require.Equal(t, []string{NoModelsSentinel}, Target{}.Allowlist())
 	require.Error(t, validCode(NoModelsSentinel, "openai"), "no catalog code can equal the closed-allowlist sentinel")
+}
+
+func TestTargetServesAliasesWithTheirModel(t *testing.T) {
+	tg := Target{Models: []TargetModel{
+		{ModelID: 1, Code: "glm-5.3", Platform: "zhipu", Access: AccessAll, BillingMode: BillingToken,
+			Prices: Prices{InputPrice: f(1e-6), OutputPrice: f(2e-6)}, Aliases: []string{"GLM-5.3", "glm5"},
+			Sources: []TargetSource{{AccountID: 1, Upstream: "glm-5.3-0901"}}},
+		{ModelID: 2, Code: "qwen3-27b", Platform: "openai", Access: AccessGranted, BillingMode: BillingPerRequest,
+			Prices: Prices{PerRequestPrice: f(0.1)}, Aliases: []string{"Qwen38-27b"},
+			Sources: []TargetSource{{AccountID: 2, Upstream: "qwen3-27b"}}},
+	}}
+	// The allowlist: open names only; the case variant of its own code is
+	// admitted by the code (upstream compares without case and keeps one).
+	require.Equal(t, []string{"glm-5.3", "glm5"}, tg.Allowlist())
+	// Routes: every name, with case; an alias's route sends its model's code on.
+	require.Equal(t, map[string]RouteWant{
+		"glm-5.3":    {Platform: "zhipu", Upstream: "glm-5.3"},
+		"GLM-5.3":    {Platform: "zhipu", Upstream: "glm-5.3"},
+		"glm5":       {Platform: "zhipu", Upstream: "glm-5.3"},
+		"qwen3-27b":  {Platform: "openai", Upstream: "qwen3-27b"},
+		"Qwen38-27b": {Platform: "openai", Upstream: "qwen3-27b"},
+	}, tg.RouteWants())
+	require.Equal(t, map[string]string{"GLM-5.3": "glm-5.3", "glm5": "glm-5.3", "Qwen38-27b": "qwen3-27b"}, tg.AliasesOf())
+	// Prices: the model's price under every name, except a case variant of a
+	// priced name (upstream looks prices up without case and refuses both).
+	pw := tg.PricingWants()
+	require.Len(t, pw, 4)
+	require.NotContains(t, pw, "GLM-5.3")
+	require.Equal(t, pw["glm-5.3"], pw["glm5"])
+	require.Equal(t, pw["qwen3-27b"], pw["Qwen38-27b"])
+	require.Equal(t, 0.1, *pw["Qwen38-27b"].Prices.PerRequestPrice)
+	// Accounts are asked for codes only: an alias needs nothing of a provider.
+	require.Equal(t, map[int64]map[string]string{1: {"glm-5.3": "glm-5.3-0901"}, 2: {"qwen3-27b": "qwen3-27b"}}, tg.AccountWants())
+}
+
+func TestDropConflictsComparesAliases(t *testing.T) {
+	open := TargetModel{ModelID: 1, Code: "qwen3", Access: AccessAll}
+	granted := TargetModel{ModelID: 2, Code: "secret", Access: AccessGranted, Aliases: []string{"qwen3-thinking"}}
+	out, bad := dropConflicts(Target{Models: []TargetModel{open, granted}})
+	require.Len(t, out.Models, 1, "the granted side is dropped: failing closed")
+	var ac *AccessConflictError
+	require.ErrorAs(t, bad[2], &ac)
+	require.Equal(t, "qwen3-thinking", ac.Code)
+	require.Equal(t, "qwen3", ac.Other)
+}
+
+func TestAliasNames(t *testing.T) {
+	for _, ok := range []string{"GLM-5.3", "deepseek-v4", "Qwen38-27b", "a", "vendor/Model_1.2"} {
+		require.NoError(t, validAlias(ok, "openai"), ok)
+	}
+	for _, bad := range []string{"", "-x", "qwen3:32b", "gpt*", "has space", "中文", "gatex:none"} {
+		var ae *AliasError
+		require.ErrorAs(t, validAlias(bad, "openai"), &ae, bad)
+		require.ErrorIs(t, ae, ErrAliasInvalid)
+	}
+	require.ErrorIs(t, validAlias("google/Gemini-X", "gemini"), ErrAliasInvalid, "no / on gemini, as for codes")
+	names, err := normalizeAliasNames([]string{" GLM-5.3 ", "", "glm5"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"GLM-5.3", "glm5"}, names)
+	_, err = normalizeAliasNames([]string{"GLM-5.3", "glm-5.3"})
+	require.ErrorIs(t, err, ErrAliasInvalid, "twice without regard to case")
+	_, err = normalizeAliasNames([]string{" "})
+	require.ErrorIs(t, err, ErrAliasInvalid)
+	require.Equal(t, "glm-5.3", Summary{Aliases: map[string]string{"GLM-5.3": "glm-5.3"}}.routeUpstream("GLM-5.3"))
+	require.Equal(t, "glm-5.3", Summary{}.routeUpstream("glm-5.3"))
 }
 
 func TestPublicMessageHidesInternals(t *testing.T) {

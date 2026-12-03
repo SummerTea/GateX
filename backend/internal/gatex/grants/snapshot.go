@@ -14,14 +14,19 @@ import (
 // behind an effective member row, the codes it may call through the public
 // group. Immutable once built; a reload swaps in a new one.
 type snapshot struct {
-	// public: the published codes open to everybody, sorted.
+	// public: the published codes open to everybody, sorted, then their
+	// aliases (a code comes before its case variants: upstream's listing keeps
+	// the first of two).
 	public []string
 	// active: upstream users behind an effective member row (member, person,
 	// team and every ancestor active, upstream row active). Anybody else gets
 	// nothing.
 	active map[int64]struct{}
-	// own: users holding grants: public plus their granted published codes.
-	own      map[int64][]string
+	// own: users holding grants: public plus their granted published codes,
+	// each followed by its aliases.
+	own map[int64][]string
+	// aliases: every alias -> its model's code (whatever the model's status).
+	aliases  map[string]string
 	loadedAt time.Time
 }
 
@@ -44,11 +49,35 @@ func loadSnapshot(ctx context.Context, db *sql.DB) (*snapshot, error) {
 		return nil, fmt.Errorf("gatex grants: snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	snap := &snapshot{public: []string{}, active: map[int64]struct{}{}, own: map[int64][]string{}}
-	rows, err := tx.QueryContext(ctx, `SELECT code FROM gatex_models WHERE status = 'published' AND access = 'all' ORDER BY code`)
+	snap := &snapshot{public: []string{}, active: map[int64]struct{}{}, own: map[int64][]string{}, aliases: map[string]string{}}
+	// Aliases (映射) are served with their model and need its access: a
+	// granted model's aliases go with its grants.
+	byCode := map[string][]string{}
+	rows, err := tx.QueryContext(ctx, `SELECT a.alias, m.code, m.status = 'published' FROM gatex_model_aliases a
+JOIN gatex_models m ON m.id = a.model_id ORDER BY lower(a.alias)`)
+	if err != nil {
+		return nil, fmt.Errorf("gatex grants: aliases: %w", err)
+	}
+	for rows.Next() {
+		var alias, code string
+		var published bool
+		if err := rows.Scan(&alias, &code, &published); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		snap.aliases[alias] = code
+		if published {
+			byCode[code] = append(byCode[code], alias)
+		}
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT code FROM gatex_models WHERE status = 'published' AND access = 'all' ORDER BY code`)
 	if err != nil {
 		return nil, fmt.Errorf("gatex grants: public codes: %w", err)
 	}
+	var publicAliases []string
 	for rows.Next() {
 		var code string
 		if err := rows.Scan(&code); err != nil {
@@ -56,10 +85,12 @@ func loadSnapshot(ctx context.Context, db *sql.DB) (*snapshot, error) {
 			return nil, err
 		}
 		snap.public = append(snap.public, code)
+		publicAliases = append(publicAliases, byCode[code]...)
 	}
 	if err := closeRows(rows); err != nil {
 		return nil, err
 	}
+	snap.public = append(snap.public, publicAliases...)
 	rows, err = tx.QueryContext(ctx, `SELECT m.native_user_id FROM gatex_members m
 JOIN gatex_teams t ON t.id = m.team_id
 JOIN gatex_users u ON u.id = m.gatex_user_id
@@ -99,7 +130,7 @@ ORDER BY m.native_user_id, gm.code`)
 		if !ok {
 			codes = append(make([]string, 0, len(snap.public)+1), snap.public...)
 		}
-		snap.own[id] = append(codes, code)
+		snap.own[id] = append(append(codes, code), byCode[code]...)
 	}
 	if err := closeRows(rows); err != nil {
 		return nil, err

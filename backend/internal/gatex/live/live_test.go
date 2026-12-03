@@ -146,6 +146,29 @@ func TestTapFollowsTheStream(t *testing.T) {
 	require.False(t, fin.ClientGone)
 }
 
+func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
+	tr := NewTracker()
+	tr.SetCanonical(func(m string) string {
+		if m == "GLM-5.3" || m == "glm5" {
+			return "glm-5.3"
+		}
+		return m
+	})
+	done := []func(){hold(t, tr, "GLM-5.3"), hold(t, tr, "glm5"), hold(t, tr, "glm-5.3"), hold(t, tr, "deepseek-v4")}
+	s := Summarize(tr.Snapshot(), time.Now())
+	models := map[string]int64{}
+	for _, m := range s.Models {
+		models[m.Model] = m.Counts.InFlight
+	}
+	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1}, models, "no alias row: its requests count under the standard model")
+	for _, d := range done {
+		d()
+	}
+	tr.SetCanonical(nil)
+	defer hold(t, tr, "GLM-5.3")()
+	require.Equal(t, "GLM-5.3", tr.Snapshot()[0].Model)
+}
+
 func TestTapIgnoresNonStreamBodiesAndWebSockets(t *testing.T) {
 	tr := NewTracker()
 	var got Request

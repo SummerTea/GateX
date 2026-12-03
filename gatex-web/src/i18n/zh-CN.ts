@@ -209,7 +209,7 @@ export default {
         'TTFT 统计该时间点内结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入，只统计有首 Token 的请求；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
       tokenTtft: '总 Token 与 TTFT 趋势',
       tokenTtftSubtitle: 'Token 用量与首 Token 延迟',
-      tokenTtftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内有流式样本的请求的平均值。',
+      tokenTtftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内结束的流式请求的平均值，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。',
       ttftP50: 'TTFT P50',
       ttftP90: 'TTFT P90',
       prefill: '平均 Prefill 输入',

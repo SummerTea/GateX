@@ -574,6 +574,28 @@ type RuleFilter struct {
 	Keyword string
 }
 
+// RuleTypeSummary is the count of the rules of one type.
+type RuleTypeSummary struct {
+	Total   int `json:"total"`
+	Enabled int `json:"enabled"`
+}
+
+// CategorySummary is the count of the keyword rules of one category.
+type CategorySummary struct {
+	Category string `json:"category"`
+	Total    int    `json:"total"`
+	Enabled  int    `json:"enabled"`
+}
+
+// RuleSummary is the aggregate the console's segmented switch and word-list
+// category cards read: one row per rule type, plus one row per keyword
+// category. Every rule type is present even when it holds no rule, so the
+// console never has to tell "absent" from "zero".
+type RuleSummary struct {
+	ByType            map[RuleType]RuleTypeSummary `json:"by_type"`
+	KeywordCategories []CategorySummary            `json:"keyword_categories"`
+}
+
 // EventFilter selects audit events. A nil field does not filter.
 type EventFilter struct {
 	RequestID   string

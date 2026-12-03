@@ -2,12 +2,27 @@
   <!--
     全局策略 (GET / PUT /gatex/admin/guard/policy)：总开关、分级阈值、附件识别与审计参数。
     表单字段与 GuardPolicyInput 一一对应；policy_version 是乐观锁，必须原样回传，否则服务端回 409。
+    布局：4 项高频配置常驻可见，其余收进「高级配置」折叠区，避免 15 项全摊一屏。
   -->
-  <section class="gx-card space-y-4 p-4" data-test="guard-policy-tab">
-    <header>
-      <h2 class="gx-card-title">{{ t('guard.policy.title') }}</h2>
-      <p class="gx-card-subtitle">{{ t('guard.policy.subtitle') }}</p>
-    </header>
+  <div class="space-y-4" data-test="guard-policy-tab">
+    <!-- 快速上手引导条：可关闭，关闭状态记在 localStorage，下次进来不再打扰 -->
+    <div
+      v-if="quickStartVisible"
+      class="flex items-start justify-between gap-3 rounded-lg border border-brand-500/30 bg-brand-500/5 px-4 py-3"
+      data-test="guard-policy-quick-start"
+    >
+      <p class="text-body text-fg">{{ t('guard.policy.quickStart') }}</p>
+      <button
+        type="button"
+        class="shrink-0 rounded text-fg-muted transition-colors hover:text-fg"
+        :aria-label="t('guard.policy.quickStartDismiss')"
+        :title="t('guard.policy.quickStartDismiss')"
+        data-test="guard-policy-quick-start-close"
+        @click="dismissQuickStart"
+      >
+        ×
+      </button>
+    </div>
 
     <!-- 首次加载失败：没有可信的初值，只给重试，不渲染半张表单 -->
     <GxAlert v-if="loadError" type="warning" data-test="guard-policy-load-error">
@@ -27,11 +42,11 @@
 
     <GxSkeleton v-if="!loaded && loading" height="320px" />
 
-    <form v-else-if="loaded" class="space-y-5" novalidate data-test="guard-policy-form" @submit.prevent="save">
-      <!-- 基础开关 -->
-      <div class="space-y-3">
-        <h3 class="gx-section-title">{{ t('guard.policy.basic') }}</h3>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+    <form v-else-if="loaded" class="space-y-4" novalidate data-test="guard-policy-form" @submit.prevent="save">
+      <!-- 常用配置：默认展开，2×2 宽松网格，只放 4 个高频项 -->
+      <section class="gx-card p-4" data-test="guard-policy-common">
+        <CardHeader :title="t('guard.policy.common')" :subtitle="t('guard.policy.commonSubtitle')" />
+        <div class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
           <div>
             <label for="guard-policy-enabled" class="gx-form-label">{{ t('guard.policy.enabled') }}</label>
             <div class="flex min-h-ctl items-center">
@@ -44,51 +59,6 @@
             </div>
             <p class="gx-form-help">{{ t('guard.policy.enabledHint') }}</p>
           </div>
-          <div>
-            <label for="guard-policy-pii-enabled" class="gx-form-label">{{ t('guard.policy.piiEnabled') }}</label>
-            <div class="flex min-h-ctl items-center">
-              <GxToggle
-                id="guard-policy-pii-enabled"
-                v-model="draft.pii_enabled"
-                :aria-label="t('guard.policy.piiEnabled')"
-                data-test="guard-policy-pii-enabled"
-              />
-            </div>
-            <p class="gx-form-help">{{ t('guard.policy.piiEnabledHint') }}</p>
-          </div>
-          <div>
-            <label for="guard-policy-fail-mode" class="gx-form-label">{{ t('guard.policy.failMode') }}</label>
-            <GxSelect
-              id="guard-policy-fail-mode"
-              :model-value="draft.fail_mode"
-              :options="failModeOptions"
-              :searchable="false"
-              :aria-label="t('guard.policy.failMode')"
-              data-test="guard-policy-fail-mode"
-              @update:model-value="(v) => (draft.fail_mode = v as FailMode)"
-            />
-            <p class="gx-form-help">{{ t('guard.policy.failModeHint') }}</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- 分级与合规联动 -->
-      <div class="space-y-3 border-t border-border pt-4">
-        <h3 class="gx-section-title">{{ t('guard.policy.grading') }}</h3>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <GxInput
-            id="guard-policy-threshold"
-            v-model="draft.sensitive_level_threshold"
-            type="number"
-            inputmode="numeric"
-            :min="LEVEL_MIN"
-            :max="LEVEL_MAX"
-            step="1"
-            :label="t('guard.policy.threshold')"
-            :hint="t('guard.policy.thresholdHint')"
-            :error="thresholdError"
-            data-test="guard-policy-threshold"
-          />
           <div>
             <label for="guard-policy-default-action" class="gx-form-label">{{ t('guard.policy.defaultAction') }}</label>
             <GxSelect
@@ -103,44 +73,17 @@
             <p class="gx-form-help">{{ t('guard.policy.defaultActionHint') }}</p>
           </div>
           <div>
-            <label for="guard-policy-recalculate" class="gx-form-label">{{ t('guard.policy.recalculate') }}</label>
+            <label for="guard-policy-pii-enabled" class="gx-form-label">{{ t('guard.policy.piiEnabled') }}</label>
             <div class="flex min-h-ctl items-center">
               <GxToggle
-                id="guard-policy-recalculate"
-                v-model="draft.recalculate_level_after_mask"
-                :aria-label="t('guard.policy.recalculate')"
-                data-test="guard-policy-recalculate"
+                id="guard-policy-pii-enabled"
+                v-model="draft.pii_enabled"
+                :aria-label="t('guard.policy.piiEnabled')"
+                data-test="guard-policy-pii-enabled"
               />
             </div>
-            <p class="gx-form-help">{{ t('guard.policy.recalculateHint') }}</p>
+            <p class="gx-form-help">{{ t('guard.policy.piiEnabledHint') }}</p>
           </div>
-          <div>
-            <label for="guard-policy-header-level-enabled" class="gx-form-label">{{ t('guard.policy.headerLevelEnabled') }}</label>
-            <div class="flex min-h-ctl items-center">
-              <GxToggle
-                id="guard-policy-header-level-enabled"
-                v-model="draft.header_level_enabled"
-                :aria-label="t('guard.policy.headerLevelEnabled')"
-                data-test="guard-policy-header-level-enabled"
-              />
-            </div>
-            <p class="gx-form-help">{{ t('guard.policy.headerLevelEnabledHint') }}</p>
-          </div>
-          <!-- 请求头名称只在「信任请求头密级」开启时有意义，关掉就禁用，避免填了却不生效 -->
-          <GxInput
-            id="guard-policy-header-level-name"
-            v-model="draft.header_level_name"
-            :label="t('guard.policy.headerLevelName')"
-            :disabled="!draft.header_level_enabled"
-            data-test="guard-policy-header-level-name"
-          />
-        </div>
-      </div>
-
-      <!-- 附件识别 -->
-      <div class="space-y-3 border-t border-border pt-4">
-        <h3 class="gx-section-title">{{ t('guard.policy.attachment') }}</h3>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
             <label for="guard-policy-attachment-enabled" class="gx-form-label">{{ t('guard.policy.attachmentEnabled') }}</label>
             <div class="flex min-h-ctl items-center">
@@ -153,166 +96,264 @@
             </div>
             <p class="gx-form-help">{{ t('guard.policy.attachmentEnabledHint') }}</p>
           </div>
-          <div>
-            <label for="guard-policy-attachment-action" class="gx-form-label">{{ t('guard.policy.attachmentAction') }}</label>
-            <GxSelect
-              id="guard-policy-attachment-action"
-              :model-value="draft.attachment_config.action"
-              :options="sensitiveActionOptions"
-              :searchable="false"
-              :aria-label="t('guard.policy.attachmentAction')"
-              data-test="guard-policy-attachment-action"
-              @update:model-value="(v) => (draft.attachment_config.action = v as Action)"
-            />
-          </div>
-          <GxInput
-            id="guard-policy-attachment-level"
-            v-model="draft.attachment_config.data_level"
-            type="number"
-            inputmode="numeric"
-            :min="LEVEL_MIN"
-            :max="LEVEL_MAX"
-            step="1"
-            :label="t('guard.policy.attachmentLevel')"
-            :error="attachmentLevelError"
-            data-test="guard-policy-attachment-level"
-          />
         </div>
+        <div class="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+          <p v-if="saveError" class="text-danger-600" data-test="guard-policy-save-error">{{ saveError }}</p>
+          <GxButton type="submit" variant="primary" :loading="saving" :disabled="!valid" data-test="guard-policy-save">
+            {{ t('guard.policy.save') }}
+          </GxButton>
+        </div>
+      </section>
 
-        <!-- 标签输入：回车添加、点 × 删除。MIME 前缀与扩展名都是自由词表，用标签比逗号分隔的文本框更不容易填错 -->
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <label for="guard-policy-mime-input" class="gx-form-label">{{ t('guard.policy.mimePrefixes') }}</label>
-            <div v-if="draft.attachment_config.mime_prefixes.length" class="mb-2 flex flex-wrap gap-1" data-test="guard-policy-mime-tags">
-              <GxTag
-                v-for="(tag, index) in draft.attachment_config.mime_prefixes"
-                :key="tag"
-                tone="neutral"
-                class="inline-flex items-center gap-1"
-              >
-                <span class="font-mono">{{ tag }}</span>
-                <button
-                  type="button"
-                  class="text-fg-muted hover:text-danger-600"
-                  :aria-label="`${t('guard.common.delete')} ${tag}`"
-                  :data-test="`guard-policy-mime-remove-${index}`"
-                  @click="removeTag(draft.attachment_config.mime_prefixes, index)"
-                >
-                  ×
-                </button>
-              </GxTag>
+      <!-- 高级配置：默认折叠，点标题栏展开/收起；字段报错时自动展开，避免错误被折叠藏起来 -->
+      <section class="gx-card p-4" data-test="guard-policy-advanced">
+        <button
+          type="button"
+          class="flex w-full items-start justify-between gap-3 text-left"
+          :aria-expanded="advancedOpen"
+          :aria-label="advancedOpen ? t('guard.policy.collapse') : t('guard.policy.expand')"
+          data-test="guard-policy-advanced-toggle"
+          @click="advancedOpen = !advancedOpen"
+        >
+          <div class="min-w-0">
+            <h3 class="gx-card-title">{{ t('guard.policy.advanced') }}</h3>
+            <p class="gx-card-subtitle">{{ t('guard.policy.advancedSubtitle') }}</p>
+          </div>
+          <GxIcon :name="advancedOpen ? 'chevronUp' : 'chevronDown'" class="mt-1 shrink-0 text-icon" />
+        </button>
+
+        <div v-show="advancedOpen" class="mt-4 space-y-5" data-test="guard-policy-advanced-body">
+          <!-- 基础开关 -->
+          <div class="space-y-3">
+            <h3 class="gx-section-title">{{ t('guard.policy.basic') }}</h3>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label for="guard-policy-fail-mode" class="gx-form-label">{{ t('guard.policy.failMode') }}</label>
+                <GxSelect
+                  id="guard-policy-fail-mode"
+                  :model-value="draft.fail_mode"
+                  :options="failModeOptions"
+                  :searchable="false"
+                  :aria-label="t('guard.policy.failMode')"
+                  data-test="guard-policy-fail-mode"
+                  @update:model-value="(v) => (draft.fail_mode = v as FailMode)"
+                />
+                <p class="gx-form-help">{{ t('guard.policy.failModeHint') }}</p>
+              </div>
             </div>
-            <GxInput
-              id="guard-policy-mime-input"
-              v-model="mimeInput"
-              :hint="t('guard.policy.mimePrefixesHint')"
-              data-test="guard-policy-mime-input"
-              @enter="addMime"
-            />
           </div>
-          <div>
-            <label for="guard-policy-ext-input" class="gx-form-label">{{ t('guard.policy.extensions') }}</label>
-            <div v-if="draft.attachment_config.extensions.length" class="mb-2 flex flex-wrap gap-1" data-test="guard-policy-ext-tags">
-              <GxTag
-                v-for="(tag, index) in draft.attachment_config.extensions"
-                :key="tag"
-                tone="neutral"
-                class="inline-flex items-center gap-1"
-              >
-                <span class="font-mono">{{ tag }}</span>
-                <button
-                  type="button"
-                  class="text-fg-muted hover:text-danger-600"
-                  :aria-label="`${t('guard.common.delete')} ${tag}`"
-                  :data-test="`guard-policy-ext-remove-${index}`"
-                  @click="removeTag(draft.attachment_config.extensions, index)"
-                >
-                  ×
-                </button>
-              </GxTag>
+
+          <!-- 分级与合规联动 -->
+          <div class="space-y-3 border-t border-border pt-4">
+            <h3 class="gx-section-title">{{ t('guard.policy.grading') }}</h3>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <GxInput
+                id="guard-policy-threshold"
+                v-model="draft.sensitive_level_threshold"
+                type="number"
+                inputmode="numeric"
+                :min="LEVEL_MIN"
+                :max="LEVEL_MAX"
+                step="1"
+                :label="t('guard.policy.threshold')"
+                :hint="t('guard.policy.thresholdHint')"
+                :error="thresholdError"
+                data-test="guard-policy-threshold"
+              />
+              <div>
+                <label for="guard-policy-recalculate" class="gx-form-label">{{ t('guard.policy.recalculate') }}</label>
+                <div class="flex min-h-ctl items-center">
+                  <GxToggle
+                    id="guard-policy-recalculate"
+                    v-model="draft.recalculate_level_after_mask"
+                    :aria-label="t('guard.policy.recalculate')"
+                    data-test="guard-policy-recalculate"
+                  />
+                </div>
+                <p class="gx-form-help">{{ t('guard.policy.recalculateHint') }}</p>
+              </div>
+              <div>
+                <label for="guard-policy-header-level-enabled" class="gx-form-label">{{ t('guard.policy.headerLevelEnabled') }}</label>
+                <div class="flex min-h-ctl items-center">
+                  <GxToggle
+                    id="guard-policy-header-level-enabled"
+                    v-model="draft.header_level_enabled"
+                    :aria-label="t('guard.policy.headerLevelEnabled')"
+                    data-test="guard-policy-header-level-enabled"
+                  />
+                </div>
+                <p class="gx-form-help">{{ t('guard.policy.headerLevelEnabledHint') }}</p>
+              </div>
+              <!-- 请求头名称只在「信任请求头密级」开启时有意义，关掉就禁用，避免填了却不生效 -->
+              <GxInput
+                id="guard-policy-header-level-name"
+                v-model="draft.header_level_name"
+                :label="t('guard.policy.headerLevelName')"
+                :disabled="!draft.header_level_enabled"
+                data-test="guard-policy-header-level-name"
+              />
             </div>
-            <GxInput
-              id="guard-policy-ext-input"
-              v-model="extInput"
-              :hint="t('guard.policy.extensionsHint')"
-              data-test="guard-policy-ext-input"
-              @enter="addExt"
-            />
+          </div>
+
+          <!-- 附件识别 -->
+          <div class="space-y-3 border-t border-border pt-4">
+            <h3 class="gx-section-title">{{ t('guard.policy.attachment') }}</h3>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label for="guard-policy-attachment-action" class="gx-form-label">{{ t('guard.policy.attachmentAction') }}</label>
+                <GxSelect
+                  id="guard-policy-attachment-action"
+                  :model-value="draft.attachment_config.action"
+                  :options="sensitiveActionOptions"
+                  :searchable="false"
+                  :aria-label="t('guard.policy.attachmentAction')"
+                  data-test="guard-policy-attachment-action"
+                  @update:model-value="(v) => (draft.attachment_config.action = v as Action)"
+                />
+              </div>
+              <GxInput
+                id="guard-policy-attachment-level"
+                v-model="draft.attachment_config.data_level"
+                type="number"
+                inputmode="numeric"
+                :min="LEVEL_MIN"
+                :max="LEVEL_MAX"
+                step="1"
+                :label="t('guard.policy.attachmentLevel')"
+                :error="attachmentLevelError"
+                data-test="guard-policy-attachment-level"
+              />
+            </div>
+
+            <!-- 标签输入：回车添加、点 × 删除。MIME 前缀与扩展名都是自由词表，用标签比逗号分隔的文本框更不容易填错 -->
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label for="guard-policy-mime-input" class="gx-form-label">{{ t('guard.policy.mimePrefixes') }}</label>
+                <div v-if="draft.attachment_config.mime_prefixes.length" class="mb-2 flex flex-wrap gap-1" data-test="guard-policy-mime-tags">
+                  <GxTag
+                    v-for="(tag, index) in draft.attachment_config.mime_prefixes"
+                    :key="tag"
+                    tone="neutral"
+                    class="inline-flex items-center gap-1"
+                  >
+                    <span class="font-mono">{{ tag }}</span>
+                    <button
+                      type="button"
+                      class="text-fg-muted hover:text-danger-600"
+                      :aria-label="`${t('guard.common.delete')} ${tag}`"
+                      :data-test="`guard-policy-mime-remove-${index}`"
+                      @click="removeTag(draft.attachment_config.mime_prefixes, index)"
+                    >
+                      ×
+                    </button>
+                  </GxTag>
+                </div>
+                <GxInput
+                  id="guard-policy-mime-input"
+                  v-model="mimeInput"
+                  :hint="t('guard.policy.mimePrefixesHint')"
+                  data-test="guard-policy-mime-input"
+                  @enter="addMime"
+                />
+              </div>
+              <div>
+                <label for="guard-policy-ext-input" class="gx-form-label">{{ t('guard.policy.extensions') }}</label>
+                <div v-if="draft.attachment_config.extensions.length" class="mb-2 flex flex-wrap gap-1" data-test="guard-policy-ext-tags">
+                  <GxTag
+                    v-for="(tag, index) in draft.attachment_config.extensions"
+                    :key="tag"
+                    tone="neutral"
+                    class="inline-flex items-center gap-1"
+                  >
+                    <span class="font-mono">{{ tag }}</span>
+                    <button
+                      type="button"
+                      class="text-fg-muted hover:text-danger-600"
+                      :aria-label="`${t('guard.common.delete')} ${tag}`"
+                      :data-test="`guard-policy-ext-remove-${index}`"
+                      @click="removeTag(draft.attachment_config.extensions, index)"
+                    >
+                      ×
+                    </button>
+                  </GxTag>
+                </div>
+                <GxInput
+                  id="guard-policy-ext-input"
+                  v-model="extInput"
+                  :hint="t('guard.policy.extensionsHint')"
+                  data-test="guard-policy-ext-input"
+                  @enter="addExt"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- 阻断响应 -->
+          <div class="space-y-3 border-t border-border pt-4">
+            <h3 class="gx-section-title">{{ t('guard.policy.block') }}</h3>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <GxInput
+                id="guard-policy-block-status"
+                v-model="draft.block_http_status"
+                type="number"
+                inputmode="numeric"
+                :min="BLOCK_STATUS_MIN"
+                :max="BLOCK_STATUS_MAX"
+                step="1"
+                :label="t('guard.policy.blockStatus')"
+                :hint="t('guard.policy.blockStatusHint')"
+                :error="blockStatusError"
+                data-test="guard-policy-block-status"
+              />
+              <GxInput
+                id="guard-policy-block-message"
+                v-model="draft.block_message"
+                :label="t('guard.policy.blockMessage')"
+                data-test="guard-policy-block-message"
+              />
+            </div>
+          </div>
+
+          <!-- 审计与保留期 -->
+          <div class="space-y-3 border-t border-border pt-4">
+            <h3 class="gx-section-title">{{ t('guard.policy.audit') }}</h3>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <GxInput
+                id="guard-policy-sample-rate"
+                v-model="draft.audit_sample_rate"
+                type="number"
+                inputmode="numeric"
+                :min="SAMPLE_RATE_MIN"
+                :max="SAMPLE_RATE_MAX"
+                step="1"
+                :label="t('guard.policy.sampleRate')"
+                :hint="t('guard.policy.sampleRateHint')"
+                :error="sampleRateError"
+                data-test="guard-policy-sample-rate"
+              />
+              <GxInput
+                id="guard-policy-retention-days"
+                v-model="draft.audit_retention_days"
+                type="number"
+                inputmode="numeric"
+                :min="RETENTION_MIN"
+                :max="RETENTION_MAX"
+                step="1"
+                :label="t('guard.policy.retentionDays')"
+                :hint="t('guard.policy.retentionDaysHint')"
+                :error="retentionDaysError"
+                data-test="guard-policy-retention-days"
+              />
+            </div>
           </div>
         </div>
-      </div>
-
-      <!-- 阻断响应 -->
-      <div class="space-y-3 border-t border-border pt-4">
-        <h3 class="gx-section-title">{{ t('guard.policy.block') }}</h3>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <GxInput
-            id="guard-policy-block-status"
-            v-model="draft.block_http_status"
-            type="number"
-            inputmode="numeric"
-            :min="BLOCK_STATUS_MIN"
-            :max="BLOCK_STATUS_MAX"
-            step="1"
-            :label="t('guard.policy.blockStatus')"
-            :hint="t('guard.policy.blockStatusHint')"
-            :error="blockStatusError"
-            data-test="guard-policy-block-status"
-          />
-          <GxInput
-            id="guard-policy-block-message"
-            v-model="draft.block_message"
-            :label="t('guard.policy.blockMessage')"
-            data-test="guard-policy-block-message"
-          />
-        </div>
-      </div>
-
-      <!-- 审计与保留期 -->
-      <div class="space-y-3 border-t border-border pt-4">
-        <h3 class="gx-section-title">{{ t('guard.policy.audit') }}</h3>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <GxInput
-            id="guard-policy-sample-rate"
-            v-model="draft.audit_sample_rate"
-            type="number"
-            inputmode="numeric"
-            :min="SAMPLE_RATE_MIN"
-            :max="SAMPLE_RATE_MAX"
-            step="1"
-            :label="t('guard.policy.sampleRate')"
-            :hint="t('guard.policy.sampleRateHint')"
-            :error="sampleRateError"
-            data-test="guard-policy-sample-rate"
-          />
-          <GxInput
-            id="guard-policy-retention-days"
-            v-model="draft.audit_retention_days"
-            type="number"
-            inputmode="numeric"
-            :min="RETENTION_MIN"
-            :max="RETENTION_MAX"
-            step="1"
-            :label="t('guard.policy.retentionDays')"
-            :hint="t('guard.policy.retentionDaysHint')"
-            :error="retentionDaysError"
-            data-test="guard-policy-retention-days"
-          />
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
-        <p v-if="saveError" class="text-danger-600" data-test="guard-policy-save-error">{{ saveError }}</p>
-        <GxButton type="submit" variant="primary" :loading="saving" :disabled="!valid" data-test="guard-policy-save">
-          {{ t('guard.policy.save') }}
-        </GxButton>
-      </div>
+      </section>
     </form>
-  </section>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   SENSITIVE_ACTIONS,
@@ -325,6 +366,8 @@ import {
 } from '@/api/guard'
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxAlert, GxButton, GxInput, GxSelect, GxSkeleton, GxTag, GxToggle, useToast, type SelectOption } from '@/components/base'
+import { CardHeader } from '@/components/house'
+import { GxIcon } from '@/components/icons'
 
 /**
  * 全局策略表单。服务端把「可编辑的一半」放在 GuardPolicyInput 里，policy_version 是乐观锁：
@@ -344,6 +387,28 @@ const SAMPLE_RATE_MIN = 0
 const SAMPLE_RATE_MAX = 100
 const RETENTION_MIN = 1
 const RETENTION_MAX = 3650
+
+/** 快速上手引导条的关闭状态：隐私模式下 localStorage 会抛异常，读写都要兜住，不能因此白屏。 */
+const QUICK_START_KEY = 'gatex.guard.policy.quickStartDismissed'
+
+function readQuickStartDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(QUICK_START_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const quickStartVisible = ref(!readQuickStartDismissed())
+
+function dismissQuickStart(): void {
+  quickStartVisible.value = false
+  try {
+    window.localStorage.setItem(QUICK_START_KEY, '1')
+  } catch {
+    // 存不下就只在本次会话里隐藏
+  }
+}
 
 /**
  * 表单草稿。数字字段一律存字符串：GxInput 只回传字符串，存成 number 会在「清空重输」时
@@ -440,6 +505,23 @@ const valid = computed(
     !sampleRateError.value &&
     !retentionDaysError.value
 )
+
+/** 高级配置默认折叠：15 项全摊一屏会淹没 4 个高频开关。 */
+const advancedOpen = ref(false)
+
+/** 高级配置里的字段级错误：存在时自动展开，避免报错被折叠藏起来。 */
+const advancedInvalid = computed(
+  () =>
+    !!thresholdError.value ||
+    !!attachmentLevelError.value ||
+    !!blockStatusError.value ||
+    !!sampleRateError.value ||
+    !!retentionDaysError.value
+)
+
+watch(advancedInvalid, (invalid) => {
+  if (invalid) advancedOpen.value = true
+})
 
 /** 把服务端的权威值灌进表单（首次加载、重新加载、保存成功后都用它）。 */
 function fill(p: GuardPolicy): void {

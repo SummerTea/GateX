@@ -194,6 +194,62 @@ func (s *Store) ListRules(ctx context.Context, filter RuleFilter, page Page) ([]
 	return rows, total, nil
 }
 
+// RuleSummary aggregates the rule store by type and, for keyword rules, by
+// category. It is one GROUP BY rather than a query per card: the console reads
+// it on every visit to the rules tab, and a word list can hold 100k rows.
+//
+// The four rule types are pre-seeded with a zero value and the category list is
+// an empty slice, so the JSON always carries every type and "[]" instead of
+// "null": the console must not have to tell "absent" from "zero".
+func (s *Store) RuleSummary(ctx context.Context) (RuleSummary, error) {
+	out := RuleSummary{
+		ByType: map[RuleType]RuleTypeSummary{
+			RuleTypeBuiltin:   {},
+			RuleTypeRegex:     {},
+			RuleTypeKeyword:   {},
+			RuleTypeWhitelist: {},
+		},
+		KeywordCategories: []CategorySummary{},
+	}
+	rows, err := s.ex(ctx).QueryContext(ctx, `SELECT rule_type, category,
+       COUNT(*) AS total,
+       COUNT(*) FILTER (WHERE enabled) AS enabled
+  FROM gatex_guard_rules
+ GROUP BY rule_type, category
+ ORDER BY rule_type, total DESC, category`)
+	if err != nil {
+		return RuleSummary{}, mapErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			ruleType RuleType
+			category string
+			total    int
+			enabled  int
+		)
+		if err := rows.Scan(&ruleType, &category, &total, &enabled); err != nil {
+			return RuleSummary{}, mapErr(err)
+		}
+		// One rule type spans several categories, so the rows are summed rather
+		// than overwritten.
+		agg := out.ByType[ruleType]
+		agg.Total += total
+		agg.Enabled += enabled
+		out.ByType[ruleType] = agg
+		// Only the word list is browsed by category; a regex or whitelist row
+		// carries a category too, but the console has no card for it.
+		if ruleType == RuleTypeKeyword {
+			out.KeywordCategories = append(out.KeywordCategories,
+				CategorySummary{Category: category, Total: total, Enabled: enabled})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return RuleSummary{}, mapErr(err)
+	}
+	return out, nil
+}
+
 // ListAllEnabledRules returns every enabled rule in the order a snapshot is
 // built from. The order is part of the checksum contract: two instances that
 // load the same rows must produce the same payload, so it must never be relaxed

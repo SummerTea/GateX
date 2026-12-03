@@ -81,14 +81,15 @@ func TestGuardPolicySingleRowWithDefaults(t *testing.T) {
 	require.Equal(t, 90, retentionDays)
 }
 
-// TestGuardBuiltinRulesSeeded: the six builtin recognisers are present with the
-// action, mask style, level and priority the migration declares.
+// TestGuardBuiltinRulesSeeded: the twelve builtin recognisers are present. The
+// six of gatex_0017 are checked field by field below; the six of gatex_0018 are
+// only counted here.
 func TestGuardBuiltinRulesSeeded(t *testing.T) {
 	db := testharness.New(t)
 
 	var builtins int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_rules WHERE rule_type = 'builtin'`).Scan(&builtins))
-	require.Equal(t, 6, builtins)
+	require.Equal(t, 12, builtins)
 
 	cases := []struct {
 		detectorCode string
@@ -150,7 +151,7 @@ func TestGuardMigrationIsIdempotentOnEmptyDatabase(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_policy`).Scan(&policies))
 	require.Equal(t, 1, policies, "the policy row is not duplicated")
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_rules WHERE rule_type = 'builtin'`).Scan(&builtins))
-	require.Equal(t, 6, builtins, "the builtin rules are not duplicated")
+	require.Equal(t, 12, builtins, "the builtin rules are not duplicated")
 }
 
 // TestGuardMigrationRerunKeepsAdminEdits: the builtin seed uses

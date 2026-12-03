@@ -140,6 +140,12 @@ func (s *Service) ListRules(ctx context.Context, filter RuleFilter, page Page) (
 	return s.st.ListRules(ctx, filter, page)
 }
 
+// RuleSummary aggregates the rule store by type and, for keyword rules, by
+// category. The console reads it on every visit to the rules tab.
+func (s *Service) RuleSummary(ctx context.Context) (RuleSummary, error) {
+	return s.st.RuleSummary(ctx)
+}
+
 // GetRule reads one rule.
 func (s *Service) GetRule(ctx context.Context, id int64) (Rule, error) {
 	return s.st.GetRule(ctx, id)

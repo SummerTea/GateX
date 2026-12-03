@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ type fakeGuard struct {
 	getPolicy               func(context.Context) (guard.Policy, error)
 	updatePolicy            func(context.Context, int64, guard.PolicyInput, int64) (guard.Policy, error)
 	listRules               func(context.Context, guard.RuleFilter, guard.Page) ([]guard.Rule, int, error)
+	ruleSummary             func(context.Context) (guard.RuleSummary, error)
 	getRule                 func(context.Context, int64) (guard.Rule, error)
 	createRule              func(context.Context, int64, guard.RuleInput) (guard.Rule, error)
 	updateRule              func(context.Context, int64, int64, guard.RuleInput) (guard.Rule, error)
@@ -83,6 +85,13 @@ func (f *fakeGuard) ListRules(ctx context.Context, filter guard.RuleFilter, page
 		return f.listRules(ctx, filter, page)
 	}
 	return nil, 0, nil
+}
+
+func (f *fakeGuard) RuleSummary(ctx context.Context) (guard.RuleSummary, error) {
+	if f.ruleSummary != nil {
+		return f.ruleSummary(ctx)
+	}
+	return guard.RuleSummary{}, nil
 }
 
 func (f *fakeGuard) GetRule(ctx context.Context, id int64) (guard.Rule, error) {
@@ -260,6 +269,7 @@ var guardRoutes = []string{
 	"POST " + Prefix + "/admin/guard/dry-run",
 	"GET " + Prefix + "/admin/guard/runtime",
 	"GET " + Prefix + "/admin/guard/rules",
+	"GET " + Prefix + "/admin/guard/rules/summary",
 	"GET " + Prefix + "/admin/guard/rules/:id",
 	"POST " + Prefix + "/admin/guard/rules",
 	"PUT " + Prefix + "/admin/guard/rules/:id",
@@ -283,7 +293,7 @@ func TestGuardRoutesAreMounted(t *testing.T) {
 	for _, rt := range r.Routes() {
 		got[rt.Method+" "+rt.Path] = true
 	}
-	require.Len(t, guardRoutes, 20)
+	require.Len(t, guardRoutes, 21)
 	for _, want := range guardRoutes {
 		require.True(t, got[want], "missing route %s", want)
 	}
@@ -523,4 +533,52 @@ func TestGuardReadsRenderTheDocumentedFields(t *testing.T) {
 	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/events/8", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"hits":[]`)
+}
+
+// TestGuardRulesSummary: the console's segmented switch and its word-list
+// category cards read one aggregate, so the four types and the per-category
+// counts must survive the DTO unchanged.
+func TestGuardRulesSummary(t *testing.T) {
+	g := &fakeGuard{ruleSummary: func(context.Context) (guard.RuleSummary, error) {
+		return guard.RuleSummary{
+			ByType: map[guard.RuleType]guard.RuleTypeSummary{
+				guard.RuleTypeBuiltin:   {Total: 12, Enabled: 7},
+				guard.RuleTypeRegex:     {Total: 13, Enabled: 2},
+				guard.RuleTypeKeyword:   {Total: 3, Enabled: 2},
+				guard.RuleTypeWhitelist: {Total: 1, Enabled: 1},
+			},
+			KeywordCategories: []guard.CategorySummary{
+				{Category: "sensitive", Total: 2, Enabled: 1},
+				{Category: "general", Total: 1, Enabled: 1},
+			},
+		}, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/rules/summary", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var body struct {
+		Data guard.RuleSummary `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), w.Body.String())
+	require.Equal(t, guard.RuleTypeSummary{Total: 3, Enabled: 2}, body.Data.ByType[guard.RuleTypeKeyword])
+	require.Equal(t, guard.RuleTypeSummary{Total: 12, Enabled: 7}, body.Data.ByType[guard.RuleTypeBuiltin])
+	require.Equal(t, guard.RuleTypeSummary{Total: 13, Enabled: 2}, body.Data.ByType[guard.RuleTypeRegex])
+	require.Equal(t, guard.RuleTypeSummary{Total: 1, Enabled: 1}, body.Data.ByType[guard.RuleTypeWhitelist])
+	require.Len(t, body.Data.KeywordCategories, 2)
+	require.Equal(t, "sensitive", body.Data.KeywordCategories[0].Category)
+	require.EqualValues(t, 2, body.Data.KeywordCategories[0].Total)
+	require.EqualValues(t, 1, body.Data.KeywordCategories[0].Enabled)
+
+	// "summary" must not be read as a rule id: the route is registered before
+	// /guard/rules/:id, so a store failure is the handler's answer, not a 400
+	// from pathID.
+	g = &fakeGuard{ruleSummary: func(context.Context) (guard.RuleSummary, error) {
+		return guard.RuleSummary{}, guard.ErrInvalidInput
+	}}
+	r = guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/rules/summary", "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "GATEX_GUARD_INVALID_INPUT")
 }

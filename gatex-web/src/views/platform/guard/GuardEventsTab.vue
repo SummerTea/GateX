@@ -1,81 +1,49 @@
 <template>
   <!--
     安全审计 (platform administrator): 旁路记录的每一次命中与处置，只读。
-    时间窗口由前端先卡住（MAX_EVENT_RANGE_DAYS），超限直接禁用查询，避免把必然被拒的请求发出去。
+    时间窗口由前端先卡住（MAX_EVENT_RANGE_DAYS），超限时拦住查询并给出提示，避免把必然被拒的请求发出去。
   -->
   <section class="gx-card space-y-3 p-4" data-test="guard-events">
     <CardHeader :title="t('guard.events.title')" :subtitle="t('guard.events.subtitle')" class="!mb-0" />
 
-    <form class="grid grid-cols-1 gap-3 md:grid-cols-3" novalidate data-test="guard-events-filter" @submit.prevent="search">
-      <GxInput
-        v-model="filters.requestID"
-        :label="t('guard.events.filter.requestID')"
-        data-test="guard-events-filter-request-id"
-      />
-      <div>
-        <span class="gx-form-label">{{ t('guard.events.filter.action') }}</span>
-        <GxSelect
-          :model-value="filters.action"
-          :options="actionOptions"
-          :searchable="false"
-          :aria-label="t('guard.events.filter.action')"
-          data-test="guard-events-filter-action"
-          @update:model-value="(value) => (filters.action = String(value ?? '') as Action | '')"
-        />
-      </div>
-      <GxInput
-        v-model="dataLevelModel"
-        type="number"
-        inputmode="numeric"
-        min="1"
-        max="7"
-        step="1"
-        :label="t('guard.events.filter.dataLevel')"
-        data-test="guard-events-filter-level"
-      />
-      <GxInput
-        v-model="apiKeyIDModel"
-        type="number"
-        inputmode="numeric"
-        min="1"
-        step="1"
-        :label="t('guard.events.filter.apiKeyID')"
-        data-test="guard-events-filter-api-key"
-      />
-      <GxInput
-        v-model="userIDModel"
-        type="number"
-        inputmode="numeric"
-        min="1"
-        step="1"
-        :label="t('guard.events.filter.userID')"
-        data-test="guard-events-filter-user"
-      />
-      <div>
-        <span class="gx-form-label">{{ t('guard.events.filter.range') }}</span>
-        <GxDateRangePicker
-          v-model:start-date="rangeStart"
-          v-model:end-date="rangeEnd"
-          data-test="guard-events-filter-range"
-        />
-        <p v-if="rangeError" class="gx-form-error" data-test="guard-events-filter-range-error">
-          {{ t('guard.events.rangeTooLong') }}
-        </p>
-      </div>
-      <div class="flex items-end justify-end gap-2 md:col-span-3">
-        <GxButton data-test="guard-events-reset" @click="reset">{{ t('house.filter.reset') }}</GxButton>
-        <GxButton type="submit" variant="primary" :disabled="rangeError" data-test="guard-events-search">
-          {{ t('house.filter.search') }}
-        </GxButton>
-      </div>
-    </form>
-
-    <GxAlert v-if="error" type="error" data-test="guard-events-error">
-      {{ t('guard.events.loadFailed', { message: error }) }}
-      <template #action>
-        <GxButton size="sm" @click="load">{{ t('guard.common.retry') }}</GxButton>
+    <QueryFilter @search="search" @reset="reset">
+      <QueryField :label="t('guard.events.filter.requestID')">
+        <template #default="{ id }">
+          <GxInput :id="id" v-model="filters.requestID" autocomplete="off" data-test="guard-events-filter-request-id" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('guard.events.filter.action')">
+        <template #default="{ id }">
+          <GxSelect :id="id" :model-value="filters.action" :options="actionOptions" :searchable="false" :aria-label="t('guard.events.filter.action')" data-test="guard-events-filter-action" @update:model-value="(value) => (filters.action = String(value ?? '') as Action | '')" />
+        </template>
+      </QueryField>
+      <QueryField :label="t('guard.events.filter.range')" :active="rangeDeviates">
+        <template #default="{ id }">
+          <GxDateRangePicker :id="id" v-model:start-date="rangeStart" v-model:end-date="rangeEnd" data-test="guard-events-filter-range" />
+        </template>
+      </QueryField>
+      <template #more>
+        <QueryField :label="t('guard.events.filter.dataLevel')" :active="filters.dataLevel !== ''">
+          <template #default="{ id }">
+            <GxInput :id="id" v-model="dataLevelModel" type="number" inputmode="numeric" min="1" max="7" step="1" data-test="guard-events-filter-level" />
+          </template>
+        </QueryField>
+        <QueryField :label="t('guard.events.filter.apiKeyID')" :active="filters.apiKeyID !== ''">
+          <template #default="{ id }">
+            <GxInput :id="id" v-model="apiKeyIDModel" type="number" inputmode="numeric" min="1" step="1" data-test="guard-events-filter-api-key" />
+          </template>
+        </QueryField>
+        <QueryField :label="t('guard.events.filter.userID')" :active="filters.userID !== ''">
+          <template #default="{ id }">
+            <GxInput :id="id" v-model="userIDModel" type="number" inputmode="numeric" min="1" step="1" data-test="guard-events-filter-user" />
+          </template>
+        </QueryField>
       </template>
-    </GxAlert>
+    </QueryFilter>
+
+    <p v-if="rangeError" class="gx-form-error" data-test="guard-events-filter-range-error">
+      {{ t('guard.events.rangeTooLong') }}
+    </p>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface">
       <GxDataTable :columns="columns" :data="rows" :loading="loading" row-key="id" data-test="guard-events-table">
@@ -100,7 +68,7 @@
           </GxButton>
         </template>
         <template #empty>
-          <GxEmptyState :title="t('guard.events.empty')" />
+          <TableEmpty :error="error" :filtered="filtered" :title="t('guard.events.empty')" @retry="load" @reset="reset" />
         </template>
       </GxDataTable>
       <GxPagination
@@ -194,7 +162,6 @@ import {
 import { errorMessage } from '@/api/errors'
 import {
   DEFAULT_TABLE_PAGE_SIZE,
-  GxAlert,
   GxButton,
   GxDataTable,
   GxDateRangePicker,
@@ -207,11 +174,11 @@ import {
   GxTag,
   type Column
 } from '@/components/base'
-import { CardHeader, formatDateTime, formatNumber } from '@/components/house'
+import { CardHeader, QueryField, QueryFilter, TableEmpty, formatDateTime, formatNumber } from '@/components/house'
 
 /**
  * 安全审计：GET /guard/events 与 GET /guard/events/:id。
- * 时间窗口默认最近 7 天，跨度（含首尾）不得超过 MAX_EVENT_RANGE_DAYS，超限时查询按钮禁用。
+ * 时间窗口默认最近 7 天，跨度（含首尾）不得超过 MAX_EVENT_RANGE_DAYS，超限时拦住查询并给出提示。
  */
 const { t } = useI18n()
 
@@ -274,6 +241,22 @@ const rangeError = computed(() => {
   if (Number.isNaN(start) || Number.isNaN(end)) return false
   return Math.floor((end - start) / 86400000) + 1 > MAX_EVENT_RANGE_DAYS
 })
+
+/** 当前区间是否偏离默认的「最近 7 天」。 */
+const rangeDeviates = computed(
+  () => rangeStart.value !== formatDay(initialStart) || rangeEnd.value !== formatDay(initialEnd)
+)
+
+/** 有任一筛选条件生效：空态据此区分「没有数据」与「没有匹配结果」。 */
+const filtered = computed(
+  () =>
+    !!filters.requestID ||
+    filters.action !== '' ||
+    filters.dataLevel !== '' ||
+    filters.apiKeyID !== '' ||
+    filters.userID !== '' ||
+    rangeDeviates.value
+)
 
 const actionOptions = computed(() => [
   { value: '', label: t('guard.events.filter.all') },
@@ -341,6 +324,8 @@ async function load(): Promise<void> {
 }
 
 function search(): void {
+  // QueryFilter 的搜索按钮是它内部的 submit，无法从外面 disable：超限时在这里拦住，绝不发请求。
+  if (rangeError.value) return
   page.value = 1
   void load()
 }

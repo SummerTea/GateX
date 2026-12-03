@@ -41,7 +41,7 @@
           <template #cell-exempt_categories="{ row }">
             <span v-if="row.exempt_categories.length === 0" class="text-fg-muted">{{ t('guard.common.none') }}</span>
             <span v-else class="flex flex-wrap justify-end gap-1">
-              <GxTag v-for="category in row.exempt_categories" :key="category" tone="neutral">{{ category }}</GxTag>
+              <GxTag v-for="category in row.exempt_categories" :key="category" tone="neutral">{{ categoryLabel(category) }}</GxTag>
             </span>
           </template>
           <template #cell-remark="{ row }">
@@ -107,6 +107,24 @@
           <template #cell-name="{ row }"><span class="font-medium text-fg">{{ row.name }}</span></template>
           <template #cell-platform="{ row }">{{ row.platform }}</template>
           <template #cell-id="{ row }"><span class="tabular-nums">{{ row.id }}</span></template>
+          <template #cell-max_level="{ row }">
+            <span v-if="complianceOf(row.id) === 'loading'" class="text-fg-muted" :data-test="`guard-compliance-account-level-${row.id}`">
+              {{ t('guard.compliance.accountColumns.loading') }}
+            </span>
+            <span v-else-if="complianceOf(row.id) === 'error'" class="text-fg-muted" :data-test="`guard-compliance-account-level-${row.id}`">
+              {{ t('guard.common.none') }}
+            </span>
+            <span v-else class="tabular-nums" :data-test="`guard-compliance-account-level-${row.id}`">
+              {{ t('guard.common.level', { level: (complianceOf(row.id) as GuardAccountCompliance).max_data_level || 1 }) }}
+            </span>
+          </template>
+          <template #cell-internal="{ row }">
+            <span :data-test="`guard-compliance-account-internal-${row.id}`">
+              <template v-if="complianceOf(row.id) === 'loading'">{{ t('guard.compliance.accountColumns.loading') }}</template>
+              <template v-else-if="complianceOf(row.id) === 'error'">{{ t('guard.common.none') }}</template>
+              <template v-else>{{ (complianceOf(row.id) as GuardAccountCompliance).is_internal === true ? t('guard.common.yes') : t('guard.common.no') }}</template>
+            </span>
+          </template>
           <template #cell-actions="{ row }">
             <GxButton
               variant="link"
@@ -178,7 +196,7 @@
           <span class="gx-form-label">{{ t('guard.compliance.keyForm.categories') }}</span>
           <div v-if="keyForm.categories.length > 0" class="flex flex-wrap gap-1">
             <GxTag v-for="category in keyForm.categories" :key="category" tone="brand">
-              <span>{{ category }}</span>
+              <span>{{ categoryLabel(category) }}</span>
               <button
                 type="button"
                 class="ml-1 text-caption"
@@ -205,7 +223,7 @@
               :data-test="`guard-compliance-key-form-category-${category}`"
               @click="addCategory(category)"
             >
-              {{ category }}
+              {{ categoryLabel(category) }}
             </GxButton>
           </div>
           <p v-if="categoriesError" class="gx-form-error" data-test="guard-compliance-key-form-categories-error">
@@ -323,6 +341,7 @@ import {
   updateAccountCompliance,
   upsertKeyPolicy,
   type ExemptMode,
+  type GuardAccountCompliance,
   type GuardKeyPolicy,
   type GuardKeyPolicyInput
 } from '@/api/guard'
@@ -353,11 +372,17 @@ import { CardHeader, formatDateTime } from '@/components/house'
  * 两个 404 / 503 有专门的文案：Key 不存在（GATEX_GUARD_API_KEY_NOT_FOUND）与账号服务未接入
  * （GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE，此时整张账号卡片的保存按钮禁用）。
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const toast = useToast()
 
 const KEY_NOT_FOUND = 'GATEX_GUARD_API_KEY_NOT_FOUND'
 const ACCOUNT_STORE_UNAVAILABLE = 'GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE'
+
+/** 分类是自由文本（词表导入写 content_* 系列），未知分类回退显示原值。 */
+function categoryLabel(category: string): string {
+  const key = `guard.enums.category.${category}`
+  return te(key) ? t(key) : category
+}
 
 /** 1–7 的整数输入：只保留数字并夹在区间内。 */
 function clampLevel(value: string, min: number, max: number): string {
@@ -539,8 +564,37 @@ const accountColumns = computed<Column[]>(() => [
   { key: 'name', label: t('guard.compliance.accountColumns.account') },
   { key: 'platform', label: t('guard.compliance.accountColumns.platform') },
   { key: 'id', label: t('guard.compliance.accountColumns.id') },
+  { key: 'max_level', label: t('guard.compliance.accountColumns.maxLevel') },
+  { key: 'internal', label: t('guard.compliance.accountColumns.internal') },
   { key: 'actions', label: t('guard.compliance.accountColumns.actions') }
 ])
+
+/** 当前页账号的合规属性：'loading' / 'error' 是占位态，读到后换成真实值。 */
+const compliance = ref<Record<number, GuardAccountCompliance | 'loading' | 'error'>>({})
+
+function complianceOf(id: number): GuardAccountCompliance | 'loading' | 'error' | undefined {
+  return compliance.value[id]
+}
+
+/** 并发读当前页每个账号的合规属性；离开当前页的缓存顺手清掉。 */
+async function loadCompliance(rows: ProviderAccount[]): Promise<void> {
+  const ids = new Set(rows.map((row) => row.id))
+  for (const key of Object.keys(compliance.value)) {
+    if (!ids.has(Number(key))) delete compliance.value[Number(key)]
+  }
+  await Promise.all(
+    rows.map(async (row) => {
+      compliance.value[row.id] = 'loading'
+      try {
+        compliance.value[row.id] = await getAccountCompliance(row.id)
+      } catch (e) {
+        // 503 账号服务未接入：整张卡片转只读，与弹窗里的处理保持一致
+        if (errorKey(e) === ACCOUNT_STORE_UNAVAILABLE) accountUnavailable.value = true
+        compliance.value[row.id] = 'error'
+      }
+    })
+  )
+}
 
 async function loadAccounts(): Promise<void> {
   const id = ++accountSeq
@@ -555,6 +609,7 @@ async function loadAccounts(): Promise<void> {
     if (id !== accountSeq) return
     accountRows.value = res.items
     accountTotal.value = res.total
+    void loadCompliance(res.items)
   } catch (e) {
     if (id !== accountSeq) return
     accountError.value = errorMessage(e)
@@ -637,10 +692,12 @@ async function saveAccountForm(): Promise<void> {
   accountForm.saving = true
   accountForm.error = ''
   try {
-    const compliance = await updateAccountCompliance(account.id, level, accountForm.isInternal)
-    accountForm.maxLevel = String(compliance.max_data_level || 1)
-    accountForm.isInternal = compliance.is_internal === true
-    accountForm.configured = compliance.configured === true
+    const savedCompliance = await updateAccountCompliance(account.id, level, accountForm.isInternal)
+    accountForm.maxLevel = String(savedCompliance.max_data_level || 1)
+    accountForm.isInternal = savedCompliance.is_internal === true
+    accountForm.configured = savedCompliance.configured === true
+    // 返回值就是权威值：直接写回表格缓存，不再多发一次 GET。
+    compliance.value[account.id] = savedCompliance
     toast.success(t('guard.compliance.accountForm.saved'))
     accountForm.open = false
   } catch (e) {

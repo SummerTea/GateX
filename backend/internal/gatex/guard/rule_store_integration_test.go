@@ -178,7 +178,7 @@ func TestRuleStoreBatchDeleteRules(t *testing.T) {
 
 	var builtins int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_rules WHERE rule_type = 'builtin'`).Scan(&builtins))
-	require.Equal(t, 6, builtins, "the seeded recognisers are untouched")
+	require.Equal(t, 12, builtins, "the seeded recognisers are untouched")
 
 	// An id that no longer exists is skipped; the count is what was really
 	// deleted, not the length of the batch.
@@ -194,6 +194,57 @@ func TestRuleStoreBatchDeleteRules(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// RuleSummary
+// ---------------------------------------------------------------------------
+
+// TestRuleStoreRuleSummary: the console's segmented switch and its word-list
+// category cards read one aggregate, so the four types must always be present
+// and the categories must come back ordered by size.
+func TestRuleStoreRuleSummary(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newGuardStore(t)
+
+	// Baseline: the migrations seed twelve builtin recognisers, seven of them
+	// enabled (the six of gatex_0017 plus uscc_cn), thirteen anchored regex
+	// rules, two of them enabled, and no word list at all.
+	sum, err := st.RuleSummary(ctx)
+	require.NoError(t, err)
+	require.Len(t, sum.ByType, 4, "every rule type is present even when it holds no rule")
+	require.Equal(t, guard.RuleTypeSummary{Total: 12, Enabled: 7}, sum.ByType[guard.RuleTypeBuiltin])
+	require.Equal(t, guard.RuleTypeSummary{Total: 13, Enabled: 2}, sum.ByType[guard.RuleTypeRegex])
+	require.Equal(t, guard.RuleTypeSummary{Total: 0, Enabled: 0}, sum.ByType[guard.RuleTypeKeyword])
+	require.Equal(t, guard.RuleTypeSummary{Total: 0, Enabled: 0}, sum.ByType[guard.RuleTypeWhitelist])
+	require.NotNil(t, sum.KeywordCategories, "an empty word list is [] and never null")
+	require.Empty(t, sum.KeywordCategories)
+
+	// Two categories of keyword rules, one of them disabled, plus a whitelist
+	// and a regex row that must not leak into the category list.
+	for _, r := range []guard.Rule{
+		{RuleType: guard.RuleTypeKeyword, Category: "cat-a", Pattern: "sum-a1", Action: guard.ActionBlock, DataLevel: 1, Enabled: true},
+		{RuleType: guard.RuleTypeKeyword, Category: "cat-a", Pattern: "sum-a2", Action: guard.ActionBlock, DataLevel: 1, Enabled: false},
+		{RuleType: guard.RuleTypeKeyword, Category: "cat-b", Pattern: "sum-b1", Action: guard.ActionBlock, DataLevel: 1, Enabled: true},
+		{RuleType: guard.RuleTypeWhitelist, Category: "cat-a", Pattern: "sum-wl", Action: guard.ActionAllow, DataLevel: 1, Enabled: true},
+		{RuleType: guard.RuleTypeRegex, Category: "cat-a", Pattern: `SUM-\d{4}`, Action: guard.ActionMask, DataLevel: 2, Enabled: true},
+	} {
+		mustCreateRule(t, st, r)
+	}
+
+	sum, err = st.RuleSummary(ctx)
+	require.NoError(t, err)
+	require.Equal(t, guard.RuleTypeSummary{Total: 3, Enabled: 2}, sum.ByType[guard.RuleTypeKeyword])
+	require.Equal(t, guard.RuleTypeSummary{Total: 1, Enabled: 1}, sum.ByType[guard.RuleTypeWhitelist])
+	require.Equal(t, guard.RuleTypeSummary{Total: 14, Enabled: 3}, sum.ByType[guard.RuleTypeRegex],
+		"the new regex row adds to the thirteen seeded ones")
+	require.Equal(t, guard.RuleTypeSummary{Total: 12, Enabled: 7}, sum.ByType[guard.RuleTypeBuiltin],
+		"the seeded recognisers are not affected by the new rows")
+
+	require.Len(t, sum.KeywordCategories, 2, "only keyword rules are browsed by category")
+	require.Equal(t, guard.CategorySummary{Category: "cat-a", Total: 2, Enabled: 1}, sum.KeywordCategories[0],
+		"the larger category comes first")
+	require.Equal(t, guard.CategorySummary{Category: "cat-b", Total: 1, Enabled: 1}, sum.KeywordCategories[1])
+}
+
+// ---------------------------------------------------------------------------
 // CountEnabledUnanchoredRegex
 // ---------------------------------------------------------------------------
 
@@ -203,11 +254,11 @@ func TestRuleStoreCountEnabledUnanchoredRegex(t *testing.T) {
 	ctx := context.Background()
 	st, db := newGuardStore(t)
 
-	// The migration seeds six builtin rules. They are not regex rules, so they
-	// must never enter the count.
+	// The migrations seed twelve builtin rules. They are not regex rules, so
+	// they must never enter the count.
 	var builtins int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_rules WHERE rule_type = 'builtin'`).Scan(&builtins))
-	require.Equal(t, 6, builtins)
+	require.Equal(t, 12, builtins)
 
 	// A: unanchored and enabled -> counted. B: unanchored but disabled -> not
 	// counted. C: anchored and enabled -> not counted.

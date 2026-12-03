@@ -3,16 +3,11 @@
     快照发布 (GET /gatex/admin/guard/snapshots)：规则库是草稿，只有发布快照才会让网关切换版本。
     列表只读元数据（服务端不下发 payload），「生效中」标签靠运行态的 snapshot_version 对齐。
   -->
-  <section class="gx-card space-y-4 p-4" data-test="guard-snapshots-tab">
-    <header class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 class="gx-card-title">{{ t('guard.snapshots.title') }}</h2>
-        <p class="gx-card-subtitle">{{ t('guard.snapshots.subtitle') }}</p>
-      </div>
-      <GxButton variant="primary" data-test="guard-snapshots-publish" @click="openPublish">
-        {{ t('guard.snapshots.publish') }}
-      </GxButton>
-    </header>
+  <div class="space-y-3" data-test="guard-snapshots-tab">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-caption text-fg-muted">{{ t('guard.snapshots.subtitle') }}</p>
+      <GxButton variant="primary" data-test="guard-snapshots-publish" @click="openPublish">{{ t('guard.snapshots.publish') }}</GxButton>
+    </div>
 
     <GxAlert v-if="loadError" type="warning" data-test="guard-snapshots-load-error">
       <span>{{ t('guard.snapshots.loadFailed', { message: loadError }) }}</span>
@@ -71,7 +66,6 @@
       :show="publishOpen"
       :title="t('guard.publish.title')"
       size="md"
-      data-test="guard-snapshots-publish-modal"
       @close="closePublish"
     >
       <div class="space-y-3">
@@ -100,7 +94,7 @@
         </div>
       </template>
     </GxModal>
-  </section>
+  </div>
 </template>
 
 <script setup lang="ts">

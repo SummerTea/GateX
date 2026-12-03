@@ -24,18 +24,16 @@ export default {
     title: '安全防护',
     subtitle: '全局入站安全：识别、分级、处置与旁路审计',
     tabs: {
-      policy: '全局策略',
-      rules: '检测规则',
-      snapshots: '快照发布',
-      dryRun: '在线演练',
-      compliance: '豁免与合规',
+      policy: '策略配置',
+      rules: '规则与词表',
+      compliance: '合规路由与豁免',
       events: '安全审计'
     },
     runtime: {
       title: '运行态',
       refresh: '刷新',
       ready: '运行中',
-      readyDisabled: '已就绪 · 总开关关闭',
+      readyDisabled: '未启用',
       notReady: '未就绪',
       notReadyHint: '引擎尚未加载到规则快照，网关按失效模式处理请求。',
       lastError: '最近错误',
@@ -46,6 +44,7 @@ export default {
       failOpen: '故障放行',
       failClosed: '故障阻断',
       loadedRules: '规则总数',
+      rulesTotal: '规则总数',
       keywordCount: '词表',
       whitelistCount: '白名单',
       builtinCount: '内置',
@@ -58,8 +57,18 @@ export default {
       auditInFlight: '在途 {n} 条',
       auditDropped: '已丢弃 {n} 条',
       auditErrors: '写入失败 {n} 条',
+      auditInFlightLabel: '审计队列在途',
+      auditDroppedLabel: '审计已丢弃',
+      auditErrorsLabel: '审计写入失败',
       auditWarning: '审计队列出现丢弃或写入失败，请检查数据库与队列容量。',
-      publish: '发布快照'
+      publish: '发布生效',
+      engineDetail: '引擎详情',
+      engineDetailTitle: '引擎运行详情',
+      engineDetailHint: '底层引擎指标，用于排查加载与审计队列问题。',
+      unpublished: '有未发布变更',
+      unpublishedHint: '规则草稿已保存，点击「发布生效」后才会对网关生效。',
+      dryRun: '演练测试',
+      snapshots: '发布历史'
     },
     publish: {
       title: '发布规则快照',
@@ -74,6 +83,14 @@ export default {
     policy: {
       title: '全局策略',
       subtitle: '总开关、分级阈值、附件识别与审计参数',
+      quickStart: '快速上手：1. 开启安全防护 → 2. 勾选规则与词表 → 3. 点击右上角「发布生效」',
+      quickStartDismiss: '不再提示',
+      common: '常用配置',
+      commonSubtitle: '控制网关入站检测的核心开关，保存后立即生效',
+      advanced: '高级配置',
+      advancedSubtitle: '失效模式、密级阈值、请求头密级、附件类型、阻断提示与审计保留天数',
+      expand: '展开',
+      collapse: '收起',
       basic: '基础开关',
       enabled: '启用安全防护',
       enabledHint: '关闭后网关不做任何检测，也不写审计。',
@@ -109,7 +126,7 @@ export default {
       sampleRateHint: '设为 0 时不记录纯净放行请求原文；命中请求始终 100% 记录。',
       retentionDays: '审计保留天数',
       retentionDaysHint: '1–3650 天，默认 90 天。',
-      save: '保存策略',
+      save: '保存配置',
       saved: '策略已保存',
       conflict: '策略已被其他人修改',
       conflictHint: '当前表单基于旧版本，直接保存会覆盖他人的修改。请重新加载最新策略后再改。',
@@ -118,7 +135,26 @@ export default {
     },
     rules: {
       title: '检测规则',
-      draftHint: '新增、修改、删除或批量导入规则仅保存为草稿，需点击右上角「发布快照」后方对网关实时生效。',
+      draftHint: '新增、修改、删除或批量导入规则仅保存为草稿，需点击右上角「发布生效」后方对网关实时生效。',
+      segments: {
+        builtin: '内置识别器',
+        regex: '正则规则',
+        keyword: '敏感词表',
+        whitelist: '白名单'
+      },
+      segmentLabel: '规则类型',
+      searchWordlist: '搜索词条',
+      addWord: '+ 新增词条',
+      addWhitelist: '加白名单',
+      whitelistName: '白名单: {pattern}',
+      toggleSaved: '草稿已保存，请点击右上角「发布生效」',
+      toggleFailed: '切换失败：{message}',
+      categoryAll: '全部分类',
+      categoryFilter: '分类',
+      categoryCards: '词表分类',
+      categoryCardsHint: '点击分类只看该类词条，再次点击取消筛选。',
+      detectorColumn: '识别器',
+      wordlistEmpty: '这个词表分类下还没有词条',
       create: '新增规则',
       import: '批量导入',
       batchDelete: '批量删除',
@@ -139,6 +175,8 @@ export default {
         category: '分类',
         name: '名称',
         pattern: '内容',
+        wordlist: '词条',
+        remark: '备注',
         action: '动作',
         level: '密级',
         priority: '优先级',
@@ -204,7 +242,7 @@ export default {
       invalidJSON: 'JSON 无法解析',
       submit: '导入',
       success: '新增 {inserted} 条，更新 {updated} 条',
-      successHint: '导入的是草稿，请点击右上角「发布快照」后才会生效。',
+      successHint: '导入的是草稿，请点击右上角「发布生效」后才会生效。',
       failed: '导入失败：{message}'
     },
     snapshots: {
@@ -312,6 +350,9 @@ export default {
         account: '账号',
         platform: '平台',
         id: 'ID',
+        maxLevel: '最高密级',
+        internal: '内网合规',
+        loading: '读取中…',
         actions: '操作'
       },
       configure: '合规配置',
@@ -402,6 +443,23 @@ export default {
         builtin: '内置识别器',
         regex: '正则表达式'
       },
+      /**
+       * 规则的 category 是自由文本（词表导入会写入 content_* 系列），这里只覆盖已知取值；
+       * 未知分类由调用方回退显示原值，绝不把英文原词直接摊到界面上。
+       */
+      category: {
+        pii: '个人隐私',
+        secret: '密钥凭证',
+        classified: '密级公文',
+        infra: '内网设施',
+        content_illegal: '违法违禁',
+        content_abuse_en: '英文辱骂',
+        content_politics: '涉政敏感',
+        content_violence: '暴恐极端',
+        content_porn: '色情低俗',
+        prompt_injection: '提示词注入',
+        general: '通用'
+      },
       action: {
         allow: '放行',
         shadow: '影子记录',
@@ -448,6 +506,24 @@ export default {
         internal_ip: '内网 IPv4 地址',
         cn_plate: '中国大陆车牌号',
         cn_travel_id: '中国护照/港澳台通行证'
+      },
+      /**
+       * 每个内置识别器的一句话说明，显示在规则表的中文名下方。研发凭证类（jwt_token /
+       * db_conn_uri）默认关闭，因为 Agent 经常需要把配置原样透传，开启会误伤。
+       */
+      detectorDesc: {
+        phone_cn: '识别中国大陆 11 位手机号，命中后按规则遮挡或阻断。',
+        id_card_cn: '识别 18 位身份证号，校验位与出生日期都通过才命中。',
+        bank_card: '识别通过 Luhn 校验的银行卡号，排除时间戳等纯数字串。',
+        email: '识别电子邮箱地址，可按域名保留遮挡。',
+        private_key: '识别 PEM 私钥块，命中时整段密钥材料一起遮挡。',
+        cloud_ak_sk: '识别云厂商与 AI 平台的 AK/SK，按字符熵判断是否为真密钥。',
+        uscc_cn: '识别统一社会信用代码，校验 GB 32100 校验位。',
+        jwt_token: '识别 JWT 令牌，校验头部算法与签名熵。默认关闭，避免影响 Agent 传递配置，可按需开启。',
+        db_conn_uri: '识别数据库与中间件连接串里的密码。默认关闭，避免影响 Agent 传递配置，可按需开启。',
+        internal_ip: '识别 RFC 1918 内网 IPv4 地址，排除版本号语境。默认关闭，可按需开启。',
+        cn_plate: '识别中国大陆车牌号，含新能源 6 位号牌。默认关闭，可按需开启。',
+        cn_travel_id: '识别护照、港澳台通行证号，需邻近出现证件语境词。默认关闭，可按需开启。'
       }
     },
     common: {

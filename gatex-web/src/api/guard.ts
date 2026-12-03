@@ -177,6 +177,29 @@ export interface GuardRuleFilter {
   keyword?: string
 }
 
+/** One rule type's counts, as GET /guard/rules/summary reports them. */
+export interface GuardRuleTypeSummary {
+  total: number
+  enabled: number
+}
+
+/** One keyword category's counts. */
+export interface GuardKeywordCategorySummary {
+  category: string
+  total: number
+  enabled: number
+}
+
+/**
+ * The rule store's counts by type and, for the word list, by category. Every
+ * rule type is present even when it holds no rule, so the console never has to
+ * tell "absent" from "zero".
+ */
+export interface GuardRulesSummary {
+  by_type: Record<RuleType, GuardRuleTypeSummary>
+  keyword_categories: GuardKeywordCategorySummary[]
+}
+
 export interface GuardKeyPolicy {
   api_key_id: number
   default_data_level: number
@@ -361,6 +384,14 @@ export async function listRules(f: GuardRuleFilter, signal?: AbortSignal): Promi
 /** GET /guard/rules/:id */
 export async function getRule(id: number, signal?: AbortSignal): Promise<GuardRule> {
   return (await http.get<GuardRule>(`${A}/rules/${id}`, { signal })).data
+}
+
+/**
+ * GET /guard/rules/summary — one aggregate query behind the segmented switch and
+ * the word-list category cards. The server registers it before /rules/:id.
+ */
+export async function getRulesSummary(signal?: AbortSignal): Promise<GuardRulesSummary> {
+  return (await http.get<GuardRulesSummary>(`${A}/rules/summary`, { signal })).data
 }
 
 /** POST /guard/rules */

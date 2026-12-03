@@ -187,7 +187,12 @@ import {
 import { errorKey, errorMessage } from '@/api/errors'
 import { GxAlert, GxButton, GxInput, GxModal, GxSelect, GxTextArea, GxToggle, useToast } from '@/components/base'
 
-const props = defineProps<{ show: boolean; rule?: GuardRule | null }>()
+const props = defineProps<{
+  show: boolean
+  rule?: GuardRule | null
+  /** 新建时的预填值（「加白名单」快捷入口）；编辑时忽略。 */
+  prefill?: Partial<GuardRuleInput> | null
+}>()
 const emit = defineEmits<{ 'update:show': [show: boolean]; saved: [] }>()
 
 const { t, te } = useI18n()
@@ -275,6 +280,17 @@ function fill(): void {
   form.priority = String(r?.priority ?? 0)
   form.enabled = r?.enabled ?? true
   form.remark = r?.remark ?? ''
+
+  // 新建时的预填（「加白名单」）：只覆盖给了值的字段，其余保持默认。
+  const p = props.rule ? null : props.prefill
+  if (p) {
+    if (p.rule_type !== undefined) form.rule_type = p.rule_type
+    if (p.pattern !== undefined) form.pattern = p.pattern
+    if (p.name !== undefined) form.name = p.name
+    if (p.action !== undefined) form.action = p.action
+    if (p.category !== undefined) form.category = p.category
+  }
+
   error.value = ''
 }
 

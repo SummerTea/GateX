@@ -3,8 +3,8 @@
     在线演练 (platform administrator): 用当前生效的快照试跑一段文本或附件，不写审计日志。
     结果里同时给出 ignore_enabled 与 policy_enabled 两个开关，避免把「演练强制检测」误读成线上已开启。
   -->
-  <section class="gx-card space-y-4 p-4" data-test="guard-dry-run">
-    <CardHeader :title="t('guard.dryRun.title')" :subtitle="t('guard.dryRun.subtitle')" class="!mb-0" />
+  <div class="space-y-4" data-test="guard-dry-run">
+    <p class="text-caption text-fg-muted">{{ t('guard.dryRun.subtitle') }}</p>
 
     <form class="space-y-4" novalidate data-test="guard-dry-run-form" @submit.prevent="submit">
       <GxTextArea
@@ -187,7 +187,7 @@
         </div>
       </div>
     </div>
-  </section>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -213,7 +213,7 @@ import {
   useToast,
   type Column
 } from '@/components/base'
-import { CardHeader, copyText, formatNumber } from '@/components/house'
+import { copyText, formatNumber } from '@/components/house'
 
 /**
  * 在线演练：POST /guard/dry-run 用当前生效的快照评估一段文本与附件，不写审计行。

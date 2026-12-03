@@ -28,6 +28,7 @@ type GuardAdmin interface {
 	GetPolicy(ctx context.Context) (guard.Policy, error)
 	UpdatePolicy(ctx context.Context, actorUserID int64, in guard.PolicyInput, expectedVersion int64) (guard.Policy, error)
 	ListRules(ctx context.Context, filter guard.RuleFilter, page guard.Page) ([]guard.Rule, int, error)
+	RuleSummary(ctx context.Context) (guard.RuleSummary, error)
 	GetRule(ctx context.Context, id int64) (guard.Rule, error)
 	CreateRule(ctx context.Context, actorUserID int64, in guard.RuleInput) (guard.Rule, error)
 	UpdateRule(ctx context.Context, actorUserID int64, id int64, in guard.RuleInput) (guard.Rule, error)
@@ -379,6 +380,18 @@ func (a *API) listGuardRules(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, mapSlice(rs, toGuardRule), int64(total), pg.Page, pg.Size)
+}
+
+// getGuardRulesSummary reports the rule store's counts by type and, for the
+// word list, by category. The console's segmented switch and its category
+// cards read it, so it must stay a single aggregate query.
+func (a *API) getGuardRulesSummary(c *gin.Context) {
+	sum, err := a.d.Guard.RuleSummary(c.Request.Context())
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, sum)
 }
 
 func (a *API) getGuardRule(c *gin.Context) {
@@ -860,9 +873,9 @@ func (a *API) getGuardRuntime(c *gin.Context) {
 	response.Success(c, a.d.Guard.RuntimeStatus())
 }
 
-// registerGuard mounts the guard's admin surface. The two batch routes are
-// registered before /guard/rules/:id so gin does not read "batch-delete" as an
-// id.
+// registerGuard mounts the guard's admin surface. /guard/rules/summary and the
+// two batch routes are registered before /guard/rules/:id so gin does not read
+// "summary" or "batch-delete" as an id.
 func (a *API) registerGuard(ad *gin.RouterGroup) {
 	if a.d.Guard == nil {
 		return
@@ -872,6 +885,7 @@ func (a *API) registerGuard(ad *gin.RouterGroup) {
 	ad.POST("/guard/dry-run", a.dryRunGuard)
 	ad.GET("/guard/runtime", a.getGuardRuntime)
 	ad.GET("/guard/rules", a.listGuardRules)
+	ad.GET("/guard/rules/summary", a.getGuardRulesSummary)
 	ad.POST("/guard/rules", a.createGuardRule)
 	ad.POST("/guard/rules/batch-delete", a.batchDeleteGuardRules)
 	ad.POST("/guard/rules/batch-import", a.batchImportGuardRules)

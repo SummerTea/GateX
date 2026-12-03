@@ -352,10 +352,11 @@ func TestStoreListRules(t *testing.T) {
 	ctx := context.Background()
 	st, db := newGuardStore(t)
 
-	// The migration seeds six builtin rows. They are removed so the totals below
-	// are exactly the fixture's; the builtin rows themselves are covered by
-	// TestStoreRuleCRUD and TestStoreListAllEnabledRules.
-	_, err := db.ExecContext(ctx, `DELETE FROM gatex_guard_rules WHERE rule_type = 'builtin'`)
+	// The migrations seed twelve builtin rows and thirteen regex rows. Both are
+	// removed so the totals below are exactly the fixture's; the seeded rows
+	// themselves are covered by TestStoreRuleCRUD, TestStoreListAllEnabledRules
+	// and TestGuardBuiltinRulesSeeded.
+	_, err := db.ExecContext(ctx, `DELETE FROM gatex_guard_rules WHERE rule_type IN ('builtin', 'regex')`)
 	require.NoError(t, err)
 
 	fixture := listRulesFixture()
@@ -543,7 +544,8 @@ func TestStoreListAllEnabledRules(t *testing.T) {
 		require.NotContains(t, patterns, absent)
 	}
 	// The seeded builtin recognisers are enabled and therefore part of the load.
-	require.Equal(t, 6, builtins)
+	// Seven of the twelve are on by default: the six of gatex_0017 plus uscc_cn.
+	require.Equal(t, 7, builtins)
 }
 
 // TestStoreBatchUpsertRulesLarge: a 10,000-row import stays under the parameter
@@ -633,7 +635,7 @@ func TestStoreBatchUpsertRulesRejectsBuiltin(t *testing.T) {
 
 	var builtins int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gatex_guard_rules WHERE rule_type = 'builtin'`).Scan(&builtins))
-	require.Equal(t, 6, builtins, "the seeded recognisers are untouched")
+	require.Equal(t, 12, builtins, "the seeded recognisers are untouched")
 }
 
 // TestStoreBatchUpsertRulesConcurrent: two imports of the same key set in

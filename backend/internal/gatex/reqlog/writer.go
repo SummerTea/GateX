@@ -62,11 +62,14 @@ func (s *Service) indexWildcard() string { return s.cfg.indexPrefix() + "*" }
 
 // templateName is the name GateX stores its index template under: a name of
 // its own, so a template another pipeline keeps for the same indices is never
-// overwritten. The prefix with "gatex-" in front, unless it already starts so
-// (the default gatex-body-log- is the template gatex-body-log).
+// overwritten: "gatex-" and the prefix. The default pattern's template is
+// gatex-body-log (not gatex-gatex-body-log). An explicit pattern keeps the
+// name earlier versions gave it, even one that starts with "gatex-": a second
+// template over the same indices at the same priority would be refused by
+// Elasticsearch, and every document dropped.
 func (s *Service) templateName() string {
 	name := strings.TrimSuffix(s.cfg.indexPrefix(), "-")
-	if strings.HasPrefix(name, "gatex-") {
+	if s.cfg.IndexPattern == DefaultIndexPattern {
 		return name
 	}
 	return "gatex-" + name

@@ -707,6 +707,7 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 type ResponsesInputTokensDetails struct {
 	CachedTokens        int `json:"cached_tokens,omitempty"`
 	AudioTokens         int `json:"audio_tokens,omitempty"`
+	ImageTokens         int `json:"image_tokens,omitempty"`
 	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
 	CacheWriteTokens    int `json:"cache_write_tokens,omitempty"`
 }
@@ -919,6 +920,7 @@ type ChatUsage struct {
 type ChatTokenDetails struct {
 	CachedTokens             int `json:"cached_tokens,omitempty"`
 	AudioTokens              int `json:"audio_tokens,omitempty"`
+	ImageTokens              int `json:"image_tokens,omitempty"`
 	CacheCreationTokens      int `json:"cache_creation_tokens,omitempty"`
 	CacheWriteTokens         int `json:"cache_write_tokens,omitempty"`
 	ReasoningTokens          int `json:"reasoning_tokens,omitempty"`

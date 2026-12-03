@@ -14,6 +14,7 @@ import { adminRoutes, resetAdminData } from './adminData'
 import { auditRoutes, resetAuditData } from './auditData'
 import { catalogRoutes, resetCatalogData } from './catalogData'
 import { dashboardRoutes } from './dashboardData'
+import { setMockProviderErrors } from './providersData'
 import { setMockServerTimezone } from './zone'
 
 export { setMockServerTimezone }
@@ -700,7 +701,11 @@ function installMockFetch(): void {
 
 /** Route the shared axios instances (http.ts and the bare axios used by tokenRefresh.ts) to the mock. */
 export function installMock(): void {
-  if (new URLSearchParams(window.location.search).get('mock') === 'backend-mode') backendMode = true
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('mock') === 'backend-mode') backendMode = true
+  // Dev aid: `?mock_errors=ops_disabled` (or `before_retention`) makes the failed-request data untrustworthy, as the server says then.
+  const errors = params.get('mock_errors')
+  if (errors === 'ops_disabled' || errors === 'before_retention') setMockProviderErrors({ available: false, reason: errors })
   axios.defaults.adapter = mockAdapter
   http.defaults.adapter = mockAdapter
   installMockFetch()

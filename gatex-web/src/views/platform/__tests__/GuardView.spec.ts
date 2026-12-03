@@ -541,6 +541,41 @@ describe('GuardView: 策略页', () => {
     expect(w.find('[data-test=guard-policy-advanced-body]').isVisible()).toBe(true)
   })
 
+  it('常用配置只留 3 项，PII 开关与失效模式不再展示但值仍回传', async () => {
+    const { w } = await mountGuard()
+    await waitFor(() => w.find('[data-test=guard-policy-form]').exists())
+
+    // 常用配置：启用安全防护 / 敏感请求兜底动作 / 多模态输入管控
+    expect(w.find('[data-test=guard-policy-enabled]').exists()).toBe(true)
+    expect(w.find('[data-test=guard-policy-default-action]').exists()).toBe(true)
+    expect(w.find('[data-test=guard-policy-attachment-enabled]').exists()).toBe(true)
+    // 移除的两项
+    expect(w.find('[data-test=guard-policy-pii-enabled]').exists()).toBe(false)
+    expect(w.find('[data-test=guard-policy-fail-mode]').exists()).toBe(false)
+
+    // 控件没了，但提交给后端的字段一个不少
+    await w.find('[data-test=guard-policy-form]').trigger('submit')
+    await waitFor(() => updatePolicyMock.mock.calls.length === 1)
+    const sent = updatePolicyMock.mock.calls[0][0]
+    expect(sent.pii_enabled).toBe(policy.pii_enabled)
+    expect(sent.fail_mode).toBe(policy.fail_mode)
+  })
+
+  it('高级配置展开后底部也有保存按钮，与常用配置共用提交', async () => {
+    const { w } = await mountGuard()
+    await waitFor(() => w.find('[data-test=guard-policy-advanced-body]').exists())
+    await w.find('[data-test=guard-policy-advanced-toggle]').trigger('click')
+    await flushPromises()
+
+    const advancedSave = w.find('[data-test=guard-policy-save-advanced]')
+    expect(advancedSave.exists()).toBe(true)
+    expect(advancedSave.isVisible()).toBe(true)
+
+    await advancedSave.trigger('click')
+    await waitFor(() => updatePolicyMock.mock.calls.length === 1)
+    expect(updatePolicyMock).toHaveBeenCalledTimes(1)
+  })
+
   it('敏感等级阈值是带中文说明的下拉，选中后提交数字', async () => {
     const { w } = await mountGuard()
     await waitFor(() => w.find('[data-test=guard-policy-form]').exists())

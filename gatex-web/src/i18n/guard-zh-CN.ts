@@ -89,7 +89,7 @@ export default {
       common: '常用配置',
       commonSubtitle: '控制网关入站检测的核心开关，保存后立即生效',
       advanced: '高级配置',
-      advancedSubtitle: '失效模式、密级阈值、请求头密级、多模态管控、阻断提示与审计保留天数',
+      advancedSubtitle: '密级阈值、请求头密级、多模态管控、阻断提示与审计保留天数',
       expand: '展开',
       collapse: '收起',
       basic: '基础开关',

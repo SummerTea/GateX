@@ -198,8 +198,9 @@
           />
         </div>
 
-        <!-- 豁免分类是规则的 category（不是 rule_type）：快捷按钮 + 回车自由输入 -->
-        <div class="space-y-2">
+        <!-- 豁免分类是规则的 category（不是 rule_type）：快捷按钮 + 回车自由输入。
+             只有「按分类豁免」才用得上，其余模式展示它只会让人以为要填。 -->
+        <div v-if="keyForm.exemptMode === 'category_exempt'" class="space-y-2" data-test="guard-compliance-key-form-categories">
           <span class="gx-form-label">{{ t('guard.compliance.keyForm.categories') }}</span>
           <div v-if="keyForm.categories.length > 0" class="flex flex-wrap gap-1">
             <GxTag v-for="category in keyForm.categories" :key="category" tone="brand">

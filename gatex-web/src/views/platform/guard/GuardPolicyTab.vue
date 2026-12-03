@@ -73,18 +73,6 @@
             <p class="gx-form-help">{{ t('guard.policy.defaultActionHint') }}</p>
           </div>
           <div>
-            <label for="guard-policy-pii-enabled" class="gx-form-label">{{ t('guard.policy.piiEnabled') }}</label>
-            <div class="flex min-h-ctl items-center">
-              <GxToggle
-                id="guard-policy-pii-enabled"
-                v-model="draft.pii_enabled"
-                :aria-label="t('guard.policy.piiEnabled')"
-                data-test="guard-policy-pii-enabled"
-              />
-            </div>
-            <p class="gx-form-help">{{ t('guard.policy.piiEnabledHint') }}</p>
-          </div>
-          <div>
             <label for="guard-policy-attachment-enabled" class="gx-form-label">{{ t('guard.policy.attachmentEnabled') }}</label>
             <div class="flex min-h-ctl items-center">
               <GxToggle
@@ -123,28 +111,8 @@
         </button>
 
         <div v-show="advancedOpen" class="mt-4 space-y-5" data-test="guard-policy-advanced-body">
-          <!-- 基础开关 -->
-          <div class="space-y-3">
-            <h3 class="gx-section-title">{{ t('guard.policy.basic') }}</h3>
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div>
-                <label for="guard-policy-fail-mode" class="gx-form-label">{{ t('guard.policy.failMode') }}</label>
-                <GxSelect
-                  id="guard-policy-fail-mode"
-                  :model-value="draft.fail_mode"
-                  :options="failModeOptions"
-                  :searchable="false"
-                  :aria-label="t('guard.policy.failMode')"
-                  data-test="guard-policy-fail-mode"
-                  @update:model-value="(v) => (draft.fail_mode = v as FailMode)"
-                />
-                <p class="gx-form-help">{{ t('guard.policy.failModeHint') }}</p>
-              </div>
-            </div>
-          </div>
-
           <!-- 分级与合规联动 -->
-          <div class="space-y-3 border-t border-border pt-4">
+          <div class="space-y-3">
             <h3 class="gx-section-title">{{ t('guard.policy.grading') }}</h3>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
@@ -349,6 +317,14 @@
               />
             </div>
           </div>
+
+          <!-- 展开高级参数后也要能直接保存，不必滚回上面的常用配置卡 -->
+          <div class="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+            <p v-if="saveError" class="text-danger-600" data-test="guard-policy-save-error-advanced">{{ saveError }}</p>
+            <GxButton type="submit" variant="primary" :loading="saving" :disabled="!valid" data-test="guard-policy-save-advanced">
+              {{ t('guard.policy.save') }}
+            </GxButton>
+          </div>
         </div>
       </section>
     </form>
@@ -464,10 +440,6 @@ const conflict = ref(false)
 const mimeInput = ref('')
 const extInput = ref('')
 
-const failModeOptions = computed<SelectOption[]>(() => [
-  { value: 'fail_open', label: t('guard.runtime.failOpen') },
-  { value: 'fail_closed', label: t('guard.runtime.failClosed') }
-])
 /** 密级下拉：完整中文说明，运维不用背 1–7 的含义。值仍是数字字符串，提交时转回数字。 */
 const levelOptions = computed<SelectOption[]>(() =>
   DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))

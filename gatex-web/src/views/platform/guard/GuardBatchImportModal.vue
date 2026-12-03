@@ -202,12 +202,13 @@ const common = reactive<{
 const lineTypeOptions = computed(() =>
   LINE_TYPES.map((type) => ({ value: type, label: t(`guard.enums.ruleType.${type}`) }))
 )
-/** 与规则表单同一套约束：白名单只有「放行」，其余类型不能选 allow。 */
-const actionOptions = computed(() =>
-  RULE_ACTIONS.filter((action) =>
-    common.rule_type === 'whitelist' ? action === 'allow' : action !== 'allow'
-  ).map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
-)
+/** 与规则表单同一套约束：白名单只有「放行」，其余类型只给阻断 / 遮挡 / 放行并记录。 */
+const NON_WHITELIST_ACTIONS: readonly Action[] = ['block', 'mask', 'warn']
+
+const actionOptions = computed(() => {
+  const actions = common.rule_type === 'whitelist' ? (['allow'] as readonly Action[]) : NON_WHITELIST_ACTIONS
+  return actions.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+})
 /** 切换规则类型时把 action 拉回合法值，否则白名单下会显示一个不在选项里的动作。 */
 watch(
   () => common.rule_type,

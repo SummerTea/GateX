@@ -190,7 +190,6 @@ import {
   EDITABLE_RULE_TYPES,
   MASK_STYLES,
   MATCH_MODES,
-  RULE_ACTIONS,
   RULE_TYPES,
   createRule,
   updateRule,
@@ -278,16 +277,21 @@ const detectorOptions = computed(() =>
   })
 )
 /**
- * 白名单只表达「放行」，其余规则类型不能选 allow —— 后端
- * chk_guard_non_whitelist_action 是 `rule_type = 'whitelist' OR action <> 'allow'`，
- * 在这里放出来只会让用户选完再被数据库拒绝。
+ * 非白名单只给三种处置。allow 后端会拒绝（chk_guard_non_whitelist_action 是
+ * `rule_type = 'whitelist' OR action <> 'allow'`）；shadow 是灰度观察用的，
+ * 混在常规选项里容易被当成「告警」误选，所以默认不列。
  */
-const actionOptions = computed(() =>
-  RULE_ACTIONS.filter((action) => (whitelist.value ? action === 'allow' : action !== 'allow')).map((action) => ({
-    value: action,
-    label: t(`guard.enums.action.${action}`)
-  }))
-)
+const NON_WHITELIST_ACTIONS: readonly Action[] = ['block', 'mask', 'warn']
+
+const actionOptions = computed(() => {
+  if (whitelist.value) {
+    return [{ value: 'allow' as Action, label: t('guard.enums.action.allow') }]
+  }
+  const actions = [...NON_WHITELIST_ACTIONS]
+  // 编辑一条已有的 shadow 规则时保留该项，否则它会被静默改成别的动作
+  if (props.rule?.action === 'shadow') actions.push('shadow')
+  return actions.map((action) => ({ value: action, label: t(`guard.enums.action.${action}`) }))
+})
 /** 密级下拉：完整中文说明，值仍是数字字符串。 */
 const levelOptions = computed<SelectOption[]>(() =>
   DATA_LEVELS.map((level) => ({ value: String(level), label: t(`guard.enums.dataLevelOptions.${level}`) }))

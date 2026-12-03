@@ -11,9 +11,10 @@
 
     <RangeMetrics :tokens="totals" :latency="summary" :previous="previous" @retry-tokens="loadModels" @retry-latency="loadSummary" />
 
-    <!-- AIStack: the three charts side by side on a wide screen -->
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+    <!-- AIStack: the four charts, two by two on a wide screen -->
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <ModelDistribution :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
+      <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
       <TtftPrefillTrend :state="latView" @retry="loadLatTrend" />
       <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
     </div>
@@ -50,6 +51,7 @@ import SouthSection from './parts/SouthSection.vue'
 import RangeMetrics from './parts/RangeMetrics.vue'
 import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
+import TokenTtftTrend from './parts/TokenTtftTrend.vue'
 import TtftPrefillTrend from './parts/TtftPrefillTrend.vue'
 import UserRanking from './parts/UserRanking.vue'
 

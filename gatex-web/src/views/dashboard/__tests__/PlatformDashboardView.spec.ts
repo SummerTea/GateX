@@ -580,6 +580,19 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)
   })
 
+  it('the total-token and TTFT chart is kept beside the first-token chart: upstream tokens and GateX latency meet on the bucket key; a bucket with no latency is a gap', async () => {
+    await mount()
+    const lat = await getLatencyTrend({ ...WIN, granularity: 'hour' })
+    const ms = lat.buckets.find((b) => b.date === '2026-11-20 09:00')!.average_ttft_ms!
+    const shown = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+    expect($('[data-test=dash-ttft-trend]')).not.toBeNull()
+    expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-hover]')).toHaveLength(24)
+    expect(chartTitle('dash-token-ttft-trend', '11-20 09:00')).toContain(`平均 TTFT ${shown}`)
+    expect(chartTitle('dash-token-ttft-trend', '11-20 11:00')).toMatch(/总 Token 0 · 平均 TTFT -/)
+    expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token', '平均 TTFT'])
+    expect($('[data-test=token-ttft-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
+  })
+
   it('the token trend: input, output, cache read and the hit rate on its own axis', async () => {
     await mount()
     expect($$('[data-test=dash-token-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['输入', '输出', '缓存命中', '缓存命中率'])
@@ -830,6 +843,9 @@ describe('PlatformDashboardView: a block fails on its own', () => {
     expect($('[data-test=dash-ttft-trend-error]')).not.toBeNull()
     expect($('[data-test=dash-token-trend-error]')).toBeNull()
     expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(24)
+    // the total-token chart keeps its tokens and says under the chart that the latency is missing
+    expect($('[data-test=dash-token-ttft-latency-error]')).not.toBeNull()
+    expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['总 Token'])
     click(btn('重试', $('[data-test=dash-ttft-trend-error]')!))
     await waitFor(() => !$('[data-test=dash-ttft-trend-error]') && $$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').length === 3)
   })

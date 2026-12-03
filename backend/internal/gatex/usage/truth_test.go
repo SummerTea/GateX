@@ -37,6 +37,35 @@ func TestLatencySummaryCountsStuckStreams(t *testing.T) {
 	require.EqualValues(t, []int64{2, 2, 0, 0}, []int64{all.Requests, all.StreamRequests, all.TTFTCensored, all.Incomplete})
 }
 
+// The per-user TTFT (and the ranking by it) and the TTFT trend follow the same
+// rule: a stream without a first token counts with its duration instead of
+// dropping out, so the user whose requests hang ranks first, not last.
+func TestUserLatencyAndTrendCountStuckStreams(t *testing.T) {
+	e := newDashEnv(t)
+	ctx := context.Background()
+	f := usage.DashboardFilter{Model: "m-stuck"}
+	e.lput(lrow{user: e.u2, key: e.k1, model: "m-stuck", stream: true, in: 10, out: 20, duration: 1100, ttft: 100, at: h1})
+	e.lput(lrow{user: e.u3, key: e.k1, model: "m-stuck", stream: true, duration: 600_000, at: h1})
+
+	r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByTTFT, 12, 0, f)
+	require.NoError(t, err)
+	require.Len(t, r.Ranking, 2)
+	require.Equal(t, e.u3, r.Ranking[0].UserID, "the user whose stream hangs is the slowest")
+	require.EqualValues(t, 1, r.Ranking[0].Latency.TTFTSamples)
+	require.InDelta(t, 600_000, *r.Ranking[0].Latency.TTFTP90, 1e-9)
+	require.EqualValues(t, 0, r.Ranking[0].Latency.TPOTSamples)
+	require.Equal(t, e.u2, r.Ranking[1].UserID)
+
+	trend, err := e.svc.LatencyTrend(ctx, dashStart, dashEnd, usage.GranularityDay, f)
+	require.NoError(t, err)
+	require.Len(t, trend.Buckets, 1)
+	b := trend.Buckets[0]
+	require.EqualValues(t, 2, b.TTFTSampleCount)
+	require.InDelta(t, 300_050, *b.AverageTTFTMS, 1e-9)
+	require.InDelta(t, 540_010, *b.TTFTP90MS, 1e-9, "100 + 0.9 × 599 900")
+	require.InDelta(t, 10, *b.PrefillInputAvg, 1e-9, "the prefill mean leaves the stuck stream out")
+}
+
 func TestModelProvidersCountStuckStreams(t *testing.T) {
 	e := newRulesEnv(t)
 	e.lput(lrow{user: e.user, key: e.apiKey, account: e.a, model: "m-y", stream: true, duration: 600_000, at: mpT1.Add(3 * time.Minute)})

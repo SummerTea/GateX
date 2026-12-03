@@ -23,6 +23,7 @@
 **已结束请求的统计（`usage/dashboard.go`、`usage/model_providers.go`）**
 
 - TTFT 截尾：流式请求始终没有首 Token 时，TTFT 按其总耗时计入（下界）。它在 P99 里，而不是被排除。
+- 同一口径也用于按用户的 TTFT（含「按首 Token 延迟」排序：请求卡住的用户排在最前，而不是因为没有样本排在最后）和「首 Token 延迟与 Prefill 输入」趋势图；Prefill 输入只统计有首 Token 的请求。
 - 新增人口字段：`requests`、`stream_requests`、`ttft_censored`（无首 Token 的流）、`incomplete`（没有用量的流，即在最后一帧前被截断）。南向表另有 `usage_requests`。
 - ISL / OSL 的分母改为**有用量的请求数**（南向表；区间卡用 `requests − incomplete`）。
 - 页面显示「TPOT 覆盖 = TPOT 样本 / 流式请求」，覆盖率低时 TPOT 本身就不可信。

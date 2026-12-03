@@ -142,6 +142,8 @@ const (
 	// final chunk, so the stream was cut (or stalled) before it ended; such a
 	// row is a request but no ISL/OSL sample.
 	incompleteStream = "(ul.stream AND NOT " + hasUsage + ")"
+	// ttftSample: the row has a TTFT (censoredTTFT is not null).
+	ttftSample = "(" + censoredTTFT + ") IS NOT NULL"
 )
 
 // latencyMetric is the aggregate columns of one metric of the samples relation:
@@ -206,9 +208,10 @@ func (s *Service) LatencySummary(ctx context.Context, start, end time.Time, f Da
 }
 
 // UserLatency is one user's first-token and per-output-token times over the
-// rows of a range, with LatencySummary's sample rules: TTFT over the rows with
-// a first token (streamed), TPOT over latencySample rows. A percentile is null
-// while there is no sample. Milliseconds.
+// rows of a range, with LatencySummary's sample rules: TTFT over censoredTTFT
+// (a stream that never got a first token counts with its duration, a lower
+// bound), TPOT over latencySample rows. A percentile is null while there is no
+// sample. Milliseconds.
 type UserLatency struct {
 	TTFTSamples int64    `json:"ttft_samples"`
 	TTFTP50     *float64 `json:"ttft_p50_ms"`
@@ -224,9 +227,9 @@ const tpotExpr = "(ul.duration_ms - ul.first_token_ms)::float8 / ul.output_token
 // userLatencyExprs are UserLatency's aggregates over rows aliased ul, in field
 // order (scan with dest).
 var userLatencyExprs = []string{
-	"COUNT(*) FILTER (WHERE ul.first_token_ms > 0)",
-	"percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
-	"percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
+	"COUNT(*) FILTER (WHERE " + ttftSample + ")",
+	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
+	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
 	"COUNT(*) FILTER (WHERE " + latencySample + ")",
 	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
 	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
@@ -278,7 +281,11 @@ var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", Gran
 
 // LatencyTrend returns the mean first-token and total time per bucket of the
 // rows in [start, end) matching f, with the first-token P50 and P90 and the
-// mean prefill input of the first-token samples. The bucket key is computed exactly like
+// mean prefill input of the rows with a first token. The first-token figures
+// take censoredTTFT, like LatencySummary: a stream that never got a first
+// token counts with its duration (a lower bound) instead of dropping out; the
+// prefill mean leaves those rows out, their input is unknown (no usage) or
+// was not what they waited on. The bucket key is computed exactly like
 // upstream's usage trend (TO_CHAR(created_at, format) in the database session
 // time zone, which the upstream pool and this one share), so the keys of both
 // can be merged. The model filter is the raw model column, as upstream's
@@ -297,11 +304,11 @@ func (s *Service) LatencyTrend(ctx context.Context, start, end time.Time, granul
 	}
 	cond, args := f.where([]any{start, end}, "ul.model")
 	query := `SELECT TO_CHAR(ul.created_at, '` + format + `') AS date,
-       AVG(ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
-       COUNT(*) FILTER (WHERE ul.first_token_ms > 0),
+       AVG(` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
+       COUNT(*) FILTER (WHERE ` + ttftSample + `),
        AVG(ul.duration_ms) FILTER (WHERE ul.duration_ms > 0),
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
-       percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY ` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
+       percentile_cont(0.9) WITHIN GROUP (ORDER BY ` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
        AVG(ul.input_tokens + ul.cache_creation_tokens) FILTER (WHERE ul.first_token_ms > 0)
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + ` GROUP BY date ORDER BY date ASC`

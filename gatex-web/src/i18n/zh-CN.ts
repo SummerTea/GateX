@@ -205,7 +205,7 @@ export default {
       ttft: '首 Token 延迟与 Prefill 输入',
       ttftSubtitle: 'TTFT P50 / P90 与同一批请求的平均 Prefill 输入',
       ttftHelp:
-        'TTFT 统计该时间点内有首 Token 的流式请求。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
+        'TTFT 统计该时间点内结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入，只统计有首 Token 的请求；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
       ttftP50: 'TTFT P50',
       ttftP90: 'TTFT P90',
       prefill: '平均 Prefill 输入',
@@ -387,7 +387,7 @@ export default {
       ttftP50: '首 Token P50',
       ttftP90: '首 Token P90',
       tpotP50: 'TPOT P50',
-      latencyHelp: '首 Token 延迟统计有首 Token 的流式请求；TPOT 为（总耗时 − 首 Token 延迟）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求。没有这类请求时显示 -。'
+      latencyHelp: '首 Token 延迟统计已结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除；TPOT 为（总耗时 − 首 Token 延迟）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求。没有这类请求时显示 -。'
     }
   },
   ops: {

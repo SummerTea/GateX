@@ -83,6 +83,22 @@ describe('运维监控: 并发 / 排队', () => {
     expect($('[data-test=ops-conc-back]')).toBeNull()
   })
 
+  it('an account of another platform in the answer is not listed under the platform\'s crumb (the filter is the client\'s too)', async () => {
+    const ok = (data: object) => ({ code: 0, message: 'success', data })
+    const load = { current_in_use: 1, max_capacity: 10, load_percentage: 10, waiting_in_queue: 0 }
+    const account = (id: number, name: string, platform: string) => ({ account_id: id, account_name: name, platform, group_id: 1, group_name: 'g', ...load })
+    const state = (id: number, name: string, platform: string) => ({ account_id: id, account_name: name, platform, group_id: 1, group_name: 'g', is_available: true })
+    await mount('/platform/ops?platform=anthropic', () => {
+      setMockFault({ method: 'GET', path: '/admin/ops/concurrency', body: ok({ enabled: true, platform: {}, group: {}, account: { 1: account(1, 'anthropic-one', 'anthropic'), 2: account(2, 'openai-stray', 'openai') } }) })
+      setMockFault({ method: 'GET', path: '/admin/ops/account-availability', body: ok({ enabled: true, platform: {}, group: {}, account: { 1: state(1, 'anthropic-one', 'anthropic'), 2: state(2, 'openai-stray', 'openai') } }) })
+    })
+    await waitFor(() => text('[data-test=ops-conc-level]') === '按模型供应商' && rows().length === 1)
+    expect(rows()[0]).toContain('anthropic-one')
+    expect(rows().join('')).not.toContain('openai-stray')
+    expect(text('[data-test=ops-conc-crumb]')).toBe('Anthropic')
+    expect(text('[data-test=ops-conc-back]')).toBe('全部平台')
+  })
+
   it('a group chosen on the page still lists that group\'s accounts', async () => {
     await mount('/platform/ops?platform=anthropic&group_id=1')
     await waitFor(() => text('[data-test=ops-conc-level]') === '按账号' && rows().length === 2)

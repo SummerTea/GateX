@@ -100,9 +100,10 @@ export default {
       piiEnabledHint: '关闭后跳过全部内置个人隐私（PII）识别器；密钥类不受影响。',
       grading: '分级与合规联动',
       threshold: '敏感等级阈值',
-      thresholdHint: '命中等级达到或超过该值时，按下方默认动作处置。',
+      thresholdHint: '命中密级达到或超过该值时，将触发上方常用配置中的「敏感默认动作」。',
       defaultAction: '敏感默认动作',
-      defaultActionHint: '切内网模型：放行但路由到内网合规账号；阻断：直接拒绝；告警：只记录。',
+      defaultActionHint:
+        '限定内网合规账号：仅适用于公网+内网混合部署（无达标账号时将拒绝请求）；阻断：直接拒绝；放行并记录：不拦截不改写，仅写入审计日志并在响应头透出（纯内网部署建议选此项或阻断）。',
       recalculate: '遮挡后重新评估等级',
       recalculateHint: '仅当命中被完整替换（replace）时，遮挡后的文本才不再计入等级。',
       headerLevelEnabled: '信任请求头密级',
@@ -110,7 +111,7 @@ export default {
       headerLevelName: '请求头名称',
       attachment: '附件识别',
       attachmentEnabled: '启用附件识别',
-      attachmentEnabledHint: '按 MIME 前缀与扩展名识别附件，命中后按下方动作处置。',
+      attachmentEnabledHint: '按 MIME 前缀与扩展名识别附件，命中后的动作与文件类型可在下方「高级配置」中调整。',
       mimePrefixes: 'MIME 前缀',
       mimePrefixesHint: '例如 image/、application/pdf，回车添加。',
       extensions: '扩展名',
@@ -310,7 +311,7 @@ export default {
     compliance: {
       title: '豁免与合规',
       keyPolicies: 'API Key 豁免与默认等级',
-      keyPoliciesHint: '只针对极少数特殊 Key 配置默认密级与豁免模式。',
+      keyPoliciesHint: '只针对极少数特殊 Key 配置默认密级与豁免模式。保存后立即生效，无需发布快照。',
       addKeyPolicy: '新增 Key 例外',
       columns: {
         apiKeyID: 'API Key ID',
@@ -323,7 +324,7 @@ export default {
       exemptModes: {
         none: '不豁免',
         full_bypass: '完全跳过',
-        shadow_only: '仅影子记录',
+        shadow_only: '仅审计不拦截（灰度观察）',
         category_exempt: '按分类豁免'
       },
       keyForm: {
@@ -334,7 +335,7 @@ export default {
         defaultLevel: '默认密级',
         exemptMode: '豁免模式',
         categories: '豁免分类',
-        categoriesHint: '填写规则的 category 分类名（非 rule_type），回车添加。',
+        categoriesHint: '点击下方常用分类快捷添加，或输入自定义分类标识后回车。',
         categoriesRequired: '按分类豁免时必须填写至少一个分类',
         remark: '备注',
         save: '保存',
@@ -344,7 +345,7 @@ export default {
       deleteKeyPolicy: '删除 Key 例外',
       deleteKeyPolicyBody: '确定删除这个 Key 的例外配置吗？',
       accounts: '供应商账号合规属性',
-      accountsHint: '约定账号能承载的最高密级，以及是否属于内网合规账号。',
+      accountsHint: '约定账号能承载的最高密级，以及是否属于内网合规账号。保存后立即生效，无需发布快照。',
       accountSearch: '搜索账号',
       accountColumns: {
         account: '账号',
@@ -361,7 +362,7 @@ export default {
         maxLevel: '最高密级',
         maxLevelHint: '缺省按 1 级处理。',
         isInternal: '内网合规账号',
-        isInternalHint: '开启后，需要切内网模型的请求才会路由到该账号。',
+        isInternalHint: '开启后，命中「限定内网合规账号」策略的请求才会路由到该账号。',
         configured: '已配置',
         notConfigured: '未配置（按默认值）',
         save: '保存',
@@ -463,9 +464,9 @@ export default {
       action: {
         allow: '放行',
         shadow: '影子记录',
-        warn: '告警',
+        warn: '放行并记录',
         mask: '遮挡',
-        hard_filter: '切内网模型',
+        hard_filter: '限定内网合规账号',
         block: '阻断'
       },
       maskStyle: {
@@ -486,7 +487,7 @@ export default {
       exemptMode: {
         none: '不豁免',
         full_bypass: '完全跳过',
-        shadow_only: '仅影子记录',
+        shadow_only: '仅审计不拦截（灰度观察）',
         category_exempt: '按分类豁免'
       },
       source: {
@@ -516,7 +517,7 @@ export default {
         id_card_cn: '识别 18 位身份证号，校验位与出生日期都通过才命中。',
         bank_card: '识别通过 Luhn 校验的银行卡号，排除时间戳等纯数字串。',
         email: '识别电子邮箱地址，可按域名保留遮挡。',
-        private_key: '识别 PEM 私钥块，命中时整段密钥材料一起遮挡。',
+        private_key: '识别 PEM 私钥块，默认直接阻断（若改为遮挡则整段密钥材料一并替换）。',
         cloud_ak_sk: '识别云厂商与 AI 平台的 AK/SK，按字符熵判断是否为真密钥。',
         uscc_cn: '识别统一社会信用代码，校验 GB 32100 校验位。',
         jwt_token: '识别 JWT 令牌，校验头部算法与签名熵。默认关闭，避免影响 Agent 传递配置，可按需开启。',

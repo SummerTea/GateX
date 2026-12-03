@@ -522,6 +522,62 @@ func TestParseHeaderLevel(t *testing.T) {
 	}
 }
 
+// TestGuardGatewayWritesVerdictHeaders: a request that was hit or disposed of
+// carries its verdict in the response headers, so a caller can tell it was
+// masked, downgraded or routed without reading the audit table. A clean pass
+// writes nothing at all.
+func TestGuardGatewayWritesVerdictHeaders(t *testing.T) {
+	t.Run("warn", func(t *testing.T) {
+		svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+			guard.DetectorCodePhoneCN: guardTestPhoneRule(21, guard.ActionWarn, 3),
+		}))
+		c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", guardTestPhoneBody)
+
+		require.True(t, guardTestModule(svc).guardAllows(c))
+		require.Equal(t, "warn", rec.Header().Get("X-Gatex-Guard-Action"))
+		require.Equal(t, "3", rec.Header().Get("X-Gatex-Guard-Data-Level"))
+	})
+
+	t.Run("mask", func(t *testing.T) {
+		svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+			guard.DetectorCodePhoneCN: guardTestPhoneRule(22, guard.ActionMask, 2),
+		}))
+		c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", guardTestPhoneBody)
+
+		require.True(t, guardTestModule(svc).guardAllows(c))
+		require.Equal(t, "mask", rec.Header().Get("X-Gatex-Guard-Action"))
+		require.Equal(t, "2", rec.Header().Get("X-Gatex-Guard-Data-Level"))
+	})
+
+	t.Run("hard_filter", func(t *testing.T) {
+		// The rule itself only warns; the level above the sensitive threshold
+		// is what escalates the verdict to hard_filter.
+		policy := guardTestPolicy()
+		policy.SensitiveLevelThreshold = 4
+		policy.SensitiveDefaultAction = guard.ActionHardFilter
+		svc := guardTestService(t, guardTestSnapshot(policy, nil, map[guard.DetectorCode]guard.Rule{
+			guard.DetectorCodePhoneCN: guardTestPhoneRule(23, guard.ActionWarn, 5),
+		}))
+		c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions", guardTestPhoneBody)
+
+		require.True(t, guardTestModule(svc).guardAllows(c))
+		require.Equal(t, "hard_filter", rec.Header().Get("X-Gatex-Guard-Action"))
+		require.Equal(t, "5", rec.Header().Get("X-Gatex-Guard-Data-Level"))
+	})
+
+	t.Run("clean allow", func(t *testing.T) {
+		svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
+		c, rec := guardTestContext(t, http.MethodPost, "/v1/chat/completions",
+			`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`)
+
+		require.True(t, guardTestModule(svc).guardAllows(c))
+		require.False(t, c.IsAborted())
+		require.Empty(t, rec.Header().Get("X-Gatex-Guard-Action"),
+			"a clean pass must not add a header to every normal request")
+		require.Empty(t, rec.Header().Get("X-Gatex-Guard-Data-Level"))
+	})
+}
+
 // TestGuardGatewayFailClosedEnvelopePerProtocol: with ColdStartFailMode
 // fail_closed and no snapshot (the state a cold start with an unreachable
 // database leaves behind), every protocol must answer 503 in its own envelope

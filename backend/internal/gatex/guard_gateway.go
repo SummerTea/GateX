@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -142,6 +143,15 @@ func (m *Module) guardAllows(c *gin.Context) bool {
 	}
 
 	m.recordAudit(c, apiKey, ex, agg, firstText(ex), body)
+
+	// A request that was hit or disposed of leaves a trace in the response
+	// headers, so a caller can tell it was masked, downgraded or routed without
+	// reading the audit table. A clean pass writes nothing: two meaningless
+	// headers on every normal request would be noise.
+	if agg.FinalAction != guard.ActionAllow || agg.HitCount > 0 || agg.AttachmentHit {
+		c.Header("X-Gatex-Guard-Action", string(agg.FinalAction))
+		c.Header("X-Gatex-Guard-Data-Level", strconv.Itoa(int(agg.DataLevel)))
+	}
 	return true
 }
 

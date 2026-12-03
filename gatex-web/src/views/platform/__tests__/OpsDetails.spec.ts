@@ -49,7 +49,7 @@ afterEach(() => {
 describe('运维监控: 并发 / 排队', () => {
   const rows = () => $$('[data-test=ops-conc-row]').map((r) => r.textContent!.replace(/\s+/g, ' ').trim())
 
-  it('the level follows the filter: platforms, then the groups of a platform, then the accounts of a group; a row is the way down', async () => {
+  it('the level follows the filter: platforms, then the Providers of a platform (with a way back), and the accounts of a group chosen on the page', async () => {
     await mount()
     expect(text('[data-test=ops-conc-level]')).toBe('按平台')
     // anthropic: 18 + 2 of 30 (67 %), 2 queued; one of its two accounts is rate limited. openai: 4 of 30, its only account is in error
@@ -58,24 +58,38 @@ describe('运维监控: 并发 / 排队', () => {
     expect(ops('account-availability')).toHaveLength(1)
 
     click($$('[data-test=ops-conc-pick]')[0])
-    await waitFor(() => text('[data-test=ops-conc-level]') === '按分组')
+    await waitFor(() => text('[data-test=ops-conc-level]') === '按 Provider')
     expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(ops('account-availability').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(page.router.currentRoute.value.query.platform).toBe('anthropic')
-    await waitFor(() => rows().length === 1)
-    expect(rows()[0]).toContain('Claude 标准')
-
-    click($('[data-test=ops-conc-pick]'))
-    await waitFor(() => text('[data-test=ops-conc-level]') === '按账号')
-    expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'anthropic', group_id: 1 })
     await waitFor(() => rows().length === 2)
-    // the limited one first (what needs attention), with how long the limit lasts; the healthy one after it
+    expect(text('[data-test=ops-conc-crumb]')).toBe('Anthropic')
+    // the Providers of the platform: the limited one first (what needs attention), with how long the limit lasts; the healthy one after it
     expect(rows()[0]).toContain('anthropic-backup')
+    expect(rows()[0]).toContain('2 / 10 · 20%')
     expect(rows()[0]).toContain('限流 2 分钟')
     expect(rows()[1]).toContain('anthropic-main')
     expect(rows()[1]).toContain('可用')
     expect(rows()[1]).toContain('18 / 20 · 90%')
+    expect(rows()[1]).toContain('队列 2')
     expect($$('[data-test=ops-conc-row]')[1].querySelector('.text-danger-500')).not.toBeNull() // 90 % is red
+    // a Provider row is not a link: nothing below it
+    expect($('[data-test=ops-conc-pick]')).toBeNull()
+
+    // back to all the platforms
+    click($('[data-test=ops-conc-back]'))
+    await waitFor(() => text('[data-test=ops-conc-level]') === '按平台' && rows().length === 2)
+    expect(page.router.currentRoute.value.query.platform).toBeUndefined()
+    expect($('[data-test=ops-conc-back]')).toBeNull()
+  })
+
+  it('a group chosen on the page still lists that group\'s accounts', async () => {
+    await mount('/platform/ops?platform=anthropic&group_id=1')
+    await waitFor(() => text('[data-test=ops-conc-level]') === '按账号' && rows().length === 2)
+    expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'anthropic', group_id: 1 })
+    expect(rows()[0]).toContain('anthropic-backup')
+    expect(rows()[1]).toContain('anthropic-main')
+    expect($('[data-test=ops-conc-back]')).toBeNull()
   })
 
   it('an account in error is marked, with the reason', async () => {

@@ -65,7 +65,6 @@
           :group-id="filters.groupId"
           :refresh-token="refreshToken"
           @select-platform="(p) => setFilters({ ...filters, platform: p, groupId: null })"
-          @select-group="(id) => setFilters({ ...filters, groupId: id })"
           @refused="refused = true"
         />
         <OpsSwitchTrendCard :trend="switchTrend.data" :loading="switchTrend.loading" :error="switchTrend.error" :stale="staleOf(switchTrend, stale)" :height="TREND_HEIGHT" @retry="loadSwitch" />

@@ -10,7 +10,15 @@
     <PanelError v-else-if="error && !hasData" :message="error" data-test="ops-conc-error" @retry="load" />
     <template v-else>
       <div class="mb-2 flex items-center justify-between text-caption text-fg-muted">
-        <span data-test="ops-conc-level">{{ levelTitle }}</span>
+        <span class="flex min-w-0 items-center gap-1">
+          <template v-if="dimension === 'provider'">
+            <button type="button" class="gx-link" data-test="ops-conc-back" @click="emit('selectPlatform', '')">{{ t('ops.conc.allPlatforms') }}</button>
+            <span aria-hidden="true">/</span>
+            <span class="truncate font-medium text-fg" data-test="ops-conc-crumb">{{ platformLabel(platform) }}</span>
+            <span aria-hidden="true">·</span>
+          </template>
+          <span data-test="ops-conc-level">{{ levelTitle }}</span>
+        </span>
         <span>{{ t('ops.conc.rows', { n: rows.length }) }}</span>
       </div>
       <p v-if="people.failed.value && dimension === 'user'" class="mb-2 text-caption text-fg-muted" data-test="ops-who-failed">{{ t('usage.resolveFailed') }}</p>
@@ -62,13 +70,14 @@ import PersonCell from './PersonCell.vue'
 import { useOpsPeople } from './people'
 
 /**
- * 并发 / 排队: how loaded the accounts are. The level follows the page's filter: no filter lists the platforms,
- * a platform its groups, a group its accounts (with whether each can take requests), and a platform or group
- * row is a way into the next level (it sets that filter). 用户 lists the upstream users by what they hold, named
+ * 并发 / 排队: how loaded the upstreams are. The level follows the page's filter: no filter lists the platforms; a
+ * platform row is the way into that platform's Providers (every account is a 模型供应商; the row sets the page's
+ * platform filter) and a crumb leads back to all platforms; a group filter chosen on the page lists that group's
+ * accounts. An account row says whether it can take requests. 用户 lists the upstream users by what they hold, named
  * through the native-user resolver. Refreshed with the rest of the page (`refreshToken`).
  */
 const props = defineProps<{ platform: string; groupId: number | null; refreshToken: number }>()
-const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'selectGroup', id: number): void; (e: 'refused'): void }>()
+const emit = defineEmits<{ (e: 'selectPlatform', platform: string): void; (e: 'refused'): void }>()
 const { t } = useI18n()
 const people = useOpsPeople()
 
@@ -131,7 +140,7 @@ watch(
   }
 )
 
-const dimension = computed<'platform' | 'group' | 'account' | 'user'>(() => (view.value === 'user' ? 'user' : props.groupId ? 'account' : props.platform ? 'group' : 'platform'))
+const dimension = computed<'platform' | 'provider' | 'account' | 'user'>(() => (view.value === 'user' ? 'user' : props.groupId ? 'account' : props.platform ? 'provider' : 'platform'))
 const levelTitle = computed(() => t(`ops.conc.by.${dimension.value}`))
 
 interface Row {
@@ -150,34 +159,28 @@ interface Row {
 
 const pct = (used: number, max: number): number => (max > 0 ? Math.round((used / max) * 100) : 0)
 
-/** Platforms and groups: the accounts' availability next to the concurrency they hold. */
-function summary(level: 'platform' | 'group'): Row[] {
-  const c = conc.value?.[level] ?? {}
-  const a = avail.value?.[level] ?? {}
-  const keys = new Set([...Object.keys(c), ...Object.keys(a)])
-  return [...keys]
-    .map((k): Row | null => {
+/** Platforms: the accounts' availability next to the concurrency they hold; a row opens that platform's Providers. */
+function platformRows(): Row[] {
+  const c = conc.value?.platform ?? {}
+  const a = avail.value?.platform ?? {}
+  return [...new Set([...Object.keys(c), ...Object.keys(a)])]
+    .map((k): Row => {
       const load = c[k] ?? {}
       const av = a[k] ?? {}
-      const gid = (load as { group_id?: number }).group_id ?? (av as { group_id?: number }).group_id
-      const plat = String((load as { platform?: string }).platform ?? (av as { platform?: string }).platform ?? (level === 'platform' ? k : ''))
-      if (level === 'group' && props.platform && plat !== props.platform) return null
-      const total = num(av.total_accounts)
       const used = num(load.current_in_use)
       const max = num(load.max_capacity)
       return {
         key: k,
-        name: level === 'platform' ? platformLabel(k) : String((load as { group_name?: string }).group_name ?? (av as { group_name?: string }).group_name ?? `#${k}`),
+        name: platformLabel(k),
         used,
         max,
         load: pct(used, max),
         waiting: num(load.waiting_in_queue),
-        accounts: { total, available: num(av.available_count), rateLimited: num(av.rate_limit_count), errors: num(av.error_count) },
-        pick: level === 'platform' ? () => emit('selectPlatform', k) : typeof gid === 'number' ? () => emit('selectGroup', gid) : undefined,
-        pickTitle: level === 'platform' ? t('ops.chart.pickPlatform', { name: platformLabel(k) }) : t('ops.chart.pickGroup', { name: (load as { group_name?: string }).group_name ?? k })
+        accounts: { total: num(av.total_accounts), available: num(av.available_count), rateLimited: num(av.rate_limit_count), errors: num(av.error_count) },
+        pick: () => emit('selectPlatform', k),
+        pickTitle: t('ops.chart.pickPlatform', { name: platformLabel(k) })
       }
     })
-    .filter((r): r is Row => r !== null)
     .sort((x, y) => y.load - x.load)
 }
 
@@ -189,6 +192,8 @@ function accountRows(): Row[] {
       const load = c[k] ?? {}
       const av = a[k] ?? {}
       if (props.groupId && load.group_id !== props.groupId && av.group_id !== props.groupId) return null
+      // the server filters by platform already; an account of another one never shows under this crumb
+      if (props.platform && (load.platform ?? av.platform) !== props.platform) return null
       return {
         key: k,
         name: String(load.account_name ?? av.account_name ?? `#${k}`),
@@ -224,7 +229,7 @@ function userRows(): Row[] {
     .sort((x, y) => y.used - x.used || y.load - x.load)
 }
 
-const rows = computed<Row[]>(() => (dimension.value === 'user' ? userRows() : dimension.value === 'account' ? accountRows() : summary(dimension.value)))
+const rows = computed<Row[]>(() => (dimension.value === 'user' ? userRows() : dimension.value === 'platform' ? platformRows() : accountRows()))
 
 const levelText = (l: number): string => (l >= 90 ? 'text-danger-500' : l >= 70 ? 'text-warning-700' : 'text-fg')
 const levelBar = (l: number): string => (l >= 90 ? 'bg-danger-500' : l >= 70 ? 'bg-warning-500' : 'bg-success-500')

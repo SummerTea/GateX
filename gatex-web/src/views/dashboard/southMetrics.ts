@@ -76,6 +76,35 @@ export const successText = (rate: number | null | undefined, e: ErrorsInfo | nul
 /** The account as the table names it: its name, or `#id` when it has none. */
 export const providerName = (p: { name: string; account_id: number }): string => p.name.trim() || `#${p.account_id}`
 
+/**
+ * At most `max` cells of a time bar: up to `max` buckets each is its own cell; past it (a day by the minute) a cell is
+ * the same number of buckets in a row: their requests and errors summed (errors null only where every bucket's is), the
+ * first token the requests-weighted mean of the buckets that have one, the start `first ~ last` of its keys.
+ */
+export function mergeBuckets(buckets: BarBucket[], max: number): BarBucket[] {
+  if (buckets.length <= max) return buckets
+  const size = Math.ceil(buckets.length / max)
+  const out: BarBucket[] = []
+  for (let i = 0; i < buckets.length; i += size) {
+    const group = buckets.slice(i, i + size)
+    let requests = 0
+    let errors: number | null = null
+    let weighted = 0
+    let weight = 0
+    for (const b of group) {
+      requests += b.requests
+      if (b.errors !== null) errors = (errors ?? 0) + b.errors
+      if (b.ttft_ms !== null && b.ttft_ms > 0 && b.requests > 0) {
+        weighted += b.ttft_ms * b.requests
+        weight += b.requests
+      }
+    }
+    const last = group[group.length - 1].start
+    out.push({ start: group.length > 1 ? `${group[0].start} ~ ${last}` : last, requests, errors, ttft_ms: weight > 0 ? weighted / weight : null })
+  }
+  return out
+}
+
 /** How many buckets of a time bar have each tone, for a reader that does not see the colours. */
 export function toneCounts(buckets: BarBucket[]): Record<BarTone, number> {
   const out: Record<BarTone, number> = { none: 0, nosample: 0, ok: 0, slow: 0, bad: 0, fault: 0 }

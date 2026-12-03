@@ -58,18 +58,22 @@
         </svg>
         <!-- the cursor at the active position -->
         <span v-if="active !== null" class="pointer-events-none absolute inset-y-0 w-px bg-ink-200" :style="{ left: `${xPct(active)}%` }" aria-hidden="true"></span>
-        <!-- A column per x position, centred on its point: hovering or touching it names the time and every series' value there. -->
+        <!-- A column per x position, centred on its point: hovering or touching it names the time and every series' value there.
+             Past DENSE positions (a day by the minute) one band finds the position under the pointer instead. -->
         <div class="absolute inset-0" aria-hidden="true">
-          <span
-            v-for="(_label, i) in labels"
-            :key="i"
-            class="absolute top-0 h-full"
-            :style="column(i)"
-            :title="hoverText(i)"
-            data-test="chart-hover"
-            @mouseenter="active = i"
-            @click="active = i"
-          ></span>
+          <span v-if="dense" class="absolute inset-0" data-test="chart-hover-band" @mousemove="pointAt" @click="pointAt"></span>
+          <template v-else>
+            <span
+              v-for="(_label, i) in labels"
+              :key="i"
+              class="absolute top-0 h-full"
+              :style="column(i)"
+              :title="hoverText(i)"
+              data-test="chart-hover"
+              @mouseenter="active = i"
+              @click="active = i"
+            ></span>
+          </template>
         </div>
         <div
           v-if="active !== null"
@@ -204,6 +208,17 @@ const valueOf = (s: ChartSeries, i: number): string => {
   return f ? f(v) : String(v)
 }
 const active = ref<number | null>(null)
+/** Past this many positions there is no column per position (each with its own text): one band reads the pointer. */
+const DENSE = 240
+const dense = computed(() => labels.value.length > DENSE)
+/** The position under the pointer on the band: the nearest point (`coords` places position i at 6 + (W - 12) i / (n - 1)). */
+function pointAt(e: MouseEvent): void {
+  const n = labels.value.length
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  if (n === 0 || box.width <= 0) return
+  const x = ((e.clientX - box.left) / box.width) * W
+  active.value = Math.min(n - 1, Math.max(0, Math.round(((x - 6) / (W - 12)) * (n - 1))))
+}
 /** The box of the hover column of position `i`: centred on the point the chart draws there (see `coords`). */
 function column(i: number): { left: string; width: string } {
   const n = labels.value.length

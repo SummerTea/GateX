@@ -6,7 +6,7 @@ import { formatCompact } from '@/components/house'
 import { getModelProviders, getProviderDetail } from '@/api/dashboardAdmin'
 import { setMockProviderErrors } from '@/api/mock/providersData'
 import type { BarBucket } from '@/api/dashboardAdmin'
-import { barTone, pctText, providerName, successText, toneCounts, TONE_CLASS, topModel, tpotMs } from '../southMetrics'
+import { barTone, mergeBuckets, pctText, providerName, successText, toneCounts, TONE_CLASS, topModel, tpotMs } from '../southMetrics'
 import DashboardModelView from '../DashboardModelView.vue'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
@@ -52,6 +52,7 @@ afterEach(() => {
 })
 
 const bucket = (over: Partial<BarBucket>): BarBucket => ({ start: '2026-11-20', requests: 10, errors: 0, ttft_ms: 500, ...over })
+const sum = <T>(xs: T[], f: (x: T) => number): number => xs.reduce((a, x) => a + f(x), 0)
 
 describe('南向 Provider 分布: the colour of a time bar bucket', () => {
   it('first token: up to 1s green, up to 3s amber, beyond red', () => {
@@ -81,6 +82,22 @@ describe('南向 Provider 分布: the colour of a time bar bucket', () => {
     expect(barTone(bucket({ requests: 5, errors: 1, ttft_ms: null }))).toBe('nosample')
     expect(barTone(bucket({ requests: 2, errors: 2, ttft_ms: null }))).toBe('fault')
     expect(TONE_CLASS.nosample).not.toBe(TONE_CLASS.none)
+  })
+
+  it('a day by the minute is at most 180 cells: runs of buckets summed, the first token weighted by requests; up to 180 buckets each is a cell', () => {
+    const minutes = Array.from({ length: 1440 }, (_, i) => bucket({ start: `m${i}`, requests: i % 8 === 0 ? 3 : 1, errors: i === 9 ? null : 0, ttft_ms: i % 8 === 0 ? 2000 : null }))
+    const cells = mergeBuckets(minutes, 180)
+    expect(cells).toHaveLength(180)
+    // eight minutes a cell: 3 + 7 requests, only the first with a first token
+    expect(cells[0]).toEqual({ start: 'm0 ~ m7', requests: 10, errors: 0, ttft_ms: 2000 })
+    // one unknown error count does not make the cell's unknown
+    expect(cells[1].errors).toBe(0)
+    expect(sum(cells, (c) => c.requests)).toBe(sum(minutes, (b) => b.requests))
+    const mixed = mergeBuckets([bucket({ requests: 1, ttft_ms: 400 }), bucket({ requests: 3, ttft_ms: 800 }), bucket({ requests: 0, errors: null, ttft_ms: null })], 1)
+    expect(mixed[0].ttft_ms).toBe(700)
+    expect(mergeBuckets([bucket({ errors: null }), bucket({ errors: null })], 1)[0].errors).toBeNull()
+    const few = minutes.slice(0, 180)
+    expect(mergeBuckets(few, 180)).toBe(few)
   })
 
   it('a share below 1 is never written as 100; a null is a dash', () => {

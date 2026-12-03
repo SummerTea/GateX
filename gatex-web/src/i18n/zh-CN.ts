@@ -453,8 +453,8 @@ export default {
     chart: {
       throughput: '吞吐趋势',
       errors: '错误趋势',
-      switchRate: '平均账号切换',
-      switchTrend: '账号切换趋势',
+      switchRate: '平均上游切换',
+      switchTrend: '上游切换趋势',
       switchWindow: '近 5 小时',
       emptyRequests: '该时间窗口内暂无请求',
       emptyErrors: '该时间窗口内暂无错误',

@@ -1,4 +1,4 @@
-import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency, LiveModel } from '@/api/dashboardAdmin'
+import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency, LiveModel, LivePhase } from '@/api/dashboardAdmin'
 import { DASH, msText } from './dashboardMetrics'
 
 /**
@@ -32,6 +32,21 @@ export function liveTone(c: LiveCounts | null | undefined): LiveTone {
   if (c.silent > 0 || c.stalled > 0) return 'bad'
   if (c.over_1m > 0) return 'warn'
   return 'ok'
+}
+
+/** What the block says first: `idle` with nothing in flight, else the tone of the requests. */
+export type LiveHealth = 'idle' | LiveTone
+
+export function liveHealth(c: LiveCounts | null | undefined): LiveHealth {
+  return !c || c.in_flight <= 0 ? 'idle' : liveTone(c)
+}
+
+/** The phases a request in flight is in, in the order it passes through them (停滞 before 收尾: it is the one to see). */
+export const LIVE_PHASES = ['queued', 'waiting', 'streaming', 'stalled', 'finishing'] as const satisfies readonly LivePhase[]
+
+/** The in-flight requests by phase: the segments of the bar and the figures under it. */
+export function livePhases(c: LiveCounts): Array<{ key: LivePhase; value: number }> {
+  return LIVE_PHASES.map((key) => ({ key, value: Math.max(0, c[key] || 0) }))
 }
 
 export const TONE_TEXT: Record<LiveTone, string> = { ok: 'text-fg', warn: 'text-warning-700', bad: 'text-danger-500' }

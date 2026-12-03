@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { clearMockFaults, setMockFault } from '@/api/mock'
 import type { LatencyStats, LiveCounts } from '@/api/dashboardAdmin'
-import { ageText, coverageText, liveTone, p99Lift } from '../liveMetrics'
+import { ageText, coverageText, liveHealth, livePhases, liveTone, p99Lift } from '../liveMetrics'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import OpsView from '../../platform/OpsView.vue'
 import { $, $$, captureRequests, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -14,6 +14,8 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const text = (sel: string, root: ParentNode = document) => (root.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+/** The figure of one count of the live block (`in-flight`, a phase, `silent`…). */
+const value = (key: string) => text(`[data-test=live-${key}] [data-test=live-value]`)
 const live = () => cap.where('GET', '/gatex/admin/dashboard/live')
 const WIN = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day'
 
@@ -66,6 +68,21 @@ describe('实时在途: the helpers', () => {
     expect(liveTone(null)).toBe('ok')
   })
 
+  it('the verdict is idle with nothing in flight, else the tone; the phases keep their order', () => {
+    expect(liveHealth(null)).toBe('idle')
+    expect(liveHealth(counts({}))).toBe('idle')
+    expect(liveHealth(counts({ in_flight: 2 }))).toBe('ok')
+    expect(liveHealth(counts({ in_flight: 2, over_1m: 1 }))).toBe('warn')
+    expect(liveHealth(counts({ in_flight: 2, stalled: 1 }))).toBe('bad')
+    expect(livePhases(counts({ in_flight: 6, queued: 1, waiting: 2, streaming: 3 }))).toEqual([
+      { key: 'queued', value: 1 },
+      { key: 'waiting', value: 2 },
+      { key: 'streaming', value: 3 },
+      { key: 'stalled', value: 0 },
+      { key: 'finishing', value: 0 }
+    ])
+  })
+
   it('the P99 lift of the in-flight requests, and a coverage', () => {
     expect(p99Lift(stats(500), stats(60_000))).toBe(120)
     expect(p99Lift(stats(null), stats(60_000))).toBeNull()
@@ -90,11 +107,23 @@ describe('实时在途 on the platform dashboard', () => {
     expect(live()[0].params.model).toBeUndefined()
     expect(text('[data-test=live-scope]')).toBe('集群 · 2 个实例')
     // The mock scene: 39 in flight, 4 stalled after output, 3 waiting for a slot.
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('39')
-    expect(text('[data-test=live-stalled] .text-md')).toBe('4')
-    expect(text('[data-test=live-queued] .text-md')).toBe('3')
-    expect($('[data-test=live-stalled] .text-md')!.className).toContain('text-danger-500')
-    expect($('[data-test=live]')!.className).toContain('border-danger-500')
+    expect(value('in-flight')).toBe('39')
+    expect(value('stalled')).toBe('4')
+    expect(value('queued')).toBe('3')
+    expect($('[data-test=live-stalled] [data-test=live-value]')!.className).toContain('text-danger-500')
+    // The verdict comes first, in words beside the title (the frame stays the card's own: a state is never a border).
+    expect($('[data-test=live]')!.getAttribute('data-tone')).toBe('bad')
+    expect(text('[data-test=live-health]')).toBe('有请求卡住')
+    expect($('[data-test=live]')!.className).not.toContain('border-danger')
+    // The bar is the whole of what is in flight: one segment per phase that has requests, as wide as its share.
+    const phases = ['queued', 'waiting', 'streaming', 'stalled', 'finishing']
+    expect(phases.reduce((n, p) => n + Number(value(p)), 0)).toBe(39)
+    const bar = $$('[data-test=live-phase-bar] > span')
+    expect(bar.length).toBe(phases.filter((p) => value(p) !== '0').length)
+    expect(($('[data-test=live-bar-stalled]') as HTMLElement).style.flexGrow).toBe('4')
+    // What is stuck or slow, apart from the phases.
+    expect(Number(value('silent'))).toBeGreaterThan(0)
+    expect($('[data-test=live-silent] [data-test=live-value]')!.className).toContain('text-danger-500')
     // Without a model filter: per model and account, the backlogged account named.
     expect($$('[data-test=live-model-row]').length).toBe(2)
     expect($$('[data-test=live-account-row]').some((r) => r.textContent!.includes('anthropic-backup'))).toBe(true)
@@ -116,7 +145,7 @@ describe('实时在途 on the platform dashboard', () => {
   it('a model filter narrows the read and drops the per-model table', async () => {
     await mount(`${WIN}&model=gpt-5`)
     expect(live().at(-1)!.params.model).toBe('gpt-5')
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('7')
+    expect(value('in-flight')).toBe('7')
     expect($('[data-test=live-models]')).toBeNull()
     expect(text('[data-test=live-model]')).toBe('gpt-5')
   })
@@ -147,7 +176,7 @@ describe('实时在途 on 运维监控', () => {
     await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops')
     await waitFor(() => !!$('[data-test=live-counts]'))
     expect(live()[0].params.model).toBeUndefined()
-    expect(text('[data-test=live-in-flight] .text-md')).toBe('39')
+    expect(value('in-flight')).toBe('39')
     expect($('[data-test=live-models]')).not.toBeNull()
   })
 })

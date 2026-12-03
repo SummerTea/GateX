@@ -89,9 +89,13 @@ func (s *Service) FieldCache() *FieldCache {
 }
 
 // GATEX-HOOK: field cache
-// Versions returns the snapshot and policy versions the engine is currently
+// Versions returns the rule-set and policy versions the engine is currently
 // serving. The field cache keys on both: a new rule set or a new policy makes
 // every cached verdict stale, and the pair is what tells the two apart.
+//
+// The rule-set version is the one EvalResult carries (snap.Rules.SnapshotVersion),
+// not the published-snapshot counter: the cache must key on the same generation
+// the engine graded against, or a write and a later read would disagree.
 func (s *Service) Versions() (snapVer, policyVer int64) {
 	if s == nil || s.rt == nil {
 		return 0, 0
@@ -100,7 +104,10 @@ func (s *Service) Versions() (snapVer, policyVer int64) {
 	if snap == nil {
 		return 0, 0
 	}
-	return snap.Policy.ActiveSnapshotVersion, snap.Policy.PolicyVersion
+	if snap.Rules == nil {
+		return 0, snap.Policy.PolicyVersion
+	}
+	return snap.Rules.SnapshotVersion, snap.Policy.PolicyVersion
 }
 
 // currentPolicy is what the retention worker reads each round. It returns the

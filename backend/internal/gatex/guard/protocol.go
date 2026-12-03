@@ -229,28 +229,44 @@ func (e *extractor) addAttachment(meta AttachmentMeta) {
 // walkChat reads /v1/chat/completions: a message content is either a plain
 // string or an array of typed parts.
 //
-// GATEX-HOOK: field cache — messages are walked newest first. The byte budget
-// is finite, and a conversation that outgrows it must lose its oldest history,
-// not the turn the user just sent. The Path still carries the original index, so
-// masking splices into the right element.
+// GATEX-HOOK: field cache — the standing instruction goes first, then the
+// messages newest first. The byte budget is finite, and a conversation that
+// outgrows it must lose its oldest history, not the system prompt and not the
+// turn the user just sent. The other three protocols already order it this way;
+// without the system pass a long chat would drop its system prompt before any
+// history. The Path still carries the original index, so masking splices into
+// the right element.
 func (e *extractor) walkChat(body []byte) {
 	messages := gjson.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return
 	}
 	arr := messages.Array()
-	for i := len(arr) - 1; i >= 0; i-- {
-		base := "messages." + strconv.Itoa(i) + ".content"
-		content := arr[i].Get("content")
-		switch {
-		case content.Type == gjson.String:
-			e.addField(base, content.Str)
-		case content.IsArray():
-			content.ForEach(func(partIndex, part gjson.Result) bool {
-				e.chatPart(base+"."+partIndex.String(), part)
-				return true
-			})
+	for i, m := range arr {
+		if m.Get("role").String() != "system" {
+			continue
 		}
+		e.chatContent("messages."+strconv.Itoa(i)+".content", m.Get("content"))
+	}
+	for i := len(arr) - 1; i >= 0; i-- {
+		if arr[i].Get("role").String() == "system" {
+			continue
+		}
+		e.chatContent("messages."+strconv.Itoa(i)+".content", arr[i].Get("content"))
+	}
+}
+
+// chatContent adds one message's text, whether it is a plain string or an array
+// of typed parts.
+func (e *extractor) chatContent(base string, content gjson.Result) {
+	switch {
+	case content.Type == gjson.String:
+		e.addField(base, content.Str)
+	case content.IsArray():
+		content.ForEach(func(partIndex, part gjson.Result) bool {
+			e.chatPart(base+"."+partIndex.String(), part)
+			return true
+		})
 	}
 }
 

@@ -160,6 +160,10 @@ func (m *Module) guardAllows(c *gin.Context) bool {
 type fieldVerdict struct {
 	path string
 	res  guard.EvalResult
+	// truncated marks a field the engine only saw a prefix of. Its MaskedText
+	// covers that prefix, so writing it back would replace the whole field with
+	// a shortened copy and silently drop the tail.
+	truncated bool
 }
 
 // GATEX-HOOK: field cache
@@ -193,7 +197,9 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 	// other key that sends the same text, so such a key never writes back.
 	cacheable := fc != nil && !guardKeyExempt(svc, apiKeyID)
 	markClean := make([]string, 0, len(ex.Fields))
+	markSnapVer, markPolicyVer := snapVer, policyVer
 	scannedBytes := 0
+	budgetExhausted := false
 
 	for i, f := range ex.Fields {
 		hit := i < len(clean) && clean[i]
@@ -207,6 +213,9 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		case scannedBytes+len(text) > guard.MaxScanBytes:
 			text = guard.TruncateAtRune(text, guard.MaxScanBytes-scannedBytes)
 			truncated = true
+			if len(text) == 0 {
+				budgetExhausted = true
+			}
 		}
 		if !hit {
 			// Only a field that was really scanned spends the budget.
@@ -229,7 +238,7 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 			// forwarded, and the caller answers 503 rather than a block.
 			return nil, guard.EvalResult{}, err
 		}
-		verdicts = append(verdicts, fieldVerdict{path: f.Path, res: res})
+		verdicts = append(verdicts, fieldVerdict{path: f.Path, res: res, truncated: truncated})
 		results = append(results, res)
 		if res.FinalAction == guard.ActionBlock {
 			return verdicts, guard.AggregateResults(results), nil
@@ -241,7 +250,19 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 			res.FinalAction == guard.ActionAllow && res.HitCount == 0 &&
 			!res.Masked && !res.AttachmentHit && res.DataLevel <= 1 && !res.SensitiveContent {
 			markClean = append(markClean, f.Text)
+			// Key the write on the versions the engine actually graded against,
+			// not the ones read before the loop: a snapshot swap in between
+			// would otherwise file the verdict under the wrong generation.
+			markSnapVer, markPolicyVer = res.SnapshotVersion, res.PolicyVersion
 		}
+	}
+	if budgetExhausted {
+		log := m.log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Warn("gatex: guard scan budget exhausted; the tail of the request was not scanned",
+			"fields", len(ex.Fields), "scanned_bytes", scannedBytes)
 	}
 	if len(results) == 0 {
 		// No text fields but possibly attachments: evaluate once with none.
@@ -253,7 +274,7 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 	}
 	// GATEX-HOOK: field cache
 	if fc != nil && len(markClean) > 0 {
-		fc.MarkClean(snapVer, policyVer, markClean)
+		fc.MarkClean(markSnapVer, markPolicyVer, markClean)
 	}
 	return verdicts, guard.AggregateResults(results), nil
 }
@@ -279,6 +300,12 @@ func rewriteMasked(body []byte, verdicts []fieldVerdict) ([]byte, string, bool) 
 	first := ""
 	for _, v := range verdicts {
 		if !v.res.Masked || v.res.MaskedText == "" {
+			continue
+		}
+		// A truncated field was only scanned up to the budget, so its
+		// MaskedText covers a prefix. Writing it back would replace the whole
+		// field with that prefix and drop the tail the engine never saw.
+		if v.truncated {
 			continue
 		}
 		next, err := guard.SetField(body, v.path, v.res.MaskedText)

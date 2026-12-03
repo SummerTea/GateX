@@ -85,11 +85,11 @@ func TestExtractRequestProtocols(t *testing.T) {
 			route:    "/v1/chat/completions",
 			body:     chatBody,
 			protocol: ProtocolOpenAIChat,
-			// Newest message first: the byte budget must be spent on the turn
-			// the user just sent, not on the oldest history.
+			// The system prompt stays first; the rest is newest first, so the
+			// byte budget is spent on the turn the user just sent.
 			fields: []TextField{
-				{Path: "messages.1.content.0.text", Text: "Summarise the attached contract."},
 				{Path: "messages.0.content", Text: "You are a careful assistant."},
+				{Path: "messages.1.content.0.text", Text: "Summarise the attached contract."},
 			},
 			attachments: []AttachmentMeta{
 				{MIMEType: "image/png"},
@@ -406,8 +406,9 @@ func TestAggregateResultsKeepsLessSevereAction(t *testing.T) {
 }
 
 // TestExtractRequestNewestMessageFirst is the ordering contract: the byte budget
-// is finite, so the newest turn must be extracted before the history it grew out
-// of. The Path keeps the original index, which is what masking splices into.
+// is finite, so the standing instruction goes first and the newest turn before
+// the history it grew out of. The Path keeps the original index, which is what
+// masking splices into.
 func TestExtractRequestNewestMessageFirst(t *testing.T) {
 	body := `{"messages":[
 		{"role":"system","content":"system prompt"},
@@ -417,9 +418,9 @@ func TestExtractRequestNewestMessageFirst(t *testing.T) {
 	got, ok := ExtractRequest("/v1/chat/completions", []byte(body))
 	require.True(t, ok)
 	require.Equal(t, []TextField{
+		{Path: "messages.0.content", Text: "system prompt"},
 		{Path: "messages.2.content", Text: "second answer"},
 		{Path: "messages.1.content", Text: "first question"},
-		{Path: "messages.0.content", Text: "system prompt"},
 	}, got.Fields)
 }
 

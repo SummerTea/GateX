@@ -815,3 +815,29 @@ func TestGuardGatewayFieldCacheShortCircuitsOnBlock(t *testing.T) {
 		[]string{ex.Fields[1].Text})
 	require.False(t, clean[0], "an unevaluated field is never cached as clean")
 }
+
+// TestGuardGatewayFieldCacheTruncatedFieldNotRewritten: a field past the scan
+// budget is graded on its prefix only, so its MaskedText covers that prefix.
+// Writing it back would replace the whole field with a shortened copy and drop
+// the tail the engine never saw.
+func TestGuardGatewayFieldCacheTruncatedFieldNotRewritten(t *testing.T) {
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+		guard.DetectorCodePhoneCN: guardTestPhoneRule(21, guard.ActionMask, 3),
+	}))
+	m := guardTestModule(svc)
+	// The phone number sits in the prefix the engine scans; the filler pushes
+	// the field past the scan budget.
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"13812345678 ` +
+		strings.Repeat("filler ", guard.MaxScanBytes/7+1024) + `"}]}`
+	ex := guardTestExtract(t, "/v1/chat/completions", body)
+	require.Len(t, ex.Fields, 1)
+	require.True(t, ex.Fields[0].Truncated)
+
+	verdicts, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, guard.ActionMask, agg.FinalAction)
+
+	rewritten, _, changed := rewriteMasked([]byte(body), verdicts)
+	require.False(t, changed, "a truncated field must not be rewritten")
+	require.Equal(t, body, string(rewritten))
+}

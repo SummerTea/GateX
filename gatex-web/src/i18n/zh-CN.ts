@@ -207,6 +207,9 @@ export default {
       ttftSubtitle: 'TTFT P50 / P90 与同一批请求的平均 Prefill 输入',
       ttftHelp:
         'TTFT 统计该时间点内结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入，只统计有首 Token 的请求；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
+      tokenTtft: '总 Token 与 TTFT 趋势',
+      tokenTtftSubtitle: 'Token 用量与首 Token 延迟',
+      tokenTtftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内结束的流式请求的平均值，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。',
       ttftP50: 'TTFT P50',
       ttftP90: 'TTFT P90',
       prefill: '平均 Prefill 输入',
@@ -456,8 +459,8 @@ export default {
     chart: {
       throughput: '吞吐趋势',
       errors: '错误趋势',
-      switchRate: '平均账号切换',
-      switchTrend: '账号切换趋势',
+      switchRate: '平均上游切换',
+      switchTrend: '上游切换趋势',
       switchWindow: '近 5 小时',
       emptyRequests: '该时间窗口内暂无请求',
       emptyErrors: '该时间窗口内暂无错误',
@@ -1088,6 +1091,7 @@ export default {
       actualCost: '实际费用',
       firstToken: '首 Token 延迟',
       duration: '总耗时',
+      outputRate: '输出速率',
       images: '图片数',
       ip: '来源 IP',
       userAgent: 'User-Agent',
@@ -1144,7 +1148,8 @@ export default {
       actualCost: '实际费用',
       rate: '费率倍数',
       firstToken: '首 Token 延迟(毫秒)',
-      duration: '总耗时(毫秒)'
+      duration: '总耗时(毫秒)',
+      outputRate: '输出速率(tok/s)'
     },
     prev: '上一页',
     next: '下一页',

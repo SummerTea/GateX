@@ -1,18 +1,20 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★★★★★ 12-02（云端会话，以本节为准）
+## ★★★★★★★ 12-02 / 12-03（云端会话，以本节为准）
+
+- **12-03 用户要求「除了审查（刷 Token 审计），合并到 main；审计要产品化、能在前台操作」**：下面 1、2、3、5、6 项（以及评审修复）逐个 cherry-pick 到 main 再 `--no-ff` 合并，第 4 项审计（方案文档、验证脚本）不进 main，留在分支 `claude/compassionate-wozniak-hxjcwx` 上继续做成平台管理员页面。
 
 - **PR #5 已合并**：main = `cf3611e`（先把 main merge 进 `feature/user-concurrency`，提交 `03a6259`；没有文本冲突；`gatex_0017` 与 main 的 `gatex_0016` 不冲突）。
-- **之后的改动都在分支 `claude/compassionate-wozniak-hxjcwx`**（基于 `cf3611e`，已推送，未开 PR、未合 main、未部署），按用户 6 个问题逐项：
+- 12-02 的改动按用户 6 个问题逐项（未部署）：
   1. **运维监控 → 告警事件 →「告警设置」抽屉**：告警规则增删改、启停（上游 `/admin/ops/alert-rules`），14 种指标与上游控制台一致，分组指标必须选分组，CPU/内存/排队不带分组，编辑时保留表单里没有的 filters（如 platform）。邮件通知（上游 `/admin/ops/email-notification/config` 只改 alert 部分）：开关、收件人、最低级别（全部 / P0 与 P1 / 仅 P0，对应上游 `''` / `warning` / `critical`；存的是 `info` 时显示为全部，二者等价）、每小时上限。没配 SMTP 时抽屉里提示并链到系统设置。
      - **系统设置新增「邮件服务器（SMTP）」卡**：GateX 新接口 `GET/PUT /gatex/admin/smtp`（`syssettings/smtp.go`，只写 `smtp_*` 键，密码只写不读，返回 `password_set`；审计中间件会把含 password 的键打码）；测试连接 / 发送测试邮件用上游 `/admin/settings/test-smtp`、`/send-test-email`，按表单当前内容测试，密码留空则用已存的。
   2. **ES 调用日志索引改名** `gatex-body-log-{yyyy.mm}`（模板名 `gatex-body-log`）。没显式设 `index_pattern` 的部署：旧名 `sub2api-gateway-body-log-*` 仍可读（调用明细详情）、仍按保留期清理，但不再写入；显式设了就只用设的名字。**公网预览升级时**：如果 compose 里设过 `GATEX_REQUEST_LOG_INDEX_PATTERN`，名字不会变；旧模板 `gatex-sub2api-gateway-body-log` 留在集群里无害，可手动删。
   3. **按用户的 TTFT/TPOT**：团队仪表盘成员表加「首 Token P50 / P90、TPOT P50」（团队用量接口每个成员带 `latency`）；全平台仪表盘的 Top 10 改为「用户用量」全量分页表（每页 10，`users-ranking` 加 `offset`、返回 `total_users`），同样三列，新增「按首 Token 延迟」排序（P90 降序，无流式样本的排最后）。口径与区间 TTFT/TPOT 卡一致，延迟跟随模型/Key/分组筛选。
-  4. **刷 Token 审计方案**（用户要求先不考虑「真实用户在老网关」）：`docs/gatex/audit-tokenmaxxing.md` + 只读验证脚本 `scripts/gatex/audit-probe.mjs`（按内容指纹分「流量来源」，规则打分排序，私有化模型抽样复核，出 Markdown 报告；`--self-test` 用构造流量自测）。**还没在真实数据上跑过**。用户说明：平台只发了一个 API Key，真实用户在老 AI 网关里——以后要把老网关的用户标识透传过来才能落到人。
+  4. **刷 Token 审计**（用户要求先不考虑「真实用户在老网关」）：**不在 main**，在分支 `claude/compassionate-wozniak-hxjcwx` 上产品化。用户说明：平台只发了一个 API Key，真实用户在老 AI 网关里——以后要把老网关的用户标识透传过来才能落到人。
   5. **调用明细去掉统计卡片**（我的 / 团队；全平台本来就没有），「延迟」列改名「总耗时」，「首 Token 延迟」「总耗时」表头带说明；详情抽屉、CSV、筛选里的「首字耗时」统一为「首 Token 延迟」。
   6. **全平台仪表盘「总 Token 与 TTFT 趋势」改为「首 Token 延迟与 Prefill 输入」**：左轴 TTFT P50 / P90，右轴同批请求的平均 Prefill 输入（= 未缓存输入 + 缓存写入，不含缓存命中，用户说的「Prefill Only 的 ISL」按此理解，**待用户确认**）。`latency-trend` 每桶新增 `ttft_p50_ms`、`ttft_p90_ms`、`prefill_input_avg`；图只读 GateX 的延迟趋势，上游 trend 失败不影响它。
-- 独立评审一轮，应修 4 项已改（`ac2dca7`）：显式 `gatex-` 开头的索引名沿用旧模板名（否则 ES 拒绝同优先级重叠模板、日志全丢）；告警设置里上游控制台建的代理过期规则可以保存；审计脚本超大来源不再栈溢出、能读 Responses 非流式正文和 `response.incomplete` 的停止原因。
-- 复验（`ac2dca7` 之后）：go build、vet（unit+integration）、gatex 与 setup 单测全过；gatex 全部 16 个包集成测试串行全过（testcontainers PG，无跳过）；vue-tsc、lint、vitest 131 文件 2256 全过；`audit-probe.mjs --self-test` 过。已知：DashboardSouth.spec 仍会在高负载下偶发失败（空闲时分支与 main 交替各跑 3 次全过）。
+- 独立评审一轮，应修项已改：显式 `gatex-` 开头的索引名沿用旧模板名（否则 ES 拒绝同优先级重叠模板、日志全丢）；告警设置里上游控制台建的代理过期规则可以保存。
+- 复验：go build、vet（unit+integration）、gatex 与 setup 单测全过；gatex 全部 16 个包集成测试串行全过（testcontainers PG，无跳过）；vue-tsc、lint、vitest 全过。已知：DashboardSouth.spec 仍会在高负载下偶发失败（空闲时分支与 main 交替各跑 3 次全过）。
 - 云端环境备注：容器里 Docker 守护进程默认没起，手动 `dockerd &` 后 testcontainers 可用（拉 `postgres:17-alpine`）；Go 会自动下载 go.mod 要求的 1.27.4。
 
 ## ★★★★★★ 11-30 15:00

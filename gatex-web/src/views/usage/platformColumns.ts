@@ -136,8 +136,8 @@ export function fromV2(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnS
 
 /**
  * Settings of the version with 首 Token 延迟 and 总耗时 as two columns, made current: the merged 耗时 takes the place of
- * the first of the two in the order, is hidden only when both were, and the two widths are dropped (the cell is another
- * one now); everything else stays as it was.
+ * the first of the two that was shown (both shown: the first; both hidden: the first, and 耗时 is hidden), is hidden only
+ * when both were, and the two widths are dropped (the cell is another one now); everything else stays as it was.
  */
 export function withLatency(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): ColumnSettings {
   if (!raw || typeof raw !== 'object') return defaultSettings(keys)
@@ -145,10 +145,11 @@ export function withLatency(raw: unknown, keys: UsageColumnKey[] = ALL_KEYS): Co
   const strings = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   const split = (k: string) => k === 'ttft' || k === 'duration'
   const order = strings(r.order)
-  const at = order?.findIndex(split) ?? -1
-  const merged = order && order.filter((k) => !split(k))
-  if (merged && at >= 0) merged.splice(at, 0, 'latency')
   const was = strings(r.hidden)
+  // where the first of the two that was shown stood (both hidden: the first of them), counted among the columns that stay
+  const anchor = order?.find((k) => split(k) && !was?.includes(k)) ?? order?.find(split)
+  const merged = order && order.filter((k) => !split(k))
+  if (merged && order && anchor !== undefined) merged.splice(order.slice(0, order.indexOf(anchor)).filter((k) => !split(k)).length, 0, 'latency')
   const hidden = was && [...was.filter((k) => !split(k)), ...(was.includes('ttft') && was.includes('duration') ? ['latency'] : [])]
   const widths = r.widths && typeof r.widths === 'object' ? Object.fromEntries(Object.entries(r.widths).filter(([k]) => !split(k))) : undefined
   return sanitise({ order: merged, hidden, widths }, keys)

@@ -717,6 +717,12 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(kept.order.filter((k) => !['upstream', 'group', 'mode', 'kind'].includes(k))).toEqual(['time', 'request', 'response', 'key', 'model', 'account', 'package', 'billing', 'user', 'team', 'ip', 'status', 'stream', 'tokens', 'latency', 'cost', 'actions'])
     expect(kept.hidden).toEqual(['ip', 'cost'])
     expect(kept.widths).toEqual({ tokens: 260 })
+    // it takes the place of the one that was shown: the first when both were, the second when the first was hidden, the first of them when both were hidden
+    const at = (hidden: string[]) => withLatency({ order: ['time', 'ttft', 'model', 'duration', 'tokens', 'actions'], hidden }).order.filter((k) => ['time', 'latency', 'model', 'tokens', 'actions'].includes(k))
+    expect(at([])).toEqual(['time', 'latency', 'model', 'tokens', 'actions'])
+    expect(at(['ttft'])).toEqual(['time', 'model', 'latency', 'tokens', 'actions'])
+    expect(at(['duration'])).toEqual(['time', 'latency', 'model', 'tokens', 'actions'])
+    expect(at(['ttft', 'duration'])).toEqual(['time', 'latency', 'model', 'tokens', 'actions'])
     // one of the two hidden: the merged column is shown; both: hidden
     expect(withLatency({ order, hidden: ['ttft'] }).hidden).not.toContain('latency')
     expect(withLatency({ order, hidden: ['duration'] }).hidden).not.toContain('latency')

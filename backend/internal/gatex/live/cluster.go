@@ -216,8 +216,9 @@ func (c *Cluster) Collect(ctx context.Context) *Collected {
 func (c *Cluster) readOthers(ctx context.Context, now time.Time) (map[string][]Request, int, error) {
 	rctx, cancel := context.WithTimeout(ctx, redisTimeout)
 	defer cancel()
-	ids, err := c.rdb.ZRangeByScore(rctx, instancesKey, &redis.ZRangeBy{
-		Min: strconv.FormatInt(now.Add(-InstanceTTL).UnixMilli(), 10), Max: "+inf",
+	ids, err := c.rdb.ZRangeArgs(rctx, redis.ZRangeArgs{
+		Key: instancesKey, ByScore: true,
+		Start: strconv.FormatInt(now.Add(-InstanceTTL).UnixMilli(), 10), Stop: "+inf",
 	}).Result()
 	if err != nil {
 		return nil, 0, err

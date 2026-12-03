@@ -56,6 +56,10 @@ node gatex-web/scripts/derive-antd-tokens.mjs ../AIStack/frontend
 | 页面级操作（新建…） | 有筛选行的页面放进 `QueryFilter` 的 `#extra` 槽：与字段、重置 / 搜索同一行，靠最右；`PageHeader` 的 `#actions` 只用于没有筛选行的页面。窄屏重置 / 搜索换到字段下方，`#extra` 仍在右上 |
 | 状态 / 角色标签 | 表格里的状态列和角色列用药丸式 `GxStatusBadge`（AIStack Badge：`tone/15` 底、1px `tone/20` 环；警告、危险文字深一档以达到 AA 对比度；管理员角色红、普通角色灰），与状态并列的小标签（如待改密）同样用它；代码（如 HTTP 状态码）和普通标签（分组、模型名、访问方式）仍用 `GxTag`（antd 边框标签） |
 | 指标卡 | `MetricCard`（AIStack 用户页：左侧 40px 图标块、右侧标签 + 数字的紧凑横卡）用于列表页顶部的几项汇总；仪表盘里带趋势、提示的大卡用 `GxStatCard` |
+| KPI 块 | 卡片里的一组数字用三行：`gx-kpi-label`（12px 次要色）→ `gx-kpi-value`（20px 半粗、等宽数字；一张卡里最重要的那个加 `gx-kpi-value-lg` 30px）→ `gx-kpi-hint`（12px 三级色）。数字默认正文色，只有表达状态才换色 |
+| 卡片内小节 | 一张卡分成几块时，每块的标题用 `gx-card-section`（12px 中粗、次要色）；块与块之间用发丝线（`border-border`），不再套一层带底色的盒子 |
+| 构成条 | 一个总量按几种状态的构成用 `gx-meter`：子元素每段 `flex-grow = 数量`，颜色由使用处给（只用状态色），下方配同色小方块的图例与数字 |
+| 紧凑小表 | 卡片里的对照表、明细表：`gx-table gx-table-compact`（表头 30px、行 32px）；直接放在卡片里不要外框时再加 `gx-table-plain`；限高滚动时外层 `gx-table-frame max-h-… overflow-auto`、表加 `gx-table-sticky` |
 | 403 / 404 | `views/errors/ErrorPage.vue`（AIStack `/forbidden`：不带外壳、灰底居中，路由 `layout: 'blank'`） |
 
 ## 3. 闸门

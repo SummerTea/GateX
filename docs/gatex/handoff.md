@@ -2,6 +2,8 @@
 
 ## ★★★★★★★ 12-02 / 12-03（云端会话，以本节为准）
 
+- **12-03 用户要求「审计也合并到 main」**：分支 `claude/compassionate-wozniak-hxjcwx`（已包含 main `aa90c89`）以 `--no-ff` 合入 main，合并后的代码与该分支完全一致，验证结果沿用分支上的。
+- **12-03 审计产品化（已合入 main）**：系统 →「用量审计」（`/platform/usage-audit`，平台管理员）：审计设置（私有化模型、抽样与阈值、每日自动审计）、发起审计 / 进度 / 取消、结果抽屉（结论、信号、理由、样本链到调用明细、重新复核、标记已知业务）、已知业务列表。后端 `internal/gatex/audit` + `reqlog.ScanDocs` + 迁移 `gatex_0018_usage_audit.sql`，详见 `docs/gatex/audit-tokenmaxxing.md` 第 6 节。独立评审后修了：ES 排序加 `unmapped_type`（别的管道建的索引缺字段不再整页失败）；截断改为精确判断（读满上限后再探一条）；是否复核以执行时的设置为准并记在任务上，复核失败单独计数（`review_errors`），不算已复核；心跳超时按数据库时钟判断，被判超时的任务原实例不能再写回结果（`errLost`）；已保存的模型 Key 只发给保存时的协议+主机，地址换主机就不带过去（测试模型同规则，清除 Key 时测试也不带）；推理模型的 `<think>` 被忽略、取最后一个带 verdict 的 JSON，回答上限 2048 Token；前台离开页面后不再轮询、已知业务列表只认最后一次读取、日期按日历天加减。**还没在真实 ES 和真实私有化模型上跑过。**
 - **12-03 用户要求「除了审查（刷 Token 审计），合并到 main；审计要产品化、能在前台操作」**：下面 1、2、3、5、6 项（以及评审修复）逐个 cherry-pick 到 main 再 `--no-ff` 合并，第 4 项审计（方案文档、验证脚本）不进 main，留在分支 `claude/compassionate-wozniak-hxjcwx` 上继续做成平台管理员页面。
 
 - **PR #5 已合并**：main = `cf3611e`（先把 main merge 进 `feature/user-concurrency`，提交 `03a6259`；没有文本冲突；`gatex_0017` 与 main 的 `gatex_0016` 不冲突）。
@@ -10,7 +12,7 @@
      - **系统设置新增「邮件服务器（SMTP）」卡**：GateX 新接口 `GET/PUT /gatex/admin/smtp`（`syssettings/smtp.go`，只写 `smtp_*` 键，密码只写不读，返回 `password_set`；审计中间件会把含 password 的键打码）；测试连接 / 发送测试邮件用上游 `/admin/settings/test-smtp`、`/send-test-email`，按表单当前内容测试，密码留空则用已存的。
   2. **ES 调用日志索引改名** `gatex-body-log-{yyyy.mm}`（模板名 `gatex-body-log`）。没显式设 `index_pattern` 的部署：旧名 `sub2api-gateway-body-log-*` 仍可读（调用明细详情）、仍按保留期清理，但不再写入；显式设了就只用设的名字。**公网预览升级时**：如果 compose 里设过 `GATEX_REQUEST_LOG_INDEX_PATTERN`，名字不会变；旧模板 `gatex-sub2api-gateway-body-log` 留在集群里无害，可手动删。
   3. **按用户的 TTFT/TPOT**：团队仪表盘成员表加「首 Token P50 / P90、TPOT P50」（团队用量接口每个成员带 `latency`）；全平台仪表盘的 Top 10 改为「用户用量」全量分页表（每页 10，`users-ranking` 加 `offset`、返回 `total_users`），同样三列，新增「按首 Token 延迟」排序（P90 降序，无流式样本的排最后）。口径与区间 TTFT/TPOT 卡一致，延迟跟随模型/Key/分组筛选。
-  4. **刷 Token 审计**（用户要求先不考虑「真实用户在老网关」）：**不在 main**，在分支 `claude/compassionate-wozniak-hxjcwx` 上产品化。用户说明：平台只发了一个 API Key，真实用户在老 AI 网关里——以后要把老网关的用户标识透传过来才能落到人。
+  4. **刷 Token 审计**（用户要求先不考虑「真实用户在老网关」）：先留在分支 `claude/compassionate-wozniak-hxjcwx` 上产品化，12-03 稍后按用户要求合入 main。用户说明：平台只发了一个 API Key，真实用户在老 AI 网关里——以后要把老网关的用户标识透传过来才能落到人。
   5. **调用明细去掉统计卡片**（我的 / 团队；全平台本来就没有），「延迟」列改名「总耗时」，「首 Token 延迟」「总耗时」表头带说明；详情抽屉、CSV、筛选里的「首字耗时」统一为「首 Token 延迟」。
   6. **全平台仪表盘「总 Token 与 TTFT 趋势」改为「首 Token 延迟与 Prefill 输入」**：左轴 TTFT P50 / P90，右轴同批请求的平均 Prefill 输入（= 未缓存输入 + 缓存写入，不含缓存命中，用户说的「Prefill Only 的 ISL」按此理解，**待用户确认**）。`latency-trend` 每桶新增 `ttft_p50_ms`、`ttft_p90_ms`、`prefill_input_avg`；图只读 GateX 的延迟趋势，上游 trend 失败不影响它。
 - 独立评审一轮，应修项已改：显式 `gatex-` 开头的索引名沿用旧模板名（否则 ES 拒绝同优先级重叠模板、日志全丢）；告警设置里上游控制台建的代理过期规则可以保存。

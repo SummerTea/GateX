@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Wei-Shaw/sub2api/internal/gatex/audit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
@@ -205,6 +206,14 @@ var errTable = []errEntry{
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
 	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published, with no publication in progress, can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
+
+	// --- usage audit
+	{err: audit.ErrUnavailable, status: http.StatusConflict, reason: "GATEX_AUDIT_UNAVAILABLE", msg: "the request log is off; there is nothing to audit"},
+	{err: audit.ErrNotReviewable, status: http.StatusConflict, reason: "GATEX_AUDIT_NO_MODEL", msg: "no review model is set"},
+	{err: audit.ErrBusy, status: http.StatusConflict, reason: "GATEX_AUDIT_BUSY", msg: "this source is being reviewed already"},
+	{err: audit.ErrNotFound, status: http.StatusNotFound, reason: "GATEX_AUDIT_NOT_FOUND", msg: "not found"},
+	{err: audit.ErrInvalid, status: http.StatusBadRequest, reason: "GATEX_AUDIT_INVALID", msg: "invalid audit field", kind: kindWithData},
+	{err: audit.ErrLLM, status: http.StatusBadGateway, reason: "GATEX_AUDIT_MODEL_FAILED", msg: "the review model did not answer", kind: kindWithData},
 
 	// --- providers
 	{err: providers.ErrNotFound, status: http.StatusNotFound, reason: "GATEX_PROVIDER_NOT_FOUND", msg: "provider not found"},

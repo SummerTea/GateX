@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
-import { FARM_FP, mockAuditAllowlist, mockAuditKey, mockAuditRuns, setMockAuditAvailable, setMockAuditModelDown, setMockAuditReviewVerdict, setMockAuditSettings } from '@/api/mock/auditData'
+import { FARM_FP, mockAuditAllowlist, mockAuditKey, mockAuditRuns, setMockAuditAvailable, setMockAuditModelDown, setMockAuditRequestsPurged, setMockAuditReviewVerdict, setMockAuditSettings } from '@/api/mock/auditData'
 import { auditPoll } from '../audit/auditLabels'
 import UsageAuditView from '../UsageAuditView.vue'
 import { $, $$, btn, captureRequests, click, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -141,6 +141,13 @@ describe('用量审计: runs', () => {
 })
 
 describe('用量审计: a result', () => {
+  it('a run whose request ids the retention deleted says so instead of linking the call list', async () => {
+    await open(() => setMockAuditRequestsPurged(1, '2026-12-01T02:00:00Z'))
+    await openResult()
+    expect(text($('[data-test=audit-result-purged]'))).toMatch(/^这次审计的请求号已按保留期清理（.+），调用明细中不能再按它的结论筛选。$/)
+    expect($('[data-test=audit-result-calls]')).toBeNull()
+  })
+
   it('opens the call list on the calls of the farming and suspicious sources (审计结论 刷量或可疑) over the run\'s window', async () => {
     await open()
     await openResult()
@@ -228,7 +235,7 @@ describe('用量审计: settings', () => {
     click($('[data-test=audit-save]'))
     await waitFor(() => cap.where('PUT', `${BASE}/settings`).length === 1)
     expect(cap.where('PUT', `${BASE}/settings`)[0].body).toEqual({
-      llm_base_url: 'http://10.0.0.5:8000/v1', llm_model: 'qwen3-32b', samples: 3, top: 10, min_score: 30, biggest: 5, max_docs: 200000, schedule_enabled: true, schedule_hour: 3
+      llm_base_url: 'http://10.0.0.5:8000/v1', llm_model: 'qwen3-32b', samples: 3, top: 10, min_score: 30, biggest: 5, max_docs: 200000, keep_days: 365, keep_request_days: 90, schedule_enabled: true, schedule_hour: 3
     })
     await waitFor(() => toasts().includes('审计设置已保存'))
     expect(mockAuditKey()).toBe('sk-private')
@@ -261,6 +268,23 @@ describe('用量审计: settings', () => {
     await waitFor(() => toasts().includes('审计设置已保存'))
     expect(cap.where('PUT', `${BASE}/settings`)[0].body).not.toHaveProperty('llm_api_key')
     await waitFor(() => mockAuditKey() === '')
+  })
+
+  it('the retention: request ids kept at most as long as the runs', async () => {
+    await open()
+    expect(input('audit-keep-days').value).toBe('365')
+    expect(input('audit-keep-request-days').value).toBe('90')
+    setInput(input('audit-keep-days'), '60')
+    click($('[data-test=audit-save]'))
+    await waitFor(() => text($('[data-test=audit-settings-form]')).includes('不能长于审计记录保留'))
+    expect(cap.where('PUT', `${BASE}/settings`)).toHaveLength(0)
+    setInput(input('audit-keep-request-days'), '30')
+    click($('[data-test=audit-save]'))
+    await waitFor(() => toasts().includes('审计设置已保存'))
+    expect(cap.where('PUT', `${BASE}/settings`)[0].body).toMatchObject({ keep_days: 60, keep_request_days: 30 })
+    setInput(input('audit-keep-days'), '3651')
+    click($('[data-test=audit-save]'))
+    await waitFor(() => text($('[data-test=audit-settings-form]')).includes('请输入 1 到 3650 的整数'))
   })
 
   it('tests the model of the form without saving it', async () => {

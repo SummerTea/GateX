@@ -73,7 +73,8 @@ func (a *API) getUsageAudit(c *gin.Context) {
 
 // usageAuditSettingsRequest is the body of PUT /admin/usage-audit/settings and
 // POST …/settings/test: every field; llm_api_key absent keeps the stored key
-// (while the address keeps its scheme and host), "" clears it.
+// (while the address keeps its scheme and host), "" clears it; keep_days and
+// keep_request_days absent keep the stored retention.
 type usageAuditSettingsRequest struct {
 	LLMBaseURL      string  `json:"llm_base_url"`
 	LLMModel        string  `json:"llm_model"`
@@ -85,11 +86,14 @@ type usageAuditSettingsRequest struct {
 	MaxDocs         int     `json:"max_docs"`
 	ScheduleEnabled bool    `json:"schedule_enabled"`
 	ScheduleHour    int     `json:"schedule_hour"`
+	KeepDays        int     `json:"keep_days"`
+	KeepRequestDays int     `json:"keep_request_days"`
 }
 
 func (r usageAuditSettingsRequest) update() audit.Update {
 	return audit.Update{Settings: audit.Settings{LLMBaseURL: r.LLMBaseURL, LLMModel: r.LLMModel, Samples: r.Samples, Top: r.Top,
-		MinScore: r.MinScore, Biggest: r.Biggest, MaxDocs: r.MaxDocs, ScheduleEnabled: r.ScheduleEnabled, ScheduleHour: r.ScheduleHour},
+		MinScore: r.MinScore, Biggest: r.Biggest, MaxDocs: r.MaxDocs, ScheduleEnabled: r.ScheduleEnabled, ScheduleHour: r.ScheduleHour,
+		KeepDays: r.KeepDays, KeepRequestDays: r.KeepRequestDays},
 		APIKey: r.LLMAPIKey}
 }
 

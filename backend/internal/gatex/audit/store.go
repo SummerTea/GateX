@@ -69,11 +69,15 @@ type Run struct {
 	Suspicious   int    `json:"suspicious"`
 	Truncated    bool   `json:"truncated"`
 	Error        string `json:"error"`
-	heartbeat    *time.Time
+	// RequestsPurgedAt: when the retention deleted the run's request ids (the
+	// call list's audit verdict filter no longer finds its calls).
+	RequestsPurgedAt *time.Time `json:"requests_purged_at"`
+	heartbeat        *time.Time
 }
 
 const runCols = `id, status, trigger, window_start, window_end, created_by, created_at, started_at, finished_at, cancel_requested,
-settings, docs_read, docs_parsed, sources, candidates, reviewed, review_errors, farming, suspicious, truncated, error, heartbeat_at`
+settings, docs_read, docs_parsed, sources, candidates, reviewed, review_errors, farming, suspicious, truncated, error, heartbeat_at,
+requests_purged_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -82,7 +86,7 @@ func scanRun(r scanner) (*Run, error) {
 	var settings []byte
 	if err := r.Scan(&run.ID, &run.Status, &run.Trigger, &run.WindowStart, &run.WindowEnd, &run.CreatedBy, &run.CreatedAt, &run.StartedAt,
 		&run.FinishedAt, &run.CancelRequested, &settings, &run.DocsRead, &run.DocsParsed, &run.Sources, &run.Candidates, &run.Reviewed,
-		&run.ReviewErrors, &run.Farming, &run.Suspicious, &run.Truncated, &run.Error, &run.heartbeat); err != nil {
+		&run.ReviewErrors, &run.Farming, &run.Suspicious, &run.Truncated, &run.Error, &run.heartbeat, &run.RequestsPurgedAt); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(settings, &run.Settings)
@@ -484,4 +488,61 @@ func validFingerprint(fp string) bool {
 		return false
 	}
 	return strings.Trim(fp, "0123456789abcdef") == ""
+}
+
+/* ---- retention (migration gatex_0020) ---- */
+
+// purgeBatch is how many request ids one delete removes (a variable only so
+// tests can shrink it).
+var purgeBatch int64 = 20000
+
+// RunsHoldingRequests are finished runs whose window ended before cutoff and
+// that still hold their request ids, oldest first, at most limit.
+func (st *Store) RunsHoldingRequests(ctx context.Context, cutoff time.Time, limit int) ([]int64, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT id FROM gatex_audit_runs
+WHERE status NOT IN ('queued', 'running') AND window_end < $1 AND requests_purged_at IS NULL ORDER BY id LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// PurgeRequests deletes the request ids of a run, a batch at a time, at most
+// about max of them; once none remain the run is marked (done). Each batch is
+// its own statement, so a large run never holds one long transaction.
+func (st *Store) PurgeRequests(ctx context.Context, runID int64, max int64) (deleted int64, done bool, err error) {
+	for deleted < max {
+		res, err := st.db.ExecContext(ctx, `DELETE FROM gatex_audit_requests WHERE ctid IN (
+  SELECT q.ctid FROM gatex_audit_requests q JOIN gatex_audit_sources s ON s.id = q.source_id WHERE s.run_id = $1 LIMIT $2)`, runID, purgeBatch)
+		if err != nil {
+			return deleted, false, err
+		}
+		n, _ := res.RowsAffected()
+		deleted += n
+		if n < purgeBatch {
+			_, err := st.db.ExecContext(ctx, `UPDATE gatex_audit_runs SET requests_purged_at = NOW() WHERE id = $1 AND requests_purged_at IS NULL`, runID)
+			return deleted, err == nil, err
+		}
+	}
+	return deleted, false, nil
+}
+
+// DeleteRuns deletes the finished runs whose window ended before cutoff and
+// whose request ids are gone (their sources go with them), at most limit.
+func (st *Store) DeleteRuns(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	res, err := st.db.ExecContext(ctx, `DELETE FROM gatex_audit_runs WHERE id IN (SELECT id FROM gatex_audit_runs
+WHERE status NOT IN ('queued', 'running') AND window_end < $1 AND requests_purged_at IS NOT NULL ORDER BY id LIMIT $2)`, cutoff, limit)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

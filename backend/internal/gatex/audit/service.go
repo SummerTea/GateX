@@ -66,13 +66,16 @@ type Service struct {
 	reviewing map[int64]bool
 
 	// worker
-	every    time.Duration
-	stale    time.Duration
-	beat     time.Duration
-	started  bool
-	stopOnce sync.Once
-	stop     chan struct{}
-	done     chan struct{}
+	every time.Duration
+	stale time.Duration
+	beat  time.Duration
+	// cleanEvery: how often the retention is applied; lastClean the last time.
+	cleanEvery time.Duration
+	lastClean  time.Time
+	started    bool
+	stopOnce   sync.Once
+	stop       chan struct{}
+	done       chan struct{}
 }
 
 // New builds the service. scan nil (request log off) leaves settings, past
@@ -82,7 +85,7 @@ func New(store *Store, settings *SettingsStore, scan Scanner, log *slog.Logger) 
 		log = slog.Default()
 	}
 	return &Service{store: store, settings: settings, scan: scan, review: llmReviewer{}, log: log, now: time.Now,
-		reviewing: map[int64]bool{}, every: 15 * time.Second, stale: 10 * time.Minute, beat: 5 * time.Second,
+		reviewing: map[int64]bool{}, every: 15 * time.Second, stale: 10 * time.Minute, beat: 5 * time.Second, cleanEvery: time.Hour,
 		stop: make(chan struct{}), done: make(chan struct{})}
 }
 
@@ -116,6 +119,7 @@ func (s *Service) TestModel(ctx context.Context, u Update) error {
 	set := u.Settings
 	set.Samples, set.Top, set.MaxDocs = cur.Samples, cur.Top, cur.MaxDocs // only the model is tested
 	set.MinScore, set.Biggest, set.ScheduleHour = cur.MinScore, cur.Biggest, cur.ScheduleHour
+	set.KeepDays, set.KeepRequestDays = cur.KeepDays, cur.KeepRequestDays
 	if err := set.normalize(); err != nil {
 		return err
 	}

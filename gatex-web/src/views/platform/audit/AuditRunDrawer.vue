@@ -6,7 +6,8 @@
         <span v-if="run.settings.review">{{ t('usageAudit.result.model', { model: run.settings.model }) }}</span>
         <span v-else class="text-warning-700">{{ t('usageAudit.result.noModel') }}</span>
       </p>
-      <p v-if="run.farming + run.suspicious > 0" class="text-body">
+      <p v-if="run.requests_purged_at" class="text-body text-fg-muted" data-test="audit-result-purged">{{ t('usageAudit.result.requestsPurged', { at: formatDateTime(run.requests_purged_at) }) }}</p>
+      <p v-else-if="run.farming + run.suspicious > 0" class="text-body">
         <RouterLink :to="verdictCallsLink(run)" class="gx-link" data-test="audit-result-calls" @click="emit('close')">{{ t('usageAudit.result.calls') }}</RouterLink>
       </p>
       <GxAlert v-if="run.truncated" type="warning" data-test="audit-result-truncated">{{ t('usageAudit.runs.truncated', { n: formatNumber(run.settings.max_docs) }) }}</GxAlert>

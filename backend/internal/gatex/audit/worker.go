@@ -8,7 +8,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 )
 
-// The worker: every instance ticks; a queued run is claimed by one of them
+// The worker: every instance ticks (and applies the retention once an hour,
+// with the request log off too); a queued run is claimed by one of them
 // (FOR UPDATE SKIP LOCKED) and carried out, one at a time per instance. The
 // claiming instance beats while it works; a run whose beat stopped (the
 // instance died or restarted) is failed by any instance. When the schedule is
@@ -17,10 +18,10 @@ import (
 // staleMessage is the error of a run whose worker stopped beating.
 const staleMessage = "处理中断（实例退出或重启），请重新发起"
 
-// Start runs the worker until Stop. It does nothing without the request log.
-// Call it once.
+// Start runs the worker until Stop. Without the request log it only applies
+// the retention. Call it once.
 func (s *Service) Start() {
-	if s.scan == nil || s.started {
+	if s.started {
 		return
 	}
 	s.started = true
@@ -60,15 +61,24 @@ func (s *Service) run() {
 	}
 }
 
-// Tick is one round: queue the scheduled run, fail stale runs, carry out the
+// Tick is one round: apply the retention (once every cleanEvery), and with
+// the request log queue the scheduled run, fail stale runs, carry out the
 // oldest queued run. Exported for tests.
 func (s *Service) Tick(ctx context.Context) {
-	if s.scan == nil {
+	clean := s.now().Sub(s.lastClean) >= s.cleanEvery
+	if s.scan == nil && !clean {
 		return
 	}
 	set, err := s.settings.Get(ctx)
 	if err != nil {
 		s.log.Warn("gatex audit: settings unreadable", "error", err)
+		return
+	}
+	if clean {
+		s.lastClean = s.now()
+		s.Clean(ctx, set)
+	}
+	if s.scan == nil {
 		return
 	}
 	if set.ScheduleEnabled {
@@ -234,4 +244,46 @@ func (s *Service) finish(ctx context.Context, run *Run, o Outcome) {
 		return
 	}
 	s.log.Info("gatex audit: run finished", "run", run.ID, "status", o.Status, "read", o.DocsRead, "sources", o.Sources, "candidates", o.Candidates)
+}
+
+// The retention, per round: at most cleanRuns runs and about cleanRows
+// request ids (a large backlog, e.g. after the retention was shortened, is
+// worked off over the following rounds). Variables only so tests can shrink
+// them.
+var (
+	cleanRuns       = 100
+	cleanRows int64 = 500000
+)
+
+// Clean applies the retention: the request ids of the finished runs whose
+// window ended more than KeepRequestDays ago, then those runs older than
+// KeepDays (with their sources). Every instance may run it; the deletes are
+// idempotent. Exported for tests.
+func (s *Service) Clean(ctx context.Context, set Settings) {
+	now := s.now()
+	runs, err := s.store.RunsHoldingRequests(ctx, now.AddDate(0, 0, -set.KeepRequestDays), cleanRuns)
+	if err != nil {
+		s.log.Warn("gatex audit: retention not applied", "error", err)
+		return
+	}
+	var purged int64
+	for _, id := range runs {
+		n, done, err := s.store.PurgeRequests(ctx, id, cleanRows-purged)
+		purged += n
+		if err != nil {
+			s.log.Warn("gatex audit: request ids not purged", "run", id, "error", err)
+			return
+		}
+		if !done || purged >= cleanRows {
+			break
+		}
+	}
+	deleted, err := s.store.DeleteRuns(ctx, now.AddDate(0, 0, -set.KeepDays), cleanRuns)
+	if err != nil {
+		s.log.Warn("gatex audit: old runs not deleted", "error", err)
+		return
+	}
+	if purged > 0 || deleted > 0 {
+		s.log.Info("gatex audit: retention applied", "request_ids", purged, "runs", deleted)
+	}
 }

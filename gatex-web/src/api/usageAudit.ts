@@ -20,6 +20,10 @@ export interface UsageAuditSettings {
   schedule_enabled: boolean
   /** Beijing time: the run of the day before is queued at this hour. */
   schedule_hour: number
+  /** Days a finished run is kept (counted from the end of its window), with its sources (1–3650). */
+  keep_days: number
+  /** Days a run keeps its request ids, what the call list's 审计结论 filter reads (1–keep_days). */
+  keep_request_days: number
   /** A model is set: runs ask it. */
   reviewable: boolean
 }
@@ -63,6 +67,8 @@ export interface AuditRun {
   /** max_docs cut the window short. */
   truncated: boolean
   error: string
+  /** When the retention deleted the run's request ids: the call list's 审计结论 filter no longer finds its calls. */
+  requests_purged_at: string | null
 }
 
 export type AuditVerdict = 'farming' | 'suspicious' | 'legit' | 'error'

@@ -4,6 +4,9 @@
 
     <SystemMetrics :state="stats" :active="active" @retry="loadStats" @retry-active="loadActive" />
 
+    <!-- Right now, whatever the window: what usage_logs cannot show until the requests end. -->
+    <LiveInflight :state="live.state" :model="model" :breakdown="!model" @retry="live.read" />
+
     <DashFilterBar :range="range" :granularity="granularity" :busy="busy" @update:range="onRange" @update:granularity="(g) => (granularity = g)" @refresh="refresh" />
 
     <RangeMetrics :tokens="totals" :latency="summary" :previous="previous" @retry-tokens="loadModels" @retry-latency="loadSummary" />
@@ -19,7 +22,7 @@
 
     <OpsPanels :range="range" :refresh-token="opsToken" />
 
-    <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" />
+    <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>
 </template>
 
@@ -38,7 +41,9 @@ import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, previousWindow
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
+import { useLiveDashboard } from './useLiveDashboard'
 import DashFilterBar from './parts/DashFilterBar.vue'
+import LiveInflight from './parts/LiveInflight.vue'
 import ModelDistribution from './parts/ModelDistribution.vue'
 import OpsPanels from './parts/OpsPanels.vue'
 import SouthSection from './parts/SouthSection.vue'
@@ -72,6 +77,8 @@ watch(
   { immediate: true }
 )
 
+/** The requests in flight now (every few seconds; of the page's model, else of every model). */
+const live = useLiveDashboard(() => model.value)
 const stats = reactive(loaded<PlatformStats>())
 const active = reactive(loaded<ActiveMembers>())
 const trend = reactive(loaded<PlatformTrendPoint[]>())

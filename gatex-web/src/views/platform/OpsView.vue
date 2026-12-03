@@ -53,6 +53,9 @@
         <template #system><OpsSystemCards :overview="overview" /></template>
       </OpsOverviewCard>
 
+      <!-- The gateway's requests in flight now (every model; not narrowed by the filters): the backlog the windowed figures only count once it ends. -->
+      <LiveInflight v-if="ready" :state="live.state" breakdown @retry="live.read" />
+
       <!-- Second row (upstream's order): who is loaded, how often accounts switch, the throughput. -->
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" data-test="ops-trends">
         <!-- The panels that read on their own wait until the switch is known: a page that turns out to be off asks nothing. -->
@@ -127,6 +130,8 @@ import { GxButton, GxEmptyState } from '@/components/base'
 import { Page } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { usePolling } from '@/composables/usePolling'
+import LiveInflight from '@/views/dashboard/parts/LiveInflight.vue'
+import { useLiveDashboard } from '@/views/dashboard/useLiveDashboard'
 import { useFeaturesStore } from '@/stores/features'
 import { loaded, num, staleOf as staleOfLoaded, type Loaded } from './ops/loaded'
 import { defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery, type OpsFilters, type OpsRangeKey } from './ops/opsFilters'
@@ -353,6 +358,11 @@ usePolling(tick, POLL_MS)
 
 /** The switch is known (the settings were read): the panels that read on their own may start. */
 const ready = ref(false)
+/** The live in-flight block: read once the switch is known to be on (it reads on its own cadence). */
+const live = useLiveDashboard(
+  () => '',
+  () => ready.value && !disabled.value
+)
 
 onMounted(async () => {
   void loadGroups()

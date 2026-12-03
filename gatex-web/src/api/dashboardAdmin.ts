@@ -53,6 +53,16 @@ export interface LatencySummary {
   tpot: LatencyStats
   duration: LatencyStats
   tokens_per_second: ThroughputStats
+  /**
+   * The population behind the figures: every finished request of the range, the streamed ones (TPOT covers
+   * `tpot.sample_count` of them), the streams that never got a first token (their TTFT counts as their whole duration,
+   * a lower bound: a stream the upstream left silent is in the TTFT percentiles, not out of them) and the streams that
+   * ended without usage (cut before the final chunk). Absent from an older server.
+   */
+  requests?: number
+  stream_requests?: number
+  ttft_censored?: number
+  incomplete?: number
 }
 
 /** A bucket with rows only. `date` is the key of upstream's trend bucket (`YYYY-MM-DD` or `YYYY-MM-DD HH:00`). */
@@ -190,8 +200,14 @@ export interface ProviderStat {
   /** 0..1. */
   token_share: number
   cache_hit_rate: number | null
+  /** Per request WITH usage (`usage_requests`): a stream cut before its final chunk has none and does not shrink them. */
   isl: number | null
   osl: number | null
+  /** As LatencySummary's population (absent from an older server). */
+  stream_requests?: number
+  ttft_censored?: number
+  incomplete?: number
+  usage_requests?: number
   cost: number
   actual_cost: number
   account_cost: number
@@ -299,3 +315,126 @@ export async function getErrorDays(p: DashboardWindow & { group_id?: number; pla
   const data = (await http.get<ErrorDays>(`${BASE}/error-days`, { params: withZone(p), signal })).data
   return { ...data, codes: data.codes ?? [], days: (data.days ?? []).map((d) => ({ ...d, counts: d.counts ?? [] })) }
 }
+
+/**
+ * GET /gatex/admin/dashboard/live (backend/internal/gatex/httpapi/handlers_live.go): the requests in flight RIGHT NOW on
+ * every gateway instance, and the latency of the last minutes with and without them. Never cached: every other figure
+ * comes from usage_logs, written when a request ends, so a backlog of stuck requests shows nowhere else until it ends.
+ * Ages and times are milliseconds; `*_ms` instants are Unix milliseconds.
+ */
+export type LivePhase = 'queued' | 'waiting' | 'streaming' | 'stalled' | 'finishing'
+
+export interface LiveCounts {
+  in_flight: number
+  stream: number
+  /** No upstream account yet (waiting for a slot or an account). */
+  queued: number
+  /** Sent upstream, no output yet. */
+  waiting: number
+  streaming: number
+  /** Had output, none for `stall_after_ms`. */
+  stalled: number
+  /** The answer's last frame was sent; the gateway is closing (usage, billing). */
+  finishing: number
+  /** Without output for at least `stall_after_ms`: queued or waiting that long, or stalled. */
+  silent: number
+  /** The client is gone; the gateway still reads the upstream (to bill what it produces). */
+  client_gone: number
+  over_1m: number
+  over_5m: number
+  over_30m: number
+  age_p50_ms: number | null
+  age_p90_ms: number | null
+  age_p99_ms: number | null
+  age_max_ms: number | null
+  oldest_without_output_ms: number | null
+}
+
+export interface LiveAccount {
+  /** 0: not yet assigned to an account. */
+  account_id: number
+  name: string
+  platform: string
+  deleted: boolean
+  /** The account's slots in use (every model); null when unknown. */
+  concurrency: number | null
+  counts: LiveCounts
+}
+
+export interface LiveModel {
+  model: string
+  counts: LiveCounts
+  accounts: LiveAccount[]
+}
+
+export interface LiveRequest {
+  instance: string
+  model: string
+  path: string
+  stream: boolean
+  account_id: number
+  account_name: string
+  api_key_id: number
+  api_key_name: string
+  user_id: number
+  phase: LivePhase
+  started_at_ms: number
+  age_ms: number
+  ttft_ms: number | null
+  since_output_ms: number | null
+  output_frames: number
+  client_gone: boolean
+}
+
+export interface LiveLatencyBlock {
+  ttft: LatencyStats
+  tpot: LatencyStats
+  duration: LatencyStats
+}
+
+export interface LiveLatency {
+  start: string
+  end: string
+  /** The finished requests of the window only. */
+  completed: LiveLatencyBlock
+  /** The finished ones and every in-flight one (its values are lower bounds: these percentiles are lower bounds too). */
+  with_in_flight: LiveLatencyBlock
+  completed_requests: number
+  stream_requests: number
+  ttft_censored: number
+  incomplete: number
+  in_flight_ttft_censored: number
+}
+
+export interface LiveDashboard {
+  at: string
+  /** `cluster`: every instance that published within 10s; `local`: only the instance that answered (see `warning`). */
+  scope: 'cluster' | 'local'
+  instances: number
+  /** Requests other instances had beyond what they publish (20 000 each). */
+  unpublished: number
+  warning?: string
+  stall_after_ms: number
+  model: string
+  window_minutes: number
+  totals: LiveCounts
+  models: LiveModel[]
+  /** The 20 longest-running, oldest first. */
+  oldest: LiveRequest[]
+  /** Null when the finished requests could not be read (`latency_error`); the in-flight figures stand on their own. */
+  latency: LiveLatency | null
+  latency_error?: string
+}
+
+export async function getLiveDashboard(p: { model?: string; window_minutes?: number }, signal?: AbortSignal): Promise<LiveDashboard> {
+  const params: Record<string, string | number> = {}
+  if (p.model) params.model = p.model
+  if (p.window_minutes) params.window_minutes = p.window_minutes
+  const data = (await http.get<LiveDashboard>(`${BASE}/live`, { params, signal })).data
+  return {
+    ...data,
+    models: (data.models ?? []).map((m) => ({ ...m, accounts: m.accounts ?? [] })),
+    oldest: data.oldest ?? []
+  }
+}
+

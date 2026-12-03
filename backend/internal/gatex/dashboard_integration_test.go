@@ -14,14 +14,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
 )
 
-func anyMap(m map[string]map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
-
 // TestPlatformDashboardOverHTTP: the three /admin/dashboard reads answer the
 // platform admin and nobody else, and refuse bad input with 400.
 func TestPlatformDashboardOverHTTP(t *testing.T) {
@@ -59,19 +51,21 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		require.Equal(t, 401, k.call("GET", p, nil, nil).Status, p)
 	}
 
-	var sum map[string]map[string]any
+	var sum map[string]any
+	obj := func(key string) map[string]any { return sum[key].(map[string]any) }
 	r := k.call("GET", paths[0], k.adm, nil)
 	r.into(t, &sum)
-	require.Equal(t, []string{"duration", "tokens_per_second", "tpot", "ttft"}, jsonKeys(anyMap(sum)))
-	require.EqualValues(t, 3, sum["ttft"]["sample_count"])
-	require.InDelta(t, 200, sum["ttft"]["avg_ms"], 1e-9)
-	require.Equal(t, []string{"avg_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "sample_count"}, jsonKeys(sum["ttft"]))
-	require.Equal(t, []string{"avg", "p50", "p90", "p95", "p99", "sample_count"}, jsonKeys(sum["tokens_per_second"]))
+	require.Equal(t, []string{"duration", "incomplete", "requests", "stream_requests", "tokens_per_second", "tpot", "ttft", "ttft_censored"}, jsonKeys(sum))
+	require.EqualValues(t, 3, obj("ttft")["sample_count"])
+	require.InDelta(t, 200, obj("ttft")["avg_ms"], 1e-9)
+	require.EqualValues(t, []any{3.0, 3.0, 0.0, 0.0}, []any{sum["requests"], sum["stream_requests"], sum["ttft_censored"], sum["incomplete"]})
+	require.Equal(t, []string{"avg_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "sample_count"}, jsonKeys(obj("ttft")))
+	require.Equal(t, []string{"avg", "p50", "p90", "p95", "p99", "sample_count"}, jsonKeys(obj("tokens_per_second")))
 	// A filter reaches the query: only erin's key.
 	r = k.call("GET", paths[0]+"&api_key_id="+strconv.FormatInt(k.erinKey, 10), k.adm, nil)
 	r.into(t, &sum)
-	require.EqualValues(t, 1, sum["ttft"]["sample_count"])
-	require.InDelta(t, 300, sum["ttft"]["avg_ms"], 1e-9)
+	require.EqualValues(t, 1, obj("ttft")["sample_count"])
+	require.InDelta(t, 300, obj("ttft")["avg_ms"], 1e-9)
 
 	var tr struct {
 		Granularity string           `json:"granularity"`
@@ -172,10 +166,10 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	zoned := k.call("GET", "/admin/dashboard/latency-summary?start_time=2025-03-10+08:00&end_time=2025-03-11+08:00&timezone=Asia/Shanghai", k.adm, nil)
 	require.Equal(t, 200, zoned.Status, zoned.raw)
 	zoned.into(t, &sum)
-	require.EqualValues(t, 3, sum["ttft"]["sample_count"], "06:10 UTC is inside 08:00-08:00 Shanghai")
+	require.EqualValues(t, 3, obj("ttft")["sample_count"], "06:10 UTC is inside 08:00-08:00 Shanghai")
 	zoned = k.call("GET", "/admin/dashboard/latency-summary?start_time=2025-03-10T06:11&end_time=2025-03-11T06:11&timezone=UTC", k.adm, nil)
 	zoned.into(t, &sum)
-	require.EqualValues(t, 0, sum["ttft"]["sample_count"], "one minute after the rows")
+	require.EqualValues(t, 0, obj("ttft")["sample_count"], "one minute after the rows")
 
 	// The answer is cached per full parameter set: with the rows gone, the same
 	// request is answered from the cache (no query), any changed parameter is not.
@@ -189,7 +183,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	changed := k.call("GET", paths[0]+"&user_id="+strconv.FormatInt(k.bob.NativeUserID, 10), k.adm, nil)
 	require.Equal(t, "miss", changed.Header.Get("X-Dashboard-Cache"))
 	changed.into(t, &sum)
-	require.EqualValues(t, 0, sum["ttft"]["sample_count"], "a new parameter set queries the database")
+	require.EqualValues(t, 0, obj("ttft")["sample_count"], "a new parameter set queries the database")
 	tz := k.call("GET", paths[0]+"&timezone=Europe/Berlin", k.adm, nil)
 	require.Equal(t, "miss", tz.Header.Get("X-Dashboard-Cache"), "timezone is part of the key")
 	// The new parameters are part of the key (the rows are gone: a miss is empty).

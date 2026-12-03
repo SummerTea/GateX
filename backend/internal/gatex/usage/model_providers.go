@@ -156,9 +156,20 @@ type ProviderStat struct {
 	// CacheHitRate = cache read / (input + cache creation + cache read), 0..1
 	// (null without input): the formula of the dashboard cards.
 	CacheHitRate *float64 `json:"cache_hit_rate"`
-	// ISL and OSL are the mean input (prompt) and output tokens per request.
+	// ISL and OSL are the mean input (prompt) and output tokens per request
+	// that reported usage (UsageRequests): a stream cut before its final chunk
+	// has no usage, and counting it as a request of 0 tokens would shrink both.
 	ISL *float64 `json:"isl"`
 	OSL *float64 `json:"osl"`
+
+	// The population behind the latency figures: the streamed requests (the
+	// TPOT coverage is TPOT.Samples / StreamRequests), the streams that never
+	// got a first token (their TTFT is their duration, a lower bound), the
+	// streams that ended without usage, and the requests with usage.
+	StreamRequests int64 `json:"stream_requests"`
+	TTFTCensored   int64 `json:"ttft_censored"`
+	Incomplete     int64 `json:"incomplete"`
+	UsageRequests  int64 `json:"usage_requests"`
 
 	Cost        float64 `json:"cost"`
 	ActualCost  float64 `json:"actual_cost"`
@@ -260,7 +271,8 @@ func sampleSelect(format string) string {
 	return `SELECT TO_CHAR(ul.created_at, '` + format + `') AS bucket, ul.account_id,
        ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens, ul.cache_read_tokens,
        ul.total_cost, ul.actual_cost, COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1) AS account_cost,
-       ul.first_token_ms::float8 AS ttft, ul.duration_ms::float8 AS duration,
+       ` + censoredTTFT + ` AS ttft, ul.duration_ms::float8 AS duration,
+       ul.stream, ` + ttftCensoredRow + ` AS ttft_censored, ` + incompleteStream + ` AS incomplete, ` + hasUsage + ` AS has_usage,
        CASE WHEN ` + latencySample + ` THEN (ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens END AS tpot,
        CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps,
        COALESCE(NULLIF(BTRIM(ul.upstream_model), ''), ul.model) AS um,
@@ -270,7 +282,9 @@ WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3`
 }
 
 const (
-	nullSums = "NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::float8, NULL::float8, NULL::float8"
+	// nullSums fills the sums and the population counts of the non-provider kinds.
+	nullSums = "NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::float8, NULL::float8, NULL::float8, " +
+		"NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint"
 	nullDist = "NULL::bigint, NULL::float8, NULL::float8[]"
 )
 
@@ -278,8 +292,8 @@ const (
 // usage_logs) and returns every aggregate as rows of one uniform layout:
 //
 //	kind, account_id, bucket, k2, n, input, output, cache_creation, cache_read,
-//	cost, actual_cost, account_cost, then ttft, tpot, rate, duration each as
-//	(count, avg, percentiles)
+//	cost, actual_cost, account_cost, streams, ttft_censored, incomplete,
+//	with_usage, then ttft, tpot, rate, duration each as (count, avg, percentiles)
 //
 // Kinds: p provider totals, b bar bucket (n, ttft mean), u upstream model (k2, n);
 // detail only: c mapping chain (k2, n), t trend bucket (n, ttft, rate, duration),
@@ -295,6 +309,7 @@ func windowQuery(format string, accountArg int, detail bool) string {
 		`SELECT 'p', account_id, NULL::text, NULL::text, COUNT(*),
   COALESCE(SUM(input_tokens),0)::bigint, COALESCE(SUM(output_tokens),0)::bigint, COALESCE(SUM(cache_creation_tokens),0)::bigint, COALESCE(SUM(cache_read_tokens),0)::bigint,
   COALESCE(SUM(total_cost),0)::float8, COALESCE(SUM(actual_cost),0)::float8, COALESCE(SUM(account_cost),0)::float8,
+  COUNT(*) FILTER (WHERE stream), COUNT(*) FILTER (WHERE ttft_censored), COUNT(*) FILTER (WHERE incomplete), COUNT(*) FILTER (WHERE has_usage),
   ` + distCols("ttft", "ASC") + `, ` + distCols("tpot", "ASC") + `, ` + distCols("tps", "DESC") + `, ` + distCols("duration", "ASC") + `
 FROM s` + where + ` GROUP BY account_id
 UNION ALL
@@ -387,8 +402,10 @@ func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, fo
 		var n int64
 		var in, out, cc, cr sql.NullInt64
 		var cost, actual, acctCost sql.NullFloat64
+		var streams, censored, incomplete, withUsage sql.NullInt64
 		var ttft, tpot, rate, dur distScan
-		dest := []any{&kind, &acct, &bucket, &k2, &n, &in, &out, &cc, &cr, &cost, &actual, &acctCost}
+		dest := []any{&kind, &acct, &bucket, &k2, &n, &in, &out, &cc, &cr, &cost, &actual, &acctCost,
+			&streams, &censored, &incomplete, &withUsage}
 		for _, d := range []*distScan{&ttft, &tpot, &rate, &dur} {
 			dest = append(dest, d.dests()...)
 		}
@@ -401,6 +418,7 @@ func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, fo
 				AccountID: acct.Int64, Requests: n, InputTokens: in.Int64, OutputTokens: out.Int64,
 				CacheCreationTokens: cc.Int64, CacheReadTokens: cr.Int64,
 				Cost: cost.Float64, ActualCost: actual.Float64, AccountCost: acctCost.Float64,
+				StreamRequests: streams.Int64, TTFTCensored: censored.Int64, Incomplete: incomplete.Int64, UsageRequests: withUsage.Int64,
 				TTFT: ttft.dist(), TPOT: tpot.dist(), Rate: rate.dist(), Duration: dur.dist(), Bar: []BarBucket{},
 			}
 			p.PromptTokens = p.InputTokens + p.CacheCreationTokens + p.CacheReadTokens
@@ -409,8 +427,8 @@ func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, fo
 				v := float64(p.CacheReadTokens) / float64(p.PromptTokens)
 				p.CacheHitRate = &v
 			}
-			if p.Requests > 0 {
-				isl, osl := float64(p.PromptTokens)/float64(p.Requests), float64(p.OutputTokens)/float64(p.Requests)
+			if p.UsageRequests > 0 {
+				isl, osl := float64(p.PromptTokens)/float64(p.UsageRequests), float64(p.OutputTokens)/float64(p.UsageRequests)
 				p.ISL, p.OSL = &isl, &osl
 			}
 			w.providers = append(w.providers, p)

@@ -109,16 +109,53 @@ type LatencySummary struct {
 	TPOT            LatencyStats    `json:"tpot"`
 	Duration        LatencyStats    `json:"duration"`
 	TokensPerSecond ThroughputStats `json:"tokens_per_second"`
+	// The population behind the figures, so a reader can tell how much of the
+	// traffic they cover: every finished request of the range, the streamed
+	// ones (the TPOT coverage is TPOT.SampleCount / StreamRequests), the
+	// streams that never got a first token (their TTFT is their duration, a
+	// lower bound, see censoredTTFT) and the streams that ended without any
+	// usage (cut before the final chunk, see incompleteStream).
+	Requests       int64 `json:"requests"`
+	StreamRequests int64 `json:"stream_requests"`
+	TTFTCensored   int64 `json:"ttft_censored"`
+	Incomplete     int64 `json:"incomplete"`
 }
 
 // latencySample: AIStack's TPOT/rate sample condition (streamed, first token
 // seen, output of at least 10 tokens, finished after the first token).
 var latencySample = fmt.Sprintf("ul.stream AND ul.first_token_ms > 0 AND ul.output_tokens >= %d AND ul.duration_ms > ul.first_token_ms", latencyTPOTMinOutputTokens)
 
+// Row predicates and the TTFT of the latency figures (usage_logs ul).
+const (
+	// censoredTTFT is a row's first-token time for the latency figures. A
+	// streamed request that ended without a first token waited its whole
+	// duration for one, so its TTFT is at least its duration. Taking the first
+	// token column alone drops exactly the requests that waited longest (a
+	// stream the upstream left silent until the client gave up), and the
+	// percentiles of the rest stay pretty while the model is unusable.
+	censoredTTFT = "CASE WHEN ul.first_token_ms > 0 THEN ul.first_token_ms::float8 WHEN ul.stream AND ul.duration_ms > 0 THEN ul.duration_ms::float8 END"
+	// ttftCensoredRow: the row's TTFT is its duration (see censoredTTFT).
+	ttftCensoredRow = "(ul.stream AND COALESCE(ul.first_token_ms, 0) <= 0 AND COALESCE(ul.duration_ms, 0) > 0)"
+	// hasUsage: the upstream reported usage (every token kind is 0 otherwise).
+	hasUsage = "(ul.input_tokens + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens > 0)"
+	// incompleteStream: a stream that ended without usage. Usage comes with the
+	// final chunk, so the stream was cut (or stalled) before it ended; such a
+	// row is a request but no ISL/OSL sample.
+	incompleteStream = "(ul.stream AND NOT " + hasUsage + ")"
+	// ttftSample: the row has a TTFT (censoredTTFT is not null).
+	ttftSample = "(" + censoredTTFT + ") IS NOT NULL"
+)
+
 // latencyMetric is the aggregate columns of one metric of the samples relation:
 // count, mean, P50, P90, P95, P99 over its positive values.
 func latencyMetric(metric, order string) string {
-	filter := "FILTER (WHERE " + metric + " > 0)"
+	return latencyMetricWhere(metric, order, "")
+}
+
+// latencyMetricWhere is latencyMetric over the rows that also meet cond (an
+// SQL fragment starting with " AND ", or "").
+func latencyMetricWhere(metric, order, cond string) string {
+	filter := "FILTER (WHERE " + metric + " > 0" + cond + ")"
 	pc := func(p string) string {
 		return "percentile_cont(" + p + ") WITHIN GROUP (ORDER BY " + metric + " " + order + ") " + filter
 	}
@@ -126,18 +163,21 @@ func latencyMetric(metric, order string) string {
 		pc("0.50"), pc("0.90"), pc("0.95"), pc("0.99")}, ", ")
 }
 
-// latencyQuery: TTFT and duration use every row with a positive value (the
-// non-streamed rows have no first token); TPOT and rate use only latencySample
-// rows, as AIStack does. The rate is output tokens over the time after the
-// first token, and its percentiles run descending.
+// latencyQuery: TTFT (censoredTTFT) and duration use every row with a positive
+// value (the non-streamed rows have no first token); TPOT and rate use only
+// latencySample rows, as AIStack does. The rate is output tokens over the time
+// after the first token, and its percentiles run descending. The last four
+// columns are the population counts of LatencySummary.
 var latencyQuery = `SELECT ` + strings.Join([]string{
 	latencyMetric("ttft", "ASC"), latencyMetric("tpot", "ASC"),
 	latencyMetric("duration", "ASC"), latencyMetric("tps", "DESC"),
+	"COUNT(*), COUNT(*) FILTER (WHERE stream), COUNT(*) FILTER (WHERE ttft_censored), COUNT(*) FILTER (WHERE incomplete)",
 }, ",\n") + ` FROM (
-SELECT ul.first_token_ms::float8 AS ttft,
+SELECT ` + censoredTTFT + ` AS ttft,
        ul.duration_ms::float8 AS duration,
        CASE WHEN ` + latencySample + ` THEN (ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens END AS tpot,
-       CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps
+       CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps,
+       ul.stream, ` + ttftCensoredRow + ` AS ttft_censored, ` + incompleteStream + ` AS incomplete
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2`
 
@@ -152,12 +192,13 @@ func (s *Service) LatencySummary(ctx context.Context, start, end time.Time, f Da
 	cond, args := f.where([]any{start, end}, "ul.model")
 	out := &LatencySummary{}
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
-		dest := make([]any, 0, 24)
+		dest := make([]any, 0, 28)
 		for _, g := range []*LatencyStats{&out.TTFT, &out.TPOT, &out.Duration} {
 			dest = append(dest, &g.SampleCount, &g.Avg, &g.P50, &g.P90, &g.P95, &g.P99)
 		}
 		t := &out.TokensPerSecond
 		dest = append(dest, &t.SampleCount, &t.Avg, &t.P50, &t.P90, &t.P95, &t.P99)
+		dest = append(dest, &out.Requests, &out.StreamRequests, &out.TTFTCensored, &out.Incomplete)
 		return tx.QueryRowContext(ctx, latencyQuery+cond+") samples", args...).Scan(dest...)
 	})
 	if err != nil {
@@ -167,9 +208,10 @@ func (s *Service) LatencySummary(ctx context.Context, start, end time.Time, f Da
 }
 
 // UserLatency is one user's first-token and per-output-token times over the
-// rows of a range, with LatencySummary's sample rules: TTFT over the rows with
-// a first token (streamed), TPOT over latencySample rows. A percentile is null
-// while there is no sample. Milliseconds.
+// rows of a range, with LatencySummary's sample rules: TTFT over censoredTTFT
+// (a stream that never got a first token counts with its duration, a lower
+// bound), TPOT over latencySample rows. A percentile is null while there is no
+// sample. Milliseconds.
 type UserLatency struct {
 	TTFTSamples int64    `json:"ttft_samples"`
 	TTFTP50     *float64 `json:"ttft_p50_ms"`
@@ -185,9 +227,9 @@ const tpotExpr = "(ul.duration_ms - ul.first_token_ms)::float8 / ul.output_token
 // userLatencyExprs are UserLatency's aggregates over rows aliased ul, in field
 // order (scan with dest).
 var userLatencyExprs = []string{
-	"COUNT(*) FILTER (WHERE ul.first_token_ms > 0)",
-	"percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
-	"percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0)",
+	"COUNT(*) FILTER (WHERE " + ttftSample + ")",
+	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
+	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
 	"COUNT(*) FILTER (WHERE " + latencySample + ")",
 	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
 	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
@@ -239,7 +281,11 @@ var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", Gran
 
 // LatencyTrend returns the mean first-token and total time per bucket of the
 // rows in [start, end) matching f, with the first-token P50 and P90 and the
-// mean prefill input of the first-token samples. The bucket key is computed exactly like
+// mean prefill input of the rows with a first token. The first-token figures
+// take censoredTTFT, like LatencySummary: a stream that never got a first
+// token counts with its duration (a lower bound) instead of dropping out; the
+// prefill mean leaves those rows out, their input is unknown (no usage) or
+// was not what they waited on. The bucket key is computed exactly like
 // upstream's usage trend (TO_CHAR(created_at, format) in the database session
 // time zone, which the upstream pool and this one share), so the keys of both
 // can be merged. The model filter is the raw model column, as upstream's
@@ -258,11 +304,11 @@ func (s *Service) LatencyTrend(ctx context.Context, start, end time.Time, granul
 	}
 	cond, args := f.where([]any{start, end}, "ul.model")
 	query := `SELECT TO_CHAR(ul.created_at, '` + format + `') AS date,
-       AVG(ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
-       COUNT(*) FILTER (WHERE ul.first_token_ms > 0),
+       AVG(` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
+       COUNT(*) FILTER (WHERE ` + ttftSample + `),
        AVG(ul.duration_ms) FILTER (WHERE ul.duration_ms > 0),
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
-       percentile_cont(0.9) WITHIN GROUP (ORDER BY ul.first_token_ms) FILTER (WHERE ul.first_token_ms > 0),
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY ` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
+       percentile_cont(0.9) WITHIN GROUP (ORDER BY ` + censoredTTFT + `) FILTER (WHERE ` + ttftSample + `),
        AVG(ul.input_tokens + ul.cache_creation_tokens) FILTER (WHERE ul.first_token_ms > 0)
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + ` GROUP BY date ORDER BY date ASC`

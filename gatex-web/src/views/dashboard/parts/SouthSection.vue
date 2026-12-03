@@ -8,6 +8,11 @@
       </div>
     </div>
 
+    <!-- Accounts of the model that have requests in flight but none finished in the window: no row below can show them. -->
+    <p v-if="!tooLong && liveOnly.length > 0" class="mb-3 text-body text-danger-500 tabular-nums" data-test="dash-south-live-only">
+      {{ t('dash.south.liveOnly') }}
+      <span v-for="(a, i) in liveOnly" :key="a.account_id" data-test="south-live-only-item"><template v-if="i > 0">；</template>{{ t('dash.south.liveOnlyItem', { name: a.account_id === 0 ? t('dash.live.unassigned') : a.name || `#${a.account_id}`, n: formatNumber(a.counts.in_flight), silent: formatNumber(a.counts.silent), age: ageText(a.counts.oldest_without_output_ms) }) }}</span>
+    </p>
     <p v-if="tooLong" class="flex h-[120px] items-center justify-center text-body text-fg-muted" data-test="dash-south-toolong">{{ t('dash.south.tooLong', { days: SOUTH_MAX_DAYS }) }}</p>
     <GxSkeleton v-else-if="(state.loading && !state.data) || (!model && modelsLoading)" height="160px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-south-error" @retry="load" />
@@ -22,12 +27,12 @@
         <span :title="why">{{ t('dash.south.recovered') }} <span class="font-medium text-fg" data-test="dash-south-recovered">{{ state.data.model_availability.recovered === null ? DASH : formatNumber(state.data.model_availability.recovered) }}</span></span>
       </p>
       <div class="gx-table-frame overflow-x-auto">
-        <table class="gx-table min-w-[1360px]" data-test="dash-south-table">
+        <table class="gx-table min-w-[1600px]" data-test="dash-south-table">
           <thead>
             <tr>
               <th class="text-left">{{ t('dash.south.provider') }}</th>
               <th class="w-40 text-left">{{ t('dash.south.timeBar') }}</th>
-              <th v-for="c in numeric" :key="c.key" class="whitespace-nowrap text-right">{{ c.label }}</th>
+              <th v-for="c in numeric" :key="c.key" class="whitespace-nowrap text-right" :title="c.help">{{ c.label }}</th>
             </tr>
           </thead>
           <tbody>
@@ -49,7 +54,7 @@
                     <span class="h-1.5 w-12 overflow-hidden rounded-full bg-border"><span class="block h-full bg-brand-500" :style="{ width: `${barWidth(p.token_share)}%` }" /></span>
                   </span>
                 </template>
-                <span v-else :title="c.key === 'success' ? why : undefined">{{ c.cell(p) }}</span>
+                <span v-else :class="c.tone?.(p)" :title="c.key === 'success' ? why : undefined">{{ c.cell(p) }}</span>
               </td>
             </tr>
           </tbody>
@@ -64,7 +69,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getModelProviders, type ModelProviders, type PercentileKey, type ProviderStat } from '@/api/dashboardAdmin'
+import { getModelProviders, type LiveDashboard, type ModelProviders, type PercentileKey, type ProviderStat } from '@/api/dashboardAdmin'
 import { errorKey } from '@/api/errors'
 import { platformLabel } from '@/api/limits'
 import { GxSelect, GxSkeleton, GxTag, GxEmpty } from '@/components/base'
@@ -72,6 +77,7 @@ import { formatCompact, formatMoney, formatNumber, Segmented } from '@/component
 import { loaded } from '@/views/platform/ops/loaded'
 import { DASH } from '../dashboardMetrics'
 import { gatexWindow, type DashRange, type Granularity } from '../dashboardRange'
+import { accountLive, ageText, coverageText, liveOnlyAccounts } from '../liveMetrics'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
 import { barWidth, durationText, errorsReasonKey, outputRateText, PERCENTILES, pctText, providerName, SOUTH_MAX_DAYS, SOUTH_RANGE_REASON, southTooLong, successText, topModel, tpotText, ttftText } from '../southMetrics'
@@ -98,6 +104,8 @@ const props = defineProps<{
   preferred?: string
   /** The page's model: nothing to choose. */
   fixedModel?: string
+  /** The in-flight requests (the page's live read, of every model or of this one); absent: no live column figures. */
+  live?: LiveDashboard | null
 }>()
 const { t } = useI18n()
 
@@ -175,12 +183,27 @@ watch(open, async (now, was) => {
 const why = computed(() => (errorsReasonKey(state.data?.errors) ? t(errorsReasonKey(state.data?.errors)) : undefined))
 const percentileOptions = PERCENTILES.map((k) => ({ value: k, label: k.toUpperCase() }))
 
-const numeric = computed<Array<{ key: string; label: string; cell: (p: ProviderStat) => string }>>(() => {
+/** The in-flight requests of the model on one account: `在途 · 停滞或无输出`; a dash without the live read. */
+/** The live read when it covers the model on show (it may be of another model: the page's filter). */
+const live = computed(() => (props.live && (!props.live.model || props.live.model === model.value) ? props.live : null))
+const liveOf = (p: ProviderStat) => (live.value ? accountLive(live.value, model.value, p.account_id) : null)
+const liveCell = (p: ProviderStat): string => {
+  if (!live.value) return DASH
+  const c = liveOf(p)
+  return c ? `${formatNumber(c.in_flight)} · ${formatNumber(c.silent)}` : '0 · 0'
+}
+const liveOnly = computed(() => (state.data && model.value ? liveOnlyAccounts(live.value, model.value, state.data.providers.map((p) => p.account_id)) : []))
+/** TPOT samples of the streams, the streams without a first token, the streams cut before their usage. */
+const coverageCell = (p: ProviderStat): string =>
+  p.stream_requests === undefined ? DASH : t('dash.south.coverageCell', { tpot: coverageText(p.tpot.samples, p.stream_requests), censored: formatNumber(p.ttft_censored ?? 0), incomplete: formatNumber(p.incomplete ?? 0) })
+
+const numeric = computed<Array<{ key: string; label: string; help?: string; cell: (p: ProviderStat) => string; tone?: (p: ProviderStat) => string }>>(() => {
   const k = percentile.value
   const c = (v: number | null): string => (v === null ? DASH : formatCompact(v))
   const errors = state.data?.errors
   return [
     { key: 'requests', label: t('dash.south.requests'), cell: (p) => formatNumber(p.requests) },
+    { key: 'live', label: t('dash.south.live'), help: t('dash.south.liveHelp'), cell: liveCell, tone: (p) => ((liveOf(p)?.silent ?? 0) > 0 ? 'font-semibold text-danger-500' : '') },
     { key: 'success', label: t('dash.south.successRate'), cell: (p) => successText(p.success_rate, errors) },
     { key: 'input', label: t('dash.south.input'), cell: (p) => formatCompact(p.prompt_tokens) },
     { key: 'output', label: t('dash.south.output'), cell: (p) => formatCompact(p.output_tokens) },
@@ -188,6 +211,7 @@ const numeric = computed<Array<{ key: string; label: string; cell: (p: ProviderS
     { key: 'share', label: t('dash.south.share'), cell: (p) => pctText(p.token_share) },
     { key: 'cache', label: t('dash.south.cacheHit'), cell: (p) => pctText(p.cache_hit_rate) },
     { key: 'islosl', label: 'ISL / OSL', cell: (p) => `${c(p.isl)} / ${c(p.osl)}` },
+    { key: 'coverage', label: t('dash.south.coverage'), help: t('dash.south.coverageHelp'), cell: coverageCell, tone: (p) => ((p.ttft_censored ?? 0) + (p.incomplete ?? 0) > 0 ? 'text-warning-700' : '') },
     { key: 'ttft', label: 'TTFT', cell: (p) => ttftText(p, k) },
     { key: 'tpot', label: 'TPOT', cell: (p) => tpotText(p, k) },
     { key: 'rate', label: t('dash.south.rate'), cell: (p) => outputRateText(p, k) },

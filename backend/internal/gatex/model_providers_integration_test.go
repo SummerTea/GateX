@@ -61,8 +61,8 @@ VALUES ($1,'m-http','m-http',200,'upstream','upstream_error','provider',false,$2
 	require.Len(t, provs, 1)
 	p := provs[0].(map[string]any)
 	require.Equal(t, []string{"account_cost", "account_id", "actual_cost", "bar", "cache_creation_tokens", "cache_hit_rate", "cache_read_tokens", "cost", "deleted", "duration",
-		"failed_attempts", "input_tokens", "isl", "name", "osl", "other_upstream_models", "output_rate", "output_tokens", "platform", "prompt_tokens", "requests", "success_rate",
-		"token_share", "total_tokens", "tpot", "ttft", "upstream_model", "upstream_model_requests"}, jsonKeys(p))
+		"failed_attempts", "incomplete", "input_tokens", "isl", "name", "osl", "other_upstream_models", "output_rate", "output_tokens", "platform", "prompt_tokens", "requests",
+		"stream_requests", "success_rate", "token_share", "total_tokens", "tpot", "ttft", "ttft_censored", "upstream_model", "upstream_model_requests", "usage_requests"}, jsonKeys(p))
 	require.Equal(t, []string{"avg", "p50", "p75", "p90", "p95", "p99", "samples"}, jsonKeys(p["ttft"].(map[string]any)))
 	require.EqualValues(t, 2, p["requests"])
 	require.EqualValues(t, 1, p["failed_attempts"])

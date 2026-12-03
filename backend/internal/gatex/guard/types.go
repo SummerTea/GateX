@@ -334,6 +334,15 @@ type RuntimeStatus struct {
 	AuditDroppedTotal int64 `json:"audit_dropped_total"`
 	AuditFlushedTotal int64 `json:"audit_flushed_total"`
 	AuditErrorsTotal  int64 `json:"audit_errors_total"`
+
+	// GATEX-HOOK: field cache
+	// Clean-field cache counters, totals since the process started. L1 is the
+	// in-process tier, L2 the shared Redis one; RedisErrors counts the L2
+	// operations that fell back to a miss.
+	CacheL1Hits      int64 `json:"cache_l1_hits"`
+	CacheL2Hits      int64 `json:"cache_l2_hits"`
+	CacheMisses      int64 `json:"cache_misses"`
+	CacheRedisErrors int64 `json:"cache_redis_errors"`
 }
 
 // AccountCompliance is the guard's view of an upstream account: the two keys it

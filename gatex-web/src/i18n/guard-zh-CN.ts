@@ -60,6 +60,7 @@ export default {
       auditInFlightLabel: '审计队列在途',
       auditDroppedLabel: '审计已丢弃',
       auditErrorsLabel: '审计写入失败',
+      cacheHits: '字段缓存命中（L1 / L2 / 未命中）',
       auditWarning: '审计队列出现丢弃或写入失败，请检查数据库与队列容量。',
       publish: '发布生效',
       engineDetail: '引擎详情',

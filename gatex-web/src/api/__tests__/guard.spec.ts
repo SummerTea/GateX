@@ -156,7 +156,11 @@ const runtime: GuardRuntimeStatus = {
   audit_queue_len: 0,
   audit_dropped_total: 0,
   audit_flushed_total: 10,
-  audit_errors_total: 0
+  audit_errors_total: 0,
+  cache_l1_hits: 0,
+  cache_l2_hits: 0,
+  cache_misses: 0,
+  cache_redis_errors: 0
 }
 
 beforeEach(() => {

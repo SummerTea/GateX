@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -84,9 +85,11 @@ func TestExtractRequestProtocols(t *testing.T) {
 			route:    "/v1/chat/completions",
 			body:     chatBody,
 			protocol: ProtocolOpenAIChat,
+			// Newest message first: the byte budget must be spent on the turn
+			// the user just sent, not on the oldest history.
 			fields: []TextField{
-				{Path: "messages.0.content", Text: "You are a careful assistant."},
 				{Path: "messages.1.content.0.text", Text: "Summarise the attached contract."},
+				{Path: "messages.0.content", Text: "You are a careful assistant."},
 			},
 			attachments: []AttachmentMeta{
 				{MIMEType: "image/png"},
@@ -99,10 +102,11 @@ func TestExtractRequestProtocols(t *testing.T) {
 			route:    "/v1/responses",
 			body:     responsesBody,
 			protocol: ProtocolOpenAIResponses,
+			// instructions stay first; the input list is newest first.
 			fields: []TextField{
 				{Path: "instructions", Text: "Answer with citations."},
-				{Path: "input.0.content.0.text", Text: "What changed in the policy?"},
 				{Path: "input.1", Text: "and the appendix"},
+				{Path: "input.0.content.0.text", Text: "What changed in the policy?"},
 			},
 			attachments: []AttachmentMeta{
 				{Filename: "policy.pdf", MIMEType: "application/pdf"},
@@ -303,8 +307,10 @@ func TestExtractRequestCapsFields(t *testing.T) {
 	got, ok := ExtractRequest("/v1/chat/completions", []byte(body.String()))
 	require.True(t, ok)
 	require.Len(t, got.Fields, maxExtractedFields)
-	require.Equal(t, "text 0", got.Fields[0].Text)
-	require.Equal(t, fmt.Sprintf("text %d", maxExtractedFields-1), got.Fields[maxExtractedFields-1].Text)
+	// The cap keeps the newest messages and drops the oldest, so the first
+	// field is the last message of the body.
+	require.Equal(t, fmt.Sprintf("text %d", maxExtractedFields+43), got.Fields[0].Text)
+	require.Equal(t, "text 44", got.Fields[maxExtractedFields-1].Text)
 }
 
 func TestExtractRequestCapsAttachments(t *testing.T) {
@@ -397,4 +403,140 @@ func TestAggregateResultsKeepsLessSevereAction(t *testing.T) {
 	require.False(t, got.Masked)
 	require.Zero(t, got.HitCount)
 	require.Empty(t, got.Hits)
+}
+
+// TestExtractRequestNewestMessageFirst is the ordering contract: the byte budget
+// is finite, so the newest turn must be extracted before the history it grew out
+// of. The Path keeps the original index, which is what masking splices into.
+func TestExtractRequestNewestMessageFirst(t *testing.T) {
+	body := `{"messages":[
+		{"role":"system","content":"system prompt"},
+		{"role":"user","content":"first question"},
+		{"role":"assistant","content":"second answer"}
+	]}`
+	got, ok := ExtractRequest("/v1/chat/completions", []byte(body))
+	require.True(t, ok)
+	require.Equal(t, []TextField{
+		{Path: "messages.2.content", Text: "second answer"},
+		{Path: "messages.1.content", Text: "first question"},
+		{Path: "messages.0.content", Text: "system prompt"},
+	}, got.Fields)
+}
+
+// TestExtractRequestNewestFirstAcrossProtocols checks the same rule on the other
+// body shapes: the standing instruction stays first, the conversation list is
+// walked backwards.
+func TestExtractRequestNewestFirstAcrossProtocols(t *testing.T) {
+	cases := []struct {
+		name  string
+		route string
+		body  string
+		paths []string
+	}{
+		{
+			name:  "openai chat",
+			route: "/v1/chat/completions",
+			body:  `{"messages":[{"content":"m0"},{"content":"m1"},{"content":"m2"}]}`,
+			paths: []string{"messages.2.content", "messages.1.content", "messages.0.content"},
+		},
+		{
+			name:  "openai responses",
+			route: "/v1/responses",
+			body:  `{"instructions":"ins","input":["i0","i1","i2"]}`,
+			paths: []string{"instructions", "input.2", "input.1", "input.0"},
+		},
+		{
+			name:  "anthropic messages",
+			route: "/v1/messages",
+			body:  `{"system":"sys","messages":[{"content":"m0"},{"content":"m1"},{"content":"m2"}]}`,
+			paths: []string{"system", "messages.2.content", "messages.1.content", "messages.0.content"},
+		},
+		{
+			name:  "gemini contents",
+			route: "/v1beta/models/gemini-2.5-pro:generateContent",
+			body: `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[
+				{"parts":[{"text":"c0"}]},{"parts":[{"text":"c1"}]},{"parts":[{"text":"c2"}]}]}`,
+			paths: []string{
+				"systemInstruction.parts.0.text",
+				"contents.2.parts.0.text",
+				"contents.1.parts.0.text",
+				"contents.0.parts.0.text",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ExtractRequest(tc.route, []byte(tc.body))
+			require.True(t, ok)
+			paths := make([]string, len(got.Fields))
+			for i, field := range got.Fields {
+				paths[i] = field.Path
+			}
+			require.Equal(t, tc.paths, paths)
+		})
+	}
+}
+
+// TestExtractRequestFlagsTruncatedField covers the per-field scan budget: a
+// field over MaxScanBytes is still extracted whole, but it is flagged so the
+// caller can say it graded only a prefix.
+func TestExtractRequestFlagsTruncatedField(t *testing.T) {
+	over := strings.Repeat("a", MaxScanBytes+1)
+	got, ok := ExtractRequest("/v1/chat/completions",
+		[]byte(fmt.Sprintf(`{"messages":[{"role":"user","content":%q}]}`, over)))
+	require.True(t, ok)
+	require.Len(t, got.Fields, 1)
+	require.True(t, got.Fields[0].Truncated)
+	require.Len(t, got.Fields[0].Text, MaxScanBytes+1, "the text is kept whole")
+
+	exact := strings.Repeat("a", MaxScanBytes)
+	got, ok = ExtractRequest("/v1/chat/completions",
+		[]byte(fmt.Sprintf(`{"messages":[{"role":"user","content":%q}]}`, exact)))
+	require.True(t, ok)
+	require.Len(t, got.Fields, 1)
+	require.False(t, got.Fields[0].Truncated, "exactly at the budget is not truncated")
+}
+
+// TestExtractRequestUnpacksOneMiB pins the raised unpacking cap: 300 KiB is over
+// the old 256 KiB budget and must now survive extraction.
+func TestExtractRequestUnpacksOneMiB(t *testing.T) {
+	text := strings.Repeat("b", 300<<10)
+	got, ok := ExtractRequest("/v1/chat/completions",
+		[]byte(fmt.Sprintf(`{"messages":[{"role":"user","content":%q}]}`, text)))
+	require.True(t, ok)
+	require.Len(t, got.Fields, 1)
+	require.Len(t, got.Fields[0].Text, 300<<10)
+	require.True(t, got.Fields[0].Truncated, "over the scan budget, still extracted")
+}
+
+// TestTruncateAtRune is the masking contract: a cut inside a multi-byte rune
+// would turn the tail into U+FFFD and shift every offset after it.
+func TestTruncateAtRune(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"empty budget", "安全", 0, ""},
+		{"negative budget", "安全", -1, ""},
+		{"shorter than budget", "abc", 10, "abc"},
+		{"exact ascii", "abc", 3, "abc"},
+		{"ascii cut", "abc", 2, "ab"},
+		// "安全" is 3 bytes per rune, so a cut at 4 lands inside the second one.
+		{"mid rune", "安全", 4, "安"},
+		{"rune boundary", "安全", 3, "安"},
+		{"whole string", "安全", 6, "安全"},
+		// A 4-byte rune cut at 2 bytes yields nothing rather than half a rune.
+		{"mid 4-byte rune", "😀", 2, ""},
+		{"whole 4-byte rune", "😀", 4, "😀"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := TruncateAtRune(tc.in, tc.max)
+			require.Equal(t, tc.want, got)
+			require.True(t, utf8.ValidString(got), "the prefix stays valid UTF-8")
+			require.True(t, strings.HasPrefix(tc.in, got), "the prefix is a prefix")
+		})
+	}
 }

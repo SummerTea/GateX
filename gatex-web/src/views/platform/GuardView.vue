@@ -199,7 +199,12 @@ const engineMeta = computed(() => {
     },
     { test: 'guard-engine-audit-inflight', label: t('guard.runtime.auditInFlightLabel'), value: String(r.audit_queue_len) },
     { test: 'guard-engine-audit-dropped', label: t('guard.runtime.auditDroppedLabel'), value: String(r.audit_dropped_total) },
-    { test: 'guard-engine-audit-errors', label: t('guard.runtime.auditErrorsLabel'), value: String(r.audit_errors_total) }
+    { test: 'guard-engine-audit-errors', label: t('guard.runtime.auditErrorsLabel'), value: String(r.audit_errors_total) },
+    {
+      test: 'guard-engine-cache-hits',
+      label: t('guard.runtime.cacheHits'),
+      value: `${r.cache_l1_hits} / ${r.cache_l2_hits} / ${r.cache_misses}`
+    }
   ]
 })
 

@@ -3,7 +3,9 @@ package guard
 import (
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -26,9 +28,19 @@ const (
 	// A byte budget, not a field count: a count is trivially bypassed by
 	// padding the body with 256 short messages and putting the secret in the
 	// 257th, which would then be neither graded nor masked. The budget bounds
-	// the work instead — 256 KiB is roughly 15 ms of evaluation, and a real
-	// conversation is far below it.
-	maxExtractedBytes = 256 << 10
+	// the work instead.
+	//
+	// GATEX-HOOK: field cache — raised from 256 KiB to 1 MiB. The field cache
+	// makes a repeated field nearly free, so the budget no longer has to be
+	// sized for the worst case of grading every byte; it only has to bound the
+	// unpacking work. The per-field scan budget below is what bounds grading.
+	maxExtractedBytes = 1 << 20
+	// MaxScanBytes is the per-field scan budget. A field longer than this is
+	// still extracted and still reported, but the caller grades only its first
+	// MaxScanBytes bytes and marks the field Truncated.
+	//
+	// GATEX-HOOK: field cache
+	MaxScanBytes = 256 << 10
 	// maxExtractedFields is a second, generous bound: it stops a body made of
 	// tens of thousands of tiny strings from turning into that many calls even
 	// when the byte budget is not reached.
@@ -41,6 +53,35 @@ const (
 type TextField struct {
 	Path string // sjson path, e.g. "messages.0.content"
 	Text string
+	// Truncated reports that Text is longer than MaxScanBytes, so a caller that
+	// grades only a prefix must say so rather than silently grading half a
+	// field.
+	//
+	// GATEX-HOOK: field cache
+	Truncated bool
+}
+
+// TruncateAtRune cuts s to at most max bytes without splitting a UTF-8 rune.
+//
+// A plain s[:max] can land inside a multi-byte rune, which turns the tail into
+// U+FFFD and shifts every offset after it — and the offsets are what masking
+// splices back into the document. Backing up to the nearest rune start keeps the
+// prefix a valid string.
+//
+// GATEX-HOOK: field cache
+func TruncateAtRune(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	// s[max] is the first byte left out. If it is a continuation byte the cut
+	// is inside a rune, so walk back to the rune's first byte.
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
 }
 
 // ExtractedRequest is what the guard needs from one gateway request body.
@@ -158,12 +199,19 @@ func (e *extractor) addField(path, text string) {
 	if text == "" {
 		return
 	}
+	// GATEX-HOOK: field cache — the budget is the unpacking cap, not the scan
+	// cap. A field over MaxScanBytes is kept whole and flagged, so the caller
+	// decides how much of it to grade.
 	if len(e.fields) >= maxExtractedFields || e.bytes+len(text) > maxExtractedBytes {
 		e.droppedFields++
 		return
 	}
 	e.bytes += len(text)
-	e.fields = append(e.fields, TextField{Path: path, Text: text})
+	e.fields = append(e.fields, TextField{
+		Path:      path,
+		Text:      text,
+		Truncated: len(text) > MaxScanBytes,
+	})
 }
 
 func (e *extractor) addAttachment(meta AttachmentMeta) {
@@ -180,14 +228,20 @@ func (e *extractor) addAttachment(meta AttachmentMeta) {
 
 // walkChat reads /v1/chat/completions: a message content is either a plain
 // string or an array of typed parts.
+//
+// GATEX-HOOK: field cache — messages are walked newest first. The byte budget
+// is finite, and a conversation that outgrows it must lose its oldest history,
+// not the turn the user just sent. The Path still carries the original index, so
+// masking splices into the right element.
 func (e *extractor) walkChat(body []byte) {
 	messages := gjson.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return
 	}
-	messages.ForEach(func(index, message gjson.Result) bool {
-		base := "messages." + index.String() + ".content"
-		content := message.Get("content")
+	arr := messages.Array()
+	for i := len(arr) - 1; i >= 0; i-- {
+		base := "messages." + strconv.Itoa(i) + ".content"
+		content := arr[i].Get("content")
 		switch {
 		case content.Type == gjson.String:
 			e.addField(base, content.Str)
@@ -197,8 +251,7 @@ func (e *extractor) walkChat(body []byte) {
 				return true
 			})
 		}
-		return true
-	})
+	}
 }
 
 func (e *extractor) chatPart(path string, part gjson.Result) {
@@ -220,6 +273,9 @@ func (e *extractor) chatPart(path string, part gjson.Result) {
 
 // walkResponses reads /v1/responses: instructions plus an input that is either
 // a string or a list of items, each with a string or a typed-part content.
+//
+// GATEX-HOOK: field cache — instructions stay first (they are the standing
+// policy of the request), the input list is walked newest first.
 func (e *extractor) walkResponses(body []byte) {
 	if instructions := gjson.GetBytes(body, "instructions"); instructions.Type == gjson.String {
 		e.addField("instructions", instructions.Str)
@@ -229,8 +285,10 @@ func (e *extractor) walkResponses(body []byte) {
 	case input.Type == gjson.String:
 		e.addField("input", input.Str)
 	case input.IsArray():
-		input.ForEach(func(index, item gjson.Result) bool {
-			base := "input." + index.String()
+		arr := input.Array()
+		for i := len(arr) - 1; i >= 0; i-- {
+			item := arr[i]
+			base := "input." + strconv.Itoa(i)
 			switch {
 			case item.Type == gjson.String:
 				e.addField(base, item.Str)
@@ -246,8 +304,7 @@ func (e *extractor) walkResponses(body []byte) {
 					})
 				}
 			}
-			return true
-		})
+		}
 	}
 }
 
@@ -267,6 +324,9 @@ func (e *extractor) responsesPart(path string, part gjson.Result) {
 
 // walkAnthropic reads /v1/messages: system is a string or a block list, and a
 // message content is a string or a block list.
+//
+// GATEX-HOOK: field cache — system stays first, the message list is walked
+// newest first.
 func (e *extractor) walkAnthropic(body []byte) {
 	system := gjson.GetBytes(body, "system")
 	switch {
@@ -282,9 +342,10 @@ func (e *extractor) walkAnthropic(body []byte) {
 	if !messages.IsArray() {
 		return
 	}
-	messages.ForEach(func(index, message gjson.Result) bool {
-		base := "messages." + index.String() + ".content"
-		content := message.Get("content")
+	arr := messages.Array()
+	for i := len(arr) - 1; i >= 0; i-- {
+		base := "messages." + strconv.Itoa(i) + ".content"
+		content := arr[i].Get("content")
 		switch {
 		case content.Type == gjson.String:
 			e.addField(base, content.Str)
@@ -294,8 +355,7 @@ func (e *extractor) walkAnthropic(body []byte) {
 				return true
 			})
 		}
-		return true
-	})
+	}
 }
 
 func (e *extractor) anthropicPart(path string, part gjson.Result) {
@@ -313,6 +373,9 @@ func (e *extractor) anthropicPart(path string, part gjson.Result) {
 // walkGemini reads the generateContent shape. Both the camelCase and the
 // snake_case spellings are accepted because the gateway forwards whichever the
 // client sent.
+//
+// GATEX-HOOK: field cache — the system instruction stays first, the contents
+// list is walked newest first.
 func (e *extractor) walkGemini(body []byte) {
 	e.geminiParts("systemInstruction.parts", gjson.GetBytes(body, "systemInstruction.parts"))
 	e.geminiParts("system_instruction.parts", gjson.GetBytes(body, "system_instruction.parts"))
@@ -320,10 +383,10 @@ func (e *extractor) walkGemini(body []byte) {
 	if !contents.IsArray() {
 		return
 	}
-	contents.ForEach(func(index, content gjson.Result) bool {
-		e.geminiParts("contents."+index.String()+".parts", content.Get("parts"))
-		return true
-	})
+	arr := contents.Array()
+	for i := len(arr) - 1; i >= 0; i-- {
+		e.geminiParts("contents."+strconv.Itoa(i)+".parts", arr[i].Get("parts"))
+	}
 }
 
 func (e *extractor) geminiParts(base string, parts gjson.Result) {

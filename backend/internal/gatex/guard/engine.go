@@ -39,6 +39,10 @@ func (s *Service) Start(ctx context.Context) {
 	if s.retention != nil {
 		s.retention.Start(ctx)
 	}
+	// GATEX-HOOK: field cache
+	if s.fc != nil {
+		s.fc.Start(ctx)
+	}
 }
 
 // Stop ends the refresh loops. A nil Service is a no-op.
@@ -53,6 +57,10 @@ func (s *Service) Stop(ctx context.Context) {
 	}
 	if s.retention != nil {
 		s.retention.Stop(ctx)
+	}
+	// GATEX-HOOK: field cache
+	if s.fc != nil {
+		s.fc.Stop()
 	}
 	s.rt.Stop(ctx)
 }
@@ -97,6 +105,14 @@ func (s *Service) RuntimeStatus() RuntimeStatus {
 		st.AuditDroppedTotal = dropped
 		st.AuditFlushedTotal = flushed
 		st.AuditErrorsTotal = failed
+	}
+	// GATEX-HOOK: field cache
+	if s.fc != nil {
+		stats := s.fc.Stats()
+		st.CacheL1Hits = stats.L1Hits
+		st.CacheL2Hits = stats.L2Hits
+		st.CacheMisses = stats.Misses
+		st.CacheRedisErrors = stats.RedisErrors
 	}
 	return st
 }

@@ -606,3 +606,212 @@ func TestGuardGatewayFailClosedEnvelopePerProtocol(t *testing.T) {
 		})
 	}
 }
+
+// GATEX-HOOK: field cache
+// guardTestLongText is a field large enough to be worth caching: the cache
+// ignores anything below its 512-byte floor, and a real conversation turn is
+// far larger than that.
+func guardTestLongText() string { return strings.Repeat("hello world ", 700) }
+
+// guardTestLongBody wraps guardTestLongText in a chat body.
+func guardTestLongBody() string {
+	return `{"model":"gpt-4o","messages":[{"role":"user","content":"` + guardTestLongText() + `"}]}`
+}
+
+// guardTestExtract extracts a body the way the middleware does, failing the test
+// when the route or the body is not one the extractor knows.
+func guardTestExtract(t *testing.T, path, body string) guard.ExtractedRequest {
+	t.Helper()
+	ex, ok := guard.ExtractRequest(path, []byte(body))
+	require.True(t, ok)
+	return ex
+}
+
+// TestGuardGatewayFieldCacheHit: the same long field sent twice is graded once.
+// The second request is served from the in-process tier, and the verdict is the
+// same one the engine produced.
+func TestGuardGatewayFieldCacheHit(t *testing.T) {
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
+	m := guardTestModule(svc)
+	ex := guardTestExtract(t, "/v1/chat/completions", guardTestLongBody())
+
+	_, first, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, guard.ActionAllow, first.FinalAction)
+	require.Zero(t, svc.RuntimeStatus().CacheL1Hits, "the first request is a miss")
+	require.EqualValues(t, 1, svc.RuntimeStatus().CacheMisses)
+
+	_, second, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, first.FinalAction, second.FinalAction)
+	require.Equal(t, first.DataLevel, second.DataLevel)
+	require.Equal(t, first.HitCount, second.HitCount)
+	require.EqualValues(t, 1, svc.RuntimeStatus().CacheL1Hits, "the second request is served from L1")
+}
+
+// TestGuardGatewayFieldCacheNotPoisonedByExemptKey: a category_exempt key drops
+// the pii hit, so the text looks clean to it. That verdict must never reach the
+// shared cache: the next plain key sending the same text would skip detection
+// and the phone number would reach the model in the clear.
+func TestGuardGatewayFieldCacheNotPoisonedByExemptKey(t *testing.T) {
+	const exemptKeyID int64 = 9
+	keys := map[int64]guard.KeyPolicy{
+		exemptKeyID: {
+			APIKeyID:         exemptKeyID,
+			ExemptMode:       guard.ExemptModeCategoryExempt,
+			ExemptCategories: []string{"pii"},
+		},
+	}
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), keys, map[guard.DetectorCode]guard.Rule{
+		guard.DetectorCodePhoneCN: guardTestPhoneRule(31, guard.ActionMask, 1),
+	}))
+	m := guardTestModule(svc)
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"call 13812345678 now ` +
+		strings.Repeat("filler ", 1000) + `"}]}`
+	ex := guardTestExtract(t, "/v1/chat/completions", body)
+
+	// The exempt key sees a clean request: the hit was dropped by its category
+	// exemption, not by the engine finding nothing.
+	_, exempt, err := m.evaluateFields(context.Background(), svc, ex, exemptKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, guard.ActionAllow, exempt.FinalAction)
+	require.Zero(t, exempt.HitCount)
+
+	// The plain key must still see the phone number.
+	verdicts, plain, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, guard.ActionMask, plain.FinalAction)
+	require.Equal(t, 1, plain.HitCount)
+	require.True(t, plain.Masked)
+
+	rewritten, _, changed := rewriteMasked([]byte(body), verdicts)
+	require.True(t, changed)
+	require.Contains(t, string(rewritten), "138****5678")
+	require.NotContains(t, string(rewritten), "13812345678",
+		"an exempt key must not hand its exemption to every other key")
+}
+
+// TestGuardGatewayFieldCacheSkipsSensitiveHits: a field the engine found
+// something in is never remembered as clean, so the second request is graded
+// again and reaches the same verdict.
+func TestGuardGatewayFieldCacheSkipsSensitiveHits(t *testing.T) {
+	t.Run("mask", func(t *testing.T) {
+		svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+			guard.DetectorCodePhoneCN: guardTestPhoneRule(32, guard.ActionMask, 1),
+		}))
+		m := guardTestModule(svc)
+		ex := guardTestExtract(t, "/v1/chat/completions",
+			`{"model":"gpt-4o","messages":[{"role":"user","content":"call 13812345678 now `+
+				strings.Repeat("filler ", 1000)+`"}]}`)
+
+		for i := 0; i < 2; i++ {
+			_, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+			require.NoError(t, err)
+			require.Equal(t, guard.ActionMask, agg.FinalAction, "run %d", i)
+			require.Equal(t, 1, agg.HitCount, "a hit is never cached, run %d", i)
+		}
+		st := svc.RuntimeStatus()
+		require.Zero(t, st.CacheL1Hits)
+		require.Zero(t, st.CacheL2Hits)
+		require.EqualValues(t, 2, st.CacheMisses, "both runs reached the engine")
+	})
+
+	t.Run("block", func(t *testing.T) {
+		svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+			guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+		}))
+		m := guardTestModule(svc)
+		ex := guardTestExtract(t, "/v1/chat/completions",
+			`{"model":"gpt-4o","messages":[{"role":"user","content":"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY----- `+
+				strings.Repeat("filler ", 1000)+`"}]}`)
+
+		for i := 0; i < 2; i++ {
+			_, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+			require.NoError(t, err)
+			require.Equal(t, guard.ActionBlock, agg.FinalAction, "run %d", i)
+		}
+		require.Zero(t, svc.RuntimeStatus().CacheL1Hits)
+	})
+}
+
+// TestGuardGatewayFieldCacheKeepsRequestLevel: when every field comes from the
+// cache the request still has to be graded as a request. The trusted level
+// header is what routes it, and a cache hit must not drop it.
+func TestGuardGatewayFieldCacheKeepsRequestLevel(t *testing.T) {
+	policy := guardTestPolicy()
+	policy.HeaderLevelEnabled = true
+	policy.HeaderLevelName = "X-Route-Data-Level"
+	policy.SensitiveLevelThreshold = 4
+	policy.SensitiveDefaultAction = guard.ActionHardFilter
+	svc := guardTestService(t, guardTestSnapshot(policy, nil, nil))
+	m := guardTestModule(svc)
+	body := guardTestLongBody()
+
+	// Warm the cache with a request that carries no level header.
+	warm, _ := guardTestContext(t, http.MethodPost, "/v1/chat/completions", body)
+	require.True(t, m.guardAllows(warm))
+	require.Zero(t, svc.RuntimeStatus().CacheL1Hits)
+
+	// The same text now comes from the cache, but the header still grades it.
+	c, _ := guardTestContext(t, http.MethodPost, "/v1/chat/completions", body)
+	c.Request.Header.Set("X-Route-Data-Level", "5")
+	require.True(t, m.guardAllows(c))
+	require.EqualValues(t, 1, svc.RuntimeStatus().CacheL1Hits, "the field came from the cache")
+
+	req, ok := service.GatexComplianceRequirementFromContext(c.Request.Context())
+	require.True(t, ok, "a cached field must not lose the request-level grade")
+	require.EqualValues(t, 5, req.DataLevel)
+	require.True(t, req.RequireInternal)
+}
+
+// TestGuardGatewayFieldCacheSkipsTruncatedField: a field past the scan budget is
+// cut before it is graded, so the verdict only covers its head. Remembering it
+// as clean would let the tail of the next request through unscanned.
+func TestGuardGatewayFieldCacheSkipsTruncatedField(t *testing.T) {
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, nil))
+	m := guardTestModule(svc)
+	// One field over the 256 KiB scan budget: the extractor keeps it whole and
+	// flags it, and evaluateFields is what cuts it.
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"` +
+		strings.Repeat("a", guard.MaxScanBytes+1024) + `"}]}`
+	ex := guardTestExtract(t, "/v1/chat/completions", body)
+	require.Len(t, ex.Fields, 1)
+	require.True(t, ex.Fields[0].Truncated, "the extractor flags the oversized field")
+
+	for i := 0; i < 2; i++ {
+		_, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+		require.NoError(t, err)
+		require.Equal(t, guard.ActionAllow, agg.FinalAction, "run %d", i)
+	}
+	require.Zero(t, svc.RuntimeStatus().CacheL1Hits, "a truncated field is never cached")
+	require.EqualValues(t, 2, svc.RuntimeStatus().CacheMisses)
+}
+
+// TestGuardGatewayFieldCacheShortCircuitsOnBlock: nothing after the first block
+// is evaluated, so a blocked request costs one field, not the whole body.
+func TestGuardGatewayFieldCacheShortCircuitsOnBlock(t *testing.T) {
+	svc := guardTestService(t, guardTestSnapshot(guardTestPolicy(), nil, map[guard.DetectorCode]guard.Rule{
+		guard.DetectorCodePrivateKey: guardTestPrivateKeyRule(),
+	}))
+	m := guardTestModule(svc)
+	ex := guard.ExtractedRequest{
+		Protocol: guard.ProtocolOpenAIChat,
+		Fields: []guard.TextField{
+			{Path: "messages.0.content", Text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"},
+			{Path: "messages.1.content", Text: guardTestLongText()},
+		},
+	}
+
+	verdicts, agg, err := m.evaluateFields(context.Background(), svc, ex, guardTestKeyID, 0)
+	require.NoError(t, err)
+	require.Equal(t, guard.ActionBlock, agg.FinalAction)
+	require.Len(t, verdicts, 1, "nothing after the block is evaluated")
+	require.Equal(t, "messages.0.content", verdicts[0].path)
+
+	// The field behind the block was never graded, so it must not have been
+	// remembered as clean either.
+	snapVer, policyVer := svc.Versions()
+	clean := svc.FieldCache().CheckClean(context.Background(), snapVer, policyVer,
+		[]string{ex.Fields[1].Text})
+	require.False(t, clean[0], "an unevaluated field is never cached as clean")
+}

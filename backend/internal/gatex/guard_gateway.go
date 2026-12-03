@@ -162,15 +162,59 @@ type fieldVerdict struct {
 	res  guard.EvalResult
 }
 
+// GATEX-HOOK: field cache
 // evaluateFields runs the engine over every extracted field and merges the
 // verdicts. It stops at the first block: nothing after it would change the
 // outcome, and no rewrite may happen once the request is refused.
+//
+// GATEX-HOOK: field cache
+// A field a previous request already proved clean is not scanned again. It is
+// still evaluated with an empty text, because the request-level grade — the
+// header level, the key's default level, the attachments — is decided per
+// request and must not be lost when every field comes from the cache.
 func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guard.ExtractedRequest, apiKeyID int64, headerLevel int16) ([]fieldVerdict, guard.EvalResult, error) {
 	verdicts := make([]fieldVerdict, 0, len(ex.Fields))
 	results := make([]guard.EvalResult, 0, len(ex.Fields))
+
+	// GATEX-HOOK: field cache
+	snapVer, policyVer := svc.Versions()
+	fc := svc.FieldCache()
+	var clean []bool
+	if fc != nil && len(ex.Fields) > 0 {
+		texts := make([]string, len(ex.Fields))
+		for i, f := range ex.Fields {
+			texts[i] = f.Text
+		}
+		clean = fc.CheckClean(ctx, snapVer, policyVer, texts)
+	}
+	// A key with an exemption grades the same text differently from a plain
+	// key: category_exempt drops the hits, shadow_only downgrades them. Writing
+	// its clean verdict to the shared cache would hand that exemption to every
+	// other key that sends the same text, so such a key never writes back.
+	cacheable := fc != nil && !guardKeyExempt(svc, apiKeyID)
+	markClean := make([]string, 0, len(ex.Fields))
+	scannedBytes := 0
+
 	for i, f := range ex.Fields {
+		hit := i < len(clean) && clean[i]
+		text := f.Text
+		truncated := f.Truncated
+		switch {
+		case hit:
+			// The text is already known clean; only the request-level context
+			// is left to grade.
+			text = ""
+		case scannedBytes+len(text) > guard.MaxScanBytes:
+			text = guard.TruncateAtRune(text, guard.MaxScanBytes-scannedBytes)
+			truncated = true
+		}
+		if !hit {
+			// Only a field that was really scanned spends the budget.
+			scannedBytes += len(text)
+		}
+
 		in := guard.EvalInput{
-			Text:        f.Text,
+			Text:        text,
 			APIKeyID:    apiKeyID,
 			HeaderLevel: headerLevel,
 		}
@@ -190,6 +234,14 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		if res.FinalAction == guard.ActionBlock {
 			return verdicts, guard.AggregateResults(results), nil
 		}
+		// Only a field the engine read in full, found nothing in, and left
+		// untouched may be remembered. A truncated field was not fully graded,
+		// and a masked or graded one carries a verdict the cache cannot express.
+		if cacheable && !hit && !truncated &&
+			res.FinalAction == guard.ActionAllow && res.HitCount == 0 &&
+			!res.Masked && !res.AttachmentHit && res.DataLevel <= 1 && !res.SensitiveContent {
+			markClean = append(markClean, f.Text)
+		}
 	}
 	if len(results) == 0 {
 		// No text fields but possibly attachments: evaluate once with none.
@@ -199,7 +251,25 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 		}
 		results = append(results, res)
 	}
+	// GATEX-HOOK: field cache
+	if fc != nil && len(markClean) > 0 {
+		fc.MarkClean(snapVer, policyVer, markClean)
+	}
 	return verdicts, guard.AggregateResults(results), nil
+}
+
+// GATEX-HOOK: field cache
+// guardKeyExempt reports whether the key grades text differently from a plain
+// key, which makes its verdicts unfit for the shared cache.
+func guardKeyExempt(svc *guard.Service, apiKeyID int64) bool {
+	kp, ok := svc.KeyPolicy(apiKeyID)
+	if !ok {
+		return false
+	}
+	if kp.ExemptMode != "" && kp.ExemptMode != guard.ExemptModeNone {
+		return true
+	}
+	return len(kp.ExemptCategories) > 0
 }
 
 // rewriteMasked writes the masked text of every field the engine rewrote. ok is

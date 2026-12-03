@@ -132,6 +132,10 @@ const runtimeOf = (over: Partial<GuardRuntimeStatus> = {}): GuardRuntimeStatus =
   audit_dropped_total: 0,
   audit_flushed_total: 10,
   audit_errors_total: 0,
+  cache_l1_hits: 120,
+  cache_l2_hits: 30,
+  cache_misses: 5,
+  cache_redis_errors: 2,
   ...over
 })
 
@@ -311,7 +315,7 @@ describe('GuardView: 状态条', () => {
 })
 
 describe('GuardView: 引擎详情弹窗', () => {
-  it('打开后展示 7 个引擎指标', async () => {
+  it('打开后展示 8 个引擎指标', async () => {
     const { w } = await mountGuard()
     await waitFor(() => w.find('[data-test=guard-runtime-state]').text() === '运行中')
 
@@ -325,6 +329,7 @@ describe('GuardView: 引擎详情弹窗', () => {
     expect(text('[data-test=guard-engine-audit-inflight]')).toBe('0')
     expect(text('[data-test=guard-engine-audit-dropped]')).toBe('0')
     expect(text('[data-test=guard-engine-audit-errors]')).toBe('0')
+    expect(text('[data-test=guard-engine-cache-hits]')).toBe('120 / 30 / 5')
   })
 
   it('弹窗里的刷新按钮重新读运行态', async () => {

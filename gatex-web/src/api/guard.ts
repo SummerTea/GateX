@@ -287,6 +287,14 @@ export interface GuardRuntimeStatus {
   audit_dropped_total: number
   audit_flushed_total: number
   audit_errors_total: number
+  /** 字段缓存命中：进程内 L1。 */
+  cache_l1_hits: number
+  /** 字段缓存命中：Redis L2。 */
+  cache_l2_hits: number
+  /** 字段缓存未命中，回落到重新分级。 */
+  cache_misses: number
+  /** 字段缓存访问 Redis 失败次数。 */
+  cache_redis_errors: number
 }
 
 export interface GuardAttachmentMeta {

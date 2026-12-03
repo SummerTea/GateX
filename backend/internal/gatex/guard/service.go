@@ -31,6 +31,10 @@ type Service struct {
 	// rows past the policy's window. Both are started by Start.
 	audit     *AuditWorker
 	retention *retentionWorker
+	// GATEX-HOOK: field cache
+	// fc remembers the fields a previous request already proved clean, so a
+	// multi-turn conversation does not re-scan its whole history on every turn.
+	fc *FieldCache
 }
 
 // NewService builds a Service. accounts and keys are optional ports: a
@@ -48,7 +52,37 @@ func NewService(st *Store, accounts AccountStore, keys APIKeyLookup, opts ...Run
 	svc := &Service{st: st, accounts: accounts, keys: keys, rt: NewRuntime(st, o)}
 	svc.audit = NewAuditWorker(st, o, o.Logger)
 	svc.retention = NewRetentionWorker(st, svc.currentPolicy, o, o.Logger)
+	// GATEX-HOOK: field cache
+	// The cache shares the runtime's Redis and logger: without a broker it
+	// degrades to the in-process L1, which is the whole benefit for a single
+	// instance deployment.
+	svc.fc = NewFieldCache(FieldCacheOptions{Redis: o.Redis, Logger: o.Logger})
 	return svc
+}
+
+// GATEX-HOOK: field cache
+// FieldCache exposes the clean-field cache so the gateway middleware can ask it
+// before it spends the scan budget on a text it has already graded.
+func (s *Service) FieldCache() *FieldCache {
+	if s == nil {
+		return nil
+	}
+	return s.fc
+}
+
+// GATEX-HOOK: field cache
+// Versions returns the snapshot and policy versions the engine is currently
+// serving. The field cache keys on both: a new rule set or a new policy makes
+// every cached verdict stale, and the pair is what tells the two apart.
+func (s *Service) Versions() (snapVer, policyVer int64) {
+	if s == nil || s.rt == nil {
+		return 0, 0
+	}
+	snap := s.rt.Snapshot()
+	if snap == nil {
+		return 0, 0
+	}
+	return snap.Policy.ActiveSnapshotVersion, snap.Policy.PolicyVersion
 }
 
 // currentPolicy is what the retention worker reads each round. It returns the

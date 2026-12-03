@@ -35,8 +35,8 @@ var (
 	// ErrInvalidLimit: the ranking limit is outside 1..MaxRankingLimit, or the
 	// offset is negative.
 	ErrInvalidLimit = errors.New("gatex usage: limit out of range")
-	// ErrInvalidGranularity: the trend granularity is neither day nor hour.
-	ErrInvalidGranularity = errors.New("gatex usage: granularity must be day or hour")
+	// ErrInvalidGranularity: the trend granularity is none of day, hour, minute.
+	ErrInvalidGranularity = errors.New("gatex usage: granularity must be day, hour or minute")
 )
 
 // Ranking orders.
@@ -276,8 +276,10 @@ type LatencyTrendResult struct {
 	Buckets     []LatencyBucket `json:"buckets"`
 }
 
-// bucketFormat are upstream's TO_CHAR formats (repository dateFormatWhitelist).
-var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", GranularityDay: "YYYY-MM-DD"}
+// bucketFormat are upstream's TO_CHAR formats (repository dateFormatWhitelist),
+// and the minute GateX adds in the same pattern. Read it through
+// granularityFormat, which checks the range limit of the granularity too.
+var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", GranularityDay: "YYYY-MM-DD", GranularityMinute: "YYYY-MM-DD HH24:MI"}
 
 // LatencyTrend returns the mean first-token and total time per bucket of the
 // rows in [start, end) matching f, with the first-token P50 and P90 and the
@@ -289,18 +291,15 @@ var bucketFormat = map[string]string{GranularityHour: "YYYY-MM-DD HH24:00", Gran
 // upstream's usage trend (TO_CHAR(created_at, format) in the database session
 // time zone, which the upstream pool and this one share), so the keys of both
 // can be merged. The model filter is the raw model column, as upstream's
-// dashboard trend filters it. Hourly buckets are limited to MaxHourlyRange
-// (ErrHourlyRangeTooLarge), like the team trend.
+// dashboard trend filters it. Hourly and minute buckets are limited to
+// MaxHourlyRange and MaxMinuteRange (CheckGranularity), like the team trend.
 func (s *Service) LatencyTrend(ctx context.Context, start, end time.Time, granularity string, f DashboardFilter) (*LatencyTrendResult, error) {
 	if err := checkRange(start, end); err != nil {
 		return nil, err
 	}
-	format, ok := bucketFormat[granularity]
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidGranularity, granularity)
-	}
-	if granularity == GranularityHour && end.Sub(start) > MaxHourlyRange {
-		return nil, ErrHourlyRangeTooLarge
+	format, err := granularityFormat(granularity, start, end)
+	if err != nil {
+		return nil, err
 	}
 	cond, args := f.where([]any{start, end}, "ul.model")
 	query := `SELECT TO_CHAR(ul.created_at, '` + format + `') AS date,
@@ -313,7 +312,7 @@ func (s *Service) LatencyTrend(ctx context.Context, start, end time.Time, granul
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2` + cond + ` GROUP BY date ORDER BY date ASC`
 	res := &LatencyTrendResult{Granularity: granularity, Buckets: []LatencyBucket{}}
-	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
+	err = s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		return eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var b LatencyBucket
 			if err := rows.Scan(&b.Date, &b.AverageTTFTMS, &b.TTFTSampleCount, &b.AverageDurationMS, &b.TTFTP50MS, &b.TTFTP90MS, &b.PrefillInputAvg); err != nil {

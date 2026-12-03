@@ -114,8 +114,8 @@ type Dist struct {
 }
 
 // BarBucket is one time bucket of the TTFT bar. Start is the same bucket key as
-// the dashboard trend ("YYYY-MM-DD" or "YYYY-MM-DD HH:00" in the database
-// session time zone). TTFTMs is the mean first-token time of the bucket's
+// the dashboard trend ("YYYY-MM-DD", "YYYY-MM-DD HH:00" or "YYYY-MM-DD HH:mm"
+// in the database session time zone). TTFTMs is the mean first-token time of the bucket's
 // samples (null without a sample); Errors is null while errors are unavailable.
 type BarBucket struct {
 	Start    string   `json:"start"`
@@ -660,42 +660,22 @@ func (s *Service) checkProviderQuery(start, end time.Time, model, granularity st
 	if end.Sub(start) > MaxProvidersRange+providersRangeSlack {
 		return "", "", ErrProvidersRangeTooLarge
 	}
-	format, ok := bucketFormat[granularity]
-	if !ok {
-		return "", "", fmt.Errorf("%w: %q", ErrInvalidGranularity, granularity)
-	}
-	if granularity == GranularityHour && end.Sub(start) > MaxHourlyRange {
-		return "", "", ErrHourlyRangeTooLarge
+	format, err := granularityFormat(granularity, start, end)
+	if err != nil {
+		return "", "", err
 	}
 	return model, format, nil
 }
 
-// bucketKeys lists the bucket keys of the window in order, in the database
-// session time zone (the zone of TO_CHAR in the queries and of upstream's trend).
+// bucketKeys lists the bucket keys of the window in order (day, hour or
+// minute), in the database session time zone (the zone of TO_CHAR in the
+// queries and of upstream's trend). See BucketKeysIn.
 func bucketKeys(ctx context.Context, tx *sql.Tx, start, end time.Time, granularity string) ([]string, error) {
-	var zone string
-	if err := tx.QueryRowContext(ctx, `SHOW TimeZone`).Scan(&zone); err != nil {
+	loc, err := sessionLocation(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return nil, fmt.Errorf("gatex usage: database time zone %q: %w", zone, err)
-	}
-	layout, step := "2006-01-02", func(t time.Time) time.Time { return t.AddDate(0, 0, 1) }
-	s := start.In(loc)
-	cur := time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, loc)
-	if granularity == GranularityHour {
-		layout, step = "2006-01-02 15:00", func(t time.Time) time.Time { return t.Add(time.Hour) }
-		cur = time.Date(s.Year(), s.Month(), s.Day(), s.Hour(), 0, 0, 0, loc)
-	}
-	keys := []string{}
-	for ; cur.Before(end); cur = step(cur) {
-		k := cur.Format(layout)
-		if len(keys) == 0 || keys[len(keys)-1] != k { // a repeated hour of a clock change is one key
-			keys = append(keys, k)
-		}
-	}
-	return keys, nil
+	return BucketKeysIn(loc, start, end, granularity), nil
 }
 
 // effectiveCleanup is the error log cleanup that really runs. Upstream re-reads

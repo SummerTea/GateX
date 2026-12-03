@@ -141,18 +141,29 @@ func (a *API) dashboardModels(c *gin.Context) {
 	})
 }
 
+// queryGranularity reads the optional granularity of a trend read: day (the
+// default), hour or minute; anything else is a 400. Whether the range allows it
+// (hours at most 7 days, minutes at most 24 hours) is the service's
+// (usage.CheckGranularity: GATEX_HOURLY_RANGE_TOO_LARGE,
+// GATEX_MINUTE_RANGE_TOO_LARGE).
+func queryGranularity(c *gin.Context) (string, bool) {
+	switch gran := c.Query("granularity"); gran {
+	case "":
+		return usage.GranularityDay, true
+	case usage.GranularityDay, usage.GranularityHour, usage.GranularityMinute:
+		return gran, true
+	}
+	failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid granularity")
+	return "", false
+}
+
 func (a *API) dashboardLatencyTrend(c *gin.Context) {
 	start, end, loc, ok := dashboardRange(c)
 	if !ok {
 		return
 	}
-	gran := c.Query("granularity")
-	switch gran {
-	case "":
-		gran = usage.GranularityDay
-	case usage.GranularityDay, usage.GranularityHour:
-	default:
-		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid granularity")
+	gran, ok := queryGranularity(c)
+	if !ok {
 		return
 	}
 	f, ok := dashboardFilter(c)
@@ -161,6 +172,26 @@ func (a *API) dashboardLatencyTrend(c *gin.Context) {
 	}
 	a.dashboardServe(c, dashboardKey("trend", start, end, loc, f, gran), func(ctx context.Context) (any, error) {
 		return a.d.Usage.LatencyTrend(ctx, start, end, gran, f)
+	})
+}
+
+// dashboardUsageTrend is upstream's dashboard trend (requests, tokens, cost per
+// bucket) read to the minute, by day, hour or minute.
+func (a *API) dashboardUsageTrend(c *gin.Context) {
+	start, end, loc, ok := dashboardRange(c)
+	if !ok {
+		return
+	}
+	gran, ok := queryGranularity(c)
+	if !ok {
+		return
+	}
+	f, ok := dashboardFilter(c)
+	if !ok {
+		return
+	}
+	a.dashboardServe(c, dashboardKey("usage-trend", start, end, loc, f, gran), func(ctx context.Context) (any, error) {
+		return a.d.Usage.UsageTrend(ctx, start, end, gran, f)
 	})
 }
 

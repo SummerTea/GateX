@@ -14,7 +14,7 @@ import (
 // (see usage/model_providers.go for the data and its limits).
 
 // Both endpoints take start_time, end_time, timezone, model (required, the raw
-// usage_logs.model column) and granularity (day|hour, default day). All
+// usage_logs.model column) and granularity (day|hour|minute, default day). All
 // percentiles are returned, so the page switches them without refetching.
 
 func (a *API) modelProviders(c *gin.Context) {
@@ -60,13 +60,7 @@ func providerParams(c *gin.Context) (model, gran string, ok bool) {
 		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "model is required")
 		return "", "", false
 	}
-	gran = c.Query("granularity")
-	switch gran {
-	case "":
-		gran = usage.GranularityDay
-	case usage.GranularityDay, usage.GranularityHour:
-	default:
-		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid granularity")
+	if gran, ok = queryGranularity(c); !ok {
 		return "", "", false
 	}
 	return model, gran, true

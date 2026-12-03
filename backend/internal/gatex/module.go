@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/audit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/authsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/bootstrap"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
@@ -239,6 +240,8 @@ type Module struct {
 	live        *live.Tracker
 	liveCluster *live.Cluster
 
+	// audit is the usage audit (用量审计); nil without a database.
+	audit *audit.Service
 	// sysSettings backs the 系统设置 page; nil without ModuleDeps.SystemSettings.
 	sysSettings *syssettings.Service
 
@@ -392,12 +395,19 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	m.live = live.NewTracker()
 	m.liveCluster = live.NewCluster(m.live, d.Redis, o.Logger)
+	// The usage audit: its runs read the request log, given once it starts
+	// (startRequestLog); without it settings and past runs stay readable.
+	var usageAudit httpapi.UsageAudit
+	if d.DB != nil {
+		m.audit = audit.New(audit.NewStore(d.DB), audit.NewSettingsStore(d.DB), nil, o.Logger)
+		usageAudit = m.audit
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Live: m.liveCluster, LogMirror: m.logMirror, Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, RequestLogEnabled: m.requestLogEnabled,
-		RequestLogRetention: m.retentionStore, SystemSettings: sys, SMTP: smtp, Catalog: m.Catalog,
+		RequestLogRetention: m.retentionStore, SystemSettings: sys, SMTP: smtp, UsageAudit: usageAudit, Catalog: m.Catalog,
 		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
@@ -413,6 +423,9 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	m.startLive()
 	m.startLogMirror(ctx)
 	m.startRequestLog()
+	if m.audit != nil {
+		m.audit.Start()
+	}
 	m.startRateLimits(ctx)
 	m.startGrants(ctx)
 
@@ -696,6 +709,9 @@ func (m *Module) startRequestLog() {
 	m.installGatewayTap()
 	// The reader uses the writer's Elasticsearch client and settings.
 	m.setBodyAccess(svc, cfg.TeamAdminRead)
+	if m.audit != nil {
+		m.audit.SetScanner(svc)
+	}
 	if m.retentionStore != nil {
 		m.retention = svc.NewRetention(m.retentionStore)
 		m.retention.Start()
@@ -811,6 +827,7 @@ func (m *Module) stopRequestLog(ctx context.Context) {
 	}
 	servermiddleware.SetGatexGatewayTap(nil)
 	m.retention.Stop(ctx)
+	m.audit.Stop(ctx)
 	m.reqlog.Stop(ctx)
 	// After the tap: a request still in flight may hand over its record.
 	m.responses.Stop(ctx)

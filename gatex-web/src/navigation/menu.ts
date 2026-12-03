@@ -97,6 +97,8 @@ export const menu: MenuItem[] = [
       { key: 'p-people', labelKey: 'nav.platformPeople', icon: 'human', to: '/platform/users', roles: PLATFORM },
       { key: 'p-announcements', labelKey: 'nav.announcements', icon: 'bell', to: '/platform/announcements', roles: PLATFORM },
       { key: 'p-audit', labelKey: 'nav.auditLog', icon: 'documentCheck', to: '/platform/audit', roles: PLATFORM },
+      // The token-farming audit (runs, verdicts, its private model): the platform administrator's.
+      { key: 'p-usage-audit', labelKey: 'nav.usageAudit', icon: 'shieldCheck', to: '/platform/usage-audit', roles: PLATFORM },
       { key: 'p-system', labelKey: 'nav.platformSystem', icon: 'serverNode', to: '/platform/system', roles: PLATFORM },
       // Last in 系统, as in AIStack: the few upstream switches GateX needs now that the console is hidden.
       { key: 'p-settings', labelKey: 'nav.platformSettings', icon: 'gear', to: '/platform/settings', roles: PLATFORM }

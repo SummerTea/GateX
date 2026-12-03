@@ -11,6 +11,7 @@ import type { CaptchaChallenge, Membership } from '../types'
 import { MOCK_TOTP_CODE, people, teams, type SeedMember, type SeedPerson } from './seed'
 import { accountsRoutes, mockAccountTestFetch, resetAccountsData, type AccountsCtx } from './accountsData'
 import { adminRoutes, resetAdminData } from './adminData'
+import { auditRoutes, resetAuditData } from './auditData'
 import { catalogRoutes, resetCatalogData } from './catalogData'
 import { dashboardRoutes } from './dashboardData'
 import { setMockServerTimezone } from './zone'
@@ -406,6 +407,12 @@ const routes: Record<string, Handler> = {
       if (st) Object.assign(st, { password: temp, mustChange: true })
     }
   }),
+  ...auditRoutes({
+    platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
+    fail: (status, reason, message, data) => {
+      throw new MockHttpError(status, reason, message, data === undefined ? {} : { data })
+    }
+  }),
   ...accountsRoutes(accountsCtx),
   ...catalogHandlers,
   ...providerHandlers,
@@ -528,8 +535,8 @@ function wait(ms: number, config: InternalAxiosRequestConfig): Promise<void> {
   })
 }
 
-/** `/gatex/team/teams/12/members` -> `/gatex/team/teams/:id/members`. */
-const normalisePath = (path: string): string => path.replace(/\/\d+(?=\/|$)/g, '/:id')
+/** `/gatex/team/teams/12/members` -> `/gatex/team/teams/:id/members`; an audit fingerprint (hex) -> `:fp`. */
+const normalisePath = (path: string): string => path.replace(/\/\d+(?=\/|$)/g, '/:id').replace(/(\/usage-audit\/allowlist\/)[^/]+$/, '$1:fp')
 
 /** `fail()` of httpapi/errors.go: a 202 GATEX_PROJECTION_PENDING is a success with `code` 0, `reason` and data. */
 export function pendingBody(data: unknown = {}): Record<string, unknown> {
@@ -614,6 +621,7 @@ export function resetMockState(): void {
   resetUserData()
   resetTeamData()
   resetAdminData()
+  resetAuditData()
   resetAccountsData()
   resetCatalogData()
   resetModelGrantsData()

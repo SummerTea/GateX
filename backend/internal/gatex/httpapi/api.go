@@ -95,6 +95,9 @@ type Deps struct {
 	// SMTP backs GET/PUT /admin/smtp (the mail server of the 系统设置 page).
 	// Optional: without it the routes are not mounted.
 	SMTP SMTPSettings
+	// UsageAudit backs /admin/usage-audit (the token-farming audit).
+	// Optional: without it the routes are not mounted.
+	UsageAudit UsageAudit
 	// Catalog is the model catalog. Optional: without it the /admin/catalog
 	// routes are not mounted.
 	Catalog *catalog.Service
@@ -247,6 +250,20 @@ func (a *API) Register(r gin.IRouter) {
 	if a.d.SMTP != nil {
 		ad.GET("/smtp", a.getSMTP)
 		ad.PUT("/smtp", a.putSMTP)
+	}
+	if a.d.UsageAudit != nil {
+		ad.GET("/usage-audit", a.getUsageAudit)
+		ad.PUT("/usage-audit/settings", a.putUsageAuditSettings)
+		ad.POST("/usage-audit/settings/test", a.testUsageAuditModel)
+		ad.GET("/usage-audit/runs", a.listUsageAuditRuns)
+		ad.POST("/usage-audit/runs", a.createUsageAuditRun)
+		ad.GET("/usage-audit/runs/:id", a.getUsageAuditRun)
+		ad.POST("/usage-audit/runs/:id/cancel", a.cancelUsageAuditRun)
+		ad.GET("/usage-audit/runs/:id/sources", a.listUsageAuditSources)
+		ad.POST("/usage-audit/runs/:id/sources/:sid/review", a.reviewUsageAuditSource)
+		ad.GET("/usage-audit/allowlist", a.listUsageAuditAllowlist)
+		ad.PUT("/usage-audit/allowlist/:fingerprint", a.putUsageAuditAllowlist)
+		ad.DELETE("/usage-audit/allowlist/:fingerprint", a.deleteUsageAuditAllowlist)
 	}
 	ad.GET("/usage-records", a.d.Heavy, a.adminUsageRecords)
 	// Rate-limit policies and their bindings to members and API keys.

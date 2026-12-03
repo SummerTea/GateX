@@ -97,7 +97,7 @@ export default {
       failMode: '失效模式',
       failModeHint: '引擎不可用时：故障放行让请求通过，故障阻断直接拒绝。',
       piiEnabled: '启用内置 PII 检测',
-      piiEnabledHint: '关闭后手机号、身份证、银行卡、邮箱四类识别器全部跳过；密钥类不受影响。',
+      piiEnabledHint: '关闭后跳过全部内置个人隐私（PII）识别器；密钥类不受影响。',
       grading: '分级与合规联动',
       threshold: '敏感等级阈值',
       thresholdHint: '命中等级达到或超过该值时，按下方默认动作处置。',

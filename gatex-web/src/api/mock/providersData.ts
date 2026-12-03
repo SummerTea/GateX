@@ -12,7 +12,7 @@
  * Errors can be switched off (`setMockProviderErrors`), as the server does when ops logging is off or the window
  * starts before the error log retention: every rate is then null.
  */
-import { dayText, wallOf, wallToMs } from '@/utils/zoned'
+import { dayText, inputText, wallOf, wallToMs } from '@/utils/zoned'
 
 interface Account {
   id: number
@@ -96,11 +96,16 @@ function rnd(a: number, b: number): number {
 }
 const hashOf = (s: string): number => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7)
 
-/** The buckets of a window as the server keys them: `YYYY-MM-DD`, or `YYYY-MM-DD HH:00`. */
-export function bucketKeysOf(start: number, end: number, zone: string, hourly: boolean): string[] {
+/** A granularity of GateX's trends. */
+type Gran = 'day' | 'hour' | 'minute'
+
+/** The buckets of a window as the server keys them: `YYYY-MM-DD`, `YYYY-MM-DD HH:00`, or by the minute `YYYY-MM-DD HH:mm`. */
+export function bucketKeysOf(start: number, end: number, zone: string, hourly: boolean | Gran): string[] {
   const keys: string[] = []
   const w = wallOf(start, zone)
-  if (hourly) {
+  if (hourly === 'minute') {
+    for (let at = Math.floor(start / 60_000) * 60_000; at < end && keys.length < 1500; at += 60_000) keys.push(inputText(at, zone).replace('T', ' '))
+  } else if (hourly === true || hourly === 'hour') {
     for (let at = wallToMs(w.y, w.mo, w.d, w.h, 0, zone); at < end && keys.length < 200; at += 3600_000) keys.push(`${dayText(at, zone)} ${pad(wallOf(at, zone).h)}:00`)
   } else {
     for (let i = 0; i < 100; i++) {
@@ -120,14 +125,15 @@ interface Bucket {
 }
 
 /** One account's buckets. `zero`: the account is known but did not serve or fail anything. */
-function bucketsOf(model: string, a: Account, keys: string[], hourly: boolean, zero: boolean): Bucket[] {
+function bucketsOf(model: string, a: Account, keys: string[], gran: Gran, zero: boolean): Bucket[] {
   const p = profileOf(model)
-  const per = (p.perDay / (hourly ? 24 : 1)) * a.share
+  const hourly = gran !== 'day'
+  const per = (p.perDay / (gran === 'minute' ? 1440 : hourly ? 24 : 1)) * a.share
   const burstAt = Math.max(0, Math.floor(keys.length * 0.7))
   return keys.map((start, i) => {
     if (zero) return { start, requests: 0, errors: 0, ttft: null }
     const seed = a.id * 1000 + i
-    // the day has a shape: quiet at night, busy by day (hourly), a little unevenness by day (daily)
+    // the day has a shape: quiet at night, busy by day (hourly, by the minute), a little unevenness by day (daily)
     const hour = hourly ? Number(start.slice(11, 13)) : 12
     const wave = hourly ? 0.35 + 1.1 * Math.max(0, Math.sin(((hour - 6) / 24) * Math.PI * 2 * 0.5 + 0.2)) : 0.8 + 0.4 * rnd(i, hashOf(model))
     if (a.onlyFails) return { start, requests: 0, errors: rnd(seed, 3) < 0.55 ? Math.round(3 + 9 * rnd(seed, 4)) : 0, ttft: null }
@@ -200,9 +206,9 @@ function statOf(model: string, a: Account, b: Bucket[], modelTokens: number) {
 const info = () => ({ ...errorsInfo })
 
 /** The accounts of the model with their buckets (those with nothing at all are left out, as the server does). */
-function listed(model: string, keys: string[], hourly: boolean) {
+function listed(model: string, keys: string[], gran: Gran) {
   const accounts = accountsOf(model)
-  const all = accounts.map((a) => ({ a, b: bucketsOf(model, a, keys, hourly, false) }))
+  const all = accounts.map((a) => ({ a, b: bucketsOf(model, a, keys, gran, false) }))
   const tokens = (b: Bucket[]): number => {
     const p = profileOf(model)
     return b.reduce((s, x) => s + x.requests, 0) * (p.input + p.cacheCreation + p.cacheRead + p.output)
@@ -211,9 +217,9 @@ function listed(model: string, keys: string[], hourly: boolean) {
   return { all, modelTokens }
 }
 
-export function modelProviders(model: string, known: boolean, start: number, end: number, zone: string, hourly: boolean) {
-  const keys = bucketKeysOf(start, end, zone, hourly)
-  const { all, modelTokens } = listed(model, keys, hourly)
+export function modelProviders(model: string, known: boolean, start: number, end: number, zone: string, gran: Gran) {
+  const keys = bucketKeysOf(start, end, zone, gran)
+  const { all, modelTokens } = listed(model, keys, gran)
   const providers = known
     ? all
         .map(({ a, b }) => statOf(model, a, b, modelTokens))
@@ -226,7 +232,7 @@ export function modelProviders(model: string, known: boolean, start: number, end
   const ok = availableNow()
   return {
     model,
-    granularity: hourly ? 'hour' : 'day',
+    granularity: gran,
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
     buckets: keys,
@@ -243,13 +249,13 @@ export function modelProviders(model: string, known: boolean, start: number, end
 }
 
 /** The account of the model: its answer, an answer of zeros for a known account without traffic, or null for an unknown id. */
-export function providerDetail(model: string, accountId: number, known: boolean, start: number, end: number, zone: string, hourly: boolean) {
+export function providerDetail(model: string, accountId: number, known: boolean, start: number, end: number, zone: string, gran: Gran) {
   const a = accountsOf(model).find((x) => x.id === accountId)
   if (!a) return null
-  const keys = bucketKeysOf(start, end, zone, hourly)
-  const { all, modelTokens } = listed(model, keys, hourly)
+  const keys = bucketKeysOf(start, end, zone, gran)
+  const { all, modelTokens } = listed(model, keys, gran)
   const mine = all.find((x) => x.a.id === accountId)!
-  const buckets = known ? mine.b : bucketsOf(model, a, keys, hourly, true)
+  const buckets = known ? mine.b : bucketsOf(model, a, keys, gran, true)
   const provider = statOf(model, a, buckets, modelTokens)
   const p = profileOf(model)
   const sq = Math.sqrt(a.slow)
@@ -273,7 +279,7 @@ export function providerDetail(model: string, accountId: number, known: boolean,
             { chain: `${model} → ${a.upstream}-preview`, requests: requests - Math.round(requests * 0.8) }
           ]
         : [{ chain: a.upstream === model ? model : `${model} → ${a.upstream}`, requests }]
-  return { model, granularity: hourly ? 'hour' : 'day', start: new Date(start).toISOString(), end: new Date(end).toISOString(), buckets: keys, errors: info(), provider, mapping_chains: chains, trend }
+  return { model, granularity: gran, start: new Date(start).toISOString(), end: new Date(end).toISOString(), buckets: keys, errors: info(), provider, mapping_chains: chains, trend }
 }
 
 export function activeMembers(zone: string, now = Date.now()) {

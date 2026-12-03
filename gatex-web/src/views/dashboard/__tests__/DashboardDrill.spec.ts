@@ -18,8 +18,8 @@ const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
 const WIN = 'start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const value = (card: string) => text(`[data-test=drill-card-${card}] [data-test=stat-value]`)
-/** A native date field: the value, then `change` (the browser fires it once the date is whole). */
-const setDay = (el: HTMLInputElement | null, v: string) => {
+/** A native date-time field: the value, then `change` (the browser fires it once the value is whole). */
+const setField = (el: HTMLInputElement | null, v: string) => {
   setInput(el, v)
   el!.dispatchEvent(new Event('change', { bubbles: true }))
 }
@@ -134,6 +134,30 @@ describe('model page', () => {
     expect($$('[data-test=drill-trend-requests] [data-test=chart-hover]')).toHaveLength(1)
   })
 
+  it('by the minute: the three trends, the south-bound bar and the drawer trend have a point per minute, `HH:mm` on the axis; the tokens are GateX\'s usage trend', async () => {
+    const { router } = await mountModel(`/platform/dashboard/models?model=gpt-5&start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=minute`)
+    const win = { start_time: '2026-11-20T09:00', end_time: '2026-11-20T10:00', model: 'gpt-5', granularity: 'minute' }
+    expect(up('trend')).toHaveLength(0)
+    expect(gx('usage-trend')).toHaveLength(1)
+    expect(gx('usage-trend')[0].params).toMatchObject(win)
+    expect(gx('latency-trend')[0].params).toMatchObject(win)
+    await waitFor(() => gx('model-providers').length === 1)
+    expect(gx('model-providers')[0].params).toMatchObject(win)
+    expect(router.currentRoute.value.query.granularity).toBe('minute')
+    // 60 minutes; the two gpt-5 requests of 09:20 in their minute
+    expect($$('[data-test=drill-trend-requests] [data-test=chart-hover]')).toHaveLength(60)
+    const at = (m: string) => $$('[data-test=drill-trend-requests] [data-test=chart-hover]').find((e) => e.getAttribute('title')!.startsWith(`${m} ·`))!.getAttribute('title')
+    expect(at('09:20')).toBe('09:20 · 请求 2')
+    expect(at('09:21')).toBe('09:21 · 请求 0')
+    expect(text('[data-test=drill-trend-token] [data-test=chart-x-ticks]')).toMatch(/^09:00.*09:59$/)
+    // the time bar: a cell per minute (60 are not merged); the drawer's trend on the same minutes
+    await waitFor(() => $$('[data-test=south-row]').length > 0)
+    expect($$('[data-test=south-row]')[0].querySelectorAll('[data-test=time-bar-cell]')).toHaveLength(60)
+    click($$('[data-test=south-row]')[0])
+    await waitFor(() => $$('[data-test=provider-chart-ttft] [data-test=chart-hover]').length === 60)
+    expect($$('[data-test=provider-chart-ttft] [data-test=chart-hover]')[0].getAttribute('title')).toMatch(/^09:00 ·/)
+  })
+
   it('names the model and the window; the way back is the path\'s first step (no second "返回仪表盘"), with the window and not the model', async () => {
     await mountModel()
     expect(text('[data-test=drill-title]')).toBe('gpt-5')
@@ -148,15 +172,16 @@ describe('model page', () => {
 
   it('a window applied here: everything is read again, the address follows; by day reads the chart again, the figures are not read again', async () => {
     const { router } = await mountModel()
-    // the window of the address (09:00 ~ 10:00) shows its day; picking the end day applies at once
-    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20')
-    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-11-19')
+    // the window of the address (09:00 ~ 10:00) shows its hours; picking the start applies at once
+    expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-20T09:00')
+    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20T10:00')
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-11-19T00:00')
     await waitFor(() => gx('latency-summary').length === 2)
     await ready()
     // the drill-down reads no comparison: one read of each, for the window
-    expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-19T00:00', end_time: '2026-11-21T00:00' })
-    expect(gx('models')[1].params).toMatchObject({ end_time: '2026-11-21T00:00' })
-    expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', start: '2026-11-19T00:00', end: '2026-11-21T00:00', granularity: 'hour' })
+    expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-19T00:00', end_time: '2026-11-20T10:00' })
+    expect(gx('models')[1].params).toMatchObject({ end_time: '2026-11-20T10:00' })
+    expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', start: '2026-11-19T00:00', end: '2026-11-20T10:00', granularity: 'hour' })
     await pickOption('dash-granularity', '按天')
     await waitFor(() => up('trend').length === 3)
     await ready()
@@ -245,11 +270,11 @@ describe('model page', () => {
     await mountModel()
     const before = { summary: gx('latency-summary').length, trend: up('trend').length }
     // a window over 7 days cannot be hourly: the granularity falls back to day in the same move
-    // (an end day before the start day waits: it is not a window)
-    setDay($('[data-test=dash-end]') as HTMLInputElement, '2026-10-31')
+    // (an end before the start waits: it is not a window)
+    setField($('[data-test=dash-end]') as HTMLInputElement, '2026-10-31T00:00')
     await flushPromises()
     expect(gx('latency-summary')).toHaveLength(before.summary)
-    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-10-01')
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-10-01T00:00')
     await waitFor(() => gx('latency-summary').length === before.summary + 1)
     await ready()
     expect(up('trend').length).toBe(before.trend + 1)
@@ -320,6 +345,15 @@ describe('user page', () => {
     expect(up('trend').map((c) => c.params.api_key_id)).toEqual([12])
     expect(gx('models')[0].params.api_key_id).toBeUndefined()
     expect(value('requests')).toBe('2')
+  })
+
+  it('by the minute the user and the key narrow GateX\'s usage trend as they narrow upstream\'s', async () => {
+    await mountUser('/platform/dashboard/users/1002?start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=minute&key=12')
+    expect(up('trend')).toHaveLength(0)
+    expect(gx('usage-trend')[0].params).toMatchObject({ user_id: 1002, api_key_id: 12, granularity: 'minute', start_time: '2026-11-20T09:00', end_time: '2026-11-20T10:00' })
+    // key 12 is Alice's haiku row at 09:20: one request in that minute
+    const at = (m: string) => $$('[data-test=drill-trend-requests] [data-test=chart-hover]').find((e) => e.getAttribute('title')!.startsWith(`${m} ·`))!.getAttribute('title')
+    expect(at('09:20')).toBe('09:20 · 请求 1')
   })
 
   it('the key list fails: its error and retry, the rest of the page is there', async () => {

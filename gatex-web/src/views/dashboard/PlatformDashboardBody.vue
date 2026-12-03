@@ -37,7 +37,7 @@ import { Page } from '@/components/house'
 import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, gatexWindow, hourlyAllowed, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, fitGranularity, gatexWindow, granularityFromQuery, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
@@ -65,7 +65,8 @@ const router = useRouter()
 
 const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? '')).trim()
 const range = ref<DashRange>(rangeFromQuery(route.query))
-const granularity = ref<Granularity>(first(route.query.granularity) !== 'day' && hourlyAllowed(range.value) ? 'hour' : 'day')
+// The address's granularity where the window allows it; else the window's default (minutes up to 6 hours, hours up to 7 days).
+const granularity = ref<Granularity>(granularityFromQuery(route.query.granularity, range.value))
 const model = ref(first(route.query.model))
 // `sort_by` as AIStack names it; the old `sort` is still read.
 const wantedSort = first(route.query.sort_by) || first(route.query.sort)
@@ -182,8 +183,9 @@ watch(sort, () => {
 })
 onBeforeUnmount(() => [...panels(), prevModels, prevSummary].forEach((p) => (p as Loaded<unknown>).controller?.abort()))
 
+/** A window the granularity cannot be read for (minutes past 24 hours, hours past 7 days) takes the window's default. */
 function onRange(r: DashRange): void {
-  if (!hourlyAllowed(r)) granularity.value = 'day'
+  granularity.value = fitGranularity(granularity.value, r)
   range.value = r
 }
 /** Empties a cache but keeps one answer: the comparison window, which lies in the past and cannot have changed. */
@@ -211,13 +213,13 @@ function refresh(): void {
 
 /** The figures of the window: the sum of the model split (a chosen model: its row). */
 const totals = computed<PanelView<TokenTotals>>(() => ({ loading: models.loading, error: models.error, data: models.data ? sumModels(models.data, model.value) : null }))
-const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? []) : null))
+const rowsOf = computed<TrendRow[] | null>(() => (trend.data ? trendRows(bucketKeys(range.value, granularity.value), windowTrend(trend.data, range.value), latTrend.data?.buckets ?? [], granularity.value) : null))
 const trendView = computed<PanelView<TrendRow[]>>(() => ({ loading: trend.loading, error: trend.error, data: rowsOf.value }))
 /** The first-token chart's rows: GateX's latency trend alone on the window's grid (upstream's tokens play no part). */
 const latView = computed<PanelView<TrendRow[]>>(() => ({
   loading: latTrend.loading,
   error: latTrend.error,
-  data: latTrend.data ? trendRows(bucketKeys(range.value, granularity.value), [], latTrend.data.buckets) : null
+  data: latTrend.data ? trendRows(bucketKeys(range.value, granularity.value), [], latTrend.data.buckets, granularity.value) : null
 }))
 /** The comparison of the range cards: what the previous window read, and how to name it. Failed or still reading: no hint. */
 const previous = computed<{ tokens: TokenTotals | null; latency: LatencySummary | null; label: PreviousWindow['label'] }>(() => ({

@@ -10,7 +10,7 @@
 import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard'
 import type { ResolvedNativeUser } from '@/api/admin'
 import type { LatencyBucket, LatencyStats, RankedUser, ThroughputStats } from '@/api/dashboardAdmin'
-import { bucketLabel } from './dashboardRange'
+import { bucketLabel, bucketLabels, type Granularity } from './dashboardRange'
 
 export interface TokenTotals {
   requests: number
@@ -98,13 +98,15 @@ export interface TrendRow {
 
 /**
  * The grid of the window with upstream's tokens and GateX's latency laid on it, by bucket key (both use the same
- * key, `YYYY-MM-DD` or `YYYY-MM-DD HH:00`). A key the grid does not have is dropped; a bucket neither side has is
- * an empty one (zero tokens, no latency), so the axis is the whole window.
+ * key, `YYYY-MM-DD`, `YYYY-MM-DD HH:00` or `YYYY-MM-DD HH:mm`). A key the grid does not have is dropped; a bucket
+ * neither side has is an empty one (zero tokens, no latency), so the axis is the whole window. With the granularity a
+ * minute is labelled `14:05` (`11-20 14:05` when the window spans days), see `bucketLabels`.
  */
-export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: LatencyBucket[]): TrendRow[] {
+export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: LatencyBucket[], granularity?: Granularity): TrendRow[] {
   const tokens = new Map(trend.map((p) => [p.date, p]))
   const lat = new Map(latency.map((b) => [b.date, b]))
-  return keys.map((key) => {
+  const labels = granularity ? bucketLabels(keys, granularity) : keys.map((k) => bucketLabel(k))
+  return keys.map((key, i) => {
     const p = tokens.get(key)
     const l = lat.get(key)
     const input = n(p?.input_tokens)
@@ -119,7 +121,7 @@ export function trendRows(keys: string[], trend: PlatformTrendPoint[], latency: 
     const ofSamples = (v: number | null | undefined): number | null => (samples > 0 && typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
     return {
       key,
-      label: bucketLabel(key),
+      label: labels[i],
       requests: n(p?.requests),
       input,
       output,

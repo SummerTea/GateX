@@ -84,7 +84,7 @@ import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact, formatNumber } from '@/components/house'
 import { loaded } from '@/views/platform/ops/loaded'
 import { DASH, msText, rateText } from '../dashboardMetrics'
-import { gatexWindow, rangeText, type DashRange, type Granularity } from '../dashboardRange'
+import { bucketLabels, gatexWindow, rangeText, type DashRange, type Granularity } from '../dashboardRange'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
 import { errorsReasonKey, pctText, providerName, successText, TONE_CLASS, tpotMs, type BarTone } from '../southMetrics'
@@ -168,10 +168,14 @@ watch(
 )
 onBeforeUnmount(() => detail.controller?.abort())
 
-const label = (start: string): string => start.slice(5)
 const charts = computed(() => {
   const trend = detail.data?.trend ?? []
-  const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p) => ({ label: label(p.start), value: pick(p) as number })), ...extra })
+  // `11-20` / `11-20 14:00` / `14:05` (`11-20 14:05` across days), as the dashboard's own trends.
+  const labels = bucketLabels(
+    trend.map((p) => p.start),
+    detail.data?.granularity ?? props.granularity
+  )
+  const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p, i) => ({ label: labels[i], value: pick(p) as number })), ...extra })
   const out: Array<{ key: string; title: string; series: ChartSeries[]; format: (n: number) => string; tick?: (n: number) => string }> = [
     { key: 'ttft', title: 'TTFT', series: [line('p50', 'P50', (p) => p.ttft_p50), line('p90', 'P90', (p) => p.ttft_p90, { colour: 2 })], format: msText },
     { key: 'rate', title: t('dash.south.rate'), series: [line('p50', 'P50', (p) => p.output_rate_p50), line('p90', 'P90', (p) => p.output_rate_p90, { colour: 2 })], format: rateText },

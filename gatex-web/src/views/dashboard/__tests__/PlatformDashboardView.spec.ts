@@ -29,8 +29,8 @@ const WIN = { start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' }
 const PREV = { start_time: '2026-11-19T00:00', end_time: '2026-11-20T00:00' }
 /** The reads of the page's own window only. */
 const gxw = (name: string, win: { start_time: string; end_time: string } = WIN) => gx(name).filter((c) => c.params.start_time === win.start_time && c.params.end_time === win.end_time)
-/** A native date field: the value, then `change` (the browser fires it once the date is whole). */
-const setDay = (el: HTMLInputElement | null, v: string) => {
+/** A native date-time field: the value, then `change` (the browser fires it once the value is whole). */
+const setField = (el: HTMLInputElement | null, v: string) => {
   setInput(el, v)
   el!.dispatchEvent(new Event('change', { bubbles: true }))
 }
@@ -212,13 +212,29 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(text('[data-test=dash-requests]')).toBe('15')
   })
 
-  it('no window in the address: today so far (AIStack opens on 今日), by hour, 今日 pressed, named in the address', async () => {
-    const { router } = await mount('/platform/dashboard')
-    expect(router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'hour' })
-    expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
-    const a = gx('latency-summary')[0].params
-    expect(String(a.start_time)).toMatch(/T00:00$/)
-    expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBeGreaterThanOrEqual(60_000)
+  it('no window in the address: today so far (AIStack opens on 今日), 今日 pressed, named in the address; by hour, by the minute while today is at most 6 hours old', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(wallToMs(2026, 11, 20, 10, 0, mockServerZone()))
+      const { router } = await mount('/platform/dashboard')
+      expect(router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'hour' })
+      expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
+      const a = gx('latency-summary')[0].params
+      expect(String(a.start_time)).toMatch(/T00:00$/)
+      expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBeGreaterThanOrEqual(60_000)
+      cleanup()
+      cap.stop()
+      // at 05:00 today is five hours: by the minute, GateX's usage trend (upstream's trend has no minutes)
+      vi.setSystemTime(wallToMs(2026, 11, 20, 5, 0, mockServerZone()))
+      const early = await mount('/platform/dashboard')
+      expect(early.router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'minute' })
+      expect(up('trend')).toHaveLength(0)
+      expect(gx('usage-trend')).toHaveLength(1)
+      expect(gx('usage-trend')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-20T05:00', granularity: 'minute' })
+      expect(gx('latency-trend')[0].params.granularity).toBe('minute')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('range=24h is the rolling last 24 hours, nothing pressed; reloading range=today reads up to now, not a frozen end', async () => {
@@ -303,11 +319,12 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
 })
 
 describe('PlatformDashboardView: the filters', () => {
-  it('the window is two days: picking one applies it at once, every block asks again (the window and its comparison), the address follows', async () => {
+  it('the window is two instants to the hour: picking one applies it at once, every block asks again (the window and its comparison), the address follows', async () => {
     const { router } = await mount()
-    expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-20')
-    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20')
-    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-11-18')
+    expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-20T00:00')
+    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-21T00:00')
+    expect($('[data-test=dash-start]')!.getAttribute('step')).toBe('3600')
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-11-18T00:00')
     await waitFor(() => gx('latency-summary').length === 4)
     await ready()
     const win = { start_time: '2026-11-18T00:00', end_time: '2026-11-21T00:00' }
@@ -320,38 +337,68 @@ describe('PlatformDashboardView: the filters', () => {
     expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-18T00:00', end: '2026-11-21T00:00' })
   })
 
-  it('a window from an address keeps its minutes until another is picked; the field shows its days', async () => {
+  it('a few hours picked by hand: the end on its hour, read by the minute (a window of another kind opens with its default), the address keeps the hours', async () => {
+    const { router } = await mount()
+    // a minute typed into the end is dropped: the picker offers whole hours
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-11-20T09:00')
+    await waitFor(() => router.currentRoute.value.query.start === '2026-11-20T09:00')
+    setField($('[data-test=dash-end]') as HTMLInputElement, '2026-11-20T12:40')
+    await waitFor(() => router.currentRoute.value.query.end === '2026-11-20T12:00')
+    await ready()
+    expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T09:00', end: '2026-11-20T12:00', granularity: 'minute' })
+    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20T12:00')
+    const win = { start_time: '2026-11-20T09:00', end_time: '2026-11-20T12:00' }
+    expect(gx('usage-trend').at(-1)!.params).toMatchObject({ ...win, granularity: 'minute' })
+    expect(gx('latency-trend').at(-1)!.params).toMatchObject({ ...win, granularity: 'minute' })
+    // three hours, the same length straight before as the comparison
+    expect(gxw('latency-summary', { start_time: '2026-11-20T06:00', end_time: '2026-11-20T09:00' })).toHaveLength(1)
+    // the minutes of the window: 180 on the axis, `HH:mm` (one day), the mock's 09:20 and 10:20 rows in theirs
+    expect(text('[data-test=dash-token-trend] [data-test=chart-x-ticks]')).toContain('09:00')
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(180)
+    expect(chartTitle('dash-token-trend', '09:20 ·')).toMatch(/^09:20 · 输入 [1-9]/)
+    expect(chartTitle('dash-token-trend', '09:21 ·')).toMatch(/^09:21 · 输入 0/)
+    // the arrow moves three hours back
+    click($('[data-test=dash-prev]'))
+    await waitFor(() => router.currentRoute.value.query.start === '2026-11-20T06:00')
+    expect(router.currentRoute.value.query).toMatchObject({ end: '2026-11-20T09:00', granularity: 'minute' })
+  })
+
+  it('a window from an address keeps its minutes until another is picked; the fields show them', async () => {
     await mount('/platform/dashboard?start=2026-11-19T08:15&end=2026-11-20T20:45&granularity=hour')
-    expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-19')
-    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20')
+    expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-19T08:15')
+    expect(($('[data-test=dash-end]') as HTMLInputElement).value).toBe('2026-11-20T20:45')
     expect(gxw('latency-summary', { start_time: '2026-11-19T08:15', end_time: '2026-11-20T20:45' })).toHaveLength(1)
     // and its comparison is the same length straight before it
     expect(gxw('latency-summary', { start_time: '2026-11-17T19:45', end_time: '2026-11-19T08:15' })).toHaveLength(1)
   })
 
-  it('an end day before the start day, or a window over 93 days, is refused with its reason and asks nothing', async () => {
+  it('an end not after the start, or a window over 93 days, is refused with its reason and asks nothing', async () => {
     await mount()
     const end = $('[data-test=dash-end]') as HTMLInputElement
-    setDay(end, '2026-11-18')
+    setField(end, '2026-11-18T00:00')
     await flushPromises()
-    expect(text('[data-test=dash-range-error]')).toBe('结束日期须不早于开始日期')
-    setDay(end, '2026-11-20')
+    expect(text('[data-test=dash-range-error]')).toBe('结束时间须晚于开始时间')
+    // the start's own hour: no window either
+    setField(end, '2026-11-20T00:30')
+    await flushPromises()
+    expect(text('[data-test=dash-range-error]')).toBe('结束时间须晚于开始时间')
+    setField(end, '2026-11-21T00:00')
     await flushPromises()
     expect($('[data-test=dash-range-error]')).toBeNull()
-    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-01-01')
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-01-01T00:00')
     await flushPromises()
     expect(text('[data-test=dash-range-error]')).toBe('时间范围不能超过 93 天')
     expect(gx('latency-summary')).toHaveLength(2)
   })
 
-  it('the quick ranges: today, yesterday, the last 7 and 30 days; the one the window is is pressed; none for another window', async () => {
+  it('the quick ranges: the last hour and 6 hours, today, yesterday, the last 7 and 30 days; the one the window is is pressed; none for another window', async () => {
     await mount()
     const presets = () => $$('[data-test=dash-presets] button').map((b) => [b.textContent!.trim(), b.getAttribute('aria-pressed')])
-    expect(presets()).toEqual([['今日', 'false'], ['昨日', 'false'], ['近 7 天', 'false'], ['近 30 天', 'false']])
+    expect(presets()).toEqual([['近 1 小时', 'false'], ['近 6 小时', 'false'], ['今日', 'false'], ['昨日', 'false'], ['近 7 天', 'false'], ['近 30 天', 'false']])
     click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => gx('latency-summary').length === 4)
     await ready()
-    expect(presets()).toEqual([['今日', 'false'], ['昨日', 'true'], ['近 7 天', 'false'], ['近 30 天', 'false']])
+    expect(presets().map((p) => p[1])).toEqual(['false', 'false', 'false', 'true', 'false', 'false'])
     const [cur, prev] = gx('latency-summary').slice(2).map((c) => c.params)
     expect(String(cur.start_time)).toMatch(/T00:00$/)
     expect(String(cur.end_time)).toMatch(/T00:00$/)
@@ -362,11 +409,44 @@ describe('PlatformDashboardView: the filters', () => {
     click($('[data-test=dash-presets] [data-value=last7d]'))
     await waitFor(() => gx('latency-summary').length === 6)
     await ready()
-    expect(presets().map((p) => p[1])).toEqual(['false', 'false', 'true', 'false'])
-    // a typed day makes it none
-    setDay($('[data-test=dash-start]') as HTMLInputElement, '2026-11-18')
+    expect(presets().map((p) => p[1])).toEqual(['false', 'false', 'false', 'false', 'true', 'false'])
+    // a typed start makes it none
+    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-11-18T00:00')
     await waitFor(() => gx('latency-summary').length === 8)
-    expect(presets().map((p) => p[1])).toEqual(['false', 'false', 'false', 'false'])
+    expect(presets().map((p) => p[1])).toEqual(['false', 'false', 'false', 'false', 'false', 'false'])
+  })
+
+  it('the last hour and 6 hours roll: named range=1h / 6h, read by the minute to now, compared with the hours straight before; refresh moves them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = wallToMs(2026, 11, 20, 10, 37, mockServerZone())
+      vi.setSystemTime(t)
+      const at = (ms: number) => localInput(new Date(ms))
+      const { router } = await mount()
+      click($('[data-test=dash-presets] [data-value=last1h]'))
+      await waitFor(() => router.currentRoute.value.query.range === '1h')
+      await ready()
+      expect(router.currentRoute.value.query).toEqual({ range: '1h', granularity: 'minute' })
+      expect(($('[data-test=dash-presets] [data-value=last1h]') as HTMLElement).getAttribute('aria-pressed')).toBe('true')
+      const win = { start_time: at(t - 3_600_000), end_time: at(t) }
+      expect(gx('usage-trend').at(-1)!.params).toMatchObject({ ...win, granularity: 'minute' })
+      expect(gxw('latency-summary', { start_time: at(t - 2 * 3_600_000), end_time: at(t - 3_600_000) })).toHaveLength(1)
+      // 60 minutes on the axis
+      expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(60)
+      click($('[data-test=dash-presets] [data-value=last6h]'))
+      await waitFor(() => router.currentRoute.value.query.range === '6h')
+      await ready()
+      expect(router.currentRoute.value.query.granularity).toBe('minute')
+      expect(gx('usage-trend').at(-1)!.params).toMatchObject({ start_time: at(t - 6 * 3_600_000), end_time: at(t) })
+      // five minutes later a refresh reads the last six hours up to then
+      vi.setSystemTime(t + 5 * 60_000)
+      click($('[data-test=dash-refresh]'))
+      await waitFor(() => gx('usage-trend').some((c) => c.params.end_time === at(t + 5 * 60_000)))
+      expect(gx('usage-trend').at(-1)!.params.start_time).toBe(at(t + 5 * 60_000 - 6 * 3_600_000))
+      expect(router.currentRoute.value.query.range).toBe('6h')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('the arrows move the window one period: back is the comparison already read (asked again nothing), on is the period after; the latest period has no way on', async () => {
@@ -412,20 +492,66 @@ describe('PlatformDashboardView: the filters', () => {
     }
   })
 
-  it('as AIStack: a day or two read by the hour, a week or a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
-    const { router } = await mount()
-    click($('[data-test=dash-presets] [data-value=last7d]'))
-    await waitFor(() => router.currentRoute.value.query.granularity === 'day')
+  it('a quick range opens with its default granularity: up to 6 hours by the minute, up to 7 days by the hour, a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(wallToMs(2026, 11, 20, 10, 0, mockServerZone()))
+      const { router } = await mount()
+      for (const [key, g] of [
+        ['last30d', 'day'],
+        ['last1h', 'minute'],
+        ['last7d', 'hour'],
+        ['last6h', 'minute'],
+        ['today', 'hour']
+      ]) {
+        click($(`[data-test=dash-presets] [data-value=${key}]`))
+        await waitFor(() => router.currentRoute.value.query.granularity === g)
+        await ready()
+      }
+      expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
+      click($('[data-test=dash-prev]'))
+      await waitFor(() => !$('[data-test=dash-presets] [aria-pressed=true]'))
+      await ready()
+      // (yesterday's window, but reached by the arrow: a custom one)
+      expect($$('[data-test=dash-presets] [aria-pressed=true]')).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('by the minute only up to 24 hours: disabled with its reason past it, and a window that grows past it falls back to its default', async () => {
+    const { router } = await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=minute')
+    expect(text('#dash-granularity')).toContain('按分钟')
+    expect(gx('usage-trend')[0].params).toMatchObject({ ...WIN, granularity: 'minute' })
+    expect(gx('latency-trend')[0].params).toMatchObject({ ...WIN, granularity: 'minute' })
+    expect(up('trend')).toHaveLength(0)
+    // 1440 minutes: one band reads the pointer instead of a column per minute; the axis is `HH:mm`
+    expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(0)
+    expect($('[data-test=dash-token-trend] [data-test=chart-hover-band]')).not.toBeNull()
+    expect(text('[data-test=dash-token-trend] [data-test=chart-x-ticks]')).toMatch(/^00:00/)
+    expect($('[data-test=dash-granularity-box]')!.getAttribute('title')).toBeNull()
+    // two days: by the minute is not allowed, the window's default (by the hour) is read, in the same round
+    setField($('[data-test=dash-end]') as HTMLInputElement, '2026-11-22T00:00')
+    await waitFor(() => router.currentRoute.value.query.end === '2026-11-22T00:00')
     await ready()
-    click($('[data-test=dash-presets] [data-value=today]'))
-    await waitFor(() => router.currentRoute.value.query.granularity === 'hour')
-    await ready()
-    expect($('[data-test=dash-presets] [aria-pressed=true]')!.textContent!.trim()).toBe('今日')
-    click($('[data-test=dash-prev]'))
-    await waitFor(() => !$('[data-test=dash-presets] [aria-pressed=true]'))
-    await ready()
-    // (yesterday's window, but reached by the arrow: a custom one)
-    expect($$('[data-test=dash-presets] [aria-pressed=true]')).toHaveLength(0)
+    expect(router.currentRoute.value.query.granularity).toBe('hour')
+    expect(up('trend').at(-1)!.params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-21', granularity: 'hour' })
+    expect(gx('usage-trend')).toHaveLength(1)
+    expect($('[data-test=dash-granularity-box]')!.getAttribute('title')).toBe('按分钟最多查看 24 小时')
+    click(document.getElementById('dash-granularity'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => [o.textContent!.trim(), o.getAttribute('aria-disabled')])).toEqual([
+      ['按分钟', 'true'],
+      ['按小时', 'false'],
+      ['按天', 'false']
+    ])
+    click(document.getElementById('dash-granularity'))
+    // an address asking for minutes over two days falls back to the window's default
+    cleanup()
+    cap.stop()
+    const again = await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-22T00:00&granularity=minute')
+    expect(again.router.currentRoute.value.query.granularity).toBe('hour')
+    expect(gx('usage-trend')).toHaveLength(0)
   })
 
   it('the granularity is a select of 按小时 / 按天; the switch re-reads the trends only, and back to a granularity already read asks nothing', async () => {

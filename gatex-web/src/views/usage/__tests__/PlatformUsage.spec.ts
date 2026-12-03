@@ -6,7 +6,7 @@ import { listPlatformUsageRecords, type UsageRecord } from '@/api/usageRecords'
 import { collectUsageRows } from '../usageExport'
 import { countVisible } from '../fitFilter'
 import { COLUMNS_STORAGE_KEYS, defaultSettings, defaultWidth, fromV2, moved, sanitise, SCOPE_COLUMNS, useColumnSettings, withLatency, type UsageColumnKey } from '../platformColumns'
-import { durationSeverity, firstTokenSeverity, outputRate, outputRateCsv, outputRateLabel } from '../usageLatency'
+import { durationSeverity, firstTokenSeverity, formatDuration, outputRate, outputRateCsv, outputRateLabel } from '../usageLatency'
 import { badBound, effectiveInstants, parseWallSeconds, platformUsageFields, wallProblem, wallSeconds, type PlatformUsageFilterValues } from '../usageFilters'
 import { billingTypeLabel, latencyLabel, memberLabel, packageLabel, traceId } from '../usageLabels'
 import { platformUsageSource } from '../usageSource'
@@ -113,8 +113,11 @@ describe('调用明细 · 全平台 (GET /gatex/admin/usage-records)', () => {
     expect(rows.every((c) => ['是', '否'].includes(c[col('流式请求')]))).toBe(true)
     expect($$('[data-test=latency-cell]').length).toBe(rows.length)
     const first = (r: Element) => r.querySelector('[data-test=latency-first]')!.textContent
-    expect(tableRows().every((r) => (cellsOf(r)[col('流式请求')] === '否' ? first(r) === '-' : /^(\d+ms|-)$/.test(first(r)!)))).toBe(true)
-    expect(tableRows().every((r) => /^\d+ms$/.test(r.querySelector('[data-test=latency-duration]')!.textContent!))).toBe(true)
+    // the figures are upstream's: 850ms, 1.25s, 2m 5s, 1h 3m
+    const DUR = String.raw`\d+ms|\d+\.\d{2}s|\d+m \d+s|\d+h \d+m`
+    expect(tableRows().every((r) => (cellsOf(r)[col('流式请求')] === '否' ? first(r) === '-' : new RegExp(`^(${DUR}|-)$`).test(first(r)!)))).toBe(true)
+    expect(tableRows().every((r) => new RegExp(`^(${DUR})$`).test(r.querySelector('[data-test=latency-duration]')!.textContent!))).toBe(true)
+    expect(tableRows().some((r) => /^\d+\.\d{2}s$/.test(r.querySelector('[data-test=latency-duration]')!.textContent!))).toBe(true)
     expect(tableRows().every((r) => /^(\d+\.\d tok\/s|—)$/.test(r.querySelector('[data-test=latency-rate]')!.textContent!))).toBe(true)
     expect(tableRows().some((r) => r.querySelector('[data-test=latency-rate]')!.textContent!.endsWith('tok/s'))).toBe(true)
     expect(tableRows().every((r) => r.querySelector('[data-test=latency-bar]') !== null)).toBe(true)
@@ -1026,6 +1029,10 @@ describe('pure helpers', () => {
       expect(outputRateLabel({ ...base, ...gone } as typeof base)).toBe('—')
       expect(outputRateCsv({ ...base, ...gone } as typeof base)).toBe('')
     }
+  })
+
+  it('durations read as upstream\'s table writes them: ms under a second, seconds with two decimals under a minute, then minutes and hours', () => {
+    expect([null, undefined, 0, 850, 999, 1000, 1250, 59_999, 60_000, 125_000, 3_599_000, 3_600_000, 3_780_000].map(formatDuration)).toEqual(['-', '-', '0ms', '850ms', '999ms', '1.00s', '1.25s', '60.00s', '1m 0s', '2m 5s', '59m 59s', '1h 0m', '1h 3m'])
   })
 
   it('the severity of the first token (10 / 30 / 60 s) and of the total time (1 / 3 / 5 min), at and around each edge', () => {

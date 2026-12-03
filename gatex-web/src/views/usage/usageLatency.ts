@@ -25,10 +25,15 @@ export const durationSeverity = (ms: number): LatencySeverity => classify(ms, DU
 /* The palette has three hues: the two middle tiers are two shades of the warning one. Whole class names, for the scanner. */
 export const LATENCY_TEXT: Record<LatencySeverity, string> = {
   good: 'text-success-600',
-  warn: 'text-warning-600',
-  slow: 'text-warning-700',
+  warn: 'text-warning-700',
+  slow: 'text-danger-700',
   critical: 'text-danger-500'
 }
+/*
+ * Text on white needs 4.5:1: success-600 6.1, warning-700 5.9, danger-700 7.7, danger-500 4.7. warning-500 (3.5) and
+ * warning-600 (4.1) fail it, so the amber tier is 700 and the "slow" tier moves to the darker red-brown, which is
+ * far enough from both amber and the critical red. The bars are graphics (3:1 is enough), so they keep the lighter ones.
+ */
 /** The bar of a call without a first token: the total time's tier alone. */
 export const LATENCY_BAR: Record<LatencySeverity, string> = {
   good: 'bg-success-500',
@@ -48,6 +53,19 @@ export const LATENCY_BAR_TO: Record<LatencySeverity, string> = {
   warn: 'to-warning-400',
   slow: 'to-warning-600',
   critical: 'to-danger-500'
+}
+
+/**
+ * A duration as upstream's table writes it (UsageTable.vue formatDuration): `850ms`, `1.25s`, `2m 5s`, `1h 3m`; `-`
+ * when there is none. For the first-token and total-time figures of the 耗时 cell only; the CSV keeps raw milliseconds.
+ */
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms == null) return '-'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 3600) return `${Math.floor(totalSec / 60)}m ${totalSec % 60}s`
+  return `${Math.floor(totalSec / 3600)}h ${Math.floor((totalSec % 3600) / 60)}m`
 }
 
 /** Request types upstream counts a rate for. */

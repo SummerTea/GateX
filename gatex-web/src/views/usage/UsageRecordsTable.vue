@@ -118,10 +118,10 @@
           ></span>
           <div class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-caption" data-field="latency">
             <span class="text-fg-muted">{{ t('usageAll.latency.firstToken') }}</span>
-            <span v-if="row.first_token_ms != null" class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[firstTokenSeverity(row.first_token_ms)]" data-test="latency-first">{{ latencyLabel(row.first_token_ms) }}</span>
+            <span v-if="row.first_token_ms != null" class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[firstTokenSeverity(row.first_token_ms)]" data-test="latency-first">{{ formatDuration(row.first_token_ms) }}</span>
             <span v-else class="text-fg-muted" data-test="latency-first">-</span>
             <span class="text-fg-muted">{{ t('usageAll.latency.duration') }}</span>
-            <span class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[durationSeverity(row.duration_ms ?? 0)]" data-test="latency-duration">{{ latencyLabel(row.duration_ms) }}</span>
+            <span class="font-mono font-medium tabular-nums" :class="LATENCY_TEXT[durationSeverity(row.duration_ms ?? 0)]" data-test="latency-duration">{{ formatDuration(row.duration_ms) }}</span>
             <span class="text-fg-muted" :title="t('usageAll.latency.rateHint')">{{ t('usageAll.latency.rate') }}</span>
             <span class="font-mono font-medium tabular-nums text-fg" data-test="latency-rate">{{ outputRateLabel(row) }}</span>
           </div>
@@ -187,8 +187,8 @@ import { GxIcon } from '@/components/icons'
 import { cacheUsage, hitRateText, usedCache, type CacheUsage } from './cacheUsage'
 import ColumnSettingsMenu from './ColumnSettingsMenu.vue'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, type ColumnSettingsApi, type UsageColumnKey } from './platformColumns'
-import { billingTypeLabel, imageParts, keyLabel, kindLabel, latencyLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId } from './usageLabels'
-import { durationSeverity, firstTokenSeverity, LATENCY_BAR, LATENCY_BAR_FROM, LATENCY_BAR_TO, LATENCY_TEXT, outputRateLabel } from './usageLatency'
+import { billingTypeLabel, imageParts, keyLabel, kindLabel, memberLabel, modeLabel, NONE, packageLabel, providerLabel, rowCost, streamLabel, traceId } from './usageLabels'
+import { durationSeverity, firstTokenSeverity, formatDuration, LATENCY_BAR, LATENCY_BAR_FROM, LATENCY_BAR_TO, LATENCY_TEXT, outputRateLabel } from './usageLatency'
 
 /**
  * The call table of every scope (AIStack's call-details table): the columns the settings show, in their order and

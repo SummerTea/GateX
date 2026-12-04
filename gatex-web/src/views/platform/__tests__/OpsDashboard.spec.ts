@@ -42,18 +42,25 @@ afterEach(() => {
 describe('运维监控: the filters', () => {
   it('platform, group and the window reach every windowed read and the URL; the switch-rate chart keeps its own five hours', async () => {
     await mount()
-    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution']) {
+    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram']) {
       expect(ops(p)[0].params).toMatchObject({ time_range: '1h' })
       expect(ops(p)[0].params.platform).toBeUndefined()
       expect(ops(p)[0].params.group_id).toBeUndefined()
     }
+    // the error distribution is GateX's error summary of the same window
+    const summary = () => cap.where('GET', '/gatex/admin/dashboard/error-summary')
+    await waitFor(() => summary().length === 1)
+    expect(summary()[0].params.platform).toBeUndefined()
+    expect(summary()[0].params.group_id).toBeUndefined()
     const first = ops('dashboard/throughput-trend')[0].params
     expect(first.time_range).toBeUndefined()
     expect(Date.parse(String(first.end_time)) - Date.parse(String(first.start_time))).toBe(5 * 3600_000)
 
     await pick('[data-test=ops-platform]', 'OpenAI')
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
-    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/error-distribution', 'dashboard/throughput-trend']) expect(ops(p).at(-1)!.params).toMatchObject({ platform: 'openai' })
+    for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/throughput-trend']) expect(ops(p).at(-1)!.params).toMatchObject({ platform: 'openai' })
+    await waitFor(() => summary().length === 2)
+    expect(summary().at(-1)!.params).toMatchObject({ platform: 'openai', granularity: 'minute' })
     expect(ops('realtime-traffic').at(-1)!.params).toMatchObject({ platform: 'openai', window: '1min' })
     expect(page.router.currentRoute.value.query.platform).toBe('openai')
 
@@ -61,6 +68,8 @@ describe('运维监控: the filters', () => {
     await pick('[data-test=ops-group]', 'OpenAI 标准')
     await waitFor(() => ops('dashboard/snapshot-v2').length === 3)
     expect(ops('dashboard/snapshot-v2').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 2 })
+    await waitFor(() => summary().length === 3)
+    expect(summary().at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 2 })
     await waitFor(() => text('[data-test=ops-requests]') === '240')
     expect(page.router.currentRoute.value.query).toMatchObject({ platform: 'openai', group_id: '2' })
 
@@ -263,8 +272,8 @@ describe('运维监控: the overview', () => {
     expect([...card.querySelectorAll('[data-test=ops-system] > section')].map((s) => s.getAttribute('data-test'))).toEqual(['ops-sys-cpu', 'ops-sys-memory', 'ops-sys-db', 'ops-sys-redis', 'ops-sys-goroutines', 'ops-sys-jobs'])
     // the diagnosis list is nowhere in the document until the info mark is opened
     expect($('[data-test=ops-diagnosis]')).toBeNull()
-    // second row: concurrency, account switches, throughput; third: latency, error distribution, error trend; then the alert events
-    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-dist', 'ops-error-trend', 'ops-alerts']
+    // second row: concurrency, account switches, throughput; third: latency, error trend; the error distribution; then the alert events
+    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-trend', 'ops-error-dist', 'ops-alerts']
     await waitFor(() => ids.every((id) => !!$(`[data-test=${id}]`)))
     const follows = ids.slice(1).map((id, i) => ($(`[data-test=${ids[i]}]`)!.compareDocumentPosition($(`[data-test=${id}]`)!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
     expect(follows).toEqual([true, true, true, true, true, true, true])

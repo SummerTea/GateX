@@ -81,24 +81,33 @@ func providerParams(c *gin.Context) (model, gran string, ok bool) {
 	return model, gran, true
 }
 
-// errorDays: start_time, end_time, timezone, optional group_id and platform.
-func (a *API) errorDays(c *gin.Context) {
+// errorSummary: start_time, end_time, timezone, granularity (queryGranularity:
+// default day, hour or minute; the range caps are the service's), and the
+// optional group_id, platform (the ops page's filters) and model (the
+// dashboard's, the raw ops_error_logs.model column).
+func (a *API) errorSummary(c *gin.Context) {
 	start, end, loc, ok := dashboardRange(c)
 	if !ok {
 		return
 	}
-	groupID, ok := queryID(c, "group_id")
+	gran, ok := queryGranularity(c)
 	if !ok {
 		return
 	}
-	platform, ok := queryText(c, "platform", 50)
-	if !ok {
+	var f usage.ErrorSummaryFilter
+	if f.GroupID, ok = queryID(c, "group_id"); !ok {
 		return
 	}
-	platform = strings.TrimSpace(platform)
-	f := usage.DashboardFilter{GroupID: groupID, Model: platform}
-	a.dashboardServe(c, dashboardKey("error-days", start, end, loc, f), func(ctx context.Context) (any, error) {
-		return a.d.Usage.ErrorDays(ctx, start, end, groupID, platform)
+	if f.Platform, ok = queryText(c, "platform", 50); !ok {
+		return
+	}
+	if f.Model, ok = queryText(c, "model", 200); !ok {
+		return
+	}
+	f.Platform, f.Model = strings.ToLower(strings.TrimSpace(f.Platform)), strings.TrimSpace(f.Model)
+	key := dashboardKey("error-summary", start, end, loc, usage.DashboardFilter{GroupID: f.GroupID, Model: f.Model}, gran, f.Platform)
+	a.dashboardServe(c, key, func(ctx context.Context) (any, error) {
+		return a.d.Usage.ErrorSummary(ctx, start, end, gran, f)
 	})
 }
 

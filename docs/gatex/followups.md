@@ -366,9 +366,9 @@ gatex:
 - 这次 `wire_gen.go` 是手工改的一行（给 `gatex.ProvideModule` 多传两个已有的依赖），原因见上文 `go generate` 的限制；下次能跑 wire 时重新生成核对一遍。
 - B10–B13 没跑 `golangci-lint`（开发机没装）。
 
-## 2026-11-25 南向供应商分布（model-providers、error-days、active-members）
+## 2026-11-25 南向供应商分布（model-providers、error-summary、active-members）
 
-仅平台管理员，Heavy 限流，30 秒缓存。代码在 `backend/internal/gatex/usage/model_providers.go`、`error_days.go`、`active_members.go`。
+仅平台管理员，Heavy 限流，30 秒缓存。代码在 `backend/internal/gatex/usage/model_providers.go`、`error_summary.go`（类别与原因在 `error_reasons.go`）、`active_members.go`。2026-12-04 起 `error-days` 换成 `error-summary`（见下文「错误分布」）。
 
 ### 失败怎么数（成功率是近似值）
 
@@ -383,7 +383,7 @@ gatex:
 
 ### 查询代价（没加索引）
 
-- 窗口上限 31 天（`GATEX_PROVIDERS_RANGE_TOO_LARGE`），因为每次对一个模型的整个窗口读一遍。`error-days` 仍是 93 天。
+- 窗口上限 31 天（`GATEX_PROVIDERS_RANGE_TOO_LARGE`），因为每次对一个模型的整个窗口读一遍。`error-summary` 仍是 93 天（按小时最多 7 天，按分钟最多 24 小时）。
 - 列表和详情各只扫一遍 `usage_logs`（一个 `MATERIALIZED` CTE，之后的聚合共用它）、一遍 `ops_error_logs`。`usage_logs` 走 `idx_usage_logs_model_created_at`；`ops_error_logs` 走 `created_at` 索引，`model` 只是过滤条件，没有索引。
 - 读事务为只读、REPEATABLE READ：同一个答案里的多条查询看同一个快照。
 
@@ -391,6 +391,24 @@ gatex:
 
 - 缓存命中率 = 缓存读取 /（输入 + 缓存创建 + 缓存读取），与仪表盘卡片一致。
 - `active-members` 的"本月"是对整月 `usage_logs` 的 `COUNT(DISTINCT user_id)`，较重，靠 Heavy 限流和 30 秒缓存。
+- 供应商分布的"已恢复"仍按"状态码 < 400 且类型 `upstream_error`"数，会把流中失败的行（见下文 `stream_failed`）也算进去；错误分布已改用 `Recovered ` 前缀，这里还没改。
+
+### 错误分布（error-summary，2026-12-04）
+
+`GET /gatex/admin/dashboard/error-summary`：全平台仪表盘和运维监控页的「错误分布」卡片共用。
+
+- 参数：`start_time`、`end_time`、`timezone`（与仪表盘其它接口相同）；`granularity` 取 `day`（缺省）、`hour` 或 `minute`，取值和窗口上限与其它趋势共用（`httpapi.queryGranularity`、`usage.granularityFormat`）：按小时最多 7 天（`GATEX_HOURLY_RANGE_TOO_LARGE`），按分钟最多 24 小时（`GATEX_MINUTE_RANGE_TOO_LARGE`），其它取值 400；可选 `group_id`、`platform`（转小写比较，同上游概览）、`model`（原始 `ops_error_logs.model`，同仪表盘的模型筛选）。
+- 返回：`total`、`sla`、`classes`（八个类别的数）、`recovered`（`total`、`upstream`、`upstream_429`、`upstream_529`）、`reasons[]`（`key`、`count`、`sla`、`codes`、`classes`，按次数降序）、`trend[]`（每个桶的 `start`、`total`、`classes`、`recovered`，桶键与其它趋势相同）、`errors`（`available`、`reason`、`retention_days`、`dropped_attempts`）。监控关闭或窗口早于保留期时 `errors.available=false`，计数为 null、列表为空，页面显示「—」和原因，不显示 0。
+- 读哪些行：窗口内全部 `ops_error_logs`，不含 `is_count_tokens`。
+- 类别（与上游概览 `repository/ops_repo_dashboard.go` 对账，集成测试 `TestErrorSummaryMatchesOpsOverview`、`TestErrorSummaryRealRows`）：
+  - 状态码 ≥ 400：业务限制 → `business_limited`；其余按 `error_owner`：`provider` 按 `COALESCE(upstream_status_code, status_code)` 分 `upstream_429`、`upstream_529`、`upstream`；`client` → `client`；`platform`、空、未知 → `platform`（同上游迁移 038）。前五类计入 SLA。
+  - 状态码 < 400：`error_message` 以 `Recovered ` 开头的上游行（只有 `logOpsRecoveredUpstream` 写这个前缀）→ `recovered`，重试后成功，不算错误；其余 `cyber_policy` 行 → `stream_blocked`；其余 → `stream_failed`（回答开始后失败：流已开始，比如排队时发过 ping，所有账号都失败、排队已满或没有可用账号时只能在流里返回错误）。
+  - 对账：概览 `business_limited` = `business_limited`；`error_sla` = 五个 SLA 类之和；`error_total` = `total` − `stream_failed` − `stream_blocked`；`upstream_excl` = `upstream` + `recovered.upstream` + `stream_failed` 的上游部分（429、529 同理）。
+  - `stream_failed` 不计入 SLA：上游按线上状态 200 记这类行，`error_sla` 只数状态码 ≥ 400 的行；处理器用 `MarkOpsStreamFailure` 标为计入的，记的是原意状态码（≥ 400），落在上面的类别里。
+- 原因：`error_reasons.go` 按类别、状态码、`error_phase`、`error_type` 和消息关键词（`error_message`、`upstream_error_message` 各取前 300 字，转小写）给每行一个原因键；页面给每个键一个中文名和一句话解释，未知键显示「其他（HTTP 码）」。`error_phase` 单独不可靠：上游对所有 `MarkOpsClientBusinessLimited` 的拒绝写 `auth`，对本地模型配置拒绝写 `routing`。
+- 状态码列：`COALESCE(upstream_status_code, status_code)`；状态码 < 400 的行只带上游的失败码，没有就显示「—」。
+- 点开错误明细（运维监控页）：按原因的状态码、所在视图（计入 SLA / 不计入 / 全部），原因只属于一个负责方时再带上负责方。上游的请求错误列表只含状态码 ≥ 400 和 `cyber_policy` 的行，所以只含 `stream_failed` 的原因不给链接。
+- 代价：消息关键词在 `CROSS JOIN LATERAL (… OFFSET 0)` 里每行转一次小写，`recovered` 和 `stream_blocked` 行不搜。1M 行 / 7 天（`GATEX_MEASURE=1` 跑 `TestMeasureErrorSummary`）：按小时 `EXPLAIN ANALYZE` 8.5 秒，接口按小时 9.3 秒、按天 8.9 秒（改前 17.8 秒，超过 15 秒截止）。查询是单线程的整窗口扫描，窗口内行数到约 150 万时接近 15 秒截止，93 天窗口在这种量级下会超时。
 
 ## 2026-11-26 上游控制台隐藏、系统设置、高级调度默认开启
 

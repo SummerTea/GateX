@@ -6,9 +6,9 @@
       <template #icon><GxIcon name="chevronLeft" /></template>
     </GxButton>
     <div class="gx-field h-ctl w-auto gap-2 px-[11px]" data-test="dash-window">
-      <input v-model="from" type="datetime-local" step="3600" :max="latest" :aria-label="t('dash.start')" class="dash-range-input" data-test="dash-start" @change="apply('start')" />
+      <input v-model="from" type="datetime-local" step="3600" :max="latest" :aria-label="t('dash.start')" class="dash-range-input" data-test="dash-start" @change="edit('start')" @blur="flush" @keydown.enter="flush" />
       <GxIcon name="arrowRight" class="shrink-0 text-ink-300" aria-hidden="true" />
-      <input v-model="to" type="datetime-local" step="3600" :max="latestEnd" :aria-label="t('dash.end')" class="dash-range-input" data-test="dash-end" @change="apply('end')" />
+      <input v-model="to" type="datetime-local" step="3600" :max="latestEnd" :aria-label="t('dash.end')" class="dash-range-input" data-test="dash-end" @change="edit('end')" @blur="flush" @keydown.enter="flush" />
     </div>
     <span :title="later ? t('dash.nextPeriod') : t('dash.latestPeriod')">
       <GxButton :disabled="!later" :aria-label="later ? t('dash.nextPeriod') : t('dash.latestPeriod')" data-test="dash-next" @click="shift(1)">
@@ -77,9 +77,35 @@ const zone = zoneNote()
 const from = ref(localInput(props.range.start))
 const to = ref(localInput(props.range.end))
 const issue = ref<'' | 'order' | 'long'>('')
+
+/**
+ * Typed in, a date-time field changes a part at a time (the day, the month, the hour), each a whole value with its own
+ * `change`: the window is applied DEBOUNCE_MS after the last one, so typing it reads once, not at every part; at once
+ * when the field is left or Enter is pressed.
+ */
+const DEBOUNCE_MS = 400
+const edited = new Set<'start' | 'end'>()
+let pending: ReturnType<typeof setTimeout> | undefined
+function edit(which: 'start' | 'end'): void {
+  edited.add(which)
+  clearTimeout(pending)
+  pending = setTimeout(flush, DEBOUNCE_MS)
+}
+function flush(): void {
+  clearTimeout(pending)
+  if (!edited.size) return
+  const which = new Set(edited)
+  edited.clear()
+  apply(which)
+}
+onBeforeUnmount(() => clearTimeout(pending))
+
 watch(
   () => props.range,
   (r) => {
+    // a window from elsewhere (a quick range, an arrow, the address) replaces what was being typed
+    clearTimeout(pending)
+    edited.clear()
     from.value = localInput(r.start)
     to.value = localInput(r.end)
     issue.value = ''
@@ -132,12 +158,12 @@ function shift(dir: -1 | 1): void {
 }
 
 /**
- * One end picked (a native field answers once its value is whole): the window, or the reason it is not one. The end
- * picked is put on its hour (the picker offers whole hours; a minute typed in is dropped); the other keeps its own, and
- * an end that ran up to now still does. Where that is the window already (a minute typed into its own hour), the
- * fields show it again: nothing is left in them that is not the window.
+ * The ends picked (`flush`): the window, or the reason it is not one. An end picked is put on its hour (the picker
+ * offers whole hours; a minute typed in is dropped); an end not picked keeps its own, and an end that ran up to now
+ * still does. Where that is the window already (a minute typed into its own hour), the fields show it again: nothing
+ * is left in them that is not the window.
  */
-function apply(which: 'start' | 'end'): void {
+function apply(which: Set<'start' | 'end'>): void {
   clock.value = Date.now()
   const s = parseLocal(from.value)
   const e = parseLocal(to.value)
@@ -146,8 +172,8 @@ function apply(which: 'start' | 'end'): void {
     return
   }
   const onHour = (d: Date): Date => new Date(startOfHour(d.getTime()))
-  const start = which === 'start' ? onHour(s) : s
-  const end = which === 'end' ? onHour(e) : props.range.open ? new Date(clock.value) : e
+  const start = which.has('start') ? onHour(s) : s
+  const end = which.has('end') ? onHour(e) : props.range.open ? new Date(clock.value) : e
   const r = fieldRange(start, end, new Date(clock.value))
   issue.value = rangeIssue(r)
   if (issue.value) return

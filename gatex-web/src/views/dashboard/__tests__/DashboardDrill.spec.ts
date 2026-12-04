@@ -19,10 +19,11 @@ const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).
 const WIN = 'start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const value = (card: string) => text(`[data-test=drill-card-${card}] [data-test=stat-value]`)
-/** A native date-time field: the value, then `change` (the browser fires it once the value is whole). */
+/** A native date-time field: the value, then `change` (the browser fires it once the value is whole), and the field left. */
 const setField = (el: HTMLInputElement | null, v: string) => {
   setInput(el, v)
   el!.dispatchEvent(new Event('change', { bubbles: true }))
+  el!.dispatchEvent(new FocusEvent('blur'))
 }
 
 /** The page has started (the zone is known) and nothing is reading. */

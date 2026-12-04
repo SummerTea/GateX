@@ -30,10 +30,15 @@ const WIN = { start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' }
 const PREV = { start_time: '2026-11-19T00:00', end_time: '2026-11-20T00:00' }
 /** The reads of the page's own window only. */
 const gxw = (name: string, win: { start_time: string; end_time: string } = WIN) => gx(name).filter((c) => c.params.start_time === win.start_time && c.params.end_time === win.end_time)
-/** A native date-time field: the value, then `change` (the browser fires it once the value is whole). */
-const setField = (el: HTMLInputElement | null, v: string) => {
+/** A native date-time field: the value, then `change` (the browser fires it once the value is whole). Applied after a pause. */
+const typeField = (el: HTMLInputElement | null, v: string) => {
   setInput(el, v)
   el!.dispatchEvent(new Event('change', { bubbles: true }))
+}
+/** The value, and the field left: applied at once. */
+const setField = (el: HTMLInputElement | null, v: string) => {
+  typeField(el, v)
+  el!.dispatchEvent(new FocusEvent('blur'))
 }
 
 /** Every block has answered: nothing is reading (the refresh button is not busy) and the data blocks show. */
@@ -365,6 +370,29 @@ describe('PlatformDashboardView: the filters', () => {
     click($('[data-test=dash-prev]'))
     await waitFor(() => router.currentRoute.value.query.start === '2026-11-20T06:00')
     expect(router.currentRoute.value.query).toMatchObject({ end: '2026-11-20T09:00', granularity: 'minute' })
+  })
+
+  it('typing a date a part at a time reads once, a moment after the last part; Enter applies at once', async () => {
+    const { router } = await mount()
+    const start = $('[data-test=dash-start]') as HTMLInputElement
+    const reads = gx('latency-summary').length
+    // the day, then the hour, then the day again: each a whole value with its own change
+    typeField(start, '2026-11-10T00:00')
+    typeField(start, '2026-11-10T06:00')
+    typeField(start, '2026-11-18T06:00')
+    await flushPromises()
+    expect(router.currentRoute.value.query.start).toBe('2026-11-20T00:00')
+    expect(gx('latency-summary')).toHaveLength(reads)
+    await waitFor(() => router.currentRoute.value.query.start === '2026-11-18T06:00')
+    await ready()
+    // one round: the window and its comparison, nothing for the parts typed before
+    expect(gx('latency-summary')).toHaveLength(reads + 2)
+    expect(gx('latency-summary').some((c) => String(c.params.start_time).startsWith('2026-11-10'))).toBe(false)
+    // Enter does not wait
+    typeField(start, '2026-11-19T00:00')
+    start.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await flushPromises()
+    expect(router.currentRoute.value.query.start).toBe('2026-11-19T00:00')
   })
 
   it('a minute typed into the hour the window already has changes nothing, and the field shows the window again', async () => {

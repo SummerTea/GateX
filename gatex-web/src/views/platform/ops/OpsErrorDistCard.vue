@@ -25,7 +25,7 @@
           <div class="text-2xl font-semibold tabular-nums text-fg" :title="why" :data-test="`ops-error-${g.key}`">{{ figure(g.count) }}</div>
           <ul v-if="totals" class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
             <li v-for="c in g.classes" :key="c.cls" class="inline-flex items-center gap-1.5" :title="t(`ops.errorClassDesc.${c.cls}`)" data-test="ops-error-class" :data-class="c.cls">
-              <span class="h-2 w-2 shrink-0 rounded-full" :class="SERIES_CLASSES[CLASS_COLOUR[c.cls]].bg" />
+              <span class="h-2 w-2 shrink-0 rounded-full" :class="CLASS_BG[c.cls]" />
               <span>{{ t(`ops.errorClass.${c.cls}`) }}</span>
               <span class="tabular-nums text-fg">{{ formatNumber(c.count) }}</span>
             </li>
@@ -38,7 +38,7 @@
       <template v-else>
         <!-- The share of each class: one bar, the same colours as the columns below. -->
         <div v-if="totals.total > 0" class="mt-4 flex h-2 overflow-hidden rounded-full bg-ink-100" role="img" :aria-label="splitText" data-test="ops-error-split">
-          <span v-for="c in split" :key="c.cls" :class="SERIES_CLASSES[CLASS_COLOUR[c.cls]].bg" :style="{ width: `${c.share * 100}%` }" :title="`${t(`ops.errorClass.${c.cls}`)} ${pct(c.share)}`" />
+          <span v-for="c in split" :key="c.cls" :class="CLASS_BG[c.cls]" :style="{ width: `${c.share * 100}%` }" :title="`${t(`ops.errorClass.${c.cls}`)} ${pct(c.share)}`" />
         </div>
         <p v-if="totals.recovered > 0" class="mt-2 text-caption text-fg-muted" :title="t('ops.errorSummary.recoveredTitle')" data-test="ops-error-recovered">{{ t('ops.errorSummary.recovered', { n: formatNumber(totals.recovered) }) }}</p>
 
@@ -53,7 +53,7 @@
             <div class="flex h-[160px] items-end gap-px border-b border-border" role="img" :aria-label="chartText" data-test="ops-error-chart">
               <div v-for="col in columns" :key="col.key" class="flex h-full min-w-0 flex-1 flex-col-reverse" :title="titleOf(col)" data-test="ops-error-bucket">
                 <div class="flex flex-col-reverse overflow-hidden rounded-t-sm" :style="{ height: `${(col.total / peak) * 100}%` }">
-                  <span v-for="p in col.parts" :key="p.cls" :class="SERIES_CLASSES[CLASS_COLOUR[p.cls]].bg" :style="{ height: `${(p.count / col.total) * 100}%` }" />
+                  <span v-for="p in col.parts" :key="p.cls" :class="CLASS_BG[p.cls]" :style="{ height: `${(p.count / col.total) * 100}%` }" />
                 </div>
               </div>
             </div>
@@ -87,7 +87,7 @@
                   <td>
                     <span class="flex flex-col gap-0.5 text-caption">
                       <span v-for="c in r.classes" :key="c" class="inline-flex items-center gap-1.5 whitespace-nowrap" :title="t(`ops.errorClassDesc.${c}`)">
-                        <span class="h-2 w-2 shrink-0 rounded-full" :class="SERIES_CLASSES[CLASS_COLOUR[c]].bg" />{{ t(`ops.errorClass.${c}`) }}
+                        <span class="h-2 w-2 shrink-0 rounded-full" :class="CLASS_BG[c]" />{{ t(`ops.errorClass.${c}`) }}
                       </span>
                     </span>
                   </td>
@@ -107,13 +107,12 @@ import { useI18n } from 'vue-i18n'
 import { ERROR_CLASSES, type ErrorClass, type ErrorReasonStat, type ErrorSummary } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
 import { GxButton, GxEmpty, GxSkeleton, GxTag } from '@/components/base'
-import { SERIES_CLASSES } from '@/components/charts/scale'
 import { formatNumber } from '@/components/house'
 import { DASH } from '@/views/dashboard/dashboardMetrics'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import type { PanelView } from '@/views/dashboard/panel'
 import { errorsReasonKey } from '@/views/dashboard/southMetrics'
-import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsOf, type Column, type OpsErrorOwner } from './errorCategories'
+import { CLASS_BG, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsOf, type Column, type OpsErrorOwner } from './errorCategories'
 
 /**
  * 错误分布 of a window (GET /gatex/admin/dashboard/error-summary), on the 全平台 dashboard and the ops page: how many

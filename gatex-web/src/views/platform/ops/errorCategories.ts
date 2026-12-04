@@ -1,5 +1,6 @@
 import { ERROR_CLASSES, type DashboardWindow, type ErrorClass, type ErrorClassCounts, type ErrorReasonStat, type ErrorSummary, type ErrorSummaryBucket } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
+import { SERIES_CLASSES } from '@/components/charts/scale'
 import { bucketLabel, type Granularity } from '@/views/dashboard/dashboardRange'
 import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
@@ -9,12 +10,25 @@ import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
  */
 export const SLA_CLASSES: readonly ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client']
 
+const series = (i: number): string => SERIES_CLASSES[i].bg
+
 /**
- * Each class keeps its colour (an index of SERIES_CLASSES) whichever others are present: the upstream's warm, the
- * platform's red, the request's blue, the business limits grey, the two inside a started stream the palette's last free
- * ones.
+ * Each class keeps its colour (a background class, the same in the legend, the share bar and the columns) whichever
+ * others are present: the upstream's warm, the platform's red, the request's blue, the business limits light grey, a
+ * stop inside a started stream light blue. A failure inside a started stream is dark grey (ink-700): the house tokens
+ * have no hue left (no violet or indigo; the greens read as success), and the shared series palette stays as it is.
+ * Provisional until the design's second pass.
  */
-export const CLASS_COLOUR: Record<ErrorClass, number> = { upstream: 3, upstream_429: 2, upstream_529: 6, platform: 7, client: 0, business_limited: 8, stream_failed: 5, stream_blocked: 4 }
+export const CLASS_BG: Record<ErrorClass, string> = {
+  upstream: series(3),
+  upstream_429: series(2),
+  upstream_529: series(6),
+  platform: series(7),
+  client: series(0),
+  business_limited: series(8),
+  stream_failed: 'bg-ink-700',
+  stream_blocked: series(4)
+}
 
 export const isSla = (c: ErrorClass): boolean => SLA_CLASSES.includes(c)
 

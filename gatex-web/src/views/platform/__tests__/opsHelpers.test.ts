@@ -3,7 +3,7 @@ import type { OpsAlertEvent, OpsErrorDetail } from '@/api/ops'
 import { lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
 import { ERROR_CLASSES, type ErrorClassCounts } from '@/api/dashboardAdmin'
 import { bucketLabel as dashBucketLabel } from '@/views/dashboard/dashboardRange'
-import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
+import { CLASS_BG, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
 import { displayModel, hasModelMapping, meaningful, payloadSections, pretty, rootCause, upstreamPreview } from '../ops/errorDetail'
 import { bucketLabel, defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery } from '../ops/opsFilters'
 import { latencyLabel } from '../ops/latency'
@@ -29,7 +29,10 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
   it('the five classes that count against the SLA come first; each class keeps its colour', () => {
     expect(SLA_CLASSES).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client'])
     expect(ERROR_CLASSES.filter((c) => !isSla(c))).toEqual(['business_limited', 'stream_failed', 'stream_blocked'])
-    expect(new Set(Object.values(CLASS_COLOUR)).size).toBe(ERROR_CLASSES.length)
+    expect(new Set(Object.values(CLASS_BG)).size).toBe(ERROR_CLASSES.length)
+    // no class is drawn in a colour that reads as success; the failure inside a stream is far from the business limits' grey
+    expect(Object.values(CLASS_BG).filter((c) => c.includes('success'))).toEqual([])
+    expect([CLASS_BG.stream_failed, CLASS_BG.business_limited]).toEqual(['bg-ink-700', 'bg-ink-400'])
   })
 
   it('the class split: only the classes with errors, in the fixed order, with their share', () => {

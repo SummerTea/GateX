@@ -195,6 +195,10 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     // a class keeps its colour wherever it is drawn: upstream red, platform light red, business-limited grey
     expect($('[data-test=ops-error-class][data-class=upstream] span')!.className).toContain('bg-danger-400')
     expect($('[data-test=ops-error-class][data-class=business_limited] span')!.className).toContain('bg-ink-400')
+    // a failure inside a started stream is dark grey in the legend, the share bar and the columns alike
+    expect($('[data-test=ops-error-class][data-class=stream_failed] span')!.className).toContain('bg-ink-700')
+    expect($$('[data-test=ops-error-split] span')[3].className).toContain('bg-ink-700')
+    expect($$('[data-test=ops-error-bucket] span').filter((s) => s.className.includes('bg-ink-700'))).toHaveLength(1)
     expect($$('[data-test=ops-error-split] span').map((s) => s.getAttribute('style'))).toEqual([3, 1, 2, 1].map((n) => `width: ${(n / 7) * 100}%;`))
     // the failures inside a started stream are not in the error list: that reason opens nothing, and says why
     const inStream = $('[data-test=ops-error-reason][data-reason=upstream_timeout]')!

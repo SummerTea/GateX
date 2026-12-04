@@ -1,6 +1,6 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★★★★★★ 12-04 九项改动（本地 main `1f91e08dc` 之前的合并，未推送、未部署；以本节为准）
+## ★★★★★★★★ 12-04 九项改动（本地 main，未推送 GitHub；12-04 17:16 应用户要求以 `bb85073f2` 部署到公网预览；以本节为准）
 
 用户 12-04 01:34 提的九项都已合入本地 main（`--no-ff`，每个切片先在分支上过独立评审、修复、复验）：
 
@@ -13,7 +13,9 @@
 | 5 | 并发 / 排队下钻 平台 → 分组 → 目录模型 → Provider；`GET /gatex/admin/catalog/serving`；live 带分组（`/dashboard/live?group_id=&latency=0`） | `wip/ops-conc-models` |
 | 9 | 模型目录「映射」（老网关名 → 标准模型）：迁移 `gatex_0024_model_aliases.sql`、广场两层显示与「标准/兼容」筛选、调用明细按标准模型含映射调用；两轮安全评审后的修法见 `models-catalog-design.md` §2a | `wip/catalog-alias` |
 
-**部署前必须做（用户点名后才推送/部署）**：
+**预览部署（已做，12-04 17:16）**：备份 `/opt/gatex-preview/backup-d51c55e22-20261204.dump`；部署前目录 3 个模型都是 access=all，收紧的变体规则不剔除任何模型；部署后 0024 已应用、`applied_rev = desired_rev = 11`、无 `last_error`，真实流量照常成功。
+
+**以后再部署到别的库时，部署前必须做**：
 1. 预览库先 `pg_dump`（有迁移 0024）。
 2. 用只读扫描确认冲突规则收紧后没有模型会被撤下：`cd backend && GATEX_SCAN_DATABASE_URL='postgres://…/库名?sslmode=disable' go test -tags gatexscan -count=1 -run TestScanVariantConflicts -v ./internal/gatex/catalog/`（本地预览副本 11-30 快照已 PASS）。
 3. 0024 合入 main 后不能再改；跑过分支早期版本 0024 的本地实证库（`gatex_alias_proof*`）不能再用。

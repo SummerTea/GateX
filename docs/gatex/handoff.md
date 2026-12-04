@@ -1,6 +1,30 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
-## ★★★★★★★ 12-02 / 12-03（云端会话，以本节为准）
+## ★★★★★★★★ 12-04 九项改动（本地 main `1f91e08dc` 之前的合并，未推送、未部署；以本节为准）
+
+用户 12-04 01:34 提的九项都已合入本地 main（`--no-ff`，每个切片先在分支上过独立评审、修复、复验）：
+
+| 项 | 内容 | 分支 |
+|---|---|---|
+| 1 | 错误分布卡（仪表盘与运维页共用）：七类互斥 + 「回答开始后失败」、白话原因、429/529 单列、对账上游概览；接口 `GET /gatex/admin/dashboard/error-summary`（删了 error-days） | `wip/error-reasons` |
+| 2 | 仪表盘窗口精确到小时（近 1 / 6 小时、起止到整点），粒度 分钟 / 小时 / 天（分钟 ≤24h，小时 ≤7 天）；GateX 自己的 `usage-trend`；南向时间条服务端合并（`bar_cells`） | `wip/dash-minute` |
+| 3、8 | 实时在途重做、滚动空白修复（第一阶段）；第二阶段整页排版（发丝线分格、筛选条吸顶、错误配色定稿），见 `docs/gatex/design/dashboard-ops-visual.md` 第 8 节 | `wip/design-live`、`wip/design-polish` |
+| 4、6、7 | 恢复「总 Token 与 TTFT」、上游切换改名、调用明细耗时合并列 + 输出速率 | `wip/dash-misc` |
+| 5 | 并发 / 排队下钻 平台 → 分组 → 目录模型 → Provider；`GET /gatex/admin/catalog/serving`；live 带分组（`/dashboard/live?group_id=&latency=0`） | `wip/ops-conc-models` |
+| 9 | 模型目录「映射」（老网关名 → 标准模型）：迁移 `gatex_0024_model_aliases.sql`、广场两层显示与「标准/兼容」筛选、调用明细按标准模型含映射调用；两轮安全评审后的修法见 `models-catalog-design.md` §2a | `wip/catalog-alias` |
+
+**部署前必须做（用户点名后才推送/部署）**：
+1. 预览库先 `pg_dump`（有迁移 0024）。
+2. 用只读扫描确认冲突规则收紧后没有模型会被撤下：`cd backend && GATEX_SCAN_DATABASE_URL='postgres://…/库名?sslmode=disable' go test -tags gatexscan -count=1 -run TestScanVariantConflicts -v ./internal/gatex/catalog/`（本地预览副本 11-30 快照已 PASS）。
+3. 0024 合入 main 后不能再改；跑过分支早期版本 0024 的本地实证库（`gatex_alias_proof*`）不能再用。
+
+**行为变化要告诉使用方**：公共分组上没登记的写法（大小写不同、`-thinking`、推理强度后缀、Claude 短名对带日期编码）一律 404 `model_not_found`（以前多为 503/400，同样调不通）；需要的写法由管理员登记成映射。公共分组不再接受 `/antigravity/*` 和 `/v1beta/cachedContents*`。
+
+**遗留（已记 followups）**：运维页筛选栏选了平台后分组下拉不列 gatex-public；`model_providers.go` 的「已恢复」计数仍含流内失败；映射状态在路由写到一半失败时显示「生效中」（调用已失败即关闭）；多副本定价缓存毫秒级滞后；下钻页没单独排版。
+
+**工作方式变化**：12-04 16:14 用户说「不要开 subagent 了，这轮做完后全部由你来接管」——之后不再派子代理，主会话自己实现、评审、验证。
+
+## ★★★★★★★ 12-02 / 12-03（云端会话）
 
 - **12-03 审计结果自动清理**（已按用户要求以 `--no-ff` 合入 main）：审计设置加「审计记录保留」（`keep_days`，默认 365）和「请求号保留」（`keep_request_days`，默认 90，≤ 前者），按任务时间范围的结束算；worker 每小时（`cleanEvery`，调用日志关闭时也跑）先分批删过期任务的请求号并记 `requests_purged_at`（迁移 `gatex_0020_audit_cleanup.sql`），再删过期且请求号已删完的任务（来源级联删除）；排队中/进行中不删。写设置时不带这两项则保留原值（旧前端不会把它们清零）。结果抽屉在请求号已清理时说明、不再给调用明细链接。
 - **12-03 调用明细按审计结论筛选**（已按用户要求以 `--no-ff` 合入 main）：审计时把候选来源的全部请求号存进 `gatex_audit_requests`（迁移 `gatex_0019_audit_requests.sql`，`client:` 形式）；`GET /admin/usage-records` 加 `audit_verdict=farming|suspicious|flagged`（时间范围内任何一次审计判为该结论、未标已知业务的来源的调用，按 request_id 半连接，计划仍走 created_at 索引）；前台调用明细「审计结论」筛选（地址参数 `audit`），审计结果抽屉加「在调用明细中查看刷量和可疑来源的全部调用」。请求号表没有自动清理，见 `audit-tokenmaxxing.md` 第 6 节。

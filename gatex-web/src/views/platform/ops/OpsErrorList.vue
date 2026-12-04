@@ -92,6 +92,8 @@ const props = defineProps<{
   openCodes: number[] | null
   /** The view the list opens at (a reason whose errors do not count against the SLA: 不计入 SLA); 计入 SLA by default. */
   openView?: OpsErrorView
+  /** The owner the list opens at (a reason whose errors are all on one); every owner by default. */
+  openOwner?: string
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'update:kind', k: OpsErrorKind): void; (e: 'openDetail', id: number): void; (e: 'refused'): void }>()
 const { t } = useI18n()
@@ -188,12 +190,12 @@ function onSort(by: string, order: 'asc' | 'desc'): void {
   void reload(1)
 }
 
-/** Back to what the list opens at: the SLA view (or the one it was opened at), no search, no phase or owner. */
+/** Back to what the list opens at: the SLA view, every owner (or the ones it was opened at), no search, no phase. */
 function reset(): void {
   search.value = ''
   status.value = ''
   phase.value = ''
-  owner.value = ''
+  owner.value = props.kind === 'request' ? (props.openOwner ?? '') : ''
   view.value = props.openView ?? 'errors'
   codes.value = props.openCodes?.length ? [...props.openCodes] : null
   sort.value = { by: 'created_at', order: 'desc' }
@@ -207,7 +209,7 @@ function clearCodes(): void {
 // Opening starts from the defaults (and the codes it was opened at), and so does the other kind of list: one
 // read for the one change; the window, the platform and the group change the list under it (below).
 watch(
-  () => [props.show, props.openCodes, props.kind, props.openView] as const,
+  () => [props.show, props.openCodes, props.kind, props.openView, props.openOwner] as const,
   ([open]) => {
     if (!open) return
     items.value = []

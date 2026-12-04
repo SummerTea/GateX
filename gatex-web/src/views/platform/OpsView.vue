@@ -89,13 +89,13 @@
       </div>
 
       <!-- Which errors: by class and reason, an hour a column; a reason opens the list at its status codes. -->
-      <OpsErrorDistCard :state="dist" :stale="staleOf(dist, stale)" selectable @open="(at) => openErrors('request', at.codes, at.view)" @retry="loadDist" />
+      <OpsErrorDistCard :state="dist" :stale="staleOf(dist, stale)" selectable @open="(at) => openErrors('request', at.codes, at.view, at.owner)" @retry="loadDist" />
 
       <OpsAlertEvents v-if="ready" :refresh-token="refreshToken" @refused="refused = true" @configure="alertSettings = true" />
     </template>
 
     <template v-if="!disabled">
-      <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" :open-view="errors.view" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
+      <OpsErrorList :show="errors.open" :kind="errors.kind" :filters="filters" :open-codes="errors.codes" :open-view="errors.view" :open-owner="errors.owner" @close="errors.open = false" @update:kind="(k) => (errors.kind = k)" @open-detail="(id) => openDetail(errors.kind, id)" @refused="refused = true" />
       <OpsRequestList :show="requests.open" :open="requests.preset" :filters="filters" @close="requests.open = false" @open-error="(id) => openDetail('request', id)" @refused="refused = true" />
       <OpsErrorDetailDrawer :show="detail.open" :kind="detail.kind" :id="detail.id" @close="detail.open = false" @refused="refused = true" />
       <OpsAlertSettings :show="alertSettings" :groups="groups" @close="alertSettings = false" />
@@ -410,12 +410,12 @@ function setRealtimeWindow(w: OpsRealtimeWindow): void {
 onBeforeUnmount(() => sources().forEach((s) => s.controller?.abort()))
 
 /* ---- the lists behind the figures ---- */
-const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null; view: OpsErrorView }>({ open: false, kind: 'request', codes: null, view: 'errors' })
+const errors = reactive<{ open: boolean; kind: OpsErrorKind; codes: number[] | null; view: OpsErrorView; owner: string }>({ open: false, kind: 'request', codes: null, view: 'errors', owner: '' })
 const requests = reactive<{ open: boolean; preset: RequestPreset }>({ open: false, preset: 'all' })
 const detail = reactive<{ open: boolean; kind: OpsErrorKind; id: number | null }>({ open: false, kind: 'request', id: null })
 
-function openErrors(kind: OpsErrorKind, codes: number[] | null = null, view: OpsErrorView = 'errors'): void {
-  Object.assign(errors, { open: true, kind, codes, view })
+function openErrors(kind: OpsErrorKind, codes: number[] | null = null, view: OpsErrorView = 'errors', owner = ''): void {
+  Object.assign(errors, { open: true, kind, codes, view, owner })
 }
 function openRequests(preset: RequestPreset): void {
   Object.assign(requests, { open: true, preset })

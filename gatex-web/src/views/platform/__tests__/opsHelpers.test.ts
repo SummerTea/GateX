@@ -42,12 +42,22 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
   })
 
   it('a reason opens the list at its codes, in the view its listed errors are in; one of failures inside a stream only, nowhere', () => {
-    expect(listOf({ codes: [502, 500], count: 4, sla: 4, classes: counts({ upstream: 4 }) })).toEqual({ codes: [502, 500], view: 'errors' })
+    expect(listOf({ codes: [502, 500], count: 4, sla: 4, classes: counts({ upstream: 4 }) })).toEqual({ codes: [502, 500], view: 'errors', owner: 'provider' })
     expect(listOf({ codes: [429], count: 4, sla: 0, classes: counts({ business_limited: 4 }) })).toEqual({ codes: [429], view: 'excluded' })
     expect(listOf({ codes: [503], count: 4, sla: 1, classes: counts({ platform: 1, business_limited: 3 }) })).toEqual({ codes: [503], view: 'all' })
-    // the failures inside a started stream are not in the list: the rest decide the view
-    expect(listOf({ codes: [500], count: 5, sla: 4, classes: counts({ upstream: 4, stream_failed: 1 }) })).toEqual({ codes: [500], view: 'errors' })
+    // the failures inside a started stream are not in the list: the rest decide the view and the owner
+    expect(listOf({ codes: [500], count: 5, sla: 4, classes: counts({ upstream: 4, stream_failed: 1 }) })).toEqual({ codes: [500], view: 'errors', owner: 'provider' })
     expect(listOf({ codes: [500], count: 2, sla: 0, classes: counts({ stream_failed: 2 }) })).toBeNull()
+  })
+
+  it('a reason whose listed errors are all on one owner opens the list at it: 上游 provider, 平台 platform, 请求 client', () => {
+    const of = (o: Partial<ErrorClassCounts>) => listOf({ codes: [400], count: 9, sla: 9, classes: counts(o) })?.owner
+    expect(of({ upstream: 1, upstream_429: 2, upstream_529: 3 })).toBe('provider')
+    expect(of({ platform: 2 })).toBe('platform')
+    expect(of({ client: 2 })).toBe('client')
+    expect(of({ upstream: 1, platform: 1 })).toBeUndefined()
+    expect(of({ client: 1, business_limited: 1 })).toBeUndefined()
+    expect(of({ stream_blocked: 1 })).toBeUndefined()
   })
 
   it('a column a bucket, split by class in the fixed order, labelled like every trend of the dashboard (bucketLabel)', () => {

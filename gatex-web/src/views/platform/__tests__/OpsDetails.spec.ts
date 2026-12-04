@@ -205,20 +205,22 @@ describe('运维监控: 错误分布 and 错误明细', () => {
     await flushPromises()
     expect(ops('request-errors')).toHaveLength(asked)
 
-    // every error of the reason counts against the SLA: 计入 SLA
+    // every error of the reason counts against the SLA: 计入 SLA; all are the upstream's: its owner
     openReason('upstream_server_error')
     await waitFor(() => errorRows().length === 3)
     expect(text('[data-test=ops-errors-codes]')).toContain('状态码：502')
-    expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '502', view: 'errors' })
-    // none does: 不计入 SLA (the business-limited 429 of the mock)
+    expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '502', view: 'errors', error_owner: 'provider' })
+    // none does: 不计入 SLA (the business-limited 429 of the mock), of no one owner
     openReason('user_limit')
     await waitFor(() => ops('request-errors').at(-1)!.params.view === 'excluded' && errorRows().length === 1)
     expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '429', view: 'excluded' })
+    expect(ops('request-errors').at(-1)!.params.error_owner).toBeUndefined()
     expect(errorRows()[0].textContent).toContain('429')
     // some do: 全部
     openReason('no_available_account')
     await waitFor(() => ops('request-errors').at(-1)!.params.view === 'all')
     expect(ops('request-errors').at(-1)!.params).toMatchObject({ status_codes: '503' })
+    expect(ops('request-errors').at(-1)!.params.error_owner).toBeUndefined()
 
     openReason('upstream_server_error')
     await waitFor(() => ops('request-errors').at(-1)!.params.status_codes === '502' && errorRows().length === 3)

@@ -113,7 +113,7 @@ import { DASH } from '@/views/dashboard/dashboardMetrics'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import type { PanelView } from '@/views/dashboard/panel'
 import { errorsReasonKey } from '@/views/dashboard/southMetrics'
-import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsOf, type Column } from './errorCategories'
+import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsOf, type Column, type OpsErrorOwner } from './errorCategories'
 
 /**
  * 错误分布 of a window (GET /gatex/admin/dashboard/error-summary), on the 全平台 dashboard and the ops page: how many
@@ -122,7 +122,8 @@ import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsO
  * Where the error log cannot be trusted for the window the figures are a dash and the card says why.
  *
  * `selectable` (the ops page): 全部错误请求 and each reason open the error list, a reason at its status codes in
- * the view its errors are in (one whose errors all failed inside a started stream is not in the list: no link).
+ * the view its errors are in, and at their owner when they have one (one whose errors all failed inside a started
+ * stream is not in the list: no link).
  */
 const props = withDefaults(
   defineProps<{
@@ -135,7 +136,7 @@ const props = withDefaults(
   }>(),
   { stale: '', selectable: false, scope: '' }
 )
-const emit = defineEmits<{ (e: 'open', at: { codes: number[] | null; view?: OpsErrorView }): void; (e: 'retry'): void }>()
+const emit = defineEmits<{ (e: 'open', at: { codes: number[] | null; view?: OpsErrorView; owner?: OpsErrorOwner }): void; (e: 'retry'): void }>()
 const { t, te } = useI18n()
 
 const data = computed(() => props.state.data)

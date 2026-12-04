@@ -32,17 +32,24 @@ export function classRows(classes: ErrorClassCounts | null | undefined): ClassRo
   return ERROR_CLASSES.filter((c) => num(classes[c]) > 0).map((cls) => ({ cls, count: num(classes[cls]), share: total > 0 ? num(classes[cls]) / total : 0 }))
 }
 
+/** Whom every error of a class is on (the error list's owner); the business limits and the stream stops have several. */
+const CLASS_OWNER: Partial<Record<ErrorClass, OpsErrorOwner>> = { upstream: 'provider', upstream_429: 'provider', upstream_529: 'provider', platform: 'platform', client: 'client' }
+export type OpsErrorOwner = 'provider' | 'platform' | 'client'
+
 /**
  * What the error list opens at for a reason: its status codes, in the view its listed errors are in (all of them count
- * against the SLA: 计入 SLA; none: 不计入 SLA; some: 全部). The list filters on the codes alone, so it can hold other
- * reasons of the same code too. The failures inside a started stream (`stream_failed`, HTTP 200) are not in the list:
- * a reason of only those opens nothing (null).
+ * against the SLA: 计入 SLA; none: 不计入 SLA; some: 全部), and their owner when they all have the one (上游 → provider,
+ * 平台 → platform, 请求 → client). The list filters on the codes and the owner alone, so it can hold other reasons of
+ * the same code too. The failures inside a started stream (`stream_failed`, HTTP 200) are not in the list: a reason of
+ * only those opens nothing (null).
  */
-export function listOf(r: Pick<ErrorReasonStat, 'codes' | 'count' | 'sla' | 'classes'>): { codes: number[]; view: OpsErrorView } | null {
+export function listOf(r: Pick<ErrorReasonStat, 'codes' | 'count' | 'sla' | 'classes'>): { codes: number[]; view: OpsErrorView; owner?: OpsErrorOwner } | null {
   const listed = r.count - num(r.classes?.stream_failed)
   if (listed <= 0) return null
   const view: OpsErrorView = r.sla >= listed ? 'errors' : r.sla <= 0 ? 'excluded' : 'all'
-  return { codes: [...r.codes], view }
+  const owners = new Set(ERROR_CLASSES.filter((c) => c !== 'stream_failed' && num(r.classes?.[c]) > 0).map((c) => CLASS_OWNER[c]))
+  const [owner] = owners
+  return { codes: [...r.codes], view, ...(owners.size === 1 && owner ? { owner } : {}) }
 }
 
 export interface Column {

@@ -12,7 +12,7 @@ import { wallToMs } from '@/utils/zoned'
 import { localInput } from '../dashboardRange'
 import { onWall } from './wallParams'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
-import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, btn, captureRequests, click, mountView, pickOption, pickSegment, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -23,6 +23,8 @@ const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter
 const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).map(onWall)
 const DAY = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
+/** The granularity the switch shows as picked. */
+const granularity = () => text('[data-test=dash-granularity] button[aria-pressed=true]')
 const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''
 const compact = (n: number) => (n >= 1000 ? `${(Math.round(n / 100) / 10).toString().replace(/\.0$/, '')}K` : String(Math.round(n)))
 const WIN = { start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' }
@@ -110,7 +112,7 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(before(`${card} [data-test=dash-requests]`, `${card} [data-test=dash-token-parts]`)).toBe(true)
     // the two figures are the same size (one wrapper sets it)
     expect($(`${card} [data-test=dash-total]`)!.parentElement).toBe($(`${card} [data-test=dash-requests]`)!.parentElement)
-    expect($(`${card} [data-test=dash-total]`)!.parentElement!.className).toContain('text-2xl')
+    expect($(`${card} [data-test=dash-total]`)!.parentElement!.className).toContain('gx-kpi-value')
     // the parts: all the input (the cache in it) and the output, which add up to the headline; and no 合计
     const totalInput = s('input_tokens') + s('cache_read_tokens') + s('cache_creation_tokens')
     expect($$('[data-test=dash-token-parts] span').map((e) => e.textContent)).toEqual([`输入 ${compact(totalInput)}`, `输出 ${compact(s('output_tokens'))}`])
@@ -312,12 +314,9 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
   it('a window over 7 days is read by day only: by hour is disabled with its reason, an address asking for hours falls back', async () => {
     const { router } = await mount('/platform/dashboard?start=2026-10-01T00:00&end=2026-10-31T00:00&granularity=hour')
     expect(up('trend').map((c) => c.params.granularity)).toEqual(['day'])
-    expect(text('#dash-granularity')).toContain('按天')
+    expect(granularity()).toBe('按天')
     expect($('[data-test=dash-granularity-box]')!.getAttribute('title')).toContain('按小时最多查看 7 天')
-    click(document.getElementById('dash-granularity'))
-    await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').find((o) => o.textContent!.includes('按小时'))!.getAttribute('aria-disabled')).toBe('true')
-    click(document.getElementById('dash-granularity'))
+    expect(($$('[data-test=dash-granularity] button').find((o) => o.textContent!.includes('按小时')) as HTMLButtonElement).disabled).toBe(true)
     expect(router.currentRoute.value.query.granularity).toBe('day')
     expect(gx('latency-trend')[0].params.granularity).toBe('day')
   })
@@ -576,7 +575,7 @@ describe('PlatformDashboardView: the filters', () => {
 
   it('by the minute only up to 24 hours: disabled with its reason past it, and a window that grows past it falls back to its default', async () => {
     const { router } = await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=minute')
-    expect(text('#dash-granularity')).toContain('按分钟')
+    expect(granularity()).toBe('按分钟')
     expect(gx('usage-trend')[0].params).toMatchObject({ ...WIN, granularity: 'minute' })
     expect(gx('latency-trend')[0].params).toMatchObject({ ...WIN, granularity: 'minute' })
     expect(up('trend')).toHaveLength(0)
@@ -593,14 +592,13 @@ describe('PlatformDashboardView: the filters', () => {
     expect(up('trend').at(-1)!.params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-21', granularity: 'hour' })
     expect(gx('usage-trend')).toHaveLength(1)
     expect($('[data-test=dash-granularity-box]')!.getAttribute('title')).toBe('按分钟最多查看 24 小时')
-    click(document.getElementById('dash-granularity'))
-    await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => [o.textContent!.trim(), o.getAttribute('aria-disabled')])).toEqual([
-      ['按分钟', 'true'],
-      ['按小时', 'false'],
-      ['按天', 'false']
+    // the three stay in their places; the one the window does not allow is off (its reason is the title above, and the group's name)
+    expect($$('[data-test=dash-granularity] button').map((o) => [o.textContent!.trim(), (o as HTMLButtonElement).disabled])).toEqual([
+      ['按分钟', true],
+      ['按小时', false],
+      ['按天', false]
     ])
-    click(document.getElementById('dash-granularity'))
+    expect($('[data-test=dash-granularity] [role=group]')!.getAttribute('aria-label')).toContain('按分钟最多查看 24 小时')
     // an address asking for minutes over two days falls back to the window's default
     cleanup()
     cap.stop()
@@ -609,17 +607,17 @@ describe('PlatformDashboardView: the filters', () => {
     expect(gx('usage-trend')).toHaveLength(0)
   })
 
-  it('the granularity is a select of 按小时 / 按天; the switch re-reads the trends only, and back to a granularity already read asks nothing', async () => {
+  it('the granularity is a switch of three; it re-reads the trends only, and back to a granularity already read asks nothing', async () => {
     const { router } = await mount()
-    expect(text('#dash-granularity')).toContain('按小时')
-    await pickOption('dash-granularity', '按天')
+    expect(granularity()).toBe('按小时')
+    await pickSegment('dash-granularity','按天')
     await waitFor(() => up('trend').length === 2 && gx('latency-trend').length === 2)
     await ready()
     expect(gx('latency-summary')).toHaveLength(2)
     expect(gx('models')).toHaveLength(2)
     expect(gx('users-ranking')).toHaveLength(1)
     expect(router.currentRoute.value.query.granularity).toBe('day')
-    await pickOption('dash-granularity', '按小时')
+    await pickSegment('dash-granularity','按小时')
     await ready()
     expect(up('trend')).toHaveLength(2)
     expect(gx('latency-trend')).toHaveLength(2)

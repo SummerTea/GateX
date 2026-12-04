@@ -1,7 +1,7 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="dash-south">
-    <div class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <h3 ref="heading" tabindex="-1" class="rounded text-body font-medium text-fg outline-none" data-test="dash-south-title">{{ t('dash.south.title') }}</h3>
+  <section class="gx-card min-w-0 p-4" data-test="dash-south">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <h3 ref="heading" tabindex="-1" class="gx-card-title rounded outline-none" data-test="dash-south-title">{{ t('dash.south.title') }}</h3>
       <div class="flex flex-wrap items-center gap-2">
         <GxSelect v-if="!fixedModel" id="dash-south-model" class="w-[220px]" :model-value="model" :options="options" :placeholder="t('team.dashboard.model')" :aria-label="t('team.dashboard.model')" :searchable="options.length > 8" data-test="dash-south-model" @update:model-value="(v) => (chosen = typeof v === 'string' ? v : '')" />
         <Segmented v-model="percentile" :options="percentileOptions" :label="t('dash.south.percentile')" data-test="dash-south-percentile" />
@@ -27,7 +27,8 @@
         <span :title="why">{{ t('dash.south.recovered') }} <span class="font-medium text-fg" data-test="dash-south-recovered">{{ state.data.model_availability.recovered === null ? DASH : formatNumber(state.data.model_availability.recovered) }}</span></span>
       </p>
       <div class="gx-table-frame overflow-x-auto">
-        <table class="gx-table min-w-[1600px]" data-test="dash-south-table">
+        <!-- Seventeen columns scroll sideways; the provider's name stays at the left edge while they do. -->
+        <table class="gx-table gx-table-compact gx-table-pin min-w-[1600px]" data-test="dash-south-table">
           <thead>
             <tr>
               <th class="text-left">{{ t('dash.south.provider') }}</th>

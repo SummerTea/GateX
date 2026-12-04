@@ -11,8 +11,7 @@
       <p v-if="unresolved" class="mb-2 text-caption text-fg-muted" data-test="dash-users-unresolved">{{ t('platform.users.resolveFailed') }}</p>
       <GxEmpty v-if="(state.data ?? []).length === 0" class="h-[160px]" data-test="dash-users-empty">{{ t('dash.users.empty') }}</GxEmpty>
       <div v-else class="gx-table-frame overflow-x-auto">
-        <!-- antd Table look (AIStack DataTable): grey 36px header, 13px rows with 14px padding -->
-        <table class="gx-table" data-test="dash-users-table">
+        <table class="gx-table gx-table-compact" data-test="dash-users-table">
           <thead>
             <tr>
               <th class="text-left">{{ t('dash.users.rank') }}</th>

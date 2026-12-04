@@ -11,7 +11,7 @@ import DashboardModelView from '../DashboardModelView.vue'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
-import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, captureRequests, click, mountView, pickOption, pickSegment, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
@@ -293,7 +293,7 @@ describe('南向 Provider 分布: the model and the window', () => {
     // the chosen model stays across the refresh
     expect(providers()[2].params.model).toBe('gpt-5')
     await ready()
-    await pickOption('dash-granularity', '按天')
+    await pickSegment('dash-granularity','按天')
     await flushPromises()
   })
 
@@ -355,7 +355,7 @@ describe('南向 Provider 分布: the model and the window', () => {
     click($('[data-test=dash-presets] [data-value=yesterday]'))
     await waitFor(() => providers().length === 2)
     expect(providers()[1].params.granularity).toBe('hour')
-    await pickOption('dash-granularity', '按天')
+    await pickSegment('dash-granularity','按天')
     await waitFor(() => providers().length === 3)
     expect(providers()[2].params.granularity).toBe('day')
     await new Promise((r) => setTimeout(r, 700))

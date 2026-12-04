@@ -9,7 +9,7 @@
         </GxTooltip>
       </template>
     </CardHeader>
-    <GxSkeleton v-if="state.loading && !state.data" height="280px" />
+    <GxSkeleton v-if="state.loading && !state.data" height="268px" />
     <PanelError v-else-if="state.error" :message="state.error" data-test="dash-token-ttft-trend-error" @retry="emit('retry')" />
     <template v-else>
       <LineChart :series="series" :height="220" :aria-label="t('dash.trend.tokenTtft')" />

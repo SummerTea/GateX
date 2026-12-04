@@ -774,6 +774,11 @@ input[type='radio'].gx-radio:disabled {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-heading);
 }
+/* 一张小卡自己的主数字（区间指标卡：一格里常有两个并排的数字，放不下最大的一档） */
+.gx-kpi-value-md {
+  font-size: var(--font-size-heading-3);
+  line-height: 32px;
+}
 /* 一张卡里最重要的那个数字 */
 .gx-kpi-value-lg {
   font-size: var(--font-size-heading-2);
@@ -1074,6 +1079,20 @@ input[type='radio'].gx-radio:disabled {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+/* 横向滚动的宽表：首列（名称）固定在左边，右侧一条发丝线与滚动的列分开 */
+.gx-table-pin > thead > tr > th:first-child,
+.gx-table-pin > tbody > tr > td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 0 var(--table-border);
+}
+.gx-table-pin > tbody > tr > td:first-child {
+  background: var(--surface);
+}
+.gx-table-pin > tbody > tr:hover > td:first-child {
+  background: var(--table-row-hover-bg);
 }
 /* 不带外框、直接放在卡片里的紧凑表：表头透明，只留表头下的一条发丝线，行与行之间不画线 */
 .gx-table-plain > thead > tr > th {

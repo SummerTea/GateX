@@ -17,7 +17,7 @@ import { bucketLabel } from '../dashboardRange'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
-import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, captureRequests, click, mountView, pickOption, pickSegment, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
@@ -65,16 +65,18 @@ afterEach(() => {
 })
 
 describe('仪表盘 · 运维面板', () => {
-  it('five panels under Top 10: the trends, the errors, then latency and alerts', async () => {
+  it('five panels: the errors first under the figures, the usage charts, then throughput, the error trend and latency on a line, the alerts, and Top 10 after', async () => {
     await mount()
     const dom = (sel: string) => $(sel)!
     for (const sel of ['[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]', '[data-test=ops-latency]', '[data-test=ops-error-dist]', '[data-test=dash-alerts]']) expect($(sel), sel).toBeTruthy()
     const after = (a: string, b: string) => !!(dom(a).compareDocumentPosition(dom(b)) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(after('[data-test=dash-users]', '[data-test=ops-throughput-trend]')).toBe(true)
+    expect(after('[data-test=dash-card-requests]', '[data-test=ops-error-dist]')).toBe(true)
+    expect(after('[data-test=ops-error-dist]', '[data-test=dash-token-trend]')).toBe(true)
+    expect(after('[data-test=dash-token-trend]', '[data-test=ops-throughput-trend]')).toBe(true)
     expect(after('[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]')).toBe(true)
-    expect(after('[data-test=ops-error-trend]', '[data-test=ops-error-dist]')).toBe(true)
-    expect(after('[data-test=ops-error-dist]', '[data-test=ops-latency]')).toBe(true)
+    expect(after('[data-test=ops-error-trend]', '[data-test=ops-latency]')).toBe(true)
     expect(after('[data-test=ops-latency]', '[data-test=dash-alerts]')).toBe(true)
+    expect(after('[data-test=dash-alerts]', '[data-test=dash-users]')).toBe(true)
     expect(text('[data-test=ops-throughput-trend]')).toContain('实时吞吐')
     expect(text('[data-test=ops-error-trend]')).toContain('错误趋势')
     expect(text('[data-test=ops-latency]')).toContain('延迟分布')
@@ -202,7 +204,7 @@ describe('仪表盘 · 运维面板', () => {
   it('the error chart follows the page\'s granularity: switched, it is read again in the new buckets', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=hour')
     expect(bucketTitles()).toHaveLength(72)
-    await pickOption('dash-granularity', '按天')
+    await pickSegment('dash-granularity','按天')
     await waitFor(() => bucketTitles().length === 3)
     expect(ops('error-summary').at(-1)!.params).toMatchObject({ granularity: 'day' })
     expect(bucketTitles().map((t) => t.slice(0, 10))).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
@@ -316,7 +318,7 @@ describe('仪表盘 · 运维面板: the window', () => {
     const counts = () => OPS_READS.map((n) => ops(n).length)
     expect(counts()).toEqual([1, 1, 1, 1])
     // the granularity: the trends of the dashboard and the error summary are read again, upstream's ops panels are not
-    await pickOption('dash-granularity', '按天')
+    await pickSegment('dash-granularity','按天')
     await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/latency-trend').length === 2)
     await flushPromises()
     expect(counts()).toEqual([1, 1, 1, 2])

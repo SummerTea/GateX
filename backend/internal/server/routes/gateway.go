@@ -612,6 +612,9 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": decision.AmbiguousMessage()}})
 				return
 			}
+			if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK: the public group serves explicit routes to the caller's own codes only
+				return
+			}
 			if decision.Matched {
 				c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
 				if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" && upstreamModel != model && gjson.ValidBytes(body) {
@@ -639,6 +642,9 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
 					c.Abort()
+					return
+				}
+				if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK: as in compositeTargetPlatformMiddleware
 					return
 				}
 				if decision.Matched {

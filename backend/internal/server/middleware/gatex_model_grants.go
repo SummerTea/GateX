@@ -18,7 +18,10 @@ package middleware
 // Keys on any other group pass through untouched.
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
@@ -153,6 +156,47 @@ func GatexProjectGroup(g *service.Group, userID int64) *service.Group {
 	}
 	out, _ := gatexProjectGroup(src, g, userID)
 	return out
+}
+
+// GatexResolvedAllowed reports whether the composite route decision d may
+// serve apiKey's caller. Admission (GatexModelGrants) reads the name the
+// client wrote together with upstream's candidate forms of it (the Claude
+// -thinking suffix, a reasoning-effort suffix, a models/ prefix), while the
+// route that then serves the call is matched on the name alone. On the public
+// group a call is therefore served only through an explicit route (the
+// catalog writes one per published code and alias) whose target code is
+// exactly one of the caller's own names right now: a name admitted as a
+// variant of one code can never be rewritten to another code the caller does
+// not hold, and an alias whose route still points at its old model (a
+// reconcile not done yet, or failed) serves only the callers of that model.
+// A decision of the fallbacks (account ownership, the model-name detector)
+// or no decision is refused there; as is everything while the snapshot is not
+// loaded. Other groups: always true.
+func GatexResolvedAllowed(apiKey *service.APIKey, d service.CompositeRouteDecision) bool {
+	if apiKey == nil || apiKey.Group == nil || !gatexIsPublicGroup(loadGatexModelGrantSource(), apiKey.Group) {
+		return true
+	}
+	if !d.Matched || d.Source != service.CompositeRouteSourceExplicit {
+		return false
+	}
+	code := strings.TrimSpace(d.UpstreamModel)
+	return code != "" && slices.Contains(GatexProjectGroup(apiKey.Group, apiKey.UserID).ModelAllowlist.Models, code)
+}
+
+// GatexRefuseRoute answers a request on the public group whose route
+// GatexResolvedAllowed refuses (the marked lines of the composite route
+// middlewares in routes/gateway.go) the way admission refuses a model: 404
+// with the protocol's error shape and the name the client wrote, so a refusal
+// says nothing about which models exist. It reports whether it answered.
+func GatexRefuseRoute(c *gin.Context, apiKey *service.APIKey, model string, d service.CompositeRouteDecision) bool {
+	if GatexResolvedAllowed(apiKey, d) {
+		return false
+	}
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+	MarkIngressRejected(c, IngressRejectModelNotAllowed)
+	groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", model))
+	c.Abort()
+	return true
 }
 
 // GatexPlazaGroups narrows the model plaza (GET /model-plaza; the one marked

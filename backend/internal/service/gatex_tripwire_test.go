@@ -451,14 +451,15 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/billing_cache_service.go":  1,
 		"internal/service/gateway_usage_billing.go":  2,
 		"internal/handler/gateway_handler.go":        1,
-		"internal/handler/openai_gateway_handler.go": 3, // + the member model grants on a WebSocket session's later turns
+		"internal/handler/openai_gateway_handler.go": 5, // + the member model grants on a WebSocket session's later turns, + the public group's route check on its first frame and later turns
 		"internal/handler/ops_error_logger.go":       3, // + the live in-flight tracker's model/stream and account notes
 		// Stream truth (gatex_stream_truth.go): the first token is the first output frame, and a stream
 		// the upstream left silent until the client gave up is an upstream failure, not a success.
 		"internal/service/openai_gateway_chat_completions_raw.go": 3,
 		"internal/service/openai_stream_read_error.go":            1,
-		// Gateway chains: the request-log tap and the member model grants around the group allowlist.
-		"internal/server/routes/gateway.go": 2,
+		// Gateway chains: the request-log tap and the member model grants around the group allowlist,
+		// and the public group's route check in the two composite route middlewares.
+		"internal/server/routes/gateway.go": 4,
 		// Chat <-> Responses usage conversion keeps image/audio input counts.
 		"internal/pkg/apicompat/types.go":                            1,
 		"internal/pkg/apicompat/chatcompletions_responses_bridge.go": 1,
@@ -505,6 +506,13 @@ func TestGatexTripwire_ModelGrantHooks(t *testing.T) {
 	require.Equal(t, 1, strings.Count(string(ws), "blockedModelAllowlistCandidate(middleware2.GatexProjectGroup(apiKey.Group, apiKey.UserID), candidates)"))
 	require.Equal(t, 3, strings.Count(string(ws), "blockedModelAllowlistCandidate("),
 		"the definition, the first frame (gin-key copy) and later turns (re-projected)")
+	// The route a composite call is served through: checked in both composite
+	// route middlewares and on a WebSocket session's first frame and later turns.
+	require.Equal(t, 2, strings.Count(string(routes), "if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK"))
+	require.Equal(t, 2, strings.Count(string(routes), "resolver.Resolve("), "every composite resolution of the routes is checked")
+	require.Equal(t, 1, strings.Count(string(ws), "gatexWSRouteRefusal(c, apiKey, reqModel, decision)"))
+	require.Equal(t, 1, strings.Count(string(ws), "gatexWSRouteRefusal(c, apiKey, model, gatexWSSessionRoute(ctx))"))
+	require.Equal(t, 1, strings.Count(string(ws), "h.compositeResolver.Resolve("), "the session resolves its route once")
 }
 
 // TestGatexTripwire_GuardPlacement checks, per upstream function, that the guard

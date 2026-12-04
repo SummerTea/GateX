@@ -181,12 +181,16 @@ export interface Dist {
 
 export type PercentileKey = 'p50' | 'p75' | 'p90' | 'p95' | 'p99'
 
-/** One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD` or `YYYY-MM-DD HH:00`), `errors` null while errors are unavailable. */
+/**
+ * One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD`, `YYYY-MM-DD HH:00` or `YYYY-MM-DD HH:mm`), `errors`
+ * null while errors are unavailable; `ttft_ms` the mean first token of its `ttft_samples` samples (buckets merge weighting by them).
+ */
 export interface BarBucket {
   start: string
   requests: number
   errors: number | null
   ttft_ms: number | null
+  ttft_samples: number
 }
 
 /** One upstream account's share of a model. */

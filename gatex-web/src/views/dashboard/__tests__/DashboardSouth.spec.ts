@@ -52,7 +52,7 @@ afterEach(() => {
   cleanup()
 })
 
-const bucket = (over: Partial<BarBucket>): BarBucket => ({ start: '2026-11-20', requests: 10, errors: 0, ttft_ms: 500, ...over })
+const bucket = (over: Partial<BarBucket>): BarBucket => ({ start: '2026-11-20', requests: 10, errors: 0, ttft_ms: 500, ttft_samples: 10, ...over })
 const sum = <T>(xs: T[], f: (x: T) => number): number => xs.reduce((a, x) => a + f(x), 0)
 
 describe('南向 Provider 分布: the colour of a time bar bucket', () => {
@@ -85,17 +85,18 @@ describe('南向 Provider 分布: the colour of a time bar bucket', () => {
     expect(TONE_CLASS.nosample).not.toBe(TONE_CLASS.none)
   })
 
-  it('a day by the minute is at most 180 cells: runs of buckets summed, the first token weighted by requests; up to 180 buckets each is a cell', () => {
-    const minutes = Array.from({ length: 1440 }, (_, i) => bucket({ start: `m${i}`, requests: i % 8 === 0 ? 3 : 1, errors: i === 9 ? null : 0, ttft_ms: i % 8 === 0 ? 2000 : null }))
+  it('a day by the minute is at most 180 cells: runs of buckets summed, the first token the mean of all their samples; up to 180 buckets each is a cell', () => {
+    const minutes = Array.from({ length: 1440 }, (_, i) => bucket({ start: `m${i}`, requests: i % 8 === 0 ? 3 : 1, errors: i === 9 ? null : 0, ttft_ms: i % 8 === 0 ? 2000 : null, ttft_samples: i % 8 === 0 ? 2 : 0 }))
     const cells = mergeBuckets(minutes, 180)
     expect(cells).toHaveLength(180)
-    // eight minutes a cell: 3 + 7 requests, only the first with a first token
-    expect(cells[0]).toEqual({ start: 'm0 ~ m7', requests: 10, errors: 0, ttft_ms: 2000 })
+    // eight minutes a cell: 3 + 7 requests, only the first with first tokens (two samples)
+    expect(cells[0]).toEqual({ start: 'm0 ~ m7', requests: 10, errors: 0, ttft_ms: 2000, ttft_samples: 2 })
     // one unknown error count does not make the cell's unknown
     expect(cells[1].errors).toBe(0)
     expect(sum(cells, (c) => c.requests)).toBe(sum(minutes, (b) => b.requests))
-    const mixed = mergeBuckets([bucket({ requests: 1, ttft_ms: 400 }), bucket({ requests: 3, ttft_ms: 800 }), bucket({ requests: 0, errors: null, ttft_ms: null })], 1)
-    expect(mixed[0].ttft_ms).toBe(700)
+    // weighted by the samples, not the requests: 1 sample of 400 and 3 of 800 are 700, however many requests were streamed
+    const mixed = mergeBuckets([bucket({ requests: 9, ttft_ms: 400, ttft_samples: 1 }), bucket({ requests: 3, ttft_ms: 800, ttft_samples: 3 }), bucket({ requests: 0, errors: null, ttft_ms: null, ttft_samples: 0 })], 1)
+    expect(mixed[0]).toMatchObject({ requests: 12, ttft_ms: 700, ttft_samples: 4 })
     expect(mergeBuckets([bucket({ errors: null }), bucket({ errors: null })], 1)[0].errors).toBeNull()
     const few = minutes.slice(0, 180)
     expect(mergeBuckets(few, 180)).toBe(few)

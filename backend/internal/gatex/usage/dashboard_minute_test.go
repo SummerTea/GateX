@@ -207,8 +207,10 @@ func TestModelProvidersByMinute(t *testing.T) {
 		require.EqualValues(t, 1, b.Requests, "A served one request a minute from T1")
 		if i < 3 {
 			fp(t, float64((i+1)*100), b.TTFTMs, "its first token")
+			require.EqualValues(t, 1, b.TTFTSamples, "one first-token sample")
 		} else {
 			require.Nil(t, b.TTFTMs, "A4 is not streamed")
+			require.EqualValues(t, 0, b.TTFTSamples, "A4 is not streamed")
 		}
 	}
 	for _, b := range a.Bar {
@@ -225,6 +227,9 @@ func TestModelProvidersByMinute(t *testing.T) {
 	ha := barAt(t, byAccount(hourly.Providers)[e.a], e.keyT1)
 	require.Equal(t, requests, ha.Requests, "the minutes add up to the hour")
 	require.Equal(t, errs, *ha.Errors)
+	// the hour's first token is its samples' mean (100, 200, 300 ms: three samples), as merging the minutes by their samples gives
+	require.EqualValues(t, 3, ha.TTFTSamples)
+	fp(t, 200, ha.TTFTMs, "the hour's first token")
 
 	d, err := e.svc.ProviderDetail(ctx, start, end, "m-x", usage.GranularityMinute, e.a)
 	require.NoError(t, err)

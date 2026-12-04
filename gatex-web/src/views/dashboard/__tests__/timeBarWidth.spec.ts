@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const minutes = (n: number): BarBucket[] => Array.from({ length: n }, (_, i) => ({ start: `2026-11-20 09:${String(i).padStart(2, '0')}`, requests: 1, errors: 0, ttft_ms: 300 }))
+const minutes = (n: number): BarBucket[] => Array.from({ length: n }, (_, i) => ({ start: `2026-11-20 09:${String(i).padStart(2, '0')}`, requests: 1, errors: 0, ttft_ms: 300, ttft_samples: 1 }))
 const cells = () => [...document.querySelectorAll('[data-test=time-bar-cell]')]
 const bar = () => document.querySelector('[data-test=time-bar]')!
 
@@ -48,7 +48,7 @@ describe('时间条: as many cells as the bar has room for', () => {
 
   it('a day by the minute in the drawer: at most 180 cells', async () => {
     stubWidth(860)
-    const day = Array.from({ length: 1440 }, (_, i) => ({ start: `m${i}`, requests: 1, errors: 0, ttft_ms: 300 }))
+    const day = Array.from({ length: 1440 }, (_, i) => ({ start: `m${i}`, requests: 1, errors: 0, ttft_ms: 300, ttft_samples: 1 }))
     mountReal(TimeBar, { props: { buckets: day, tall: true } })
     await nextTick()
     expect(cells()).toHaveLength(180)

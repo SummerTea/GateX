@@ -116,12 +116,14 @@ type Dist struct {
 // BarBucket is one time bucket of the TTFT bar. Start is the same bucket key as
 // the dashboard trend ("YYYY-MM-DD", "YYYY-MM-DD HH:00" or "YYYY-MM-DD HH:mm"
 // in the database session time zone). TTFTMs is the mean first-token time of the bucket's
-// samples (null without a sample); Errors is null while errors are unavailable.
+// TTFTSamples samples (null without a sample: buckets are merged weighting it by them);
+// Errors is null while errors are unavailable.
 type BarBucket struct {
-	Start    string   `json:"start"`
-	Requests int64    `json:"requests"`
-	Errors   *int64   `json:"errors"`
-	TTFTMs   *float64 `json:"ttft_ms"`
+	Start       string   `json:"start"`
+	Requests    int64    `json:"requests"`
+	Errors      *int64   `json:"errors"`
+	TTFTMs      *float64 `json:"ttft_ms"`
+	TTFTSamples int64    `json:"ttft_samples"`
 }
 
 // ProviderStat is one upstream account's share of a model.
@@ -295,7 +297,7 @@ const (
 //	cost, actual_cost, account_cost, streams, ttft_censored, incomplete,
 //	with_usage, then ttft, tpot, rate, duration each as (count, avg, percentiles)
 //
-// Kinds: p provider totals, b bar bucket (n, ttft mean), u upstream model (k2, n);
+// Kinds: p provider totals, b bar bucket (n, ttft samples and mean), u upstream model (k2, n);
 // detail only: c mapping chain (k2, n), t trend bucket (n, ttft, rate, duration),
 // m the model's total tokens over all accounts (n). In detail mode (accountArg > 0)
 // every kind but m is of that account only.
@@ -313,7 +315,7 @@ func windowQuery(format string, accountArg int, detail bool) string {
   ` + distCols("ttft", "ASC") + `, ` + distCols("tpot", "ASC") + `, ` + distCols("tps", "DESC") + `, ` + distCols("duration", "ASC") + `
 FROM s` + where + ` GROUP BY account_id
 UNION ALL
-SELECT 'b', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, NULL::bigint, AVG(ttft) FILTER (WHERE ttft > 0), NULL::float8[], ` +
+SELECT 'b', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, COUNT(*) FILTER (WHERE ttft > 0), AVG(ttft) FILTER (WHERE ttft > 0), NULL::float8[], ` +
 		nullDist + ", " + nullDist + ", " + nullDist + `
 FROM s` + where + ` GROUP BY account_id, bucket
 UNION ALL
@@ -363,6 +365,7 @@ func (d *distScan) dist() Dist   { return scanDist(d.count, d.avg, d.pct) }
 type barCell struct {
 	requests int64
 	ttft     *float64
+	samples  int64
 }
 
 type trendCell struct {
@@ -439,7 +442,7 @@ func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, fo
 			if w.bars[acct.Int64] == nil {
 				w.bars[acct.Int64] = map[string]barCell{}
 			}
-			cell := barCell{requests: n}
+			cell := barCell{requests: n, samples: ttft.count.Int64}
 			if ttft.avg.Valid {
 				v := ttft.avg.Float64
 				cell.ttft = &v
@@ -495,7 +498,7 @@ func (w *window) fillBar(p *ProviderStat, keys []string) {
 	p.Bar = make([]BarBucket, len(keys))
 	for j, k := range keys {
 		cell := w.bars[p.AccountID][k]
-		p.Bar[j] = BarBucket{Start: k, Requests: cell.requests, TTFTMs: cell.ttft}
+		p.Bar[j] = BarBucket{Start: k, Requests: cell.requests, TTFTMs: cell.ttft, TTFTSamples: cell.samples}
 	}
 }
 

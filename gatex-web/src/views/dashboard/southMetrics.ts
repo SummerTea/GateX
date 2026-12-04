@@ -78,8 +78,9 @@ export const providerName = (p: { name: string; account_id: number }): string =>
 
 /**
  * At most `max` cells of a time bar: up to `max` buckets each is its own cell; past it (a day by the minute) a cell is
- * the same number of buckets in a row: their requests and errors summed (errors null only where every bucket's is), the
- * first token the requests-weighted mean of the buckets that have one, the start `first ~ last` of its keys.
+ * the same number of buckets in a row: their requests, errors and first-token samples summed (errors null only where
+ * every bucket's is), the first token the mean of all their samples (each bucket's mean weighted by its samples), the
+ * start `first ~ last` of its keys.
  */
 export function mergeBuckets(buckets: BarBucket[], max: number): BarBucket[] {
   if (buckets.length <= max) return buckets
@@ -90,17 +91,17 @@ export function mergeBuckets(buckets: BarBucket[], max: number): BarBucket[] {
     let requests = 0
     let errors: number | null = null
     let weighted = 0
-    let weight = 0
+    let samples = 0
     for (const b of group) {
       requests += b.requests
       if (b.errors !== null) errors = (errors ?? 0) + b.errors
-      if (b.ttft_ms !== null && b.ttft_ms > 0 && b.requests > 0) {
-        weighted += b.ttft_ms * b.requests
-        weight += b.requests
+      if (b.ttft_ms !== null && b.ttft_samples > 0) {
+        weighted += b.ttft_ms * b.ttft_samples
+        samples += b.ttft_samples
       }
     }
     const last = group[group.length - 1].start
-    out.push({ start: group.length > 1 ? `${group[0].start} ~ ${last}` : last, requests, errors, ttft_ms: weight > 0 ? weighted / weight : null })
+    out.push({ start: group.length > 1 ? `${group[0].start} ~ ${last}` : last, requests, errors, ttft_ms: samples > 0 ? weighted / samples : null, ttft_samples: samples })
   }
   return out
 }

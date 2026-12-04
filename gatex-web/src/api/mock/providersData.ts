@@ -199,7 +199,8 @@ function statOf(model: string, a: Account, b: Bucket[], modelTokens: number) {
     tpot: distOf(streamed, p.tpot * sq, { avg: 1.05, p75: 1.1, p90: 1.25, p95: 1.4, p99: 1.8 }),
     output_rate: distOf(streamed, p.rate / sq, { avg: 0.97, p75: 0.88, p90: 0.72, p95: 0.62, p99: 0.45 }),
     duration: distOf(requests, p.duration * Math.pow(a.slow, 0.7), { avg: 1.2, p75: 1.3, p90: 1.9, p95: 2.4, p99: 3.5 }),
-    bar: b.map((x) => ({ start: x.start, requests: x.requests, errors: ok ? x.errors : null, ttft_ms: x.ttft }))
+    // (a streamed bucket: every request of it has a first token)
+    bar: b.map((x) => ({ start: x.start, requests: x.requests, errors: ok ? x.errors : null, ttft_ms: x.ttft, ttft_samples: x.ttft === null ? 0 : x.requests }))
   }
 }
 

@@ -16,10 +16,15 @@
     </section>
 
     <template v-else>
+      <!-- 标准 still lists every model when the alias list could not be read (an alias then shows as a model of its own). -->
+      <GxAlert v-if="aliasError && kind === 'standard'" type="warning" data-test="catalog-alias-error">
+        {{ t('models.aliasLoadFailed') }}
+        <template #action><GxButton size="sm" @click="plaza.reload">{{ t('house.list.retry') }}</GxButton></template>
+      </GxAlert>
       <div class="flex flex-wrap items-center gap-3">
         <GxSearchInput v-model="keyword" class="w-full sm:w-72" :placeholder="t('models.search')" data-test="catalog-search" />
         <GxSelect id="catalog-kind" v-model="kind" class="w-full sm:w-28" :options="kindOptions" :searchable="false" :aria-label="t('models.kind.label')" data-test="catalog-kind" />
-        <span v-if="plaza.data.value" class="text-body text-fg-muted tabular-nums" data-test="catalog-count">{{ kind === 'alias' ? t('models.aliasCount', { models: shownModels }) : t('models.count', { models: shownModels, groups: shown.length }) }}</span>
+        <span v-if="plaza.data.value && !aliasesFailed" class="text-body text-fg-muted tabular-nums" data-test="catalog-count">{{ kind === 'alias' ? t('models.aliasCount', { models: shownModels }) : t('models.count', { models: shownModels, groups: shown.length }) }}</span>
       </div>
 
       <section v-if="plaza.data.value?.description" class="rounded-lg border border-border bg-surface p-4" data-test="catalog-note">
@@ -29,6 +34,9 @@
       <div v-if="plaza.loading.value && !plaza.data.value" class="space-y-4" data-test="catalog-loading">
         <GxSkeleton v-for="i in 2" :key="i" height="160px" />
       </div>
+      <section v-else-if="aliasesFailed" class="rounded-lg border border-border bg-surface" data-test="catalog-alias-load-error">
+        <TableEmpty :error="t('models.aliasLoadFailedDetail', { message: aliasError })" @retry="plaza.reload" />
+      </section>
       <section v-else-if="groups.length === 0" class="rounded-lg border border-border bg-surface" data-test="catalog-empty">
         <GxEmptyState :title="t('models.emptyTitle')" :description="session.isPlatformAdmin ? t('models.emptyAdmin') : t('models.emptyMember')" />
       </section>
@@ -39,7 +47,7 @@
         <GxEmptyState :title="t('models.aliasEmpty')" />
       </section>
 
-      <section v-for="g in shown" :key="g.id" class="overflow-hidden rounded-lg border border-border bg-surface" :data-test="`catalog-group-${g.id}`">
+      <section v-for="g in aliasesFailed ? [] : shown" :key="g.id" class="overflow-hidden rounded-lg border border-border bg-surface" :data-test="`catalog-group-${g.id}`">
         <header class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-3">
           <h2 class="gx-card-title">{{ g.name }}</h2>
           <GxTag tone="neutral">{{ g.platform }}</GxTag>
@@ -73,8 +81,9 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
+import { errorMessage } from '@/api/errors'
 import { getModelPlaza, getOwnModelAliases, type OwnModelAliases, type PlazaGroup, type PlazaModel } from '@/api/modelPlaza'
-import { GxDataTable, GxEmptyState, GxSearchInput, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
+import { GxAlert, GxButton, GxDataTable, GxEmptyState, GxSearchInput, GxSelect, GxSkeleton, GxTag, type Column } from '@/components/base'
 import { MarkdownLite, Page, TableEmpty } from '@/components/house'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useFeaturesStore } from '@/stores/features'
@@ -118,9 +127,15 @@ const plaza = useAsyncResource(async (signal) => {
   // (it would only answer 404). When they could not be read, the endpoint's own answer decides.
   await features.ensure()
   if (features.loaded && features.flags.model_plaza_enabled === false) return null
+  // The alias list failing does not fail the page: 标准 says so above the models, 兼容 shows the error.
+  let aliasError: string | null = null
+  const ownAliases = getOwnModelAliases(signal).catch((e: unknown) => {
+    aliasError = errorMessage(e, String(e))
+    return NO_ALIASES
+  })
   try {
-    const [data, aliases] = await Promise.all([getModelPlaza(signal), getOwnModelAliases(signal).catch(() => NO_ALIASES)])
-    return { ...data, aliases }
+    const [data, aliases] = await Promise.all([getModelPlaza(signal), ownAliases])
+    return { ...data, aliases, aliasError: aliasError as string | null }
   } catch (e) {
     // The endpoint's own answer while the switch is off (also when the public settings could not be read).
     if ((e as { status?: number } | null)?.status === 404) {
@@ -135,6 +150,10 @@ const disabled = computed(() => notEnabled.value || (features.loaded && features
 
 const groups = computed(() => plaza.data.value?.groups ?? [])
 const keyword = ref('')
+/** Why the alias list could not be read (null: it was, or the page is not loaded). */
+const aliasError = computed(() => plaza.data.value?.aliasError ?? null)
+/** 兼容 without an alias list: the error with a retry, not an empty list. */
+const aliasesFailed = computed(() => kind.value === 'alias' && !!aliasError.value)
 
 const rateOf = effectiveRate
 

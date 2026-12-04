@@ -135,6 +135,8 @@ export default {
     aliasOf: '指向 {model}',
     aliasCount: '{models} 个兼容名称',
     aliasEmpty: '暂无兼容名称',
+    aliasLoadFailed: '兼容名称加载失败',
+    aliasLoadFailedDetail: '兼容名称加载失败：{message}',
     rate: '倍率 ×{rate}',
     peak: '高峰 {start}–{end} ×{rate}',
     perRequest: '按次计费 {price} / 次',

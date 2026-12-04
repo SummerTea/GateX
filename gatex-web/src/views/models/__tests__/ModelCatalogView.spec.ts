@@ -228,16 +228,49 @@ describe('ModelCatalogView: aliases (兼容名称) in two layers', () => {
     expect($$('[data-test=model-aliases]')).toHaveLength(0)
   })
 
-  it('no alias: 兼容 says so; an alias list that could not be read leaves the models as the plaza lists them', async () => {
+  it('no alias: 兼容 says so', async () => {
     await mount('bob@gatex.dev', () => setMockModelAliases({ group_id: 2, items: [] }))
+    expect($('[data-test=catalog-alias-error]')).toBeNull()
     await toAliases()
     expect($('[data-test=catalog-alias-empty]')!.textContent).toContain('暂无兼容名称')
     expect($('[data-test=catalog-count]')!.textContent).toBe('0 个兼容名称')
-    cleanup()
-    cap.stop()
-    await mount('bob@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/me/model-aliases', status: 503, body: { code: 503, message: 'x' }, times: 1 }))
+    expect($('[data-test=catalog-alias-load-error]')).toBeNull()
+  })
+
+  it('an alias list that could not be read: 标准 lists the models as the plaza does under a notice, 兼容 shows the error; retry reads it', async () => {
+    await mount('bob@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/me/model-aliases', status: 503, body: { code: 503, message: 'x' }, times: 2 }))
     expect($('[data-test=catalog-error]')).toBeNull()
     expect(names(2)).toEqual(['gpt-5', 'gpt-image-1', 'gpt5-legacy'])
+    expect($('[data-test=catalog-alias-error]')!.textContent).toContain('兼容名称加载失败')
+    // 兼容: not an empty list.
+    await pickOption('catalog-kind', '兼容')
+    await waitFor(() => !!$('[data-test=catalog-alias-load-error]'))
+    expect($('[data-test=catalog-alias-load-error]')!.textContent).toContain('兼容名称加载失败')
+    expect($('[data-test=catalog-alias-empty]')).toBeNull()
+    expect($('[data-test=catalog-count]')).toBeNull()
+    expect($('[data-test=catalog-alias-error]')).toBeNull()
+    expect($$('[data-test^=catalog-group-]')).toHaveLength(0)
+    // The retry fails again (the second fault), then reads the list.
+    click(btn('重试'))
+    await waitFor(() => cap.where('GET', '/gatex/team/me/model-aliases').length === 2 && !!$('[data-test=catalog-alias-load-error]'))
+    click(btn('重试'))
+    await waitFor(() => rows(2).length === 2)
+    expect(names(2)).toEqual(['GPT-5', 'gpt5-legacy'])
+    expect($('[data-test=catalog-alias-load-error]')).toBeNull()
+    expect(cap.where('GET', '/gatex/team/me/model-aliases')).toHaveLength(3)
+    await pickOption('catalog-kind', '标准')
+    await waitFor(() => !!$('[data-test=catalog-group-1]'))
+    expect($('[data-test=catalog-alias-error]')).toBeNull()
+    expect(names(2)).toEqual(['gpt-5', 'gpt-image-1'])
+  })
+
+  it('the notice\'s retry in 标准 reads the alias list again', async () => {
+    await mount('bob@gatex.dev', () => setMockFault({ method: 'GET', path: '/gatex/team/me/model-aliases', status: 503, body: { code: 503, message: 'x' }, times: 1 }))
+    expect($('[data-test=catalog-alias-error]')).not.toBeNull()
+    click($('[data-test=catalog-alias-error] button')!)
+    await waitFor(() => !$('[data-test=catalog-alias-error]'))
+    expect(names(2)).toEqual(['gpt-5', 'gpt-image-1'])
+    expect(aliasTags(rows(2)[0])).toEqual(['GPT-5', 'gpt5-legacy'])
   })
 })
 

@@ -510,7 +510,7 @@ export default {
       client_closed: { name: '调用方断开', desc: '调用方在回答完成前关闭了连接。' },
       invalid_request: { name: '请求格式错误', desc: '请求体或参数不合规，网关直接拒绝。' },
       api_key: { name: 'API Key 无效', desc: 'Key 不存在、已停用或已过期。' },
-      access_denied: { name: '无权访问', desc: '分组、模型或客户端不在允许范围内。' },
+      access_denied: { name: '无权访问', desc: 'Key 或分组不允许这类请求：功能未开放，模型、路径或客户端不在允许范围内，或 IP 受限。' },
       model_not_found: { name: '模型不可用', desc: '请求的模型不存在，或分组里没有账号支持它。' },
       request_too_large: { name: '请求过大', desc: '请求体或上下文超过了允许的长度。' },
       user_limit: { name: '用户限流', desc: '用户或 Key 超过了并发、频率或排队上限。' },

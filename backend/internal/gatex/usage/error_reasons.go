@@ -121,8 +121,11 @@ var errorMarkers = []struct {
 	// model nobody serves, not a refusal.
 	{markModelMissing, []string{"model not found", "model_not_found", "is not supported by any configured account", "model is not supported", "unknown model",
 		"does not exist"}},
+	// "is not available for this group": the group's model allowlist
+	// (server/middleware/group_model_allowlist.go), whose OpenAI form is an
+	// invalid_request_error.
 	{markAccess, []string{"not in whitelist", "not allowed", "not enabled", "restricted to", "exceeds this group's limit", "access denied", "only allows",
-		"only available for", "is not supported for this platform", "do not have access", "does not have access"}},
+		"only available for", "is not supported for this platform", "is not available for this group", "do not have access", "does not have access"}},
 	{markTooLarge, []string{"too large", "too long", "context_length_exceeded", "maximum context length", "context length"}},
 	{markContent, []string{"cyber_policy", "content_policy", "content policy", "content_filter", "moderation"}},
 	{markOverloaded, []string{"overloaded"}},
@@ -254,8 +257,22 @@ func providerReason(s errorSignature) string {
 	}
 }
 
+// isAPIKey: the caller's key itself (missing, invalid, disabled, expired, its
+// user or group gone).
+func isAPIKey(s errorSignature) bool {
+	return s.Marker == markAPIKey || s.Type == "authentication_error"
+}
+
 // limitedReason: a request the platform's business rules stopped (quota,
 // balance, concurrency, policy, a model the group does not serve); outside the SLA.
+//
+// The phase alone says little here: upstream's classifyOpsErrorLog
+// (handler/ops_error_logger.go) writes phase "auth" for every rejection marked
+// with service.MarkOpsClientBusinessLimited (feature gates such as "Images API
+// is not supported for this platform", "Unsupported responses subpath", Beta
+// and reasoning policies, IP restrictions, disabled groups), and "routing" for
+// every local model configuration refusal (an image size or a composite model
+// the group cannot serve, an invalid_request_error) besides routing capacity.
 func limitedReason(s errorSignature) string {
 	switch {
 	case isCyber(s):
@@ -265,18 +282,26 @@ func limitedReason(s errorSignature) string {
 	case s.Type == "model_not_found" || s.Marker == markModelMissing:
 		// handler/no_account_error.go: no account of the group is configured for the model.
 		return ReasonModelNotFound
-	case s.Phase == "routing" || s.Marker == markNoAccount:
-		// Routing capacity: every account that could serve it is cooling down,
-		// rate-limited or full.
+	case s.Marker == markNoAccount:
 		return ReasonNoAvailableAccount
 	case s.Marker == markBalance || s.Type == "billing_error" || s.Type == "subscription_error":
 		return ReasonBalance
-	case s.Marker == markAPIKey || s.Phase == "auth":
+	case isAPIKey(s):
 		return ReasonAPIKey
+	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error" || s.Type == "not_found_error":
+		// A feature, path, model or client the key or group may not use (a 404
+		// not_found_error is a feature gate or a path; a missing model is above).
+		return ReasonAccessDenied
+	case s.Phase == "auth":
+		// The other marked rejections at the door: a policy with an
+		// administrator's own message.
+		return ReasonAccessDenied
+	case s.Phase == "routing" && s.Type != "invalid_request_error":
+		// Routing capacity: every account that could serve it is cooling down,
+		// rate-limited or full.
+		return ReasonNoAvailableAccount
 	case s.Marker == markUserLimit || s.Type == "rate_limit_error":
 		return ReasonUserLimit
-	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error":
-		return ReasonAccessDenied
 	case s.Marker == markTooLarge || s.Status == 413:
 		return ReasonRequestTooLarge
 	case s.Type == "invalid_request_error":
@@ -309,7 +334,7 @@ func clientReason(s errorSignature) string {
 		return ReasonClientClosed
 	case isCyber(s):
 		return ReasonContentBlocked
-	case s.Marker == markAPIKey || s.Phase == "auth" || s.Type == "authentication_error":
+	case isAPIKey(s):
 		return ReasonAPIKey
 	case s.Marker == markBalance || s.Type == "billing_error" || s.Type == "subscription_error":
 		return ReasonBalance
@@ -317,7 +342,8 @@ func clientReason(s errorSignature) string {
 		return ReasonUserLimit
 	case s.Type == "model_not_found" || s.Marker == markModelMissing:
 		return ReasonModelNotFound
-	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error" || s.Status == 403:
+	case s.Marker == markAccess || s.Type == "permission_error" || s.Type == "forbidden_error" || s.Status == 403 || s.Phase == "auth":
+		// (phase "auth" without a key marker: as in limitedReason)
 		return ReasonAccessDenied
 	case s.Marker == markTooLarge || s.Status == 413:
 		return ReasonRequestTooLarge

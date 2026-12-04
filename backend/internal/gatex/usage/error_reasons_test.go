@@ -50,18 +50,46 @@ func TestClassifyRealRows(t *testing.T) {
 		"upstream strange code":      {up(502, 302, "upstream_error", ""), ClassUpstream, ReasonOther},
 
 		// business-limited (outside the SLA)
-		"user concurrency":       {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
-		"queue full":             {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
-		"gatex rate limit":       {limited(429, "request", "api_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
-		"account concurrency":    {limited(429, "request", "rate_limit_error", "client", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
-		"routing capacity":       {limited(503, "routing", "api_error", "platform", ""), ClassBusinessLimited, ReasonNoAvailableAccount},
-		"all accounts limited":   {limited(429, "routing", "rate_limit_error", "platform", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
-		"model not configured":   {limited(404, "routing", "model_not_found", "platform", markModelMissing), ClassBusinessLimited, ReasonModelNotFound},
-		"insufficient balance":   {limited(403, "request", "billing_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
-		"key quota exhausted":    {limited(429, "request", "subscription_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
-		"invalid api key":        {limited(401, "auth", "authentication_error", "client", markAPIKey), ClassBusinessLimited, ReasonAPIKey},
-		"group restricted":       {limited(403, "request", "permission_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
-		"query api key":          {limited(400, "request", "invalid_request_error", "client", ""), ClassBusinessLimited, ReasonInvalidRequest},
+		"user concurrency":     {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"queue full":           {limited(429, "request", "rate_limit_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"gatex rate limit":     {limited(429, "request", "api_error", "client", markUserLimit), ClassBusinessLimited, ReasonUserLimit},
+		"account concurrency":  {limited(429, "request", "rate_limit_error", "client", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"routing capacity":     {limited(503, "routing", "api_error", "platform", ""), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"all accounts limited": {limited(429, "routing", "rate_limit_error", "platform", markNoAccount), ClassBusinessLimited, ReasonNoAvailableAccount},
+		"model not configured": {limited(404, "routing", "model_not_found", "platform", markModelMissing), ClassBusinessLimited, ReasonModelNotFound},
+		"insufficient balance": {limited(403, "request", "billing_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
+		"key quota exhausted":  {limited(429, "request", "subscription_error", "client", markBalance), ClassBusinessLimited, ReasonBalance},
+		"query api key":        {limited(400, "request", "invalid_request_error", "client", ""), ClassBusinessLimited, ReasonInvalidRequest},
+		// gateway_handler_responses.go:126, not marked: classifyOpsPhase's local
+		// business limit, phase request (upstream ops_error_logger_test.go "group
+		// claude code only feature gate")
+		"claude code only group": {limited(403, "request", "permission_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+
+		// What classifyOpsErrorLog writes for a rejection marked with
+		// service.MarkOpsClientBusinessLimited: phase "auth" whatever the type
+		// (ops_error_logger.go:2252; upstream TestClassifyOpsIPRestrictionAccessDeniedExcludedFromSLA,
+		// TestClassifyOpsClientBusinessLimitedMarkerExcludesCustomPolicyDenialFromSLA),
+		// owner client; the type is the body's, api_error for the middleware's {code, message}.
+		"invalid api key (middleware)":   {limited(401, "auth", "api_error", "client", markAPIKey), ClassBusinessLimited, ReasonAPIKey},
+		"authentication_error":           {limited(401, "auth", "authentication_error", "client", ""), ClassBusinessLimited, ReasonAPIKey},
+		"group disabled":                 {limited(403, "auth", "api_error", "client", markAPIKey), ClassBusinessLimited, ReasonAPIKey},
+		"key without a group":            {limited(403, "auth", "api_error", "client", markAPIKey), ClassBusinessLimited, ReasonAPIKey},
+		"ip restriction":                 {limited(403, "auth", "api_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"images api not on the platform": {limited(404, "auth", "not_found_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"unsupported responses subpath":  {limited(404, "auth", "not_found_error", "client", ""), ClassBusinessLimited, ReasonAccessDenied},
+		"beta policy, default message":   {limited(400, "auth", "invalid_request_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"beta policy, admin's message":   {limited(400, "auth", "invalid_request_error", "client", ""), ClassBusinessLimited, ReasonAccessDenied},
+		"reasoning effort policy":        {limited(403, "auth", "permission_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"image generation off (marked)":  {limited(400, "auth", "invalid_request_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"auth, a model not configured":   {limited(404, "auth", "not_found_error", "client", markModelMissing), ClassBusinessLimited, ReasonModelNotFound},
+		// group_model_allowlist.go:84 (ingress, phase request): Anthropic and OpenAI forms
+		"model not in the group's allowlist":         {limited(404, "request", "not_found_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"model not in the group's allowlist, openai": {limited(404, "request", "invalid_request_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		// A local model configuration refusal: phase "routing", owner platform
+		// (ops_error_logger.go:2245), not routing capacity.
+		"image size the group cannot serve": {limited(400, "routing", "invalid_request_error", "platform", ""), ClassBusinessLimited, ReasonInvalidRequest},
+		"composite model ambiguous":         {limited(400, "routing", "invalid_request_error", "platform", ""), ClassBusinessLimited, ReasonInvalidRequest},
+
 		"cyber non-stream":       {errorSignature{Status: 400, Code: 400, Phase: "request", Type: "cyber_policy", Owner: "provider", Limited: true}, ClassBusinessLimited, ReasonContentBlocked},
 		"cyber session blocked":  {limited(403, "request", "cyber_policy_session_blocked", "platform", ""), ClassBusinessLimited, ReasonContentBlocked},
 		"limited, nothing known": {limited(418, "request", "api_error", "client", ""), ClassBusinessLimited, ReasonOther},
@@ -125,6 +153,48 @@ func TestClassOfMatchesUpstreamPredicates(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// markerOf is markerSQL's expression in Go (the integration tests run the SQL).
+func markerOf(msg, upstreamMsg string) string {
+	left := func(s string) string {
+		if r := []rune(s); len(r) > markerMessageChars {
+			return string(r[:markerMessageChars])
+		}
+		return s
+	}
+	text := strings.ToLower(left(msg) + " " + left(upstreamMsg))
+	for _, m := range errorMarkers {
+		for _, w := range m.words {
+			if strings.Contains(text, w) {
+				return m.key
+			}
+		}
+	}
+	return ""
+}
+
+// The messages of the rejections above, as the gateway writes them.
+func TestMarkersOfRealMessages(t *testing.T) {
+	for _, c := range []struct{ msg, want string }{
+		{"Invalid API key", markAPIKey},
+		{"API Key 所属分组已停用", markAPIKey},
+		{"API Key is not assigned to any group and cannot be used.", markAPIKey},
+		{"Access denied. Your IP is 203.0.113.7", markAccess},
+		{"Images API is not supported for this platform", markAccess},
+		{"Unsupported responses subpath", ""},
+		{"beta feature interleaved-thinking-2025-05-14 is not allowed", markAccess},
+		{"reasoning effort exceeds this group's limit", markAccess},
+		{"Image generation is not enabled for this group", markAccess},
+		{"This group is restricted to Claude Code clients (/v1/messages only)", markAccess},
+		{`Model "gpt-x" is not available for this group`, markAccess},
+		{`Image size "1024x1536" (large tier) is not supported by any account in this group`, ""},
+		{`Model "m" is mapped on multiple provider platforms in this group; configure an explicit composite route`, ""},
+		{"No available accounts", markNoAccount},
+		{"Too many pending requests, please retry later", markUserLimit},
+	} {
+		require.Equal(t, c.want, markerOf(c.msg, ""), c.msg)
 	}
 }
 

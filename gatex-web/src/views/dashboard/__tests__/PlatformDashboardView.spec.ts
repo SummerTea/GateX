@@ -357,6 +357,10 @@ describe('PlatformDashboardView: the filters', () => {
     expect($$('[data-test=dash-token-trend] [data-test=chart-hover]')).toHaveLength(180)
     expect(chartTitle('dash-token-trend', '09:20 ·')).toMatch(/^09:20 · 输入 [1-9]/)
     expect(chartTitle('dash-token-trend', '09:21 ·')).toMatch(/^09:21 · 输入 0/)
+    // the total-token and TTFT chart reads the same rows: the same 180 minutes, `HH:mm`
+    expect($$('[data-test=dash-token-ttft-trend] [data-test=chart-hover]')).toHaveLength(180)
+    expect(chartTitle('dash-token-ttft-trend', '09:20 ·')).toMatch(/^09:20 · 总 Token [1-9].* · 平均 TTFT \d/)
+    expect(chartTitle('dash-token-ttft-trend', '09:21 ·')).toMatch(/^09:21 · 总 Token 0 · 平均 TTFT -/)
     // the arrow moves three hours back
     click($('[data-test=dash-prev]'))
     await waitFor(() => router.currentRoute.value.query.start === '2026-11-20T06:00')

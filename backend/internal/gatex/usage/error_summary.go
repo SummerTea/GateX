@@ -96,7 +96,8 @@ func (r *RecoveredCounts) add(code int, n int64) {
 
 // ErrorReasonStat is one reason of the window: its errors, those of them that
 // count against the SLA, the codes behind them (COALESCE(upstream_status_code,
-// status_code), ascending) and the classes they are in.
+// status_code), ascending; an error inside a started stream, whose answer was
+// 200, has only its upstream's failing code, if any) and the classes they are in.
 type ErrorReasonStat struct {
 	Key     string           `json:"key"`
 	Count   int64            `json:"count"`
@@ -274,7 +275,9 @@ func (a *errorAggregate) add(bucket string, sig errorSignature, n int64) {
 	}
 	r.stat.Count += n
 	r.stat.Classes.add(class, n)
-	r.codes[sig.Code] = true
+	if sig.Status >= 400 || sig.Code >= 400 {
+		r.codes[sig.Code] = true
+	}
 }
 
 func (a *errorAggregate) finish(res *ErrorSummaryResult) {

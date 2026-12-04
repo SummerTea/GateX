@@ -341,7 +341,8 @@ export function errorSummary(start: number, end: number, zone: string, hourly: b
       const acc = reasons.get(r.reason) ?? { key: r.reason, count: 0, sla: 0, codes: new Set<number>(), classes: noClasses() }
       acc.count += n
       if (SLA_CLASSES.includes(r.cls)) acc.sla += n
-      acc.codes.add(r.code)
+      // an error answered 200 (inside a started stream) has no failing code of its own
+      if (r.code >= 400) acc.codes.add(r.code)
       acc.classes[r.cls] += n
       reasons.set(r.reason, acc)
     })

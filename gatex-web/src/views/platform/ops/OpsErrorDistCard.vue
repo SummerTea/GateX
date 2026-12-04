@@ -83,7 +83,7 @@
                   </td>
                   <td class="text-right tabular-nums text-fg">{{ formatNumber(r.stat.count) }}</td>
                   <td class="text-right tabular-nums">{{ pct(r.share) }}</td>
-                  <td class="tabular-nums">{{ r.stat.codes.join(', ') || '-' }}</td>
+                  <td class="tabular-nums" :title="r.stat.codes.length ? undefined : t('ops.errorSummary.noCode')" data-test="ops-error-reason-codes">{{ r.stat.codes.join(', ') || DASH }}</td>
                   <td>
                     <span class="flex flex-col gap-0.5 text-caption">
                       <span v-for="c in r.classes" :key="c" class="inline-flex items-center gap-1.5 whitespace-nowrap" :title="t(`ops.errorClassDesc.${c}`)">
@@ -177,10 +177,10 @@ const titleOf = (col: Column): string => linesOf(col).join('\n')
 /** What the columns say, for a reader that does not see them: each bucket with errors and its classes. */
 const chartText = computed(() => [t('ops.errorSummary.chart'), ...columns.value.filter((c) => c.total > 0).map((c) => linesOf(c).join(' '))].join('; '))
 
-/** The name of a reason; one the page does not know is 其他 with its codes. */
+/** The name of a reason; one the page does not know is 其他 with its codes (if it has any). */
 function nameOf(r: ErrorReasonStat): string {
   if (r.key !== 'other' && te(`ops.errorReason.${r.key}.name`)) return t(`ops.errorReason.${r.key}.name`)
-  return t('ops.errorReason.other.name', { codes: r.codes.join('、') || '-' })
+  return r.codes.length ? t('ops.errorReason.other.name', { codes: r.codes.join('、') }) : t('ops.errorReason.other.short')
 }
 const descOf = (r: ErrorReasonStat): string => (r.key !== 'other' && te(`ops.errorReason.${r.key}.desc`) ? t(`ops.errorReason.${r.key}.desc`) : t('ops.errorReason.other.desc'))
 const reasons = computed(() => {

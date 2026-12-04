@@ -149,6 +149,7 @@ func TestErrorSummaryClassesAndReasons(t *testing.T) {
 		require.GreaterOrEqual(t, res.Reasons[i-1].Count, res.Reasons[i].Count)
 	}
 
+	// (an error answered 200 inside a started stream adds its upstream's failing code only)
 	for key, want := range map[string]struct {
 		count, sla, streamFailed int64
 		codes                    []int
@@ -158,13 +159,13 @@ func TestErrorSummaryClassesAndReasons(t *testing.T) {
 		usage.ReasonUpstreamOverloaded:  {1, 1, 0, []int{529}},
 		usage.ReasonUpstreamTimeout:     {1, 1, 0, []int{502}},
 		usage.ReasonUpstreamAuth:        {1, 1, 0, []int{401}},
-		usage.ReasonNoAvailableAccount:  {3, 1, 1, []int{200, 503}},
+		usage.ReasonNoAvailableAccount:  {3, 1, 1, []int{503}},
 		usage.ReasonPlatformInternal:    {1, 1, 0, []int{500}},
 		usage.ReasonClientClosed:        {1, 1, 0, []int{499}},
 		usage.ReasonInvalidRequest:      {3, 3, 0, []int{400}},
-		usage.ReasonUserLimit:           {5, 0, 1, []int{200, 429}},
+		usage.ReasonUserLimit:           {5, 0, 1, []int{429}},
 		usage.ReasonBalance:             {1, 0, 0, []int{403}},
-		usage.ReasonContentBlocked:      {1, 0, 0, []int{200}},
+		usage.ReasonContentBlocked:      {1, 0, 0, []int{}},
 	} {
 		r := reasonOf(t, res, key)
 		require.Equal(t, want.count, r.Count, key)

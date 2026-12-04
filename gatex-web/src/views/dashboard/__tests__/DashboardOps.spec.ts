@@ -137,7 +137,7 @@ describe('仪表盘 · 运维面板', () => {
     const server = row('upstream_server_error')
     const cells = [...server.querySelectorAll('td')].map((c) => c.textContent!.replace(/\s+/g, ' ').trim())
     expect(server.querySelector('td > span')!.textContent).toBe('上游服务出错')
-    expect(server.querySelector('td > div')!.textContent).toBe('上游服务商返回 5xx，问题在服务商一侧。')
+    expect(server.querySelector('td > div')!.textContent).toBe('上游服务商自己的服务器出了错，问题在服务商一侧。')
     const stat = want.reasons.find((r) => r.key === 'upstream_server_error')!
     expect(cells[1]).toBe(formatNumber(stat.count))
     expect(cells[2]).toBe(`${((stat.count / want.total!) * 100).toFixed(1)}%`)
@@ -150,6 +150,23 @@ describe('仪表盘 · 运维面板', () => {
     expect(row('upstream_timeout').textContent).toContain('回答开始后失败')
     expect(row('other').textContent).toContain('其他（HTTP 418）')
     expect(row('content_blocked').textContent).toContain('内容被拦截')
+    // a stop inside a started stream was answered 200: no code of its own, a dash and why
+    const codes = row('content_blocked').querySelector('[data-test=ops-error-reason-codes]')!
+    expect(codes.textContent).toBe('—')
+    expect(codes.getAttribute('title')).toContain('没有错误状态码')
+    expect(server.querySelector('[data-test=ops-error-reason-codes]')!.getAttribute('title')).toBeNull()
+  })
+
+  it('a reason the page does not know is 其他 with its codes, or 其他 alone without one', async () => {
+    const summary = errorSummary(wallToMs(2026, 11, 20, 0, 0, getZone()), wallToMs(2026, 11, 21, 0, 0, getZone()), getZone(), false)
+    const classes = { upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 1, business_limited: 0, stream_failed: 0, stream_blocked: 0 }
+    const other = (key: string, codes: number[]) => ({ key, count: 1, sla: 1, codes, classes })
+    const data = { ...summary, reasons: [other('brand_new', [418, 451]), other('another', [])] }
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=day', () =>
+      setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/error-summary', body: { code: 0, message: 'success', data } })
+    )
+    const names = $$('[data-test=ops-error-reason] td:first-child > span').map((s) => s.textContent)
+    expect(names).toEqual(['其他（HTTP 418、451）', '其他'])
   })
 
   it('a column a day of the server, or an hour: the request carries the granularity and the server\'s zone', async () => {

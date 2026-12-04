@@ -301,6 +301,10 @@ func providerReason(s errorSignature) string {
 	case s.Phase == "account_auth" || s.Code == 401 || s.Code == 402 || s.Code == 403 || s.Marker == markBalance:
 		// The credential of the platform's upstream account: invalid, refused, or out of credit.
 		return ReasonUpstreamAuth
+	case s.Marker == markModelMissing:
+		// "Model x is not supported by any configured account in this group", the
+		// upstream's "model not found": the model, not the upstream, is missing.
+		return ReasonModelNotFound
 	case s.Code == 408 || s.Code == 504 || s.Code == 524 || s.Marker == markTimeout || s.Marker == markConnection || s.Code == 0 || s.NoUpstreamCode:
 		// No upstream status: the upstream never answered (the gateway's 502 for
 		// a refused, reset or closed connection is not the upstream's error).

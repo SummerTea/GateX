@@ -88,8 +88,8 @@ func TestExtractRequestProtocols(t *testing.T) {
 			// The system prompt stays first; the rest is newest first, so the
 			// byte budget is spent on the turn the user just sent.
 			fields: []TextField{
-				{Path: "messages.0.content", Text: "You are a careful assistant."},
-				{Path: "messages.1.content.0.text", Text: "Summarise the attached contract."},
+				{Path: "messages.0.content", Role: "system", Text: "You are a careful assistant."},
+				{Path: "messages.1.content.0.text", Role: "user", Text: "Summarise the attached contract."},
 			},
 			attachments: []AttachmentMeta{
 				{MIMEType: "image/png"},
@@ -104,9 +104,9 @@ func TestExtractRequestProtocols(t *testing.T) {
 			protocol: ProtocolOpenAIResponses,
 			// instructions stay first; the input list is newest first.
 			fields: []TextField{
-				{Path: "instructions", Text: "Answer with citations."},
-				{Path: "input.1", Text: "and the appendix"},
-				{Path: "input.0.content.0.text", Text: "What changed in the policy?"},
+				{Path: "instructions", Role: "system", Text: "Answer with citations."},
+				{Path: "input.1", Role: "user", Text: "and the appendix"},
+				{Path: "input.0.content.0.text", Role: "user", Text: "What changed in the policy?"},
 			},
 			attachments: []AttachmentMeta{
 				{Filename: "policy.pdf", MIMEType: "application/pdf"},
@@ -119,8 +119,8 @@ func TestExtractRequestProtocols(t *testing.T) {
 			body:     anthropicBody,
 			protocol: ProtocolAnthropic,
 			fields: []TextField{
-				{Path: "system.0.text", Text: "You are a reviewer."},
-				{Path: "messages.0.content.0.text", Text: "Review this invoice."},
+				{Path: "system.0.text", Role: "system", Text: "You are a reviewer."},
+				{Path: "messages.0.content.0.text", Role: "user", Text: "Review this invoice."},
 			},
 			attachments: []AttachmentMeta{
 				{Filename: "invoice.pdf", MIMEType: "application/pdf"},
@@ -133,8 +133,8 @@ func TestExtractRequestProtocols(t *testing.T) {
 			body:     geminiBody,
 			protocol: ProtocolGemini,
 			fields: []TextField{
-				{Path: "systemInstruction.parts.0.text", Text: "Be terse."},
-				{Path: "contents.0.parts.0.text", Text: "Describe this chart."},
+				{Path: "systemInstruction.parts.0.text", Role: "system", Text: "Be terse."},
+				{Path: "contents.0.parts.0.text", Role: "user", Text: "Describe this chart."},
 			},
 			attachments: []AttachmentMeta{
 				{MIMEType: "image/png"},
@@ -335,7 +335,7 @@ func TestExtractRequestSkipsEmptyText(t *testing.T) {
 	body := `{"messages":[{"role":"user","content":""},{"role":"user","content":[{"type":"text","text":""},{"type":"text","text":"kept"}]}]}`
 	got, ok := ExtractRequest("/v1/chat/completions", []byte(body))
 	require.True(t, ok)
-	require.Equal(t, []TextField{{Path: "messages.1.content.1.text", Text: "kept"}}, got.Fields)
+	require.Equal(t, []TextField{{Path: "messages.1.content.1.text", Role: "user", Text: "kept"}}, got.Fields)
 }
 
 func TestAggregateResults(t *testing.T) {
@@ -418,9 +418,9 @@ func TestExtractRequestNewestMessageFirst(t *testing.T) {
 	got, ok := ExtractRequest("/v1/chat/completions", []byte(body))
 	require.True(t, ok)
 	require.Equal(t, []TextField{
-		{Path: "messages.0.content", Text: "system prompt"},
-		{Path: "messages.2.content", Text: "second answer"},
-		{Path: "messages.1.content", Text: "first question"},
+		{Path: "messages.0.content", Role: "system", Text: "system prompt"},
+		{Path: "messages.2.content", Role: "assistant", Text: "second answer"},
+		{Path: "messages.1.content", Role: "user", Text: "first question"},
 	}, got.Fields)
 }
 
@@ -538,6 +538,94 @@ func TestTruncateAtRune(t *testing.T) {
 			require.Equal(t, tc.want, got)
 			require.True(t, utf8.ValidString(got), "the prefix stays valid UTF-8")
 			require.True(t, strings.HasPrefix(tc.in, got), "the prefix is a prefix")
+		})
+	}
+}
+
+// TestExtractRequestFillsTheRole: the audit excerpt prefers what the user sent
+// over the standing instruction, so every walk must carry the role it read.
+func TestExtractRequestFillsTheRole(t *testing.T) {
+	cases := []struct {
+		name  string
+		route string
+		body  string
+		want  map[string]string // path -> role
+	}{
+		{
+			name:  "openai chat",
+			route: "/v1/chat/completions",
+			body: `{"messages": [
+				{"role": "system", "content": "standing"},
+				{"role": "user", "content": "question"},
+				{"role": "assistant", "content": "answer"},
+				{"role": "tool", "content": "tool output"}
+			]}`,
+			want: map[string]string{
+				"messages.0.content": "system",
+				"messages.1.content": "user",
+				"messages.2.content": "assistant",
+				"messages.3.content": "tool",
+			},
+		},
+		{
+			name:  "openai responses",
+			route: "/v1/responses",
+			body: `{"instructions": "standing", "input": [
+				{"role": "user", "content": "question"},
+				{"role": "assistant", "content": "answer"},
+				"bare string"
+			]}`,
+			want: map[string]string{
+				"instructions":    "system",
+				"input.0.content": "user",
+				"input.1.content": "assistant",
+				"input.2":         "user",
+			},
+		},
+		{
+			name:  "anthropic messages",
+			route: "/v1/messages",
+			body: `{"system": "standing", "messages": [
+				{"role": "user", "content": "question"},
+				{"role": "assistant", "content": "answer"}
+			]}`,
+			want: map[string]string{
+				"system":             "system",
+				"messages.0.content": "user",
+				"messages.1.content": "assistant",
+			},
+		},
+		{
+			name:  "gemini generate content",
+			route: "/v1beta/models/gemini-2.5-pro:generateContent",
+			body: `{"systemInstruction": {"parts": [{"text": "standing"}]}, "contents": [
+				{"role": "user", "parts": [{"text": "question"}]},
+				{"role": "model", "parts": [{"text": "answer"}]}
+			]}`,
+			want: map[string]string{
+				"systemInstruction.parts.0.text": "system",
+				"contents.0.parts.0.text":        "user",
+				"contents.1.parts.0.text":        "model",
+			},
+		},
+		{
+			name:  "openai media carries no role",
+			route: "/v1/embeddings",
+			body:  `{"input": ["first chunk"]}`,
+			want:  map[string]string{"input.0": ""},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ExtractRequest(tc.route, []byte(tc.body))
+			require.True(t, ok)
+			require.Len(t, got.Fields, len(tc.want))
+			for _, f := range got.Fields {
+				role, known := tc.want[f.Path]
+				require.True(t, known, "unexpected field %s", f.Path)
+				require.Equal(t, role, f.Role, f.Path)
+			}
 		})
 	}
 }

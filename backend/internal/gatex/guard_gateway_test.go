@@ -425,7 +425,7 @@ func TestGuardGatewayMasksBuiltinHit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, guard.ActionMask, agg.FinalAction)
 
-	rewritten, _, changed := rewriteMasked([]byte(guardTestPhoneBody), verdicts)
+	rewritten, changed := rewriteMasked([]byte(guardTestPhoneBody), verdicts)
 	require.True(t, changed)
 	var masked struct {
 		Model       string  `json:"model"`
@@ -684,7 +684,7 @@ func TestGuardGatewayFieldCacheNotPoisonedByExemptKey(t *testing.T) {
 	require.Equal(t, 1, plain.HitCount)
 	require.True(t, plain.Masked)
 
-	rewritten, _, changed := rewriteMasked([]byte(body), verdicts)
+	rewritten, changed := rewriteMasked([]byte(body), verdicts)
 	require.True(t, changed)
 	require.Contains(t, string(rewritten), "138****5678")
 	require.NotContains(t, string(rewritten), "13812345678",
@@ -840,7 +840,7 @@ func TestGuardGatewayFieldCacheTruncatedFieldNotRewritten(t *testing.T) {
 	// field is refused instead.
 	require.Equal(t, guard.ActionBlock, agg.FinalAction)
 
-	rewritten, _, changed := rewriteMasked([]byte(body), verdicts)
+	rewritten, changed := rewriteMasked([]byte(body), verdicts)
 	require.False(t, changed, "a truncated field must not be rewritten")
 	require.Equal(t, body, string(rewritten))
 }

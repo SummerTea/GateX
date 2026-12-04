@@ -49,9 +49,13 @@ type moderationSummary struct {
 	FinalAction      string `json:"final_action"`
 	DataLevel        int16  `json:"data_level"`
 	SensitiveContent bool   `json:"sensitive_content"`
-	TotalHits        int    `json:"total_hits"`
-	Scanned          int    `json:"scanned"`
-	ShortCircuited   bool   `json:"short_circuited"`
+	// AttachmentHit reports that at least one input carried an attachment the
+	// policy recognised. The audit row needs it: an attachment-only batch has no
+	// text hit, and the excerpt rule keys on that.
+	AttachmentHit  bool `json:"attachment_hit"`
+	TotalHits      int  `json:"total_hits"`
+	Scanned        int  `json:"scanned"`
+	ShortCircuited bool `json:"short_circuited"`
 }
 
 // merge folds one verdict into the batch summary.
@@ -63,6 +67,7 @@ func (s *moderationSummary) merge(res guard.EvalResult) {
 		s.DataLevel = res.DataLevel
 	}
 	s.SensitiveContent = s.SensitiveContent || res.SensitiveContent
+	s.AttachmentHit = s.AttachmentHit || res.AttachmentHit
 	s.TotalHits += res.HitCount
 	s.Scanned++
 }
@@ -187,6 +192,14 @@ func (a *API) moderate(c *gin.Context) {
 
 // recordModerationAudit queues the batch's audit row. It never blocks and never
 // fails the request: the answer is already computed.
+//
+// The row carries no dedup key, and that is deliberate rather than an omission.
+// The 30-minute fold exists for the gateway's multi-turn history: the same agent
+// resending the same conversation produces the same hit over and over, and one
+// row per repeat buries the trail. A moderation call is a single stateless
+// request with no history behind it, so two calls are two independent decisions
+// and folding them would hide one of them. The store therefore writes these rows
+// as clean rows, with an empty dedup key, which never touch the dedup index.
 func (a *API) recordModerationAudit(c *gin.Context, key *service.APIKey, req moderationReq, results []moderationResultDTO, summary moderationSummary) {
 	if a.d.Guard == nil || len(results) == 0 {
 		return
@@ -195,6 +208,7 @@ func (a *API) recordModerationAudit(c *gin.Context, key *service.APIKey, req mod
 		FinalAction:      guard.Action(summary.FinalAction),
 		DataLevel:        summary.DataLevel,
 		SensitiveContent: summary.SensitiveContent,
+		AttachmentHit:    summary.AttachmentHit,
 		HitCount:         summary.TotalHits,
 		SnapshotVersion:  results[0].SnapshotVersion,
 		PolicyVersion:    results[0].PolicyVersion,
@@ -202,6 +216,16 @@ func (a *API) recordModerationAudit(c *gin.Context, key *service.APIKey, req mod
 	policy, ok := a.d.Guard.Policy()
 	if !ok || !guard.ShouldAudit(policy, agg) {
 		return
+	}
+	// The batch has no roles and no walk order: each result is one input, so the
+	// excerpt is taken from the first input that hit.
+	fieldHits := make([]guard.FieldHit, 0, len(results))
+	for i, r := range results {
+		fh := guard.FieldHit{Hits: r.Hits}
+		if i < len(req.Inputs) {
+			fh.Text = req.Inputs[i].Text
+		}
+		fieldHits = append(fieldHits, fh)
 	}
 	ev := guard.AuditEvent{
 		RequestID:        requestID(c),
@@ -212,8 +236,14 @@ func (a *API) recordModerationAudit(c *gin.Context, key *service.APIKey, req mod
 		SensitiveContent: agg.SensitiveContent,
 		HitCount:         agg.HitCount,
 		Hits:             moderationAuditHits(results),
-		InputExcerpt:     guard.InputExcerpt(agg, firstModerationText(req)),
+		InputExcerpt:     guard.BuildExcerpt(policy.AuditExcerptMode, fieldHits, agg),
+		ExcerptMode:      policy.AuditExcerptMode,
 		SnapshotVersion:  agg.SnapshotVersion,
+		PolicyVersion:    agg.PolicyVersion,
+		AttachmentHit:    agg.AttachmentHit,
+		// The row is built by hand, so the decision document has to be built by
+		// hand too: without it decision_json lands as {} and schema_version as 0.
+		Decision: guard.NewDecision(agg, req.HeaderLevel, policy.AuditExcerptMode),
 	}
 	if key != nil {
 		id := key.ID
@@ -250,12 +280,4 @@ func moderationAuditHits(results []moderationResultDTO) []guard.AuditHit {
 		}
 	}
 	return out
-}
-
-// firstModerationText is the excerpt source for a sampled clean batch.
-func firstModerationText(req moderationReq) string {
-	if len(req.Inputs) == 0 {
-		return ""
-	}
-	return req.Inputs[0].Text
 }

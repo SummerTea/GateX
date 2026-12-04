@@ -60,6 +60,11 @@ const (
 type TextField struct {
 	Path string // sjson path, e.g. "messages.0.content"
 	Text string
+	// Role is the message role the text belongs to ("system", "user",
+	// "assistant", "tool", "model"), or "" when the protocol carries none. The
+	// audit excerpt uses it to prefer what the user sent over the standing
+	// instruction.
+	Role string
 	// Truncated reports that Text is longer than MaxScanBytes, so a caller that
 	// grades only a prefix must say so rather than silently grading half a
 	// field.
@@ -201,7 +206,7 @@ type extractor struct {
 	droppedAttachments int
 }
 
-func (e *extractor) addField(path, text string) {
+func (e *extractor) addField(path, role, text string) {
 	// An empty string carries no content to grade and no offset to mask.
 	if text == "" {
 		return
@@ -216,6 +221,7 @@ func (e *extractor) addField(path, text string) {
 	e.bytes += len(text)
 	e.fields = append(e.fields, TextField{
 		Path:      path,
+		Role:      role,
 		Text:      text,
 		Truncated: len(text) > MaxScanBytes,
 	})
@@ -259,40 +265,41 @@ func (e *extractor) walkChat(body []byte) {
 		// oversized prompt would eat the whole request budget and starve the
 		// turn the user just sent.
 		if content.Type == gjson.String && len(content.Str) > systemPromptCap {
-			e.addField(base, TruncateAtRune(content.Str, systemPromptCap))
+			e.addField(base, "system", TruncateAtRune(content.Str, systemPromptCap))
 			if n := len(e.fields); n > 0 && e.fields[n-1].Path == base {
 				e.fields[n-1].Truncated = true
 			}
 			continue
 		}
-		e.chatContent(base, content)
+		e.chatContent(base, "system", content)
 	}
 	for i := len(arr) - 1; i >= 0; i-- {
-		if arr[i].Get("role").String() == "system" {
+		role := arr[i].Get("role").String()
+		if role == "system" {
 			continue
 		}
-		e.chatContent("messages."+strconv.Itoa(i)+".content", arr[i].Get("content"))
+		e.chatContent("messages."+strconv.Itoa(i)+".content", role, arr[i].Get("content"))
 	}
 }
 
 // chatContent adds one message's text, whether it is a plain string or an array
 // of typed parts.
-func (e *extractor) chatContent(base string, content gjson.Result) {
+func (e *extractor) chatContent(base, role string, content gjson.Result) {
 	switch {
 	case content.Type == gjson.String:
-		e.addField(base, content.Str)
+		e.addField(base, role, content.Str)
 	case content.IsArray():
 		content.ForEach(func(partIndex, part gjson.Result) bool {
-			e.chatPart(base+"."+partIndex.String(), part)
+			e.chatPart(base+"."+partIndex.String(), role, part)
 			return true
 		})
 	}
 }
 
-func (e *extractor) chatPart(path string, part gjson.Result) {
+func (e *extractor) chatPart(path, role string, part gjson.Result) {
 	switch part.Get("type").String() {
 	case "text":
-		e.addField(path+".text", part.Get("text").String())
+		e.addField(path+".text", role, part.Get("text").String())
 	case "file":
 		e.addAttachment(AttachmentMeta{Filename: part.Get("file.filename").String()})
 	case "image_url":
@@ -313,28 +320,31 @@ func (e *extractor) chatPart(path string, part gjson.Result) {
 // policy of the request), the input list is walked newest first.
 func (e *extractor) walkResponses(body []byte) {
 	if instructions := gjson.GetBytes(body, "instructions"); instructions.Type == gjson.String {
-		e.addField("instructions", instructions.Str)
+		e.addField("instructions", "system", instructions.Str)
 	}
 	input := gjson.GetBytes(body, "input")
 	switch {
 	case input.Type == gjson.String:
-		e.addField("input", input.Str)
+		e.addField("input", "user", input.Str)
 	case input.IsArray():
 		arr := input.Array()
 		for i := len(arr) - 1; i >= 0; i-- {
 			item := arr[i]
 			base := "input." + strconv.Itoa(i)
+			// A bare string item carries no role; the responses API reads it as
+			// the user's turn.
+			role := item.Get("role").String()
 			switch {
 			case item.Type == gjson.String:
-				e.addField(base, item.Str)
+				e.addField(base, "user", item.Str)
 			case item.IsObject():
 				content := item.Get("content")
 				switch {
 				case content.Type == gjson.String:
-					e.addField(base+".content", content.Str)
+					e.addField(base+".content", role, content.Str)
 				case content.IsArray():
 					content.ForEach(func(partIndex, part gjson.Result) bool {
-						e.responsesPart(base+".content."+partIndex.String(), part)
+						e.responsesPart(base+".content."+partIndex.String(), role, part)
 						return true
 					})
 				}
@@ -343,10 +353,10 @@ func (e *extractor) walkResponses(body []byte) {
 	}
 }
 
-func (e *extractor) responsesPart(path string, part gjson.Result) {
+func (e *extractor) responsesPart(path, role string, part gjson.Result) {
 	switch part.Get("type").String() {
 	case "input_text", "text", "output_text":
-		e.addField(path+".text", part.Get("text").String())
+		e.addField(path+".text", role, part.Get("text").String())
 	case "input_file", "input_audio":
 		e.addAttachment(AttachmentMeta{
 			Filename: part.Get("filename").String(),
@@ -366,10 +376,10 @@ func (e *extractor) walkAnthropic(body []byte) {
 	system := gjson.GetBytes(body, "system")
 	switch {
 	case system.Type == gjson.String:
-		e.addField("system", system.Str)
+		e.addField("system", "system", system.Str)
 	case system.IsArray():
 		system.ForEach(func(index, block gjson.Result) bool {
-			e.addField("system."+index.String()+".text", block.Get("text").String())
+			e.addField("system."+index.String()+".text", "system", block.Get("text").String())
 			return true
 		})
 	}
@@ -380,23 +390,24 @@ func (e *extractor) walkAnthropic(body []byte) {
 	arr := messages.Array()
 	for i := len(arr) - 1; i >= 0; i-- {
 		base := "messages." + strconv.Itoa(i) + ".content"
+		role := arr[i].Get("role").String()
 		content := arr[i].Get("content")
 		switch {
 		case content.Type == gjson.String:
-			e.addField(base, content.Str)
+			e.addField(base, role, content.Str)
 		case content.IsArray():
 			content.ForEach(func(partIndex, part gjson.Result) bool {
-				e.anthropicPart(base+"."+partIndex.String(), part)
+				e.anthropicPart(base+"."+partIndex.String(), role, part)
 				return true
 			})
 		}
 	}
 }
 
-func (e *extractor) anthropicPart(path string, part gjson.Result) {
+func (e *extractor) anthropicPart(path, role string, part gjson.Result) {
 	switch part.Get("type").String() {
 	case "text":
-		e.addField(path+".text", part.Get("text").String())
+		e.addField(path+".text", role, part.Get("text").String())
 	case "document", "image":
 		e.addAttachment(AttachmentMeta{
 			Filename: part.Get("title").String(),
@@ -412,25 +423,25 @@ func (e *extractor) anthropicPart(path string, part gjson.Result) {
 // GATEX-HOOK: field cache — the system instruction stays first, the contents
 // list is walked newest first.
 func (e *extractor) walkGemini(body []byte) {
-	e.geminiParts("systemInstruction.parts", gjson.GetBytes(body, "systemInstruction.parts"))
-	e.geminiParts("system_instruction.parts", gjson.GetBytes(body, "system_instruction.parts"))
+	e.geminiParts("systemInstruction.parts", "system", gjson.GetBytes(body, "systemInstruction.parts"))
+	e.geminiParts("system_instruction.parts", "system", gjson.GetBytes(body, "system_instruction.parts"))
 	contents := gjson.GetBytes(body, "contents")
 	if !contents.IsArray() {
 		return
 	}
 	arr := contents.Array()
 	for i := len(arr) - 1; i >= 0; i-- {
-		e.geminiParts("contents."+strconv.Itoa(i)+".parts", arr[i].Get("parts"))
+		e.geminiParts("contents."+strconv.Itoa(i)+".parts", arr[i].Get("role").String(), arr[i].Get("parts"))
 	}
 }
 
-func (e *extractor) geminiParts(base string, parts gjson.Result) {
+func (e *extractor) geminiParts(base, role string, parts gjson.Result) {
 	if !parts.IsArray() {
 		return
 	}
 	parts.ForEach(func(index, part gjson.Result) bool {
 		path := base + "." + index.String()
-		e.addField(path+".text", part.Get("text").String())
+		e.addField(path+".text", role, part.Get("text").String())
 		mime := part.Get("inlineData.mimeType").String()
 		if mime == "" {
 			mime = part.Get("inline_data.mime_type").String()
@@ -449,22 +460,23 @@ func (e *extractor) geminiParts(base string, parts gjson.Result) {
 }
 
 // walkMedia reads the prompt-only endpoints (embeddings, images, videos, tts,
-// search). They carry no attachments: the payload is text or a remote URL.
+// search). They carry no attachments: the payload is text or a remote URL. They
+// also carry no roles, so every field is added with an empty one.
 func (e *extractor) walkMedia(body []byte) {
 	if prompt := gjson.GetBytes(body, "prompt"); prompt.Type == gjson.String {
-		e.addField("prompt", prompt.Str)
+		e.addField("prompt", "", prompt.Str)
 	}
 	if query := gjson.GetBytes(body, "query"); query.Type == gjson.String {
-		e.addField("query", query.Str)
+		e.addField("query", "", query.Str)
 	}
 	input := gjson.GetBytes(body, "input")
 	switch {
 	case input.Type == gjson.String:
-		e.addField("input", input.Str)
+		e.addField("input", "", input.Str)
 	case input.IsArray():
 		input.ForEach(func(index, item gjson.Result) bool {
 			if item.Type == gjson.String {
-				e.addField("input."+index.String(), item.Str)
+				e.addField("input."+index.String(), "", item.Str)
 			}
 			return true
 		})

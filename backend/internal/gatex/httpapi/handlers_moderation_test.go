@@ -202,3 +202,46 @@ func TestModerationRequiresAnAPIKey(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
 	require.False(t, called)
 }
+
+// TestModerationAuditKeepsAnAttachmentOnlyHit: an attachment hit is a hit even
+// when no text rule matched, so the batch summary has to carry it. Without it
+// the audit row says "clean pass" and, under strict_redacted, stores an empty
+// excerpt instead of the redaction marker.
+func TestModerationAuditKeepsAnAttachmentOnlyHit(t *testing.T) {
+	var got guard.AuditEvent
+	g := &fakeGuard{
+		evaluate: func(context.Context, guard.EvalInput) (guard.EvalResult, error) {
+			return guard.EvalResult{FinalAction: guard.ActionHardFilter, DataLevel: 5,
+				AttachmentHit: true, SnapshotVersion: 11, PolicyVersion: 4}, nil
+		},
+		policy: func() (guard.Policy, bool) {
+			return guard.Policy{AuditSampleRate: 100, AuditExcerptMode: guard.ExcerptStrictRedacted}, true
+		},
+		recordAuditEvent: func(ev guard.AuditEvent) { got = ev },
+	}
+	r := moderationTestAPI(t, g, apiKeyAuthWith(7))
+
+	w := doJSON(r, http.MethodPost, moderationPath,
+		`{"inputs":[{"text":"describe this","attachments":[{"mime_type":"image/png"}]}]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	require.True(t, got.AttachmentHit, "the attachment hit must reach the audit row")
+	require.Equal(t, guard.ExcerptStrictRedacted, got.ExcerptMode)
+	require.Equal(t, "[REDACTED]", got.InputExcerpt,
+		"an attachment-only hit under strict_redacted keeps the marker, not an empty excerpt")
+	require.Zero(t, got.HitCount)
+	// The moderation API is a single stateless call with no multi-turn history
+	// behind it, so its rows are never folded: no dedup key. This is the
+	// invariant dedupKeyOf relies on when it leaves the source out of the key —
+	// if moderation ever gets a key, the source has to be added there first.
+	require.Empty(t, got.DedupKey)
+	// The row is built by hand, so the decision document has to be built by hand
+	// too: without it decision_json lands as {} and schema_version as 0.
+	require.Equal(t, 1, got.Decision.SchemaVersion)
+	require.Equal(t, guard.ActionHardFilter, got.Decision.FinalAction)
+	require.EqualValues(t, 5, got.Decision.DataLevel)
+	require.True(t, got.Decision.AttachmentHit)
+	require.Equal(t, string(guard.ExcerptStrictRedacted), got.Decision.ExcerptMode)
+	require.EqualValues(t, 11, got.Decision.SnapshotVersion)
+	require.EqualValues(t, 4, got.Decision.PolicyVersion)
+}

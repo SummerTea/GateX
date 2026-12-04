@@ -293,6 +293,41 @@ type MatchHit struct {
 	Preview string `json:"preview"`
 }
 
+// ExcerptMode is how much of a hit the audit row keeps.
+type ExcerptMode string
+
+const (
+	// ExcerptStrictRedacted keeps no input text at all.
+	ExcerptStrictRedacted ExcerptMode = "strict_redacted"
+	// ExcerptMaskedContext keeps a window around the first hit with the hit
+	// spans replaced by a marker.
+	ExcerptMaskedContext ExcerptMode = "masked_context"
+	// ExcerptRawExcerpt keeps the raw window around the first hit.
+	ExcerptRawExcerpt ExcerptMode = "raw_excerpt"
+)
+
+// ValidExcerptMode reports whether m is one of the three modes.
+func ValidExcerptMode(m ExcerptMode) bool {
+	switch m {
+	case ExcerptStrictRedacted, ExcerptMaskedContext, ExcerptRawExcerpt:
+		return true
+	}
+	return false
+}
+
+// FieldHit is one scanned field with its verdict, as the excerpt builder
+// needs it. Hits carry byte offsets into Text.
+type FieldHit struct {
+	Path string
+	Role string
+	Text string
+	// ScannedLen is how many bytes of Text the engine actually graded. It is
+	// len(Text) unless the request-level scan budget cut this field short, and
+	// it is what the payload stores: text past it was never checked.
+	ScannedLen int
+	Hits       []MatchHit
+}
+
 // EvalResult is the engine's verdict for one input.
 type EvalResult struct {
 	FinalAction      Action     `json:"final_action"`
@@ -391,6 +426,7 @@ type PolicyInput struct {
 	BlockMessage              string
 	AuditSampleRate           int16
 	AuditRetentionDays        int
+	AuditExcerptMode          ExcerptMode
 }
 
 // RuleInput is the editable part of a rule. Version is read by UpdateRule only.
@@ -438,6 +474,8 @@ type Policy struct {
 	BlockMessage              string
 	AuditSampleRate           int16
 	AuditRetentionDays        int
+	// AuditExcerptMode is how much of a hit the audit row keeps.
+	AuditExcerptMode ExcerptMode
 	// PolicyVersion is the optimistic lock. UpdatePolicy bumps it.
 	PolicyVersion int64
 	// ActiveSnapshotVersion is the published snapshot every instance aligns on.
@@ -504,16 +542,100 @@ type SnapshotRecord struct {
 }
 
 // AuditHit is one hit inside an audit event. Preview is already masked.
+//
+// RuleName, FieldPath and Role are the hit's location metadata. They are
+// omitempty because a row written before they existed carries none of them, and
+// the console then shows "-" rather than an empty label.
 type AuditHit struct {
 	RuleID    int64     `json:"rule_id"`
 	RuleType  RuleType  `json:"rule_type"`
+	RuleName  string    `json:"rule_name,omitempty"`
 	Category  string    `json:"category"`
+	FieldPath string    `json:"field_path,omitempty"`
+	Role      string    `json:"role,omitempty"`
 	Action    Action    `json:"action"`
 	MaskStyle MaskStyle `json:"mask_style"`
 	DataLevel int16     `json:"data_level"`
 	Offset    int       `json:"offset"`
 	Length    int       `json:"length"`
 	Preview   string    `json:"preview"`
+}
+
+// decisionSchemaVersion is the version of the Decision document. It is fixed at
+// 1: decision_json is JSONB, so a later shape change is a new version rather than
+// a migration.
+const decisionSchemaVersion = 1
+
+// Decision is the request-level disposition of one audited request, stored whole
+// in gatex_guard_events.decision_json.
+//
+// It repeats the scalar columns on purpose: the columns are what the console
+// filters and sorts on, and the document is what an incident review reads as one
+// object. Both are written from the same EvalResult by NewDecision, which is the
+// only builder, so the two cannot disagree.
+//
+// It carries no hits. The hits are gatex_guard_events.hits_json, and a second
+// copy here would double the row for no reader.
+type Decision struct {
+	SchemaVersion    int    `json:"schema_version"`
+	FinalAction      Action `json:"final_action"`
+	DataLevel        int16  `json:"data_level"`
+	SensitiveContent bool   `json:"sensitive_content"`
+	AttachmentHit    bool   `json:"attachment_hit"`
+	Masked           bool   `json:"masked"`
+	ExemptApplied    string `json:"exempt_applied"`
+	HeaderLevel      int16  `json:"header_level"`
+	SnapshotVersion  int64  `json:"snapshot_version"`
+	PolicyVersion    int64  `json:"policy_version"`
+	ExcerptMode      string `json:"excerpt_mode"`
+	LatencyUS        int64  `json:"latency_us"`
+	HitCount         int    `json:"hit_count"`
+}
+
+// NewDecision builds the document from the engine's verdict. headerLevel is the
+// trusted request-header level: the engine reads it from EvalInput and does not
+// report it back, so the caller that built the input is the only one that can
+// hand it over.
+func NewDecision(agg EvalResult, headerLevel int16, mode ExcerptMode) Decision {
+	return Decision{
+		SchemaVersion:    decisionSchemaVersion,
+		FinalAction:      agg.FinalAction,
+		DataLevel:        agg.DataLevel,
+		SensitiveContent: agg.SensitiveContent,
+		AttachmentHit:    agg.AttachmentHit,
+		Masked:           agg.Masked,
+		ExemptApplied:    string(agg.ExemptApplied),
+		HeaderLevel:      headerLevel,
+		SnapshotVersion:  agg.SnapshotVersion,
+		PolicyVersion:    agg.PolicyVersion,
+		ExcerptMode:      string(mode),
+		LatencyUS:        agg.LatencyUS,
+		HitCount:         agg.HitCount,
+	}
+}
+
+// NewAuditEvent builds the audit row of one gateway request from the verdict the
+// engine returned and the Decision the request log published.
+//
+// It is the single place the row's scalar columns and its document are written
+// from the same verdict, which is what keeps the two from disagreeing: the
+// columns are what the console filters and sorts on, decision_json is what an
+// incident review reads as one object. The caller fills the request identity
+// afterwards (request_id, source, endpoint, model, hits, excerpt, dedup key,
+// actor) — none of it comes from the verdict.
+func NewAuditEvent(agg EvalResult, decision Decision, mode ExcerptMode) AuditEvent {
+	return AuditEvent{
+		FinalAction:      agg.FinalAction,
+		DataLevel:        agg.DataLevel,
+		SensitiveContent: agg.SensitiveContent,
+		HitCount:         agg.HitCount,
+		ExcerptMode:      mode,
+		LatencyUS:        int(agg.LatencyUS),
+		SnapshotVersion:  agg.SnapshotVersion,
+		PolicyVersion:    agg.PolicyVersion,
+		AttachmentHit:    agg.AttachmentHit,
+		Decision:         decision,
+	}
 }
 
 // AuditEvent is one bypass audit row.
@@ -531,12 +653,40 @@ type AuditEvent struct {
 	DataLevel        int16
 	SensitiveContent bool
 	// HitCount is the true number of hits; Hits is capped, so the two may differ.
-	HitCount        int
-	Hits            []AuditHit
+	HitCount int
+	Hits     []AuditHit
+	// InputExcerpt is rendered under ExcerptMode, the policy's retention mode at
+	// the time the row was written. An empty ExcerptMode is a row written before
+	// the mode existed; the console reads it as masked.
 	InputExcerpt    string
+	ExcerptMode     ExcerptMode
 	LatencyUS       int
 	SnapshotVersion int64
+	PolicyVersion   int64
+	AttachmentHit   bool
 	CreatedAt       time.Time
+
+	// Decision is the request-level disposition as one document, stored in
+	// decision_json. It repeats the scalar columns above; NewDecision is the only
+	// builder, so the two cannot disagree.
+	Decision Decision
+
+	// DedupKey groups the repeats of one hit. It is empty for a clean pass, which
+	// is never grouped, and it is derived from the key, the rule set, the policy,
+	// the endpoint, the model and the protocol, so a rule or policy update starts
+	// a new group instead of inflating an old one.
+	DedupKey string
+}
+
+// EventGroup is one dedup_key group of the audit trail: how many requests share
+// the key, when the first and the last of them were decided, and the newest row
+// of the group as the representative the console renders.
+type EventGroup struct {
+	DedupKey    string
+	GroupCount  int
+	FirstSeenAt time.Time
+	LastSeenAt  time.Time
+	Event       AuditEvent
 }
 
 // BatchResult counts what BatchUpsertRules did.
@@ -616,8 +766,11 @@ type EventFilter struct {
 	// over UserID.
 	UserIDs []int64
 	GroupID *int64
-	From    *time.Time
-	To      *time.Time
+	// DedupKey narrows to the rows of one dedup group. It is the exact key, not a
+	// prefix: the console gets it from a grouped row.
+	DedupKey string
+	From     *time.Time
+	To       *time.Time
 }
 
 // NormalizePattern is the canonical form a pattern is stored in. keyword and

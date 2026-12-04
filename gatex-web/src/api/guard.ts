@@ -8,6 +8,7 @@
  */
 import { http } from './http'
 import type { PaginatedResponse } from './types'
+import type { CallBody } from './usageRecords'
 
 const A = '/gatex/admin/guard'
 
@@ -25,6 +26,11 @@ export const MAX_DRY_RUN_TEXT = 256 << 10
 export const MAX_DRY_RUN_ATTACHMENTS = 32
 /** guard.MaxEventRangeDays: the audit window the server accepts. */
 export const MAX_EVENT_RANGE_DAYS = 93
+/**
+ * 聚合视图（`view=grouped`）的时间窗硬限。后端同样按这个值拒绝，前端先拦一道，
+ * 免得把必然被拒的请求发出去（交互与 93 天拦截一致）。
+ */
+export const MAX_GROUPED_RANGE_DAYS = 7
 /** guard.MaxUnanchoredRegex: enabled regex rules without an anchor prefix. */
 export const MAX_UNANCHORED_REGEX = 50
 
@@ -57,6 +63,14 @@ export type MatchMode = (typeof MATCH_MODES)[number]
 
 export const FAIL_MODES = ['fail_open', 'fail_closed'] as const
 export type FailMode = (typeof FAIL_MODES)[number]
+
+/**
+ * 审计内容留存模式：审计表里到底存多少原文。
+ * `strict_redacted` 只存规则与位置，`masked_context` 存命中点前后的脱敏上下文，
+ * `raw_excerpt` 存原文（含命中的敏感内容，任何平台管理员都能在审计详情里看到）。
+ */
+export const EXCERPT_MODES = ['strict_redacted', 'masked_context', 'raw_excerpt'] as const
+export type GuardExcerptMode = (typeof EXCERPT_MODES)[number]
 
 /** The dispositions a request at or above the threshold gets. */
 export const SENSITIVE_ACTIONS = ['hard_filter', 'block', 'warn'] as const
@@ -128,6 +142,7 @@ export interface GuardPolicy {
   block_message: string
   audit_sample_rate: number
   audit_retention_days: number
+  audit_excerpt_mode: GuardExcerptMode
   policy_version: number
   active_snapshot_version: number
   updated_at: string
@@ -151,6 +166,7 @@ export interface GuardPolicyInput {
   block_message: string
   audit_sample_rate: number
   audit_retention_days: number
+  audit_excerpt_mode: GuardExcerptMode
 }
 
 export interface GuardRule {
@@ -364,6 +380,68 @@ export interface GuardAuditHit {
   offset: number
   length: number
   preview: string
+  /** 以下三项是 PR2 新增的定位信息，迁移前的历史行没有，UI 需按缺失降级。 */
+  rule_name?: string
+  /** 命中所在的字段路径，如 "messages.6.content"。 */
+  field_path?: string
+  /** 命中所在的角色，如 "tool"。 */
+  role?: string
+}
+
+/** 命中字段原文里的一段命中信息；与命中明细表同源，但只带渲染 <mark> 需要的五项。 */
+export interface GuardRevealHit {
+  rule_id: number
+  rule_name: string
+  category: string
+  action: string
+  data_level: number
+}
+
+/**
+ * 原文窗口被后端切好的一段：`hit` 有值表示这一段本身就是命中内容。
+ * `segments.map(s => s.text).join('')` 与存储的窗口原文逐字节相等，前端只负责渲染，不自己算偏移。
+ */
+export interface GuardRevealSegment {
+  text: string
+  hit?: GuardRevealHit
+}
+
+/** 一个命中字段的原文窗口；`expired` 为真时窗口已被保留期清理，`segments` 为空。 */
+export interface GuardRevealField {
+  field_path: string
+  /** user / assistant / tool / system。 */
+  role: string
+  /** 窗口原文的内容哈希：同一段历史文本跨事件只存一份，靠它去重。 */
+  content_hash: string
+  /** 已存原文的字节数。`truncated` 为真时这只是保留下来的前缀大小，不是字段全文大小。 */
+  byte_size: number
+  /**
+   * 该字段写入时记录的命中数（单字段上限 100）。**不依赖 `segments`**：窗口被清理（`expired`）或
+   * 截断后段里能数到的命中会少于它，所以卡片头部一律用它，不要自己数段。
+   * 它与窗口内可定位的高亮段数也不一定相等——同一段文本被两条规则命中会合并成一个 `<mark>`，
+   * 所以 UI 在两者不一致时要额外说明「可定位 N 处」，不能并排显示两个数字让人读成矛盾。
+   */
+  hit_count: number
+  /**
+   * 该字段比网关单请求的扫描预算（256 KiB）还长，只存了网关**实际检查过**的前缀。
+   * 这是安全语义（没扫过的内容本来就不该留），不是存储缺陷，文案要照这个口径写。
+   */
+  truncated: boolean
+  /** 原文已被保留期清理。 */
+  expired: boolean
+  segments: GuardRevealSegment[]
+}
+
+/** POST /guard/events/:id/reveal 的响应。 */
+export interface GuardRevealResult {
+  /** 原文来自哪一份存储：`es_full` 是请求日志里的完整报文，`pg_fallback` 是 PG 摘录。 */
+  source: GuardStorageMode
+  input_excerpt: string
+  /**
+   * 命中字段的原文窗口。`pg_fallback` 时恒为空数组（没有完整报文可切），
+   * 所以 UI 一律回退到 `input_excerpt` 纯文本，不渲染字段卡片。
+   */
+  fields: GuardRevealField[]
 }
 
 export interface GuardEvent {
@@ -379,12 +457,36 @@ export interface GuardEvent {
   final_action: Action
   data_level: number
   sensitive_content: boolean
+  /** **单次**命中数，不累加。 */
   hit_count: number
+  /**
+   * 去重分组键：同一把 Key、同一套规则与策略、同一入口 / 模型 / 协议下的重复命中共享一个键。
+   * 纯净事件（没有命中）恒为空串，永远不属于任何分组。
+   */
+  dedup_key: string
+  /** 该分组里的请求数。只有 `view=grouped` 的行非零，明细行恒为 0。 */
+  group_count?: number
+  /**
+   * 分组里最早一次命中的时间（RFC3339）。只有 `view=grouped` 的行带这个字段；
+   * 代表行的 `created_at` 是分组里最新的一次，两者合起来就是分组的时间窗。
+   */
+  first_seen_at?: string
   hits: GuardAuditHit[]
   input_excerpt: string
   latency_us: number
   snapshot_version: number
   created_at: string
+  /** 这条审计行落库时生效的留存模式；空串是迁移前的历史行，UI 按「脱敏上下文」兜底。 */
+  excerpt_mode: GuardExcerptMode | ''
+  /**
+   * 原文被服务端扣住了：`raw_excerpt` 的行在列表与详情里 `input_excerpt` 恒为空串，
+   * 只有 POST /guard/events/:id/reveal 才拿得到原文。
+   */
+  excerpt_withheld: boolean
+  /** 该事件命中了几个字段（按 field_path 去重）；0 表示没有命中或命中没有字段路径。 */
+  hit_field_count: number
+  policy_version: number
+  attachment_hit: boolean
   /** 以下五项为服务端反查出来的可读名，查不到时为空串（不是 null）。 */
   user_display_name: string
   user_email: string
@@ -394,6 +496,45 @@ export interface GuardEvent {
   api_key_prefix: string
   /** 该事件引用的 Key 已被软删：名称仍返回，UI 据此加「已删除」标记。 */
   api_key_deleted: boolean
+  /**
+   * 「安全处置意见」里的补充事实，取自该行的处置意见文档（缺失时 UI 整行不渲染，
+   * 不拿「—」冒充「未豁免」）：实际生效的豁免模式、请求头提级后的密级。
+   *
+   * key_default_level 没有对应字段：后端没有「Key 默认密级」这个概念，不要凭空补。
+   */
+  exempt_mode?: ExemptMode | ''
+  header_level?: number
+}
+
+/** GET /guard/events 的两种视图。服务端默认 detail；前端要聚合视图必须显式传 grouped。 */
+export const EVENT_VIEWS = ['detail', 'grouped'] as const
+export type GuardEventView = (typeof EVENT_VIEWS)[number]
+
+/**
+ * 审计行读的是哪一份存储：`es_full` 是请求日志开着、走 Elasticsearch 全量，
+ * `pg_fallback` 是只有 PostgreSQL 兜底。UI 据此解释「为什么这行没有原文」。
+ */
+export type GuardStorageMode = 'es_full' | 'pg_fallback'
+
+/** GET /guard/events 的分页信封：比通用分页多一个 `storage_mode`。 */
+export interface GuardEventPage extends PaginatedResponse<GuardEvent> {
+  storage_mode: GuardStorageMode
+}
+
+/**
+ * GET /guard/events/:id/body 的响应：调用报文（与调用明细同一个 callBodyDTO）+ 这一行的 guard 标记。
+ * 只有 `storage_mode === 'es_full'` 时才拿得到；`pg_fallback` 下后端回 GATEX_GUARD_BODY_UNAVAILABLE。
+ * 标记嵌在 `guard` 里（httpapi.guardEventBodyDTO），与报文本身的字段分开，前端整份展示成 JSON。
+ */
+export interface GuardCallBody extends CallBody {
+  /** 响应头里回写的请求 id；'' 表示未记录。 */
+  response_id: string
+  guard: {
+    final_action: Action
+    data_level: number
+    masked: boolean
+    hit_count: number
+  }
 }
 
 export interface GuardEventFilter {
@@ -407,6 +548,10 @@ export interface GuardEventFilter {
   /** 自然人 id（gatex_users.id）；服务端优先级 person_id > user_id。 */
   person_id?: number | ''
   group_id?: number | ''
+  /** `detail`（默认）或 `grouped`。 */
+  view?: GuardEventView
+  /** 精确到一组：配合 `view=detail` 看「同组明细」。 */
+  dedup_key?: string
   /** RFC3339. */
   from?: string
   to?: string
@@ -536,14 +681,35 @@ export async function updateAccountCompliance(
   ).data
 }
 
-/** GET /guard/events — the window must not exceed MAX_EVENT_RANGE_DAYS. */
-export async function listEvents(f: GuardEventFilter, signal?: AbortSignal): Promise<PaginatedResponse<GuardEvent>> {
-  return (await http.get<PaginatedResponse<GuardEvent>>(`${A}/events`, { params: clean(f), signal })).data
+/**
+ * GET /guard/events — the window must not exceed MAX_EVENT_RANGE_DAYS.
+ * `view` defaults to `detail` on the server; `dedup_key` narrows to one group.
+ */
+export async function listEvents(f: GuardEventFilter, signal?: AbortSignal): Promise<GuardEventPage> {
+  return (await http.get<GuardEventPage>(`${A}/events`, { params: clean(f), signal })).data
 }
 
 /** GET /guard/events/:id */
 export async function getEvent(id: number, signal?: AbortSignal): Promise<GuardEvent> {
   return (await http.get<GuardEvent>(`${A}/events/${id}`, { signal })).data
+}
+
+/**
+ * POST /guard/events/:id/reveal — 取回被扣住的原文，服务端同时写一条 audit_logs 留痕
+ * （写失败回 503 且不下发任何原文）。
+ * 无 body，回 200 + `{ source, input_excerpt, fields }`；这是 `raw_excerpt` 行拿到原文的唯一途径。
+ * `pg_fallback` 时 `fields` 恒为空数组，UI 回退到 `input_excerpt` 纯文本。
+ */
+export async function revealGuardEvent(id: number): Promise<GuardRevealResult> {
+  return (await http.post<GuardRevealResult>(`${A}/events/${id}/reveal`)).data
+}
+
+/**
+ * GET /guard/events/:id/body — 这一行的完整调用报文（ES）。未开启 ES 时后端回
+ * GATEX_GUARD_BODY_UNAVAILABLE，前端按 `storage_mode` 提前置灰，不去撞这个错。
+ */
+export async function getGuardEventBody(id: number, signal?: AbortSignal): Promise<GuardCallBody> {
+  return (await http.get<GuardCallBody>(`${A}/events/${id}/body`, { signal })).data
 }
 
 /** GET /guard/api-keys — 审计筛选用的 Key 候选（名称 / 前缀 / ID 搜索），只回前缀。 */

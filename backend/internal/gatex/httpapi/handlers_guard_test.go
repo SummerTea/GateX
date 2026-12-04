@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -20,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/guard"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
@@ -48,6 +51,7 @@ type fakeGuard struct {
 	getAccountCompliance    func(context.Context, int64) (guard.AccountCompliance, error)
 	updateAccountCompliance func(context.Context, int64, int16, bool) (guard.AccountCompliance, error)
 	listEvents              func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error)
+	listEventGroups         func(context.Context, guard.EventFilter, guard.Page) ([]guard.EventGroup, int, error)
 	getEvent                func(context.Context, int64) (guard.AuditEvent, error)
 	evaluate                func(context.Context, guard.EvalInput) (guard.EvalResult, error)
 	dryRun                  func(context.Context, guard.EvalInput) (guard.EvalResult, error)
@@ -202,6 +206,13 @@ func (f *fakeGuard) GetEvent(ctx context.Context, id int64) (guard.AuditEvent, e
 	return guard.AuditEvent{}, nil
 }
 
+func (f *fakeGuard) ListEventGroups(ctx context.Context, filter guard.EventFilter, page guard.Page) ([]guard.EventGroup, int, error) {
+	if f.listEventGroups != nil {
+		return f.listEventGroups(ctx, filter, page)
+	}
+	return nil, 0, nil
+}
+
 func (f *fakeGuard) Evaluate(ctx context.Context, in guard.EvalInput) (guard.EvalResult, error) {
 	if f.evaluate != nil {
 		return f.evaluate(ctx, in)
@@ -223,10 +234,50 @@ func (f *fakeGuard) RuntimeStatus() guard.RuntimeStatus {
 	return guard.RuntimeStatus{}
 }
 
+// fakeAuditWriter records the audit entries the reveal endpoint writes.
+type fakeAuditWriter struct {
+	entries []store.AuditEntry
+	err     error
+}
+
+func (f *fakeAuditWriter) InsertAuditLog(_ context.Context, e *store.AuditEntry) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.entries = append(f.entries, *e)
+	return nil
+}
+
 // guardTestDeps are the optional collaborators a guard test needs.
 type guardTestDeps struct {
-	keys   GuardKeyLookup
-	people GuardPeople
+	keys          GuardKeyLookup
+	people        GuardPeople
+	audit         AuditWriter
+	requestLog    RequestLogReader
+	requestLogOn  bool
+	requestLogSet bool
+}
+
+// fakeRequestLog is the request-log read the guard audit pages make, with
+// function fields: a test fills in only the answer it exercises.
+type fakeRequestLog struct {
+	doc *reqlog.Document
+	err error
+	// gotID and gotAt record the lookup, so a test can assert the event's own
+	// request id and creation time were used.
+	gotID string
+	gotAt time.Time
+}
+
+func (f *fakeRequestLog) FetchByRequestID(_ context.Context, requestID string, at time.Time) (*reqlog.Document, error) {
+	f.gotID, f.gotAt = requestID, at
+	return f.doc, f.err
+}
+
+// requestLogDoc is one request-log document whose body is the given JSON, which
+// is all the reveal path reads.
+func requestLogDoc(body string) *reqlog.Document {
+	return &reqlog.Document{RequestBody: body}
 }
 
 // guardTestAPI builds the real router. The upstream admin middleware is
@@ -248,6 +299,10 @@ func guardTestAPIWith(t *testing.T, g GuardAdmin, platform fakePlatform, authMet
 		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
 		c.Next()
 	}
+	var requestLogEnabled func() bool
+	if extra.requestLogSet {
+		requestLogEnabled = func() bool { return extra.requestLogOn }
+	}
 	api, err := New(Deps{
 		Auth: &authsvc.Service{}, Team: &teamsvc.Service{}, Usage: &usage.Service{}, RateLimits: &ratelimit.Service{},
 		Store: &fakeScopeStore{}, Users: fakeUsers{}, Captcha: noCaptcha{},
@@ -256,6 +311,7 @@ func guardTestAPIWith(t *testing.T, g GuardAdmin, platform fakePlatform, authMet
 		JWTAuth:   pass, LoginLimit: pass, Heavy: pass, BackendModeGuard: pass,
 		AdminAuth: adminAuth, Global: pass, AdminCompliance: pass,
 		Guard: g, GuardKeys: extra.keys, GuardPeople: extra.people,
+		Audit: extra.audit, RequestLogEnabled: requestLogEnabled, RequestLog: extra.requestLog,
 	})
 	require.NoError(t, err)
 	api.scope = &ScopeResolver{
@@ -299,6 +355,8 @@ var guardRoutes = []string{
 	"PUT " + Prefix + "/admin/guard/accounts/:account_id/compliance",
 	"GET " + Prefix + "/admin/guard/events",
 	"GET " + Prefix + "/admin/guard/events/:id",
+	"POST " + Prefix + "/admin/guard/events/:id/reveal",
+	"GET " + Prefix + "/admin/guard/events/:id/body",
 	"GET " + Prefix + "/admin/guard/api-keys",
 }
 
@@ -308,7 +366,7 @@ func TestGuardRoutesAreMounted(t *testing.T) {
 	for _, rt := range r.Routes() {
 		got[rt.Method+" "+rt.Path] = true
 	}
-	require.Len(t, guardRoutes, 22)
+	require.Len(t, guardRoutes, 24)
 	for _, want := range guardRoutes {
 		require.True(t, got[want], "missing route %s", want)
 	}
@@ -889,4 +947,649 @@ func TestGuardAPIKeysFilters(t *testing.T) {
 	w = doJSON(r, http.MethodGet, Prefix+"/admin/guard/api-keys?person_id=9", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"items":[]`)
+}
+
+// --- raw excerpt withholding and the reveal endpoint
+
+// guardEventRow is one audit row as the store would return it.
+func guardEventRow(id int64, mode guard.ExcerptMode, excerpt string, hitCount int, attachmentHit bool) guard.AuditEvent {
+	return guard.AuditEvent{ID: id, FinalAction: guard.ActionWarn, DataLevel: 3,
+		ExcerptMode: mode, InputExcerpt: excerpt, HitCount: hitCount, AttachmentHit: attachmentHit}
+}
+
+// guardEventBodies fetches the list and the detail of one row and returns the two
+// response bodies, so a test can assert the wire format of both.
+func guardEventBodies(t *testing.T, r http.Handler, id int64) []string {
+	t.Helper()
+	out := make([]string, 0, 2)
+	for _, path := range []string{"/admin/guard/events", fmt.Sprintf("/admin/guard/events/%d", id)} {
+		w := doJSON(r, http.MethodGet, Prefix+path, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		out = append(out, w.Body.String())
+	}
+	return out
+}
+
+// TestGuardEventsCarryTheDedupKey: the console reads the group key off a detail
+// row so it can ask for the rest of the group, and a detail row is never itself
+// a group: group_count stays 0 and first_seen_at is absent.
+func TestGuardEventsCarryTheDedupKey(t *testing.T) {
+	row := guard.AuditEvent{ID: 8, RequestID: "r3", FinalAction: guard.ActionMask, DataLevel: 3,
+		HitCount: 3, CreatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC), DedupKey: "key"}
+	g := &fakeGuard{
+		listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+			return []guard.AuditEvent{row}, 1, nil
+		},
+		getEvent: func(context.Context, int64) (guard.AuditEvent, error) { return row, nil },
+	}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	for _, body := range guardEventBodies(t, r, 8) {
+		require.Contains(t, body, `"dedup_key":"key"`)
+		require.Contains(t, body, `"group_count":0`, "a detail row is not a group")
+		require.NotContains(t, body, `"first_seen_at"`, "only a grouped row carries the window")
+		require.Contains(t, body, `"hit_count":3`, "hit_count is not accumulated")
+	}
+}
+
+// TestGuardEventsCarryTheDedupKeyOnACleanRow: a clean pass belongs to no group,
+// so its key is the empty string rather than a fabricated one.
+func TestGuardEventsCarryTheDedupKeyOnACleanRow(t *testing.T) {
+	row := guard.AuditEvent{ID: 10, RequestID: "r1", FinalAction: guard.ActionAllow,
+		DataLevel: 1, CreatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)}
+	g := &fakeGuard{
+		listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+			return []guard.AuditEvent{row}, 1, nil
+		},
+		getEvent: func(context.Context, int64) (guard.AuditEvent, error) { return row, nil },
+	}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	for _, body := range guardEventBodies(t, r, 10) {
+		require.Contains(t, body, `"dedup_key":""`)
+		require.Contains(t, body, `"group_count":0`)
+	}
+}
+
+// TestGuardEventsGroupedViewCarriesTheGroupColumns: view=grouped answers one row
+// per dedup key — the newest event of the group plus the count and the window —
+// and total is the number of groups, not of events.
+func TestGuardEventsGroupedViewCarriesTheGroupColumns(t *testing.T) {
+	first := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	last := first.Add(17 * time.Minute)
+	var gotFilter guard.EventFilter
+	g := &fakeGuard{
+		listEventGroups: func(_ context.Context, f guard.EventFilter, _ guard.Page) ([]guard.EventGroup, int, error) {
+			gotFilter = f
+			return []guard.EventGroup{{
+				DedupKey: "key", GroupCount: 18, FirstSeenAt: first, LastSeenAt: last,
+				Event: guard.AuditEvent{ID: 8, RequestID: "r18", FinalAction: guard.ActionMask,
+					DataLevel: 3, HitCount: 3, CreatedAt: last, DedupKey: "key"},
+			}}, 1, nil
+		},
+	}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?view=grouped", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Empty(t, gotFilter.DedupKey, "no key filter was asked for")
+
+	var body struct {
+		Data struct {
+			Items []guardEventDTO `json:"items"`
+			Total int64           `json:"total"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), w.Body.String())
+	require.EqualValues(t, 1, body.Data.Total, "total is the number of groups")
+	require.Len(t, body.Data.Items, 1)
+	row := body.Data.Items[0]
+	require.Equal(t, "key", row.DedupKey)
+	require.Equal(t, 18, row.GroupCount)
+	require.NotNil(t, row.FirstSeenAt)
+	require.True(t, first.Equal(*row.FirstSeenAt))
+	require.True(t, last.Equal(row.CreatedAt), "the representative row is the newest of the group")
+	require.Equal(t, int64(8), row.ID)
+}
+
+// TestGuardEventsRejectAnUnknownView: a misspelt view is a client error, not a
+// silent fallback to the detail page.
+func TestGuardEventsRejectAnUnknownView(t *testing.T) {
+	r := guardTestAPI(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?view=groups", "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), ReasonInvalidRequest)
+}
+
+// TestGuardEventsPassTheDedupKeyFilter: "show me the rest of this group" is
+// view=detail&dedup_key=..., so the key must reach the store filter verbatim.
+func TestGuardEventsPassTheDedupKeyFilter(t *testing.T) {
+	var got guard.EventFilter
+	g := &fakeGuard{listEvents: func(_ context.Context, f guard.EventFilter, _ guard.Page) ([]guard.AuditEvent, int, error) {
+		got = f
+		return nil, 0, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events?view=detail&dedup_key=abc123", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "abc123", got.DedupKey)
+}
+
+// TestGuardEventsReportTheStorageMode: the console tells a full Elasticsearch
+// trail from the PostgreSQL fallback, so the envelope carries the switch.
+func TestGuardEventsReportTheStorageMode(t *testing.T) {
+	cases := []struct {
+		name string
+		deps guardTestDeps
+		want string
+	}{
+		{"request log on", guardTestDeps{requestLogSet: true, requestLogOn: true}, "es_full"},
+		{"request log off", guardTestDeps{requestLogSet: true, requestLogOn: false}, "pg_fallback"},
+		{"no switch wired", guardTestDeps{}, "pg_fallback"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := guardTestAPIWith(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt", tc.deps)
+			w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events", "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"storage_mode":"`+tc.want+`"`)
+			// The rest of the envelope is unchanged.
+			require.Contains(t, w.Body.String(), `"items":[]`)
+			require.Contains(t, w.Body.String(), `"page_size":`)
+		})
+	}
+}
+
+// TestGuardEventsWithholdEveryRawExcerpt: the list and the detail must not hand
+// out the request text. Three shapes carry it — a raw window, a clean sample
+// under any mode, and a clean sample written before the mode column existed —
+// and all three must go through the reveal endpoint, which records who looked.
+func TestGuardEventsWithholdEveryRawExcerpt(t *testing.T) {
+	const raw = "我的手机号是13800138000，请核对。"
+	cases := []struct {
+		name          string
+		mode          guard.ExcerptMode
+		excerpt       string
+		hitCount      int
+		attachmentHit bool
+	}{
+		// The policy stored the raw window on purpose.
+		{"raw window with a hit", guard.ExcerptRawExcerpt, raw, 1, false},
+		{"raw window on a clean pass", guard.ExcerptRawExcerpt, raw, 0, false},
+		// A clean pass keeps the head of the request text under every mode, and
+		// audit_sample_rate defaults to 100, so this is the common row.
+		{"clean sample under masked context", guard.ExcerptMaskedContext, raw, 0, false},
+		// A row written before the mode column existed has the same shape.
+		{"clean sample before the mode existed", "", raw, 0, false},
+		// An attachment hit with no text hit also falls through to the sample.
+		{"clean sample with an attachment hit", guard.ExcerptMaskedContext, raw, 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &fakeGuard{
+				listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+					return []guard.AuditEvent{guardEventRow(8, tc.mode, tc.excerpt, tc.hitCount, tc.attachmentHit)}, 1, nil
+				},
+				getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+					return guardEventRow(8, tc.mode, tc.excerpt, tc.hitCount, tc.attachmentHit), nil
+				},
+			}
+			r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+			for _, path := range []string{"/admin/guard/events", "/admin/guard/events/8"} {
+				w := doJSON(r, http.MethodGet, Prefix+path, "")
+				require.Equal(t, http.StatusOK, w.Code, path)
+				require.NotContains(t, w.Body.String(), "13800138000", "%s must not carry the raw text", path)
+				require.Contains(t, w.Body.String(), `"input_excerpt":""`, path)
+				require.Contains(t, w.Body.String(), `"excerpt_withheld":true`, path)
+			}
+		})
+	}
+}
+
+// TestGuardEventsReturnEveryMaskedExcerpt: a row that hit something holds a
+// marker or already-masked text, so it is answered as stored. A clean pass under
+// strict_redacted keeps nothing at all, which is not a withheld excerpt either.
+func TestGuardEventsReturnEveryMaskedExcerpt(t *testing.T) {
+	cases := []struct {
+		name    string
+		mode    guard.ExcerptMode
+		excerpt string
+		hits    int
+	}{
+		{"masked context", guard.ExcerptMaskedContext, "号码[已脱敏:手机号]，请核对。", 1},
+		{"strict redacted", guard.ExcerptStrictRedacted, "[REDACTED]", 1},
+		{"strict blocked", guard.ExcerptStrictRedacted, "[BLOCKED]", 1},
+		// A row written before the mode column existed: the old excerpt rule
+		// kept a marker for every disposition that hit something.
+		{"pre-migration row", "", "[REDACTED]", 1},
+		// A clean pass under strict_redacted stores nothing, so there is nothing
+		// to withhold.
+		{"strict clean pass", guard.ExcerptStrictRedacted, "", 0},
+		// A marker is not text. A row with no text hit can still hold one: an
+		// attachment hit under strict_redacted, or a level-only block. Withholding
+		// those would tell the console the row holds raw input when it does not,
+		// and write a reveal log line for nothing.
+		{"strict attachment hit", guard.ExcerptStrictRedacted, "[REDACTED]", 0},
+		{"strict level-only block", guard.ExcerptStrictRedacted, "[BLOCKED]", 0},
+		{"pre-migration attachment hit", "", "[REDACTED]", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &fakeGuard{
+				listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+					return []guard.AuditEvent{guardEventRow(8, tc.mode, tc.excerpt, tc.hits, false)}, 1, nil
+				},
+				getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+					return guardEventRow(8, tc.mode, tc.excerpt, tc.hits, false), nil
+				},
+			}
+			r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+			for _, path := range []string{"/admin/guard/events", "/admin/guard/events/8"} {
+				w := doJSON(r, http.MethodGet, Prefix+path, "")
+				require.Equal(t, http.StatusOK, w.Code, path)
+				require.Contains(t, w.Body.String(), `"input_excerpt":`+strconv.Quote(tc.excerpt), path)
+				require.Contains(t, w.Body.String(), `"excerpt_withheld":false`, path)
+			}
+		})
+	}
+}
+
+// guardRevealAPI mounts the guard with an audit writer. The reveal endpoint
+// requires one: a reveal that cannot be recorded is refused.
+func guardRevealAPI(t *testing.T, g GuardAdmin, audit AuditWriter) *gin.Engine {
+	t.Helper()
+	return guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", guardTestDeps{audit: audit})
+}
+
+// TestGuardRevealReturnsTheStoredExcerpt: the reveal endpoint is the only way to
+// read a withheld excerpt, so it answers the stored text with a 200.
+func TestGuardRevealReturnsTheStoredExcerpt(t *testing.T) {
+	const raw = "我的手机号是13800138000，请核对。"
+	var gotID int64
+	g := &fakeGuard{getEvent: func(_ context.Context, id int64) (guard.AuditEvent, error) {
+		gotID = id
+		return guardEventRow(8, guard.ExcerptRawExcerpt, raw, 1, false), nil
+	}}
+	r := guardRevealAPI(t, g, &fakeAuditWriter{})
+
+	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/8/reveal", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, int64(8), gotID)
+	require.Contains(t, w.Body.String(), `"input_excerpt":`+strconv.Quote(raw))
+
+	// A row that was not stored raw is answered the same way: its excerpt is
+	// already in the GET response, so this exposes nothing new.
+	g = &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+		return guardEventRow(9, guard.ExcerptMaskedContext, "[REDACTED]", 1, false), nil
+	}}
+	r = guardRevealAPI(t, g, &fakeAuditWriter{})
+	w = doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/9/reveal", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"input_excerpt":"[REDACTED]"`)
+}
+
+// TestGuardRevealUnknownEventIsA404: a reveal of a row that does not exist must
+// not write an audit entry about nothing.
+func TestGuardRevealUnknownEventIsA404(t *testing.T) {
+	g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+		return guard.AuditEvent{}, guard.ErrNotFound
+	}}
+	audit := &fakeAuditWriter{}
+	r := guardRevealAPI(t, g, audit)
+
+	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/404/reveal", "")
+	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "input_excerpt")
+	require.Empty(t, audit.entries, "a 404 writes no audit entry")
+
+	// A non-numeric id is a client error, not a lookup.
+	w = doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/abc/reveal", "")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), ReasonInvalidRequest)
+	require.Empty(t, audit.entries)
+}
+
+// --- hit field count and the audited reveal
+
+// guardHit is one audit hit at a field path. An empty path is a hit written
+// before the path existed, or a moderation batch, which has no fields at all.
+func guardHit(ruleID int64, fieldPath string) guard.AuditHit {
+	return guard.AuditHit{RuleID: ruleID, RuleType: guard.RuleTypeKeyword, Category: "sensitive",
+		FieldPath: fieldPath, Action: guard.ActionMask, MaskStyle: guard.MaskStyleReplace, DataLevel: 3,
+		Offset: 4, Length: 6, Preview: "SEC***"}
+}
+
+// TestGuardEventsCarryTheHitFieldCount: the console needs to know how many
+// fields a row hit, so the count must reach the wire — and it counts distinct
+// field paths, not hits: two rules on one field are one field, and a hit with no
+// path is not a field.
+func TestGuardEventsCarryTheHitFieldCount(t *testing.T) {
+	cases := []struct {
+		name string
+		hits []guard.AuditHit
+		want int
+	}{
+		{"no hits", nil, 0},
+		{"one field", []guard.AuditHit{guardHit(7, "messages[0].content")}, 1},
+		{"two rules on one field", []guard.AuditHit{guardHit(7, "messages[0].content"), guardHit(8, "messages[0].content")}, 1},
+		{"two fields", []guard.AuditHit{guardHit(7, "messages[0].content"), guardHit(8, "messages[1].content")}, 2},
+		{"a hit with no path is not a field", []guard.AuditHit{guardHit(7, ""), guardHit(8, "messages[0].content")}, 1},
+		{"only pathless hits", []guard.AuditHit{guardHit(7, ""), guardHit(8, "")}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := guard.AuditEvent{ID: 8, RequestID: "r1", FinalAction: guard.ActionMask, DataLevel: 3,
+				HitCount: len(tc.hits), Hits: tc.hits, ExcerptMode: guard.ExcerptMaskedContext,
+				InputExcerpt: "[REDACTED]", CreatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)}
+			g := &fakeGuard{
+				listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+					return []guard.AuditEvent{row}, 1, nil
+				},
+				getEvent: func(context.Context, int64) (guard.AuditEvent, error) { return row, nil },
+			}
+			r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+			for _, body := range guardEventBodies(t, r, 8) {
+				require.Contains(t, body, fmt.Sprintf(`"hit_field_count":%d`, tc.want))
+			}
+		})
+	}
+}
+
+// TestGuardRevealWritesTheAuditEntry: who read a raw excerpt is the point of the
+// endpoint, so the entry must name the action, the actor and the row.
+func TestGuardRevealWritesTheAuditEntry(t *testing.T) {
+	const raw = "我的手机号是13800138000，请核对。"
+	row := guardEventRow(8, guard.ExcerptRawExcerpt, raw, 1, false)
+	row.RequestID = "req-8"
+	g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) { return row, nil }}
+	audit := &fakeAuditWriter{}
+	r := guardRevealAPI(t, g, audit)
+
+	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/8/reveal", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Len(t, audit.entries, 1)
+
+	e := audit.entries[0]
+	require.Equal(t, AuditActionGuardEventReveal, e.Action)
+	require.Equal(t, "gatex.guard.event.reveal", e.Action)
+	require.Equal(t, http.MethodPost, e.Method)
+	require.Equal(t, http.StatusOK, e.StatusCode)
+	require.Equal(t, "jwt", e.AuthMethod)
+	require.Equal(t, int64(8), e.Extra["event_id"])
+	require.Equal(t, "req-8", e.Extra["request_id"])
+	require.Equal(t, "raw_excerpt", e.Extra["excerpt_mode"])
+	require.NotContains(t, fmt.Sprint(e.Extra), "13800138000", "the entry never carries the text")
+}
+
+// TestGuardRevealIsRefusedWhenTheAuditFails: a reveal that cannot be recorded is
+// a 503 and hands out no text at all.
+func TestGuardRevealIsRefusedWhenTheAuditFails(t *testing.T) {
+	const raw = "我的手机号是13800138000，请核对。"
+	g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+		return guardEventRow(8, guard.ExcerptRawExcerpt, raw, 1, false), nil
+	}}
+	r := guardRevealAPI(t, g, &fakeAuditWriter{err: errors.New("audit_logs is down")})
+
+	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/8/reveal", "")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), ReasonGuardRevealAuditFailed)
+	require.NotContains(t, w.Body.String(), "13800138000", "no text is handed out")
+	require.NotContains(t, w.Body.String(), "input_excerpt")
+}
+
+// TestGuardRevealIsRefusedWithoutAnAuditWriter: the writer is optional in Deps,
+// but the endpoint exists to leave a trail, so its absence is a refusal too.
+func TestGuardRevealIsRefusedWithoutAnAuditWriter(t *testing.T) {
+	const raw = "我的手机号是13800138000，请核对。"
+	g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+		return guardEventRow(8, guard.ExcerptRawExcerpt, raw, 1, false), nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/8/reveal", "")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), ReasonGuardRevealAuditFailed)
+	require.NotContains(t, w.Body.String(), "13800138000")
+}
+
+// revealRow is one audited row whose single hit points at the first message of
+// revealBody, so a reveal can actually rebuild a field from it.
+const revealBody = `{"messages":[{"role":"user","content":"我的手机号是13800138000"}]}`
+
+func revealRow(mode guard.ExcerptMode, masked bool) guard.AuditEvent {
+	row := guardEventRow(8, mode, "我的手机号是13800138000，请核对。", 1, false)
+	row.RequestID = "req-8"
+	row.CreatedAt = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	// The extractor only knows the routes it was taught; without one it answers
+	// no fields at all.
+	row.Endpoint = "/v1/chat/completions"
+	row.Decision = guard.Decision{SchemaVersion: 1, Masked: masked, ExcerptMode: string(mode)}
+	// "我的手机号是" is 18 bytes, so the number starts at byte 18.
+	row.Hits = []guard.AuditHit{{
+		RuleID: 1, RuleName: "中国大陆手机号", Category: "pii", Action: guard.ActionMask,
+		DataLevel: 4, FieldPath: "messages.0.content", Role: "user",
+		Offset: 18, Length: 11, Preview: "139****3333",
+	}}
+	return row
+}
+
+// TestGuardRevealAnswersWhereTheTextCameFrom: source reports the provenance of
+// this one answer, not the deployment's capability — that is what the list's
+// storage_mode already says. A configured request log whose document is gone
+// still answers from the stored excerpt, and must say so.
+func TestGuardRevealAnswersWhereTheTextCameFrom(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		deps guardTestDeps
+		row  guard.AuditEvent
+		want string
+	}{
+		{
+			"request log on, document found",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+				requestLog: &fakeRequestLog{doc: requestLogDoc(revealBody)}},
+			revealRow(guard.ExcerptRawExcerpt, true),
+			"es_full",
+		},
+		{
+			"request log on, document expired",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+				requestLog: &fakeRequestLog{err: reqlog.ErrNotRecorded}},
+			revealRow(guard.ExcerptRawExcerpt, true),
+			"pg_fallback",
+		},
+		{
+			"request log off",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: false},
+			revealRow(guard.ExcerptRawExcerpt, true),
+			"pg_fallback",
+		},
+		{
+			// The stored body is the masked one, and masking changed the span
+			// lengths, so the row's offsets no longer address it.
+			"masked body is not highlighted",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+				requestLog: &fakeRequestLog{doc: requestLogDoc(revealBody)}},
+			revealRow(guard.ExcerptMaskedContext, true),
+			"pg_fallback",
+		},
+		{
+			// strict_redacted keeps no body at all.
+			"strict redacted keeps no body",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+				requestLog: &fakeRequestLog{doc: requestLogDoc("")}},
+			revealRow(guard.ExcerptStrictRedacted, true),
+			"pg_fallback",
+		},
+		{
+			// A clean pass is never rewritten, so its offsets still address the
+			// stored body whatever the retention mode is.
+			"unmasked body is highlighted in any mode",
+			guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+				requestLog: &fakeRequestLog{doc: requestLogDoc(revealBody)}},
+			revealRow(guard.ExcerptMaskedContext, false),
+			"es_full",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := tc.row
+			g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+				return row, nil
+			}}
+			r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", tc.deps)
+
+			w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/events/8/reveal", "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"source":"`+tc.want+`"`)
+			require.NotContains(t, w.Body.String(), `"fields":null`)
+			require.Contains(t, w.Body.String(), `"input_excerpt":`+strconv.Quote(row.InputExcerpt))
+			if tc.want == "es_full" {
+				require.Contains(t, w.Body.String(), `"field_path":"messages.0.content"`)
+			} else {
+				require.Contains(t, w.Body.String(), `"fields":[]`)
+			}
+		})
+	}
+}
+
+// TestGuardEventsKeepThePreMigrationBehaviour: a row with no mode is a row
+// written before the mode column existed, and the withholding rule must be
+// exactly the one it was written under.
+func TestGuardEventsKeepThePreMigrationBehaviour(t *testing.T) {
+	cases := []struct {
+		name     string
+		excerpt  string
+		hitCount int
+		withheld bool
+	}{
+		{"clean sample", "我的手机号是13800138000，请核对。", 0, true},
+		{"marker", "[REDACTED]", 1, false},
+		{"nothing stored", "", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := guardEventRow(8, "", tc.excerpt, tc.hitCount, false)
+			g := &fakeGuard{
+				listEvents: func(context.Context, guard.EventFilter, guard.Page) ([]guard.AuditEvent, int, error) {
+					return []guard.AuditEvent{row}, 1, nil
+				},
+				getEvent: func(context.Context, int64) (guard.AuditEvent, error) { return row, nil },
+			}
+			r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+			want := tc.excerpt
+			if tc.withheld {
+				want = ""
+			}
+			for _, path := range []string{"/admin/guard/events", "/admin/guard/events/8"} {
+				w := doJSON(r, http.MethodGet, Prefix+path, "")
+				require.Equal(t, http.StatusOK, w.Code, path)
+				require.Contains(t, w.Body.String(), `"input_excerpt":`+strconv.Quote(want), path)
+				require.Contains(t, w.Body.String(),
+					fmt.Sprintf(`"excerpt_withheld":%t`, tc.withheld), path)
+				require.Contains(t, w.Body.String(), `"hit_field_count":0`, path)
+			}
+		})
+	}
+}
+
+// TestGuardBodyReadIsRefusedWithoutAnAuditEntry: the full body is the raw,
+// pre-mask text of a request, so reading it is a privileged act. A read that
+// cannot be recorded is refused, and nothing of the document is sent.
+func TestGuardBodyReadIsRefusedWithoutAnAuditEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		deps      guardTestDeps
+		wantTaken int
+	}{
+		{"no audit writer", guardTestDeps{requestLogSet: true, requestLogOn: true,
+			requestLog: &fakeRequestLog{doc: requestLogDoc(`{"messages":[]}`)}}, 0},
+		{"audit write fails", guardTestDeps{audit: &fakeAuditWriter{err: errors.New("audit_logs is down")},
+			requestLogSet: true, requestLogOn: true,
+			requestLog: &fakeRequestLog{doc: requestLogDoc(`{"messages":[]}`)}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := guardEventRow(8, guard.ExcerptRawExcerpt, "我的手机号是13800138000", 1, false)
+			row.RequestID = "req-8"
+			log := tc.deps.requestLog.(*fakeRequestLog)
+			g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+				return row, nil
+			}}
+			r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", tc.deps)
+
+			w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events/8/body", "")
+			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), ReasonGuardBodyAuditFailed)
+			// A refused read never costs a document read.
+			require.Empty(t, log.gotID, "the request log was queried despite the refused audit")
+			require.NotContains(t, w.Body.String(), "13800138000")
+		})
+	}
+}
+
+// TestGuardBodyReadWithoutADocument: an unanswered lookup is a refusal with a
+// reason, never an empty 200 that would read as "the request carried no body".
+func TestGuardBodyReadWithoutADocument(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		deps   guardTestDeps
+		status int
+	}{
+		{"request log off", guardTestDeps{audit: &fakeAuditWriter{}}, http.StatusServiceUnavailable},
+		{"document expired", guardTestDeps{audit: &fakeAuditWriter{}, requestLogSet: true, requestLogOn: true,
+			requestLog: &fakeRequestLog{err: reqlog.ErrNotRecorded}}, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := guardEventRow(8, guard.ExcerptRawExcerpt, "excerpt", 1, false)
+			row.RequestID = "req-8"
+			g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+				return row, nil
+			}}
+			r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt", tc.deps)
+
+			w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events/8/body", "")
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), ReasonGuardBodyUnavailable)
+		})
+	}
+}
+
+// TestGuardBodyReadServesTheStoredDocument: the answer is the document the
+// request log stored plus the verdict, so the console can label the text as the
+// pre-mask original.
+func TestGuardBodyReadServesTheStoredDocument(t *testing.T) {
+	const body = `{"messages":[{"role":"user","content":"我的手机号是13800138000"}]}`
+	row := guardEventRow(8, guard.ExcerptRawExcerpt, "excerpt", 2, false)
+	row.RequestID = "req-8"
+	row.FinalAction = guard.ActionBlock
+	row.DataLevel = 4
+	row.CreatedAt = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+
+	audit := &fakeAuditWriter{}
+	log := &fakeRequestLog{doc: requestLogDoc(body)}
+	g := &fakeGuard{getEvent: func(context.Context, int64) (guard.AuditEvent, error) {
+		return row, nil
+	}}
+	r := guardTestAPIWith(t, g, fakePlatform{genuine: true}, "jwt",
+		guardTestDeps{audit: audit, requestLog: log, requestLogSet: true, requestLogOn: true})
+
+	w := doJSON(r, http.MethodGet, Prefix+"/admin/guard/events/8/body", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"request_body":`+strconv.Quote(body))
+	require.Contains(t, w.Body.String(), `"final_action":"block"`)
+	require.Contains(t, w.Body.String(), `"data_level":4`)
+	require.Contains(t, w.Body.String(), `"hit_count":2`)
+	require.NotContains(t, w.Body.String(), `"guard":null`)
+
+	// The lookup used the row's own request id and creation time, and the read
+	// left exactly one audit entry.
+	require.Equal(t, "req-8", log.gotID)
+	require.Equal(t, row.CreatedAt, log.gotAt)
+	require.Len(t, audit.entries, 1)
+	require.Equal(t, AuditActionGuardEventBodyRead, audit.entries[0].Action)
 }

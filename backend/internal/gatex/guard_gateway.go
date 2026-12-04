@@ -2,10 +2,15 @@ package gatex
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -121,20 +126,35 @@ func (m *Module) guardAllows(c *gin.Context) bool {
 	if err != nil {
 		return m.refuseEngineNotReady(c, err)
 	}
+	// One Decision, built once. The request log's verdict and the audit row's
+	// decision_json are both derived from it, so the ES summary and the PG
+	// document cannot drift: a field added to one is added to the other by
+	// construction, not by a second read of the EvalResult.
+	decision := guard.NewDecision(agg, headerLevel, policy.AuditExcerptMode)
+	// The request log reads this to decide whether the request must be recorded
+	// even when capture_errors is off: anything that changed the request or hit a
+	// rule is always worth a log line.
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(),
+		ctxkey.GuardVerdictKey, guardVerdictOf(decision)))
 	if agg.FinalAction == guard.ActionBlock {
-		m.recordAudit(c, apiKey, ex, agg, firstText(ex), body)
+		m.recordAudit(c, apiKey, ex, verdicts, agg, body, decision)
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		writeGuardBlock(c, policy, ex.Protocol)
 		c.Abort()
 		return false
 	}
 
-	if rewritten, maskedText, ok := rewriteMasked(body, verdicts); ok {
+	// A raw_excerpt deployment keeps the request text in its audit row, and the
+	// rewrite below replaces that text in place. The defer above captures the
+	// variable, not a snapshot, so it writes the masked body back; the original
+	// slice has to be stashed here or the excerpt would carry the masked text.
+	if decision.ExcerptMode == string(guard.ExcerptRawExcerpt) {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(),
+			ctxkey.GuardRawBodyKey, body))
+	}
+	if rewritten, ok := rewriteMasked(body, verdicts); ok {
 		body = rewritten
 		requestmodel.ResetRequestBody(c.Request, body)
-		// The audit row records what the model actually received, which is the
-		// whole point of the mask branch of InputExcerpt.
-		agg.MaskedText = maskedText
 	}
 
 	// The schedulers read this to drop accounts that cannot serve the request.
@@ -142,7 +162,7 @@ func (m *Module) guardAllows(c *gin.Context) bool {
 		m.setCompliance(c, agg.DataLevel, agg.FinalAction == guard.ActionHardFilter)
 	}
 
-	m.recordAudit(c, apiKey, ex, agg, firstText(ex), body)
+	m.recordAudit(c, apiKey, ex, verdicts, agg, body, decision)
 
 	// A request that was hit or disposed of leaves a trace in the response
 	// headers, so a caller can tell it was masked, downgraded or routed without
@@ -164,6 +184,10 @@ type fieldVerdict struct {
 	// covers that prefix, so writing it back would replace the whole field with
 	// a shortened copy and silently drop the tail.
 	truncated bool
+	// scannedLen is how many bytes of the field the engine actually graded: the
+	// request-level scan budget may have cut it short, and a field the cache
+	// already proved clean is graded with an empty text, so this is 0.
+	scannedLen int
 }
 
 // GATEX-HOOK: field cache
@@ -279,7 +303,12 @@ func (m *Module) evaluateFields(ctx context.Context, svc *guard.Service, ex guar
 			res.Masked = false
 			res.MaskedText = ""
 		}
-		verdicts = append(verdicts, fieldVerdict{path: f.Path, res: res, truncated: truncated})
+		verdicts = append(verdicts, fieldVerdict{
+			path:       f.Path,
+			res:        res,
+			truncated:  truncated,
+			scannedLen: len(text),
+		})
 		results = append(results, res)
 		if res.FinalAction == guard.ActionBlock {
 			return verdicts, guard.AggregateResults(results), nil
@@ -328,9 +357,8 @@ func guardKeyExempt(svc *guard.Service, apiKeyID int64) bool {
 
 // rewriteMasked writes the masked text of every field the engine rewrote. ok is
 // false when nothing changed, so the caller keeps the original body slice.
-func rewriteMasked(body []byte, verdicts []fieldVerdict) ([]byte, string, bool) {
+func rewriteMasked(body []byte, verdicts []fieldVerdict) ([]byte, bool) {
 	changed := false
-	first := ""
 	for _, v := range verdicts {
 		if !v.res.Masked || v.res.MaskedText == "" {
 			continue
@@ -349,11 +377,8 @@ func rewriteMasked(body []byte, verdicts []fieldVerdict) ([]byte, string, bool) 
 		}
 		body = next
 		changed = true
-		if first == "" {
-			first = v.res.MaskedText
-		}
 	}
-	return body, first, changed
+	return body, changed
 }
 
 // setCompliance records what the request needs from its account.
@@ -364,27 +389,49 @@ func (m *Module) setCompliance(c *gin.Context, level int16, requireInternal bool
 	))
 }
 
+// guardVerdictOf projects the Decision onto the request-log summary. It is a
+// projection, not a second read of the EvalResult: the ES guard object and the PG
+// decision_json describe the same verdict, so they are filled from the same value.
+func guardVerdictOf(d guard.Decision) ctxkey.GuardVerdict {
+	return ctxkey.GuardVerdict{
+		SchemaVersion:    d.SchemaVersion,
+		FinalAction:      string(d.FinalAction),
+		DataLevel:        d.DataLevel,
+		SensitiveContent: d.SensitiveContent,
+		AttachmentHit:    d.AttachmentHit,
+		Masked:           d.Masked,
+		ExemptApplied:    d.ExemptApplied,
+		SnapshotVersion:  d.SnapshotVersion,
+		PolicyVersion:    d.PolicyVersion,
+		HitCount:         d.HitCount,
+		ExcerptMode:      d.ExcerptMode,
+	}
+}
+
 // recordAudit queues one bypass-audit row. It never blocks.
-func (m *Module) recordAudit(c *gin.Context, apiKey *service.APIKey, ex guard.ExtractedRequest, agg guard.EvalResult, text string, body []byte) {
+//
+// decision is the value the request log already published, so the row's
+// decision_json and the ES summary are the same verdict. The excerpt mode is read
+// from it rather than from the policy for the same reason.
+func (m *Module) recordAudit(c *gin.Context, apiKey *service.APIKey, ex guard.ExtractedRequest, verdicts []fieldVerdict, agg guard.EvalResult, body []byte, decision guard.Decision) {
 	policy, ok := m.Guard.Policy()
 	if !ok || !guard.ShouldAudit(policy, agg) {
 		return
 	}
-	ev := guard.AuditEvent{
-		RequestID:        requestIDOf(c),
-		Source:           guard.EventSourceGateway,
-		Protocol:         ex.Protocol,
-		Endpoint:         c.FullPath(),
-		Model:            requestmodel.FromBodyForRoute(c.FullPath(), c.GetHeader("Content-Type"), body),
-		FinalAction:      agg.FinalAction,
-		DataLevel:        agg.DataLevel,
-		SensitiveContent: agg.SensitiveContent,
-		HitCount:         agg.HitCount,
-		Hits:             auditHits(agg.Hits),
-		InputExcerpt:     guard.InputExcerpt(agg, text),
-		LatencyUS:        int(agg.LatencyUS),
-		SnapshotVersion:  agg.SnapshotVersion,
+	mode := guard.ExcerptMode(decision.ExcerptMode)
+	fieldHits := auditFieldHits(ex, verdicts)
+	var apiKeyID int64
+	if apiKey != nil {
+		apiKeyID = apiKey.ID
 	}
+	ev := guard.NewAuditEvent(agg, decision, mode)
+	ev.RequestID = requestIDOf(c)
+	ev.Source = guard.EventSourceGateway
+	ev.Protocol = ex.Protocol
+	ev.Endpoint = c.FullPath()
+	ev.Model = requestmodel.FromBodyForRoute(c.FullPath(), c.GetHeader("Content-Type"), body)
+	ev.Hits = auditHits(fieldHits)
+	ev.InputExcerpt = guard.BuildExcerpt(mode, fieldHits, agg)
 	if apiKey != nil {
 		id := apiKey.ID
 		ev.APIKeyID = &id
@@ -397,37 +444,150 @@ func (m *Module) recordAudit(c *gin.Context, apiKey *service.APIKey, ex guard.Ex
 			ev.GroupID = &groupID
 		}
 	}
+	// The instant is fixed here rather than at flush time: it is the row's
+	// created_at, and the console's window is read from it.
+	if ev.CreatedAt.IsZero() {
+		ev.CreatedAt = time.Now().UTC()
+	}
+	ev.DedupKey = dedupKeyOf(apiKeyID, agg, fieldHits, c.FullPath(), ev.Model, ev.Protocol)
 	m.Guard.RecordAuditEvent(ev)
 }
 
-// auditHits copies the already-masked hits into the audit shape.
-func auditHits(hits []guard.MatchHit) []guard.AuditHit {
-	if len(hits) == 0 {
-		return nil
+// dedupFieldHashPrefix is the domain separation of dedupFieldHash.
+//
+// The prefix separates this digest from every other sha256 in the codebase, so a
+// value hashed here can never collide with one hashed elsewhere. It is NOT a
+// defence against brute force: the prefix is a public constant, so anyone who can
+// read the table can still enumerate a short field text. What actually keeps the
+// text out of reach is that dedup_key is a digest of the whole payload and is
+// never exposed through the API.
+const dedupFieldHashPrefix = "gatex:guard:dedup:v1|"
+
+// dedupFieldHash is the domain-separated digest of one hit field's text.
+func dedupFieldHash(text string) [32]byte {
+	return sha256.Sum256([]byte(dedupFieldHashPrefix + text))
+}
+
+// dedupKeyOf builds the deterministic key that groups the repeats of one hit.
+//
+// It binds the key, the rule set, the policy, the endpoint, the model and the
+// protocol, so a rule or policy update starts a new group instead of inflating an
+// old one, and two endpoints, two models or two protocols never collapse into
+// one. Every input is a fact the request already carries, so the key is identical
+// on every instance without shared state and costs no network round trip on the
+// request path.
+//
+// The model is in the key for the same reason the endpoint is: it is a first-class
+// column of the audit table and the console shows it. A chat UI that switches
+// model mid-conversation resends the whole history, so the same sensitive turn
+// reaches model A and then model B; grouping the two would keep only the first
+// model on the representative row and answer "was this PII sent to model B?" with
+// a false negative. One extra group per model change is the correct trade.
+//
+// The source is deliberately NOT in the key. Only the gateway builds a key — the
+// moderation API never sets one (see handlers_moderation.go), so every keyed row
+// is a gateway row and the source cannot differ between two rows that group. If
+// moderation ever gets a key, the source has to be added here first, or a
+// moderation row and a gateway row could group into each other.
+//
+// A clean pass gets no key: it is never grouped, and an empty key is what keeps
+// it out of the partial index the grouped view reads.
+func dedupKeyOf(apiKeyID int64, agg guard.EvalResult, fieldHits []guard.FieldHit, endpoint, model, protocol string) string {
+	if agg.FinalAction == guard.ActionAllow && agg.HitCount == 0 && !agg.AttachmentHit {
+		return ""
 	}
-	out := make([]guard.AuditHit, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, guard.AuditHit{
-			RuleID:    h.RuleID,
-			RuleType:  h.RuleType,
-			Category:  h.Category,
-			Action:    h.Action,
-			MaskStyle: h.MaskStyle,
-			DataLevel: h.DataLevel,
-			Offset:    h.Offset,
-			Length:    h.Length,
-			Preview:   h.Preview,
-		})
+	fields := make([]string, 0, len(fieldHits))
+	rules := make([]int64, 0, len(fieldHits))
+	for _, f := range fieldHits {
+		if len(f.Hits) == 0 {
+			continue
+		}
+		sum := dedupFieldHash(f.Text)
+		fields = append(fields, hex.EncodeToString(sum[:]))
+		for _, h := range f.Hits {
+			rules = append(rules, h.RuleID)
+		}
+	}
+	// Sorted and deduplicated: the same set of hits must produce the same key
+	// whatever order the engine walked the fields in.
+	sort.Strings(fields)
+	fields = slices.Compact(fields)
+	sort.Slice(rules, func(i, j int) bool { return rules[i] < rules[j] })
+	ruleIDs := make([]string, 0, len(rules))
+	for i, id := range rules {
+		if i > 0 && id == rules[i-1] {
+			continue
+		}
+		ruleIDs = append(ruleIDs, strconv.FormatInt(id, 10))
+	}
+	// HitCount is deliberately absent: it is the real hit count before capHits,
+	// and the hits themselves are decided by the field texts and the rule set,
+	// both of which are already in the payload. Adding it would only split a row
+	// for a difference the key can already derive.
+	//
+	// AttachmentHit IS in the payload. It is a column of the audit row and a field
+	// of the API DTO, and it is not derivable from the text: the same prompt with
+	// a PDF attached and without one can produce the same action and the same data
+	// level, and folding the two would keep only the first row's attachment_hit —
+	// silently swallowing the multimodal hit of the second.
+	payload := strings.Join([]string{
+		"v1",
+		strconv.FormatInt(apiKeyID, 10),
+		strconv.FormatInt(agg.SnapshotVersion, 10),
+		strconv.FormatInt(agg.PolicyVersion, 10),
+		string(agg.FinalAction),
+		strconv.Itoa(int(agg.DataLevel)),
+		strings.Join(fields, ","),
+		strings.Join(ruleIDs, ","),
+		endpoint,
+		model,
+		protocol,
+		strconv.FormatBool(agg.AttachmentHit),
+	}, "|")
+	sum := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(sum[:])
+}
+
+// auditFieldHits pairs each scanned field with its verdict, which is what the
+// excerpt builder and the hit list both need. verdicts is index-aligned with
+// ex.Fields: evaluateFields appends one verdict per field and stops early only
+// at the end of the list.
+func auditFieldHits(ex guard.ExtractedRequest, verdicts []fieldVerdict) []guard.FieldHit {
+	out := make([]guard.FieldHit, 0, len(verdicts))
+	for i, v := range verdicts {
+		fh := guard.FieldHit{Path: v.path, Hits: v.res.Hits, ScannedLen: v.scannedLen}
+		if i < len(ex.Fields) {
+			fh.Role = ex.Fields[i].Role
+			fh.Text = ex.Fields[i].Text
+		}
+		out = append(out, fh)
 	}
 	return out
 }
 
-// firstText is the excerpt source for a sampled clean request.
-func firstText(ex guard.ExtractedRequest) string {
-	if len(ex.Fields) == 0 {
-		return ""
+// auditHits copies the already-masked hits into the audit shape, tagged with the
+// field and role they were found in.
+func auditHits(fieldHits []guard.FieldHit) []guard.AuditHit {
+	var out []guard.AuditHit
+	for _, f := range fieldHits {
+		for _, h := range f.Hits {
+			out = append(out, guard.AuditHit{
+				RuleID:    h.RuleID,
+				RuleType:  h.RuleType,
+				RuleName:  h.RuleName,
+				Category:  h.Category,
+				FieldPath: f.Path,
+				Role:      f.Role,
+				Action:    h.Action,
+				MaskStyle: h.MaskStyle,
+				DataLevel: h.DataLevel,
+				Offset:    h.Offset,
+				Length:    h.Length,
+				Preview:   h.Preview,
+			})
+		}
 	}
-	return ex.Fields[0].Text
+	return out
 }
 
 // refuseEngineNotReady answers a request the engine could not evaluate.

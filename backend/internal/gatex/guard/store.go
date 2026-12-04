@@ -218,15 +218,22 @@ func truncateRunes(s string, n int) string {
 // Policy
 // ---------------------------------------------------------------------------
 
-func writeRow(sb *strings.Builder, first, cols, jsonbCol int) {
+// writeRow appends "($n, $n+1, ...)" for cols columns starting at parameter
+// first, casting each column index in jsonbCols to jsonb. A negative index
+// matches nothing, which is how a caller with no jsonb column says so.
+
+func writeRow(sb *strings.Builder, first, cols int, jsonbCols ...int) {
 	_, _ = sb.WriteString("(")
 	for c := 0; c < cols; c++ {
 		if c > 0 {
 			_, _ = sb.WriteString(", ")
 		}
 		_, _ = fmt.Fprintf(sb, "$%d", first+c)
-		if c == jsonbCol {
-			_, _ = sb.WriteString("::jsonb")
+		for _, j := range jsonbCols {
+			if c == j {
+				_, _ = sb.WriteString("::jsonb")
+				break
+			}
 		}
 	}
 	_, _ = sb.WriteString(")")

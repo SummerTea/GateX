@@ -55,7 +55,15 @@ func gatewayEvent(requestID string) guard.AuditEvent {
 		Source:      guard.EventSourceGateway,
 		FinalAction: guard.ActionAllow,
 		DataLevel:   1,
+		Decision:    decisionOf(guard.ActionAllow, 1),
 	}
+}
+
+// decisionOf is the Decision a hand-built row carries. prepareEventRows refuses a
+// row without one: a zero Decision serialises to a complete object, so the
+// database CHECK (jsonb_typeof = 'object') cannot catch it.
+func decisionOf(action guard.Action, level int16) guard.Decision {
+	return guard.NewDecision(guard.EvalResult{FinalAction: action, DataLevel: level}, 0, guard.ExcerptMaskedContext)
 }
 
 // mustCreateRule inserts r and fails the test when the DAO refuses it.
@@ -912,9 +920,78 @@ func TestStoreEventsTruncation(t *testing.T) {
 	got := rows[0]
 	require.Len(t, got.Hits, 200, "hits_json is capped at 200 elements")
 	require.Equal(t, 250, got.HitCount, "hit_count keeps the true number")
-	require.Equal(t, 1024, utf8.RuneCountInString(got.InputExcerpt), "input_excerpt is capped at 1024 runes")
-	require.Equal(t, string([]rune(excerpt)[:1024]), got.InputExcerpt, "the cut lands on a rune boundary")
-	require.True(t, utf8.ValidString(got.InputExcerpt), "the stored excerpt is valid UTF-8")
+	require.Empty(t, got.InputExcerpt, "the list does not select the excerpt")
+
+	// The excerpt is read by GetEvent only, so the cap is asserted there.
+	detail, err := st.GetEvent(ctx, got.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1024, utf8.RuneCountInString(detail.InputExcerpt),
+		"input_excerpt is capped at 1024 runes")
+	require.Equal(t, string([]rune(excerpt)[:1024]), detail.InputExcerpt,
+		"the cut lands on a rune boundary")
+	require.True(t, utf8.ValidString(detail.InputExcerpt), "the stored excerpt is valid UTF-8")
+}
+
+// TestStoreEventsGroupsByDedupKey: one request is one row, so a repeated hit is
+// three rows sharing a dedup_key. The grouped view is one line per key, counting
+// the rows and spanning their window, with the newest row as the representative.
+//
+// The two rows of the same key share a created_at on purpose: without the id
+// tiebreaker in the LATERAL join both would match and the group would be returned
+// twice.
+func TestStoreEventsGroupsByDedupKey(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newGuardStore(t)
+
+	base := time.Now().UTC().Truncate(time.Second)
+	hit := func(id string, at time.Time) guard.AuditEvent {
+		ev := gatewayEvent(id)
+		ev.FinalAction = guard.ActionMask
+		ev.DataLevel = 3
+		ev.HitCount = 1
+		ev.CreatedAt = at
+		ev.DedupKey = "key-a"
+		return ev
+	}
+	clean := gatewayEvent("req-clean")
+	clean.CreatedAt = base
+	require.NoError(t, st.BatchInsertEvents(ctx, []guard.AuditEvent{
+		hit("req-1", base.Add(-2*time.Minute)),
+		hit("req-2", base),
+		hit("req-3", base),
+		clean,
+	}))
+
+	groups, total, err := st.ListEventGroups(ctx, guard.EventFilter{}, guard.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, 1, total, "a clean pass carries no key and belongs to no group")
+	require.Len(t, groups, 1)
+
+	g := groups[0]
+	require.Equal(t, "key-a", g.DedupKey)
+	require.Equal(t, 3, g.GroupCount)
+	require.True(t, base.Add(-2*time.Minute).Equal(g.FirstSeenAt))
+	require.True(t, base.Equal(g.LastSeenAt))
+	require.Equal(t, "key-a", g.Event.DedupKey)
+	require.Contains(t, []string{"req-2", "req-3"}, g.Event.RequestID,
+		"the representative is the newest row of the group")
+	require.Empty(t, g.Event.InputExcerpt, "the grouped view does not select the excerpt")
+
+	// The filter narrows the rows of the group, and the group is still one line.
+	groups, total, err = st.ListEventGroups(ctx,
+		guard.EventFilter{RequestID: "req-1"}, guard.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Len(t, groups, 1)
+	require.Equal(t, 1, groups[0].GroupCount)
+
+	// Drilling into the group returns its rows, newest first.
+	rows, rowsTotal, err := st.ListEvents(ctx,
+		guard.EventFilter{DedupKey: "key-a"}, guard.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, 3, rowsTotal)
+	require.Len(t, rows, 3)
+	require.Equal(t, "req-1", rows[2].RequestID, "the oldest row is last")
 }
 
 // TestStoreEventsFilters: every filter of the audit list selects the rows it
@@ -932,26 +1009,26 @@ func TestStoreEventsFilters(t *testing.T) {
 		{
 			RequestID: "req-a", Source: guard.EventSourceGateway, FinalAction: guard.ActionBlock,
 			DataLevel: 5, APIKeyID: &key1, UserID: &user10, GroupID: &group100,
-			CreatedAt: base.Add(-2 * time.Hour),
+			CreatedAt: base.Add(-2 * time.Hour), Decision: decisionOf(guard.ActionBlock, 5),
 		},
 		{
 			RequestID: "req-b", Source: guard.EventSourceGateway, FinalAction: guard.ActionMask,
 			DataLevel: 3, APIKeyID: &key1, UserID: &user11, GroupID: &group100,
-			CreatedAt: base.Add(-1 * time.Hour),
+			CreatedAt: base.Add(-1 * time.Hour), Decision: decisionOf(guard.ActionMask, 3),
 		},
 		{
 			RequestID: "req-c", Source: guard.EventSourceModerationAPI, FinalAction: guard.ActionWarn,
 			DataLevel: 3, APIKeyID: &key2, UserID: &user10, GroupID: &group200,
-			CreatedAt: base,
+			CreatedAt: base, Decision: decisionOf(guard.ActionWarn, 3),
 		},
 		{
 			RequestID: "req-d", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow,
-			DataLevel: 1, CreatedAt: base.Add(-3 * time.Hour),
+			DataLevel: 1, CreatedAt: base.Add(-3 * time.Hour), Decision: decisionOf(guard.ActionAllow, 1),
 		},
 		{
 			RequestID: "req-e", Source: guard.EventSourceGateway, FinalAction: guard.ActionShadow,
 			DataLevel: 7, APIKeyID: &key2, UserID: &user12, GroupID: &group200,
-			CreatedAt: base.Add(-30 * time.Minute),
+			CreatedAt: base.Add(-30 * time.Minute), Decision: decisionOf(guard.ActionShadow, 7),
 		},
 	}
 	require.NoError(t, st.BatchInsertEvents(ctx, events))
@@ -1039,11 +1116,11 @@ func TestStoreEventsDeleteBefore(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-30 * 24 * time.Hour)
 	events := []guard.AuditEvent{
-		{RequestID: "old-1", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old},
-		{RequestID: "old-2", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old},
-		{RequestID: "old-3", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old},
-		{RequestID: "new-1", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: now},
-		{RequestID: "new-2", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: now},
+		{RequestID: "old-1", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old, Decision: decisionOf(guard.ActionAllow, 1)},
+		{RequestID: "old-2", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old, Decision: decisionOf(guard.ActionAllow, 1)},
+		{RequestID: "old-3", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: old, Decision: decisionOf(guard.ActionAllow, 1)},
+		{RequestID: "new-1", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: now, Decision: decisionOf(guard.ActionAllow, 1)},
+		{RequestID: "new-2", Source: guard.EventSourceGateway, FinalAction: guard.ActionAllow, DataLevel: 1, CreatedAt: now, Decision: decisionOf(guard.ActionAllow, 1)},
 	}
 	require.NoError(t, st.BatchInsertEvents(ctx, events))
 

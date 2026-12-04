@@ -201,7 +201,8 @@ func (w *retentionWorker) runOnce(ctx context.Context) {
 		return
 	}
 	if n > 0 {
-		w.log.Info("gatex: guard audit retention deleted expired rows", "cutoff", cutoff, "deleted", n)
+		w.log.Info("gatex: guard audit retention deleted expired rows",
+			"cutoff", cutoff, "deleted", n)
 	}
 }
 

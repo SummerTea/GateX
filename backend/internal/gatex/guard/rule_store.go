@@ -514,9 +514,6 @@ const ruleUpsertTail = ` ON CONFLICT (rule_type, pattern) WHERE rule_type <> 'bu
   updated_by = EXCLUDED.updated_by
 RETURNING (xmax = 0)`
 
-// writeRow appends "($n, $n+1, ...)" for cols columns starting at parameter
-// first, casting the column at index jsonbCol to jsonb (-1 for none).
-
 func upsertRuleChunk(ctx context.Context, ex executor, rows []Rule) (inserted, updated int, err error) {
 	var (
 		sb   strings.Builder

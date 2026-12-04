@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -110,6 +111,18 @@ type Deps struct {
 	// GuardPeople resolves a person's memberships for the guard audit filters.
 	// Optional: nil makes person_id answer an empty page.
 	GuardPeople GuardPeople
+	// RequestLog reads one request-log document by its server request id. Nil
+	// when the request log is off, which is what makes the audit page fall back
+	// to the PostgreSQL excerpt.
+	RequestLog RequestLogReader
+}
+
+// RequestLogReader is the one read the guard audit pages need from the request
+// log: the document of a single request, by its server request id. It is a
+// narrow interface rather than *reqlog.Service so the handlers can be tested
+// without Elasticsearch.
+type RequestLogReader interface {
+	FetchByRequestID(ctx context.Context, requestID string, at time.Time) (*reqlog.Document, error)
 }
 
 // API registers the GateX routes.
@@ -137,6 +150,16 @@ func New(d Deps) (*API, error) {
 		return nil, errors.New("httpapi: missing dependency")
 	}
 	return &API{d: d, scope: &ScopeResolver{Store: d.Store, Users: d.Users, Platform: d.Auth}}, nil
+}
+
+// SetRequestLog installs the request-log reader once the log has started. The
+// module builds the API before the log exists — the log belongs to the gateway,
+// not to the team system — so the handle is attached afterwards. A nil reader
+// leaves the guard audit pages on the PostgreSQL excerpt.
+func (a *API) SetRequestLog(r RequestLogReader) {
+	if a != nil {
+		a.d.RequestLog = r
+	}
 }
 
 // guardBodyOverrides widens the cap for the routes that carry more than a form.

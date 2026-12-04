@@ -26,6 +26,7 @@ import {
   dryRun,
   getAccountCompliance,
   getEvent,
+  getGuardEventBody,
   getPolicy,
   getRule,
   getRuntime,
@@ -34,6 +35,7 @@ import {
   listRules,
   listSnapshots,
   publishSnapshot,
+  revealGuardEvent,
   updateAccountCompliance,
   updatePolicy,
   updateRule,
@@ -70,6 +72,7 @@ const policy: GuardPolicy = {
   block_message: '',
   audit_sample_rate: 100,
   audit_retention_days: 90,
+  audit_excerpt_mode: 'masked_context',
   policy_version: 4,
   active_snapshot_version: 7,
   updated_at: '2025-01-01T00:00:00Z',
@@ -91,7 +94,8 @@ const policyInput: GuardPolicyInput = {
   block_http_status: 403,
   block_message: '',
   audit_sample_rate: 100,
-  audit_retention_days: 90
+  audit_retention_days: 90,
+  audit_excerpt_mode: 'masked_context'
 }
 
 const rule: GuardRule = {
@@ -331,7 +335,7 @@ describe('guard 账号合规属性', () => {
 
 describe('guard 审计与演练', () => {
   it('listEvents: GET /guard/events，from / to 原样带上', async () => {
-    const page = { items: [], total: 0, page: 1, page_size: 20, pages: 0 }
+    const page = { items: [], total: 0, page: 1, page_size: 20, pages: 0, storage_mode: 'pg_fallback' as const }
     get.mockResolvedValueOnce(ok(page))
     await listEvents({
       page: 1,
@@ -351,11 +355,82 @@ describe('guard 审计与演练', () => {
     })
   })
 
+  it('listEvents: view 与 dedup_key 透传，storage_mode 随信封返回', async () => {
+    const page = { items: [], total: 0, page: 1, page_size: 20, pages: 0, storage_mode: 'es_full' as const }
+    get.mockResolvedValueOnce(ok(page))
+    await expect(listEvents({ page: 1, page_size: 20, view: 'grouped', dedup_key: 'abc123' })).resolves.toEqual(page)
+    expect(get).toHaveBeenCalledWith(`${A}/events`, {
+      params: { page: 1, page_size: 20, view: 'grouped', dedup_key: 'abc123' },
+      signal: undefined
+    })
+  })
+
   it('getEvent: GET /guard/events/:id', async () => {
     const event = { id: 3, request_id: 'req-3' }
     get.mockResolvedValueOnce(ok(event))
     await expect(getEvent(3)).resolves.toEqual(event)
     expect(get).toHaveBeenCalledWith(`${A}/events/3`, { signal: undefined })
+  })
+
+  it('getGuardEventBody: GET /guard/events/:id/body，返回报文与这一行的 guard 标记', async () => {
+    const body = {
+      client_request_id: 'cli-1',
+      request_id: 'req-3',
+      created_at: '2025-01-01T00:00:00Z',
+      started_at: '2025-01-01T00:00:00Z',
+      duration_ms: 120,
+      method: 'POST',
+      path: '/v1/chat/completions',
+      path_truncated: false,
+      status_code: 200,
+      response_id: 'resp-1',
+      stream: false,
+      client_aborted: false,
+      model: 'gpt-4o',
+      request_header: {},
+      response_header: {},
+      request_content_type: 'application/json',
+      request_body_bytes: 12,
+      request_body: '{"a":1}',
+      request_body_truncated: false,
+      response_body_bytes: 12,
+      response_body: '{"b":2}',
+      response_body_truncated: false,
+      response_body_tail: '',
+      body_omitted_reason: '',
+      guard: { final_action: 'mask' as const, data_level: 4, masked: true, hit_count: 1 }
+    }
+    get.mockResolvedValueOnce(ok(body))
+    await expect(getGuardEventBody(3)).resolves.toEqual(body)
+    expect(get).toHaveBeenCalledWith(`${A}/events/3/body`, { signal: undefined })
+  })
+
+  it('revealGuardEvent: POST /guard/events/:id/reveal，无 body，返回被扣住的原文与命中字段窗口', async () => {
+    const payload = {
+      source: 'pg_fallback' as const,
+      input_excerpt: 'sk-live-1234567890',
+      fields: [
+        {
+          field_path: 'messages.6.content',
+          role: 'tool',
+          content_hash: 'sha256:abc',
+          byte_size: 2048,
+          hit_count: 1,
+          truncated: false,
+          expired: false,
+          segments: [
+            { text: 'key=' },
+            {
+              text: 'sk-live-1234567890',
+              hit: { rule_id: 7, rule_name: '密钥凭证', category: 'secret', action: 'block', data_level: 4 }
+            }
+          ]
+        }
+      ]
+    }
+    post.mockResolvedValueOnce(ok(payload))
+    await expect(revealGuardEvent(3)).resolves.toEqual(payload)
+    expect(post).toHaveBeenCalledWith(`${A}/events/3/reveal`)
   })
 
   it('dryRun: POST /guard/dry-run', async () => {

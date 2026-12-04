@@ -141,6 +141,11 @@ const (
 	// table is the largest of the five and is only indexed by created_at, so an
 	// unbounded range is a sequential scan of the whole retention period.
 	MaxEventRangeDays = 93
+	// MaxEventGroupRangeDays caps the window of the grouped audit view. A group
+	// is an aggregate over dedup_key, so one page of groups reads every row of
+	// the window before it folds them; the detail view's 93 days would turn one
+	// page into a scan of the whole retention period.
+	MaxEventGroupRangeDays = 7
 	// MaxEventUserIDs caps the user_ids query parameter of one audit query. It is
 	// a caller-supplied list, unrelated to the person-derived bound below:
 	// resolving names for a derived set goes through ResolveNativeUsers, which
@@ -177,6 +182,7 @@ func (s *Service) UpdatePolicy(ctx context.Context, actorUserID int64, in Policy
 		BlockMessage:              in.BlockMessage,
 		AuditSampleRate:           in.AuditSampleRate,
 		AuditRetentionDays:        in.AuditRetentionDays,
+		AuditExcerptMode:          in.AuditExcerptMode,
 		// PolicyVersion, ActiveSnapshotVersion and UpdatedAt stay zero on
 		// purpose: the DAO bumps the version itself, PublishSnapshot is the only
 		// writer of the active snapshot, and updated_at is NOW() in the UPDATE.
@@ -193,13 +199,32 @@ func (s *Service) UpdatePolicy(ctx context.Context, actorUserID int64, in Policy
 	if p.Attachment.Extensions == nil {
 		p.Attachment.Extensions = []string{}
 	}
+	// An omitted mode means "keep the column default", not "no mode": the column
+	// is NOT NULL with a CHECK, so an empty string would be rejected by the
+	// database rather than stored. A caller that does send a value is validated
+	// by the store, which refuses anything outside the three modes.
+	if p.AuditExcerptMode == "" {
+		p.AuditExcerptMode = ExcerptMaskedContext
+	}
 	out, err := s.st.UpdatePolicy(ctx, p, expectedVersion)
 	if err != nil {
 		return Policy{}, err
 	}
+	// Reload before returning, so the instance that took the edit serves it on
+	// the very next request. Notify only wakes the reload loop, which runs on
+	// another goroutine: without this, a request that arrives in between is
+	// graded by the previous policy — and for audit_excerpt_mode that means a
+	// deployment that just switched to strict_redacted still stores raw text.
+	//
+	// A reload failure is not an edit failure: the row is committed and the
+	// previous snapshot stays in force, which is the same trade the reload loop
+	// makes. The other instances still converge on their own poll.
+	if err := s.rt.Reload(ctx); err != nil {
+		s.rt.log.Warn("gatex: guard policy saved but the local snapshot did not reload",
+			"policy_version", out.PolicyVersion, "error", err)
+	}
 	// Best effort: the row is committed, so a broker that is down must not turn
-	// a successful edit into an error. The other instances still see the new
-	// policy_version on their own poll.
+	// a successful edit into an error.
 	s.rt.Notify(ctx, "policy")
 	return out, nil
 }
@@ -559,24 +584,63 @@ func (s *Service) UpdateAccountCompliance(ctx context.Context, accountID int64, 
 	return s.accounts.GetAccountCompliance(ctx, accountID)
 }
 
+// ListEventGroups returns one row per dedup_key: the newest event of the group
+// plus how many requests folded into it. It is the grouped view of the audit
+// list; the detail view stays on ListEvents.
+//
+// The grouped view has its own, shorter window (MaxEventGroupRangeDays): the
+// aggregate reads every row of the window before it folds them, so the detail
+// view's 93 days would make one page of groups a scan of the whole retention
+// period.
+func (s *Service) ListEventGroups(ctx context.Context, filter EventFilter, page Page) ([]EventGroup, int, error) {
+	filter, err := s.normalizeEventFilter(filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	filter, err = s.normalizeEventWindow(filter, MaxEventGroupRangeDays)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.st.ListEventGroups(ctx, filter, page)
+}
+
 // ListEvents returns one page of the audit trail, newest first.
 func (s *Service) ListEvents(ctx context.Context, filter EventFilter, page Page) ([]AuditEvent, int, error) {
-	// A set of user ids is bounded and exclusive: the query carries one
-	// ANY(...) parameter, so an unbounded list would be an unbounded statement,
-	// and a UserID beside it would narrow the set to nothing. The bound is the
-	// derived one: the handler already refused a person_id that resolves to more
-	// than MaxEventUserIDsDerived, and the user_ids parameter is capped at
-	// MaxEventUserIDs before it reaches here.
+	filter, err := s.normalizeEventFilter(filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	filter, err = s.normalizeEventWindow(filter, MaxEventRangeDays)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.st.ListEvents(ctx, filter, page)
+}
+
+// normalizeEventFilter bounds and disambiguates the user filter both audit views
+// share. A set of user ids is bounded and exclusive: the query carries one
+// ANY(...) parameter, so an unbounded list would be an unbounded statement, and
+// a UserID beside it would narrow the set to nothing. The bound is the derived
+// one: the handler already refused a person_id that resolves to more than
+// MaxEventUserIDsDerived, and the user_ids parameter is capped at
+// MaxEventUserIDs before it reaches here.
+func (s *Service) normalizeEventFilter(filter EventFilter) (EventFilter, error) {
 	if len(filter.UserIDs) > MaxEventUserIDsDerived {
-		return nil, 0, fmt.Errorf("%w: user_ids accepts at most %d ids", ErrInvalidInput, MaxEventUserIDsDerived)
+		return filter, fmt.Errorf("%w: user_ids accepts at most %d ids", ErrInvalidInput, MaxEventUserIDsDerived)
 	}
 	if len(filter.UserIDs) > 0 {
 		filter.UserID = nil
 	}
-	// The window is bounded before the query: an unbounded range on the largest
-	// guard table is a sequential scan. A missing endpoint is filled in from the
-	// other one, so a caller that passes only "from" cannot ask for everything.
-	window := MaxEventRangeDays * 24 * time.Hour
+	return filter, nil
+}
+
+// normalizeEventWindow bounds the audit query window before it reaches SQL: an
+// unbounded range on the largest guard table is a sequential scan. A missing
+// endpoint is filled in from the other one, so a caller that passes only "from"
+// cannot ask for everything. days is the window of the view being read: the
+// detail list and the grouped list do not share one.
+func (s *Service) normalizeEventWindow(filter EventFilter, days int) (EventFilter, error) {
+	window := time.Duration(days) * 24 * time.Hour
 	switch {
 	case filter.From == nil && filter.To == nil:
 		to := time.Now().UTC()
@@ -590,12 +654,12 @@ func (s *Service) ListEvents(ctx context.Context, filter EventFilter, page Page)
 		filter.To = &to
 	}
 	if !filter.To.After(*filter.From) {
-		return nil, 0, fmt.Errorf("%w: to must be later than from", ErrInvalidInput)
+		return filter, fmt.Errorf("%w: to must be later than from", ErrInvalidInput)
 	}
 	if filter.To.Sub(*filter.From) > window {
-		return nil, 0, fmt.Errorf("%w: the range is longer than %d days", ErrInvalidInput, MaxEventRangeDays)
+		return filter, fmt.Errorf("%w: the range is longer than %d days", ErrInvalidInput, days)
 	}
-	return s.st.ListEvents(ctx, filter, page)
+	return filter, nil
 }
 
 // GetEvent reads one audit event.

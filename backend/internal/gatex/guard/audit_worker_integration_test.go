@@ -85,7 +85,8 @@ func TestAuditWorkerFlushesToTheStore(t *testing.T) {
 	require.Equal(t, int16(5), got.DataLevel)
 	require.True(t, got.SensitiveContent)
 	require.Equal(t, 1, got.HitCount)
-	require.Equal(t, "[BLOCKED]", got.InputExcerpt)
+	require.Empty(t, got.InputExcerpt,
+		"the list does not select the excerpt; only GetEvent reads it")
 	require.Equal(t, 42, got.LatencyUS)
 	require.Equal(t, int64(7), got.SnapshotVersion)
 	require.Len(t, got.Hits, 1)
@@ -93,6 +94,11 @@ func TestAuditWorkerFlushesToTheStore(t *testing.T) {
 	require.Equal(t, "**", got.Hits[0].Preview)
 	require.WithinDuration(t, time.Now(), got.CreatedAt, time.Minute,
 		"the row is stamped with the flush instant, not year 1")
+
+	detail, err := st.GetEvent(ctx, got.ID)
+	require.NoError(t, err)
+	require.Equal(t, "[BLOCKED]", detail.InputExcerpt)
+	require.Equal(t, got.Decision, detail.Decision, "decision_json round-trips")
 }
 
 // TestAuditWorkerSurvivesTheStartupContext: the composition root starts the

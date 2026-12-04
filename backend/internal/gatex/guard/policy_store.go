@@ -12,7 +12,8 @@ import (
 const policyCols = `id, enabled, fail_mode, sensitive_level_threshold, sensitive_default_action,
        recalculate_level_after_mask, header_level_enabled, header_level_name, pii_enabled,
        attachment_enabled, attachment_config, block_http_status, block_message, audit_sample_rate,
-       audit_retention_days, policy_version, active_snapshot_version, updated_at, updated_by`
+       audit_retention_days, audit_excerpt_mode, policy_version, active_snapshot_version, updated_at,
+       updated_by`
 
 // headerLevelNameRe mirrors the CHECK on gatex_guard_policy.header_level_name,
 // so a bad name is rejected before it reaches the database.
@@ -29,7 +30,8 @@ func scanPolicy(r scanner) (Policy, error) {
 	if err := r.Scan(&id, &p.Enabled, &p.FailMode, &p.SensitiveLevelThreshold, &p.SensitiveDefaultAction,
 		&p.RecalculateLevelAfterMask, &p.HeaderLevelEnabled, &p.HeaderLevelName, &p.PIIEnabled,
 		&p.AttachmentEnabled, &raw, &p.BlockHTTPStatus, &p.BlockMessage, &p.AuditSampleRate,
-		&p.AuditRetentionDays, &p.PolicyVersion, &p.ActiveSnapshotVersion, &p.UpdatedAt, &by); err != nil {
+		&p.AuditRetentionDays, &p.AuditExcerptMode, &p.PolicyVersion, &p.ActiveSnapshotVersion,
+		&p.UpdatedAt, &by); err != nil {
 		return Policy{}, err
 	}
 	if err := json.Unmarshal(raw, &p.Attachment); err != nil {
@@ -68,6 +70,8 @@ func validatePolicy(p Policy) error {
 		return fmt.Errorf("%w: audit_sample_rate %d is not in 0..100", ErrInvalidInput, p.AuditSampleRate)
 	case p.AuditRetentionDays < 1 || p.AuditRetentionDays > 3650:
 		return fmt.Errorf("%w: audit_retention_days %d is not in 1..3650", ErrInvalidInput, p.AuditRetentionDays)
+	case !ValidExcerptMode(p.AuditExcerptMode):
+		return fmt.Errorf("%w: audit_excerpt_mode %q", ErrInvalidInput, p.AuditExcerptMode)
 	case !headerLevelNameRe.MatchString(p.HeaderLevelName):
 		return fmt.Errorf("%w: header_level_name %q is not a header name", ErrInvalidInput, p.HeaderLevelName)
 	case !p.Attachment.Action.valid():
@@ -99,13 +103,13 @@ SET enabled = $1, fail_mode = $2, sensitive_level_threshold = $3, sensitive_defa
     recalculate_level_after_mask = $5, header_level_enabled = $6, header_level_name = $7,
     pii_enabled = $8, attachment_enabled = $9, attachment_config = $10::jsonb,
     block_http_status = $11, block_message = $12, audit_sample_rate = $13, audit_retention_days = $14,
-    policy_version = policy_version + 1, updated_at = NOW(), updated_by = $15
-WHERE id = 1 AND policy_version = $16
+    audit_excerpt_mode = $15, policy_version = policy_version + 1, updated_at = NOW(), updated_by = $16
+WHERE id = 1 AND policy_version = $17
 RETURNING `+policyCols,
 		p.Enabled, string(p.FailMode), p.SensitiveLevelThreshold, string(p.SensitiveDefaultAction),
 		p.RecalculateLevelAfterMask, p.HeaderLevelEnabled, p.HeaderLevelName, p.PIIEnabled,
 		p.AttachmentEnabled, attachment, p.BlockHTTPStatus, p.BlockMessage, p.AuditSampleRate,
-		p.AuditRetentionDays, actor, expectedVersion)
+		p.AuditRetentionDays, string(p.AuditExcerptMode), actor, expectedVersion)
 	if errors.Is(err, ErrNotFound) {
 		return Policy{}, ErrVersionConflict
 	}

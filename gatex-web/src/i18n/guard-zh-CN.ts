@@ -16,7 +16,9 @@ export const guardApiErrors = {
   GATEX_GUARD_ACCOUNT_STORE_UNAVAILABLE: '账号服务未接入，暂时无法读写账号合规属性',
   GATEX_GUARD_ACCOUNT_UPDATE_FAILED: '账号更新失败，请稍后重试',
   GATEX_GUARD_ENGINE_NOT_READY: '安全引擎尚未就绪（未加载到规则快照）',
-  GATEX_GUARD_INPUT_TOO_LARGE: '输入超出上限'
+  GATEX_GUARD_INPUT_TOO_LARGE: '输入超出上限',
+  /** 审计行的完整报文在 ES 里查不到：请求日志没开、已过期或这条请求本来就没记。 */
+  GATEX_GUARD_BODY_UNAVAILABLE: '该请求的完整报文已过期或未记录'
 }
 
 export default {
@@ -90,7 +92,7 @@ export default {
       common: '常用配置',
       commonSubtitle: '控制网关入站检测的核心开关，保存后立即生效',
       advanced: '高级配置',
-      advancedSubtitle: '密级阈值、请求头密级、多模态管控、阻断提示与审计保留天数',
+      advancedSubtitle: '密级阈值、请求头密级、多模态管控、阻断提示与审计留存',
       expand: '展开',
       collapse: '收起',
       basic: '基础开关',
@@ -139,6 +141,25 @@ export default {
         '仅控制「未命中任何规则的放行请求」抽样保留前 256 字用于漏报排查（默认 100%）；若要求严格零原文落库请设为 0。命中请求始终 100% 记录（且已脱敏）。',
       retentionDays: '审计保留天数',
       retentionDaysHint: '1–3650 天，默认 90 天。',
+      excerptMode: '审计内容留存模式',
+      /**
+       * 三档按「留存多少原文」排序。`raw_excerpt` 是默认档位：它靠内容哈希去重 + 二次请求留痕
+       * 来控制代价，不是「危险选项」；另外两档留给要求零原文落库的强合规部署按需切换。
+       */
+      excerptModes: {
+        strict_redacted: '严格脱敏（零原文）',
+        masked_context: '脱敏上下文',
+        raw_excerpt: '原始片段留存（默认）'
+      },
+      excerptModeHints: {
+        strict_redacted: '零原文：只记录命中的规则、位置与动作，审计表里不保存任何原文。适合要求零原文落库的强合规部署。',
+        masked_context: '只保存命中点前后各约 100 字的脱敏上下文，命中内容替换为标记，不落原文。适合不希望原文入库的强合规部署。',
+        raw_excerpt:
+          '默认档位：命中字段的原文按内容哈希去重存储，同一段历史文本跨事件只存一份；查看需二次请求并留痕；受上面的保留天数约束。'
+      },
+      excerptModeInvalid: '留存模式取值不合法，请重新加载策略后再改。',
+      excerptModeRisk:
+        '原文会落库：命中的敏感内容（如 API Key、手机号）以明文写入审计表，任何平台管理员都能在审计详情里展开查看（每次展开都会留痕）。这是默认档位，建议同时缩短保留天数。',
       save: '保存配置',
       saved: '策略已保存',
       conflict: '策略已被其他人修改',
@@ -417,6 +438,61 @@ export default {
         apiKeyDeleted: '（已删除）'
       },
       rangeTooLong: '时间跨度不能超过 93 天',
+      /**
+       * 存储模式状态条：说明这份审计数据的能力边界，不是本次列表的来源（列表永远读 PG）。
+       * es_full 是正向语义，pg_fallback 是警示语义，两者都必须把「能做什么」说清楚。
+       */
+      storage: {
+        label: '存储模式',
+        es_full: '完整强审计（PG 索引 + ES 完整报文）',
+        es_fullHint: '可按字段查看原文高亮，并可展开完整报文',
+        pg_fallback: '基础兜底模式（PG 索引 + 命中摘录，未开启 ES）',
+        pg_fallbackHint: '完整报文与字段高亮不可用'
+      },
+      /** 聚合视图 / 明细视图的切换与说明。 */
+      views: {
+        label: '审计视图',
+        grouped: '聚合视图',
+        detail: '明细视图',
+        /** 聚合视图旁边的口径说明：分组会随策略/规则版本变化而重算。 */
+        groupedHint: '仅展示安全命中记录，策略/规则版本变更后会重新分组',
+        /** 切到聚合视图时时间范围超过 7 天的拦截提示。 */
+        groupedBlocked: '聚合视图仅支持最近 7 天',
+        groupedRangeTooLong: '聚合视图仅支持最近 7 天的时间范围，请缩小时间范围或切换到明细视图'
+      },
+      /** 聚合行的重复触发标签与入口。 */
+      groupCount: '×{n} 次',
+      groupCountLabel: '该分组共 {n} 次触发，查看同组记录',
+      viewGroup: '查看同组记录',
+      /** 同组记录（在同一个抽屉里换内容，不嵌套抽屉）。 */
+      group: {
+        title: '同组记录',
+        summary: '共 {n} 次触发 · 首次 {first} · 最近 {last}',
+        backToGrouped: '返回聚合视图',
+        crumbRoot: '聚合视图',
+        crumbGroup: '同组记录',
+        empty: '这一组没有记录',
+        loadFailed: '加载同组记录失败：{message}',
+        columns: {
+          createdAt: '时间',
+          requestID: '请求 ID',
+          action: '最终动作',
+          level: '密级',
+          hitCount: '命中数',
+          actions: '操作'
+        }
+      },
+      /** 完整报文：只在 es_full 下可用。 */
+      body: {
+        view: '查看完整报文 JSON',
+        download: '下载完整报文 JSON',
+        title: '完整报文',
+        /** pg_fallback 时按钮置灰的原因，直接写在按钮旁边，不藏在 tooltip 里。 */
+        disabled: '未开启请求日志（ES），无法获取完整报文',
+        loadFailed: '获取完整报文失败：{message}',
+        copy: '复制完整报文',
+        empty: '这份报文没有内容'
+      },
       columns: {
         createdAt: '时间',
         owner: '用户 / API Key',
@@ -437,6 +513,13 @@ export default {
       loadFailed: '加载审计记录失败：{message}',
       drawer: {
         title: '审计详情',
+        /** 四段式：请求与身份 / 安全处置意见 / 原文与命中高亮 / 命中规则明细。 */
+        sections: {
+          request: '请求与身份',
+          verdict: '安全处置意见',
+          excerpt: '原文与命中高亮',
+          hits: '命中规则明细'
+        },
         request: '请求信息',
         requestID: '请求 ID',
         /** 请求 ID 的去向：调用明细 · 全平台，按这条请求的 id 与当天日期打开。 */
@@ -458,16 +541,102 @@ export default {
         hitCount: '命中数',
         latency: '耗时',
         snapshotVersion: '快照版本',
+        policyVersion: '策略版本',
+        attachment: '附件命中',
+        /** 豁免状态与两级默认密级：后端没下发时整行不渲染，不用「—」冒充「未豁免」。 */
+        exempt: '豁免状态',
+        headerLevel: '请求头密级',
         excerpt: '输入摘要',
-        excerptHint: '已脱敏；阻断请求记为 [BLOCKED]。',
+        /** reveal 返回的原文来自哪一份存储：ES 才有字段级高亮。 */
+        revealSource: '原文来源',
+        revealSources: {
+          es_full: 'ES 完整报文',
+          pg_fallback: 'PG 兜底'
+        },
+        /** PG 兜底没有字段级原文，只有摘录 + 命中明细里的脱敏预览。 */
+        revealPgFallbackHint: 'PG 兜底模式只提供命中摘录，没有字段级原文与高亮。',
+        /** 有命中的脱敏上下文：存的是命中点前后的窗口，block 行也是窗口，不再是 [BLOCKED]。 */
+        excerptHint: '已脱敏上下文：命中点前后各约 100 字，命中内容已替换为标记。',
+        /** 有命中的原始片段：存的是命中处的明文。 */
+        excerptHintRaw: '原始片段：命中内容未脱敏，明文保存在审计表中，默认隐藏。',
+        /** 零命中的原始片段：存的是请求原文前 256 字，跟「命中内容」无关。 */
+        excerptHintRawClean: '原始片段：该请求未命中任何规则，此处保留的是请求原文的前 256 字，默认隐藏。',
+        /** 零命中的纯净放行抽检行存的是请求原文前 256 字，不能跟着说「已脱敏」。 */
+        excerptHintClean: '纯净放行抽检片段：该请求未命中任何规则，此处保留的是请求原文的前 256 字。',
+        /** 严格脱敏一个字都不存，只剩两种标记。 */
+        excerptHintStrict: '严格脱敏：只记录命中的规则与位置，不保存任何原文；阻断请求记为 [BLOCKED]，其余命中记为 [REDACTED]。',
+        /** 摘录区的留存模式标签。历史行（excerpt_mode 为空）按「脱敏上下文」兜底。 */
+        excerptModes: {
+          strict_redacted: '严格脱敏',
+          masked_context: '脱敏上下文',
+          raw_excerpt: '原始片段',
+          /** 迁移前的行：写入时还没有留存模式，只落了标记。 */
+          legacy: '历史记录'
+        },
+        /** 历史行只存了标记，没有原文，也没有上下文——不能套用 masked_context 的说法。 */
+        excerptHintLegacy: '该事件写入时还没有留存模式，只记录了标记，未保存原文。',
+        excerptMaskedHint: '原文未脱敏，已遮罩',
+        /** 遮罩态里的占位文案：原文根本没下发，靠这句话撑起「有内容但被遮住」的观感。 */
+        excerptPlaceholder: '原文已隐藏，点击展开查看',
+        excerptReveal: '展开查看原文',
+        excerptRevealFailed: '展开失败：{message}',
+        /**
+         * 命中字段原文卡片区：reveal 拿回 `fields` 后逐张渲染，每张卡片是一个字段窗口。
+         * 段由后端切好，前端只把 `hit` 有值的段包进 <mark>。
+         */
+        fields: {
+          /** 卡片区的标题与提示：有卡片时替换掉「输入摘要」那一句。 */
+          sectionTitle: '命中字段原文',
+          hint: '按字段展示命中点附近的原文（{n} 个字段）。高亮处为命中内容，悬停可看规则、密级与动作。',
+          /** 卡片头部的三项事实：多少处命中、窗口多大。 */
+          hitCount: '命中 {n} 处',
+          /**
+           * 写入时记录的命中数 ≠ 窗口里能定位的高亮段数时补的括号说明。
+           * 常见原因：同一段文本被两条规则命中会合并成一个 <mark>；窗口被截断也会少算。
+           */
+          hitCountLocatable: '命中 {hits} 处（可定位 {marks} 处）',
+          size: '{size} KiB',
+          /** 字段比扫描预算还长时，这个数字只是已存前缀的大小，不是字段全文。 */
+          sizeTruncated: '{size} KiB / 已截断',
+          /**
+           * 截断是扫描预算造成的，保留的是网关**实际检查过**的部分——这是安全语义，不是存储缺陷，
+           * 所以文案说「扫描预算 / 已检查」，不说「我们只存了一段」。
+           */
+          truncated: '该字段超过网关单请求 256 KiB 的扫描预算，仅保留已检查的前 256 KiB。',
+          /** 保留期已过，窗口被清理：整卡换成空态，不渲染任何原文。 */
+          expired: '原文已被保留期清理',
+          /** 全部字段都被清理时的兜底说明：下面的摘要不是原文，是写入时留下的摘录。 */
+          allExpired: '{n} 个命中字段的原文均已清理，以下是事件写入时保留的摘要。',
+          expand: '展开',
+          collapse: '收起',
+          /** 长文本卡片内的定位联动。 */
+          prev: '上一处',
+          next: '下一处',
+          position: '{index}/{total}',
+          /** <mark> 的悬浮提示：规则名 · 密级 · 动作。 */
+          markTitle: '{rule} · 密级 L{level} · {action}',
+          /** 角色标签；未知角色回退显示原值。 */
+          roles: {
+            user: '用户',
+            assistant: '助手',
+            tool: '工具',
+            system: '系统'
+          }
+        },
         hits: '命中明细',
+        /** 命中明细行可点时的提示：点一行就跳到对应字段的那处命中。 */
+        hitsLocateHint: '点任意一行，展开对应字段卡片并定位到那处命中。',
+        /** 历史行的 hits_json 没有 rule_name / field_path / role，两列显示 — 是正确降级，说一句免得被当成 bug。 */
+        hitsLegacyHint: '历史记录未保存规则名称与触发位置。',
         noHits: '没有命中明细',
         columns: {
+          ruleName: '规则名称',
           ruleID: '规则 ID',
           type: '类型',
           category: '分类',
           action: '动作',
           level: '密级',
+          location: '触发位置',
           range: '位置',
           preview: '脱敏预览'
         }

@@ -701,6 +701,11 @@ func (m *Module) startRequestLog() {
 	svc.Start()
 	servermiddleware.SetGatexGatewayTap(svc.Tap)
 	m.reqlog = svc
+	// The guard audit pages read one document by its server request id: the
+	// reveal endpoint rebuilds the hit fields from it and the body endpoint hands
+	// it out whole. The API was built before the log existed, so the handle is
+	// attached here; off, it stays nil and both pages fall back.
+	m.api.SetRequestLog(svc)
 	// The reader uses the writer's Elasticsearch client and settings.
 	m.setBodyAccess(svc, cfg.TeamAdminRead)
 	if m.retentionStore != nil {

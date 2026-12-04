@@ -315,7 +315,29 @@
                 :error="retentionDaysError"
                 data-test="guard-policy-retention-days"
               />
+              <div>
+                <label for="guard-policy-excerpt-mode" class="gx-form-label">{{ t('guard.policy.excerptMode') }}</label>
+                <GxSelect
+                  id="guard-policy-excerpt-mode"
+                  :model-value="draft.audit_excerpt_mode"
+                  :options="excerptModeOptions"
+                  :searchable="false"
+                  :error="!!excerptModeError"
+                  :aria-label="t('guard.policy.excerptMode')"
+                  data-test="guard-policy-excerpt-mode"
+                  @update:model-value="(v) => (draft.audit_excerpt_mode = String(v ?? '') as GuardExcerptMode)"
+                />
+                <p class="gx-form-help" data-test="guard-policy-excerpt-mode-help">{{ excerptModeHint }}</p>
+              </div>
             </div>
+
+            <!--
+              原始片段留存是默认档位，不是「危险开关」：这里只用一句话讲清代价（原文落库、管理员可展开、
+              受保留天数约束），让选择变成知情选择，而不是恐吓。切到另外两档时这段提示不出现。
+            -->
+            <GxAlert v-if="draft.audit_excerpt_mode === 'raw_excerpt'" type="warning" data-test="guard-policy-excerpt-mode-risk">
+              <span>{{ t('guard.policy.excerptModeRisk') }}</span>
+            </GxAlert>
           </div>
 
           <!-- 展开高级参数后也要能直接保存，不必滚回上面的常用配置卡 -->
@@ -336,11 +358,13 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   DATA_LEVELS,
+  EXCERPT_MODES,
   SENSITIVE_ACTIONS,
   getPolicy,
   updatePolicy,
   type Action,
   type FailMode,
+  type GuardExcerptMode,
   type GuardPolicy,
   type GuardPolicyInput
 } from '@/api/guard'
@@ -393,6 +417,7 @@ function dismissQuickStart(): void {
 /**
  * 表单草稿。数字字段一律存字符串：GxInput 只回传字符串，存成 number 会在「清空重输」时
  * 把空串变成 0，用户看到的和实际提交的就不一致了。
+ * `audit_excerpt_mode` 是字符串枚举，不是数字字段，按原样存。
  */
 interface PolicyDraft {
   enabled: boolean
@@ -409,6 +434,7 @@ interface PolicyDraft {
   block_message: string
   audit_sample_rate: string
   audit_retention_days: string
+  audit_excerpt_mode: GuardExcerptMode
 }
 
 const draft = reactive<PolicyDraft>({
@@ -425,7 +451,8 @@ const draft = reactive<PolicyDraft>({
   block_http_status: '403',
   block_message: '',
   audit_sample_rate: '100',
-  audit_retention_days: '90'
+  audit_retention_days: '90',
+  audit_excerpt_mode: 'masked_context'
 })
 
 const policyVersion = ref(0)
@@ -449,6 +476,16 @@ const levelOptions = computed<SelectOption[]>(() =>
 const sensitiveActionOptions = computed<SelectOption[]>(() =>
   SENSITIVE_ACTIONS.map((action) => ({ value: action, label: t(`guard.policy.sensitiveActions.${action}`) }))
 )
+
+/**
+ * 审计留存模式三选一：`raw_excerpt` 是默认档位（去掉一个换一个的取舍写在文案里），
+ * 选中后下方再补一句它到底存什么、代价是什么。
+ */
+const excerptModeOptions = computed<SelectOption[]>(() =>
+  EXCERPT_MODES.map((mode) => ({ value: mode, label: t(`guard.policy.excerptModes.${mode}`) }))
+)
+
+const excerptModeHint = computed(() => t(`guard.policy.excerptModeHints.${draft.audit_excerpt_mode}`))
 
 /** GxInput 只回传字符串：统一转成整数并校验区间，null 表示不合法。 */
 function intInRange(text: string, min: number, max: number): number | null {
@@ -477,6 +514,13 @@ const sampleRateError = computed(() =>
 const retentionDaysError = computed(() =>
   intInRange(draft.audit_retention_days, RETENTION_MIN, RETENTION_MAX) === null ? t('guard.policy.retentionDaysHint') : ''
 )
+/**
+ * 留存模式只可能是三选一：服务端返回了不认识的值（例如更新版本新增了模式）时拦住保存，
+ * 而不是把未知值原样回传。
+ */
+const excerptModeError = computed(() =>
+  (EXCERPT_MODES as readonly string[]).includes(draft.audit_excerpt_mode) ? '' : t('guard.policy.excerptModeInvalid')
+)
 
 const valid = computed(
   () =>
@@ -484,7 +528,8 @@ const valid = computed(
     !attachmentLevelError.value &&
     !blockStatusError.value &&
     !sampleRateError.value &&
-    !retentionDaysError.value
+    !retentionDaysError.value &&
+    !excerptModeError.value
 )
 
 /** 高级配置默认折叠：15 项全摊一屏会淹没 4 个高频开关。 */
@@ -497,7 +542,8 @@ const advancedInvalid = computed(
     !!attachmentLevelError.value ||
     !!blockStatusError.value ||
     !!sampleRateError.value ||
-    !!retentionDaysError.value
+    !!retentionDaysError.value ||
+    !!excerptModeError.value
 )
 
 watch(advancedInvalid, (invalid) => {
@@ -525,6 +571,7 @@ function fill(p: GuardPolicy): void {
   draft.block_message = p.block_message
   draft.audit_sample_rate = String(p.audit_sample_rate)
   draft.audit_retention_days = String(p.audit_retention_days)
+  draft.audit_excerpt_mode = p.audit_excerpt_mode
 }
 
 async function load(): Promise<void> {
@@ -590,7 +637,8 @@ async function save(): Promise<void> {
       block_http_status: toInt(draft.block_http_status),
       block_message: draft.block_message,
       audit_sample_rate: toInt(draft.audit_sample_rate),
-      audit_retention_days: toInt(draft.audit_retention_days)
+      audit_retention_days: toInt(draft.audit_retention_days),
+      audit_excerpt_mode: draft.audit_excerpt_mode
     }
     const saved = await updatePolicy(payload)
     // 服务端回传的是保存后的权威值：用它刷新表单与乐观锁，下一次保存才不会又撞 409

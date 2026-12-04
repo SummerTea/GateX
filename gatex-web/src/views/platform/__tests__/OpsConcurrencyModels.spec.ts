@@ -4,6 +4,7 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { getCatalogServing } from '@/api/catalogServing'
 import { setMockFault } from '@/api/mock'
 import { mockServingSeed, setMockServing } from '@/api/mock/platformData'
+import { liveDashboard } from '@/api/mock/providersData'
 import OpsView from '../OpsView.vue'
 import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -167,7 +168,7 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
       'siliconflow-pool 硅基流动 可用 本模型在途 6 账号并发 8 / 20 · 排队 0 3 个模型共用',
       'azure-openai 非目录来源 本模型在途 1 账号并发 1 / 10 · 排队 1'
     ])
-    expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')).toContain('不是该模型在模型目录里的来源')
+    expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')).toBe('此账号不是该模型在模型目录里的来源，但此刻有经本分组的该模型请求在它上面')
   })
 
   it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {
@@ -188,14 +189,36 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     await mount('/platform/ops?platform=anthropic&group_id=41')
     await waitFor(() => level() === '按模型')
     expect(codes()).toEqual(['claude-sonnet-4-5'])
-    expect(model('claude-sonnet-4-5')).toBe('claude-sonnet-4-5 | 在途 32 · 排队 3 | Provider 可用 1/2')
+    // The requests made through this group only: Bob's key is in Claude 标准, and his 6 requests of the same model on
+    // the same two accounts (32 in flight in all) are not this group's.
+    expect(cardLive().at(-1)!.params).toMatchObject({ group_id: 41, window_minutes: 1 })
+    expect(liveDashboard('claude-sonnet-4-5', 1).totals.in_flight).toBe(32)
+    expect(model('claude-sonnet-4-5')).toBe('claude-sonnet-4-5 | 在途 26 · 排队 3 | Provider 可用 1/2')
     expect(modelRow('claude-sonnet-4-5')!.querySelector('[data-test=ops-conc-model-live] .text-warning-700')).not.toBeNull()
     click(toggle('claude-sonnet-4-5'))
     await waitFor(() => providers('claude-sonnet-4-5').length === 2)
     expect(providers('claude-sonnet-4-5')).toEqual([
-      'anthropic-main Anthropic 可用 本模型在途 16 账号并发 18 / 20 · 排队 2',
-      'anthropic-backup Anthropic 限流 2 分钟 本模型在途 13 账号并发 13 / 16 · 排队 0'
+      'anthropic-main Anthropic 可用 本模型在途 14 账号并发 18 / 20 · 排队 2',
+      'anthropic-backup Anthropic 限流 2 分钟 本模型在途 9 账号并发 13 / 16 · 排队 0'
     ])
+  })
+
+  it('an account the model\'s requests are on is listed only when upstream lists it in this group', async () => {
+    // openai-main (only in OpenAI 标准) carrying gpt-5 requests of this group: not one of the group's accounts.
+    const body = liveDashboard('', 1, Date.now(), 41)
+    const gpt = body.models.find((m) => m.model === 'gpt-5')!
+    gpt.accounts.push({ ...gpt.accounts[0], account_id: 2, name: 'openai-main', counts: { ...gpt.accounts[0].counts, in_flight: 2 } })
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', body: { code: 0, message: 'success', data: body } })
+      const s = mockServingSeed()
+      s.models.find((m) => m.code === 'gpt-5')!.sources.splice(1, 1)
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    click(toggle('gpt-5'))
+    // azure-openai (in the group, not a source) is listed; openai-main is not.
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5').map((p) => p.split(' ')[0])).toEqual(['siliconflow-pool', 'azure-openai'])
   })
 
   it('a group that is not the public one lists its accounts; once known, it is not asked about again and nothing in flight is read', async () => {

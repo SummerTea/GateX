@@ -416,6 +416,8 @@ export interface LiveDashboard {
   warning?: string
   stall_after_ms: number
   model: string
+  /** The group asked for (the group of the caller's API key); 0: every group. */
+  group_id?: number
   window_minutes: number
   totals: LiveCounts
   models: LiveModel[]
@@ -426,10 +428,12 @@ export interface LiveDashboard {
   latency_error?: string
 }
 
-export async function getLiveDashboard(p: { model?: string; window_minutes?: number }, signal?: AbortSignal): Promise<LiveDashboard> {
+/** `group_id`: only the requests made through that group (the group of the caller's API key). */
+export async function getLiveDashboard(p: { model?: string; window_minutes?: number; group_id?: number }, signal?: AbortSignal): Promise<LiveDashboard> {
   const params: Record<string, string | number> = {}
   if (p.model) params.model = p.model
   if (p.window_minutes) params.window_minutes = p.window_minutes
+  if (p.group_id) params.group_id = p.group_id
   const data = (await http.get<LiveDashboard>(`${BASE}/live`, { params, signal })).data
   return {
     ...data,

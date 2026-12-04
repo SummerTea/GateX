@@ -144,14 +144,15 @@ import { useOpsPeople } from './people'
  * The catalog's public group lists its models in service instead of its accounts (aliases are not models: their
  * traffic is counted on the model they point to). Three reads make that level, each one allowed to fail alone:
  * - the catalog (GET /gatex/admin/catalog/serving): which models, and which accounts serve each (its providers);
- * - GateX's in-flight requests (GET /gatex/admin/dashboard/live): a model's requests in flight and waiting for a
- *   slot now, and how many of them are on each provider (cluster wide; a model without requests reads 0);
+ * - GateX's in-flight requests made through this group (GET /gatex/admin/dashboard/live?group_id=): a model's
+ *   requests in flight and not yet on an account now, and how many are on each provider (a model without requests
+ *   reads 0; the same model through another group is not counted);
  * - upstream's concurrency and availability of the group's accounts: each provider account's slots in use, its
  *   limit and its queue (the whole account: the same under every model it serves) and whether it can take requests.
  * A model has no load percentage: the limits are the accounts'. Its providers are its catalog sources (the disabled
  * ones listed last: an account still in the group with the code in its mapping can still be routed to) and any other
- * account its requests are on now, so the in-flight figures of the rows add up to the model's (less what waits for
- * an account). Which group is the public one is known from the catalog read; until then a group is read as accounts,
+ * account of the group its requests are on now, so the in-flight figures of the rows add up to the model's (less what
+ * waits for an account). Which group is the public one is known from the catalog read; until then a group is read as accounts,
  * and the in-flight requests are only asked for there.
  */
 const props = defineProps<{ platform: string; groupId: number | null; refreshToken: number }>()
@@ -239,7 +240,8 @@ async function loadResources(signal: AbortSignal): Promise<void> {
   const f = { platform: props.platform || undefined, group_id: gid }
   const askServing = !!gid && (knownPublic === gid || checkedFor !== gid)
   const askLive = !!gid && knownPublic === gid
-  const liveRead = () => settle(getLiveDashboard({ window_minutes: 1 }, signal))
+  // The requests made through this group only: the same model through another group is not this group's.
+  const liveRead = () => settle(getLiveDashboard({ window_minutes: 1, group_id: gid ?? undefined }, signal))
   const [up, sv, first] = await Promise.all([
     settle(Promise.all([getOpsConcurrency(f, signal), getOpsAvailability(f, signal)])),
     askServing ? settle(getCatalogServing(signal)) : Promise.resolve(null),
@@ -533,8 +535,10 @@ const models = computed<ModelRow[]>(() => {
   const all = s.models.map((m): ModelRow & { platform: string } => {
     const l = inflight.get(m.code)
     const sources = m.sources.map((x) => providerRow(sourceOf(x), l))
-    // The model's requests on an account that is not one of its sources (requests not yet on an account are 排队).
-    const extra = liveOnlyAccounts(live.value, m.code, m.sources.map((x) => x.account_id)).map((acc) =>
+    // The model's requests on an account that is not one of its sources (requests not yet on an account are 排队), if
+    // upstream lists that account in this group.
+    const inGroup = (id: number) => !!conc.value?.account?.[String(id)] || !!avail.value?.account?.[String(id)]
+    const extra = liveOnlyAccounts(live.value, m.code, m.sources.map((x) => x.account_id)).filter((acc) => inGroup(acc.account_id)).map((acc) =>
       providerRow({ id: acc.account_id, name: conc.value?.account?.[String(acc.account_id)]?.account_name || acc.name, vendor: '', upstream: '', kind: 'extra' }, l)
     )
     // The catalog's order (the order the sources were added), then the extra accounts, the disabled sources last.

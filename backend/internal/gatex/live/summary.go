@@ -128,10 +128,12 @@ type Samples struct {
 // Filter selects requests; zero fields match everything.
 type Filter struct {
 	Model string
+	// GroupID: the group of the caller's API key (Request.GroupID).
+	GroupID int64
 }
 
 func (f Filter) match(r Request) bool {
-	return f.Model == "" || r.Model == f.Model
+	return (f.Model == "" || r.Model == f.Model) && (f.GroupID == 0 || r.GroupID == f.GroupID)
 }
 
 // Select returns the requests f matches.

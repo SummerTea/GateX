@@ -26,8 +26,10 @@ import (
 // answer is never cached.
 //
 // Query: model (optional, exact; the requested model for the in-flight
-// requests, the raw usage_logs.model for the finished ones) and window_minutes
-// (1..60, default 5: the finished requests the latency covers).
+// requests, the raw usage_logs.model for the finished ones), group_id
+// (optional; the group of the caller's API key for the in-flight requests,
+// usage_logs.group_id for the finished ones) and window_minutes (1..60,
+// default 5: the finished requests the latency covers).
 
 // LiveSource is the deployment's in-flight requests (*live.Cluster).
 type LiveSource interface {
@@ -69,6 +71,7 @@ type liveResp struct {
 	// StallAfterMs: without output that long a request counts as silent.
 	StallAfterMs  int64  `json:"stall_after_ms"`
 	Model         string `json:"model"`
+	GroupID       int64  `json:"group_id"`
 	WindowMinutes int    `json:"window_minutes"`
 
 	Totals live.Counts  `json:"totals"`
@@ -98,6 +101,10 @@ func (a *API) dashboardLive(c *gin.Context) {
 	if !ok {
 		return
 	}
+	groupID, ok := queryID(c, "group_id")
+	if !ok {
+		return
+	}
 	window, ok := liveWindow(c)
 	if !ok {
 		return
@@ -106,16 +113,16 @@ func (a *API) dashboardLive(c *gin.Context) {
 	defer cancel()
 
 	col := a.d.Live.Collect(ctx)
-	reqs := live.Select(col.Requests, live.Filter{Model: model})
+	reqs := live.Select(col.Requests, live.Filter{Model: model, GroupID: groupID})
 	sum := live.Summarize(reqs, col.At)
 	out := liveResp{
 		At: col.At, Scope: col.Scope, Instances: col.Instances, Unpublished: col.Unpublished, Warning: col.Warning,
-		StallAfterMs: live.StallAfter.Milliseconds(), Model: model, WindowMinutes: int(window / time.Minute),
+		StallAfterMs: live.StallAfter.Milliseconds(), Model: model, GroupID: groupID, WindowMinutes: int(window / time.Minute),
 		Totals: sum.Totals, Models: make([]liveModel, 0, len(sum.Models)), Oldest: make([]liveOldest, 0, len(sum.Oldest)),
 	}
 
 	samples := live.InflightSamples(reqs, col.At)
-	lat, err := a.d.Usage.LiveLatency(ctx, col.At.Add(-window), col.At, usage.DashboardFilter{Model: model}, usage.InflightValues{
+	lat, err := a.d.Usage.LiveLatency(ctx, col.At.Add(-window), col.At, usage.DashboardFilter{Model: model, GroupID: groupID}, usage.InflightValues{
 		TTFT: samples.TTFT, TTFTCensored: samples.TTFTCensored, Duration: samples.Duration, TPOT: samples.TPOT,
 	})
 	if err != nil {

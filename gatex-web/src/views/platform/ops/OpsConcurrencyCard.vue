@@ -33,36 +33,39 @@
         <GxEmpty v-if="models.length === 0" class="py-6" data-test="ops-conc-empty">{{ t('ops.conc.noModels') }}</GxEmpty>
         <div v-else class="relative min-h-[180px] flex-1">
           <ul class="absolute inset-0 divide-y divide-border overflow-y-auto pr-1.5" data-test="ops-conc-models">
+            <!-- As the live table of models and accounts reads: a model is a row in the medium weight with its figures at the right; its
+                 providers are rows under it, set in 16px and muted, their state a pill at the right. -->
             <li v-for="m in models" :key="m.code" class="py-2" data-test="ops-conc-model">
-              <!-- The code has the line to itself (codes are long, the card narrow); the figures go below it. -->
-              <button
-                type="button"
-                class="flex max-w-full items-center gap-1 text-left text-body font-medium text-fg hover:text-brand-600"
-                :aria-expanded="isOpen(m.code)"
-                :aria-controls="`ops-conc-providers-${m.id}`"
-                :title="m.title"
-                data-test="ops-conc-model-toggle"
-                @click="toggle(m.code)"
-              >
-                <GxIcon name="chevronRight" :class="['shrink-0 text-fg-muted transition-transform', isOpen(m.code) && 'rotate-90']" />
-                <span class="truncate">{{ m.code }}</span>
-              </button>
-              <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-5 text-caption text-fg-muted">
-                <span class="tabular-nums text-body" :title="liveHint" data-test="ops-conc-model-live">
+              <div class="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  class="flex min-w-0 items-center gap-1 rounded text-left text-body font-medium text-fg hover:text-brand-600"
+                  :aria-expanded="isOpen(m.code)"
+                  :aria-controls="`ops-conc-providers-${m.id}`"
+                  :title="m.title"
+                  data-test="ops-conc-model-toggle"
+                  @click="toggle(m.code)"
+                >
+                  <GxIcon name="chevronRight" :class="['shrink-0 text-fg-muted transition-transform', isOpen(m.code) && 'rotate-90']" />
+                  <span class="truncate">{{ m.code }}</span>
+                </button>
+                <span class="shrink-0 tabular-nums text-body" :title="liveHint" data-test="ops-conc-model-live">
                   <span :class="m.inflight ? 'text-fg' : 'text-fg-muted'">{{ t('ops.conc.inflight', { n: orDash(m.inflight) }) }}</span>
                   <span class="text-fg-muted"> · </span>
                   <span :class="m.queued ? 'font-medium text-warning-700' : 'text-fg-muted'">{{ t('ops.conc.waiting', { n: orDash(m.queued) }) }}</span>
                 </span>
-                <span data-test="ops-conc-providers">{{ m.availability }}</span>
-                <GxTag v-if="m.pendingTag" :tone="m.pendingTag.tone" :title="m.pendingTag.title" data-test="ops-conc-pending">{{ m.pendingTag.text }}</GxTag>
               </div>
-              <ul v-if="isOpen(m.code)" :id="`ops-conc-providers-${m.id}`" class="ml-2 mt-2 space-y-2 border-l border-border pl-3" data-test="ops-conc-provider-list">
+              <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-5 text-caption text-fg-muted">
+                <span data-test="ops-conc-providers">{{ m.availability }}</span>
+                <GxStatusBadge v-if="m.pendingTag" :status="m.pendingTag.tone" :label="m.pendingTag.text" :title="m.pendingTag.title" data-test="ops-conc-pending" />
+              </div>
+              <ul v-if="isOpen(m.code)" :id="`ops-conc-providers-${m.id}`" class="mt-2 space-y-2 pl-9" data-test="ops-conc-provider-list">
                 <li v-for="p in m.providers" :key="p.accountId" :class="p.kind === 'off' && !p.inflight && 'opacity-60'" data-test="ops-conc-provider">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="min-w-0 truncate text-body text-fg" :title="p.title">
-                      {{ p.name }} <span v-if="p.vendor" class="ml-0.5 text-caption text-fg-muted">{{ p.vendor }}</span>
+                    <span class="min-w-0 truncate text-body text-fg-muted" :title="p.title">
+                      {{ p.name }} <span v-if="p.vendor" class="ml-0.5 text-caption">{{ p.vendor }}</span>
                     </span>
-                    <GxTag v-if="p.tag" :tone="p.tag.tone" :title="p.tag.title" class="shrink-0" data-test="ops-conc-provider-state">{{ p.tag.text }}</GxTag>
+                    <GxStatusBadge v-if="p.tag" :status="p.tag.tone" :label="p.tag.text" :title="p.tag.title" data-test="ops-conc-provider-state" />
                   </div>
                   <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
                     <span :class="['tabular-nums', p.inflight ? 'text-fg' : 'text-fg-muted']" :title="t('ops.conc.modelInflightHint')" data-test="ops-conc-provider-live">{{ t('ops.conc.modelInflight', { n: orDash(p.inflight) }) }}</span>
@@ -96,14 +99,10 @@
               <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-muted">
                 <span v-if="r.accounts" data-test="ops-conc-accounts">{{ t('ops.conc.available', { a: r.accounts.available, n: r.accounts.total }) }}</span>
                 <span v-if="r.platformOnly" :title="t('ops.conc.platformOnlyHint', { platform: platformLabel(props.platform) })" data-test="ops-conc-scope">{{ t('ops.conc.platformOnly') }}</span>
-                <GxTag v-if="r.accounts && r.accounts.rateLimited > 0" tone="warning">{{ t('ops.conc.rateLimited', { count: r.accounts.rateLimited }) }}</GxTag>
-                <GxTag v-if="r.accounts && r.accounts.errors > 0" tone="danger">{{ t('ops.conc.errorAccounts', { count: r.accounts.errors }) }}</GxTag>
+                <GxStatusBadge v-if="r.accounts && r.accounts.rateLimited > 0" status="warning" :label="t('ops.conc.rateLimited', { count: r.accounts.rateLimited })" />
+                <GxStatusBadge v-if="r.accounts && r.accounts.errors > 0" status="danger" :label="t('ops.conc.errorAccounts', { count: r.accounts.errors })" />
                 <template v-if="r.state">
-                  <GxTag v-if="r.state.error" tone="danger" :title="r.state.message">{{ t('ops.conc.accountError') }}</GxTag>
-                  <GxTag v-else-if="r.state.limitedFor !== null" tone="warning">{{ waitText('limited', r.state.limitedFor) }}</GxTag>
-                  <GxTag v-else-if="r.state.overloadedFor !== null" tone="warning">{{ waitText('overloaded', r.state.overloadedFor) }}</GxTag>
-                  <GxTag v-else-if="r.state.available" tone="success">{{ t('ops.conc.accountOk') }}</GxTag>
-                  <GxTag v-else tone="neutral">{{ t('ops.conc.unavailable') }}</GxTag>
+                  <GxStatusBadge :status="stateTag(r.state).tone" :label="stateTag(r.state).text" :title="stateTag(r.state).title" />
                   <span v-if="r.state.error && r.state.message" class="truncate">{{ r.state.message }}</span>
                 </template>
                 <span v-if="r.waiting > 0" data-test="ops-conc-queue">{{ t('ops.conc.queued', { count: r.waiting }) }}</span>
@@ -126,7 +125,7 @@ import { liveOnlyAccounts } from '@/views/dashboard/liveMetrics'
 import { errorKey, errorMessage } from '@/api/errors'
 import { getOpsAvailability, getOpsConcurrency, getOpsUserConcurrency, type OpsAvailability, type OpsConcurrency, type OpsUserConcurrency } from '@/api/ops'
 import { platformLabel } from '@/api/limits'
-import { GxSkeleton, GxTag, GxEmpty } from '@/components/base'
+import { GxSkeleton, GxStatusBadge, GxEmpty } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import PanelError from '@/views/dashboard/PanelError.vue'
@@ -625,7 +624,8 @@ function toggle(code: string): void {
 }
 
 const levelText = (l: number): string => (l >= 90 ? 'text-danger-500' : l >= 70 ? 'text-warning-700' : 'text-fg')
-const levelBar = (l: number): string => (l >= 90 ? 'bg-danger-500' : l >= 70 ? 'bg-warning-500' : 'bg-success-500')
+/** Colour is for a load that is high; an ordinary one is the house blue (green would call it a verdict). */
+const levelBar = (l: number): string => (l >= 90 ? 'bg-danger-500' : l >= 70 ? 'bg-warning-500' : 'bg-brand-500')
 /** `限流 2 分钟`; the state alone when under a second is left (or upstream gave no time), never `限流 0 秒`. */
 function waitText(kind: 'limited' | 'overloaded', seconds: number): string {
   return seconds >= 1 ? t(`ops.conc.${kind}For`, { time: duration(seconds) }) : t(`ops.conc.${kind}`)

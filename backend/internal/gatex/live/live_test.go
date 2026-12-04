@@ -18,6 +18,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -154,19 +155,50 @@ func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
 		}
 		return m
 	})
-	done := []func(){hold(t, tr, "GLM-5.3"), hold(t, tr, "glm5"), hold(t, tr, "glm-5.3"), hold(t, tr, "deepseek-v4")}
+	public := &service.Group{ID: 7, Name: "gatex-public"}
+	other := &service.Group{ID: 3, Name: "team-own"}
+	inGroup := func(g *service.Group) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 1, GroupID: &g.ID, Group: g})
+		}
+	}
+	done := []func(){
+		holdWith(t, tr, "GLM-5.3", inGroup(public)), holdWith(t, tr, "glm5", inGroup(public)),
+		holdWith(t, tr, "glm-5.3", inGroup(public)), holdWith(t, tr, "deepseek-v4", inGroup(public)),
+		// Another group serves a model of its own under the same name.
+		holdWith(t, tr, "glm5", inGroup(other)),
+		// The routing result comes first: the route that served this request
+		// sent kimi-k2 on (the mapping has changed since, or never had it).
+		holdWith(t, tr, "Kimi-Old", inGroup(public), func(c *gin.Context) {
+			c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), service.CompositeRouteDecision{
+				Matched: true, Source: service.CompositeRouteSourceExplicit, PublicModel: "Kimi-Old", UpstreamModel: "kimi-k2", TargetPlatform: "openai"}))
+		}),
+	}
 	s := Summarize(tr.Snapshot(), time.Now())
 	models := map[string]int64{}
 	for _, m := range s.Models {
 		models[m.Model] = m.Counts.InFlight
 	}
-	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1}, models, "no alias row: its requests count under the standard model")
+	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1, "glm5": 1, "kimi-k2": 1}, models,
+		"no alias row on the public group: its requests count under the standard model")
 	for _, d := range done {
 		d()
 	}
 	tr.SetCanonical(nil)
-	defer hold(t, tr, "GLM-5.3")()
+	defer holdWith(t, tr, "GLM-5.3", inGroup(public))()
 	require.Equal(t, "GLM-5.3", tr.Snapshot()[0].Model)
+}
+
+// holdWith is hold with the request context prepared by each of with.
+func holdWith(t *testing.T, tr *Tracker, model string, with ...func(*gin.Context)) func() {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	for _, w := range with {
+		w(c)
+	}
+	e := tr.add(c)
+	e.NoteRequest(c, model, true)
+	return func() { tr.remove(e) }
 }
 
 func TestTapIgnoresNonStreamBodiesAndWebSockets(t *testing.T) {

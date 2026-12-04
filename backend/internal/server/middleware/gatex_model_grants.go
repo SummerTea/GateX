@@ -93,6 +93,12 @@ func gatexIsPublicGroup(src GatexModelGrantSource, g *service.Group) bool {
 	return name != "" && g.Name == name
 }
 
+// GatexIsPublicGroup reports whether g is GateX's public group, by id (from
+// the installed source) or by name.
+func GatexIsPublicGroup(g *service.Group) bool {
+	return gatexIsPublicGroup(loadGatexModelGrantSource(), g)
+}
+
 // gatexProjectGroup returns a copy of g whose allowlist is the user's, and
 // whether the snapshot was ready (not ready: an enabled, empty allowlist).
 func gatexProjectGroup(src GatexModelGrantSource, g *service.Group, userID int64) (*service.Group, bool) {

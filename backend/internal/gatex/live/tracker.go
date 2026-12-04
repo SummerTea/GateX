@@ -44,7 +44,7 @@ type Tracker struct {
 // the name the in-flight view counts it under (nil removes it): a catalog
 // alias (映射) is counted under its standard model, never on a row of its own.
 // The gateway normally reports the standard name already (an alias's
-// composite route rewrites the request before the handler notes it); this
+// composite route rewrites the request before the handler notes it); fold
 // covers any path that notes the name the client wrote.
 func (t *Tracker) SetCanonical(fn func(string) string) {
 	if fn == nil {
@@ -59,6 +59,30 @@ func (t *Tracker) canonical(model string) string {
 		return (*p)(model)
 	}
 	return model
+}
+
+// fold is the name a request for model is counted under. The routing result
+// comes first: when the composite middleware resolved this very name, the
+// model its route sent on (an alias's code, as the route that served the
+// request had it). Otherwise, on the public group only, the alias mapping
+// applied there (SetCanonical): another group may serve the same name as a
+// model of its own.
+func (t *Tracker) fold(c *gin.Context, key *service.APIKey, model string) string {
+	if model == "" {
+		return model
+	}
+	if c != nil && c.Request != nil {
+		ctx := c.Request.Context()
+		if req, ok := service.RequestedPublicModelFromContext(ctx); ok && req == model {
+			if up, ok := service.ResolvedUpstreamModelFromContext(ctx); ok {
+				return up
+			}
+		}
+	}
+	if key == nil || !servermiddleware.GatexIsPublicGroup(key.Group) {
+		return model
+	}
+	return t.canonical(model)
 }
 
 // NewTracker returns an empty tracker.
@@ -96,13 +120,15 @@ var _ service.GatexLiveEntry = (*entry)(nil)
 func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
 	var keyID, userID int64
 	var keyName string
+	var key *service.APIKey
 	if c != nil {
 		if k, ok := servermiddleware.GetAPIKeyFromContext(c); ok && k != nil {
+			key = k
 			keyID, keyName, userID = k.ID, k.Name, k.UserID
 		}
 	}
 	if e.t != nil {
-		model = e.t.canonical(model)
+		model = e.t.fold(c, key, model)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -29,10 +29,14 @@
 
 SET LOCAL lock_timeout = '5s';
 
+-- The body names pg_catalog's functions outright: an index expression must
+-- not depend on the caller's search_path, where a schema earlier in the path
+-- could shadow lower() or replace(). Qualified names keep the function
+-- inlinable, which a SET search_path clause would not.
 CREATE OR REPLACE FUNCTION gatex_name_key(name text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT CASE WHEN starts_with(k, 'claude-') THEN replace(k, '.', '-') ELSE k END
-  FROM (SELECT lower(btrim(name)) AS k) s
+  SELECT CASE WHEN pg_catalog.starts_with(k, 'claude-') THEN pg_catalog.replace(k, '.', '-') ELSE k END
+  FROM (SELECT pg_catalog.lower(pg_catalog.btrim(name)) AS k) s
 $$;
 
 CREATE TABLE IF NOT EXISTS gatex_model_aliases (

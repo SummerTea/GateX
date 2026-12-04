@@ -26,8 +26,30 @@ func TestAliasAndCodeNamesShareThePricingKey(t *testing.T) {
 		require.NoError(t, g.db.QueryRow(`SELECT gatex_name_key($1)`, n).Scan(&k))
 		require.Equal(t, service.GatexPricingNameKey(n), k, n)
 	}
+	// The key does not follow the caller's search_path (security re-review
+	// S-d): a schema ahead of pg_catalog whose lower() and replace() answer
+	// something else changes nothing.
+	tx, err := g.db.Begin()
+	require.NoError(t, err)
+	for _, q := range []string{
+		`CREATE SCHEMA gatex_shadow`,
+		`CREATE FUNCTION gatex_shadow.lower(text) RETURNS text LANGUAGE sql AS $$ SELECT 'shadowed' $$`,
+		`CREATE FUNCTION gatex_shadow.replace(text, text, text) RETURNS text LANGUAGE sql AS $$ SELECT 'shadowed' $$`,
+		// The unqualified body the function had before, for comparison.
+		`CREATE FUNCTION public.gatex_unqualified_key(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+		   SELECT CASE WHEN starts_with(k, 'claude-') THEN replace(k, '.', '-') ELSE k END FROM (SELECT lower(btrim(name)) AS k) s $$`,
+		`SET LOCAL search_path = gatex_shadow, pg_catalog, public`,
+	} {
+		_, err = tx.Exec(q)
+		require.NoError(t, err, q)
+	}
+	var unqualified, keyed string
+	require.NoError(t, tx.QueryRow(`SELECT gatex_unqualified_key('Claude-Sonnet-4.5'), gatex_name_key('Claude-Sonnet-4.5')`).Scan(&unqualified, &keyed))
+	require.Equal(t, "shadowed", unqualified, "the shadow is in effect for an unqualified body")
+	require.Equal(t, "claude-sonnet-4-5", keyed)
+	require.NoError(t, tx.Rollback())
 
-	_, err := g.db.Exec(`UPDATE accounts SET credentials = jsonb_set(credentials, '{model_mapping,claude-x-1}', '"gpt-5"') WHERE id = $1`, acct)
+	_, err = g.db.Exec(`UPDATE accounts SET credentials = jsonb_set(credentials, '{model_mapping,claude-x-1}', '"gpt-5"') WHERE id = $1`, acct)
 	require.NoError(t, err)
 	cx := g.publish(acct, "claude-x-1", "all")
 

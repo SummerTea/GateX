@@ -18,6 +18,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 )
@@ -39,11 +40,35 @@ func minuteRows(e *dashEnv) {
 }
 
 // TestUsageTrendIsUpstreamTrend: by day and by hour the GateX usage trend is
-// upstream's trend, point for point, with and without filters.
+// upstream's trend, point for point, with and without filters. Unfiltered,
+// upstream reads its pre-aggregated tables: they are filled first (as
+// TestLatencyTrendBucketsMatchUpstreamPreaggregated), so "all" compares with
+// them. Those tables hold whole days (and hours) of the session zone, so the
+// window is whole days of that zone: GateX reads to the minute, upstream's
+// aggregated read by the day.
 func TestUsageTrendIsUpstreamTrend(t *testing.T) {
 	e := newDashEnv(t)
 	minuteRows(e)
 	ctx := context.Background()
+	var zone string
+	require.NoError(t, e.db.QueryRow(`SHOW TimeZone`).Scan(&zone))
+	orig := time.Local
+	t.Cleanup(func() { time.Local = orig })
+	require.NoError(t, timezone.Init(zone))
+	require.NoError(t, repository.NewDashboardAggregationRepository(e.db.DB).AggregateRange(ctx, dashStart.Add(-48*time.Hour), dashEnd.Add(48*time.Hour)))
+	var hourly, daily int
+	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM usage_dashboard_hourly`).Scan(&hourly))
+	require.NoError(t, e.db.QueryRow(`SELECT COUNT(*) FROM usage_dashboard_daily`).Scan(&daily))
+	require.NotZero(t, hourly, "the hourly table is filled, so upstream's unfiltered trend reads it")
+	require.NotZero(t, daily)
+	loc, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+	midnight := func(at time.Time) time.Time {
+		y, m, d := at.In(loc).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, loc)
+	}
+	// the zone's days around the dashboard window: every row of newDashEnv and minuteRows is in them
+	from, to := midnight(dashStart), midnight(dashEnd.Add(-time.Nanosecond)).AddDate(0, 0, 1)
 	drv := entsql.OpenDB(dialect.Postgres, e.db.DB)
 	upstream := repository.NewUsageLogRepository(dbent.NewClient(dbent.Driver(drv)), e.db.DB)
 	for _, gran := range []string{usage.GranularityDay, usage.GranularityHour} {
@@ -54,15 +79,12 @@ func TestUsageTrendIsUpstreamTrend(t *testing.T) {
 			"model": {Model: "m-b"},
 			"group": {GroupID: e.g},
 		} {
-			up, err := upstream.GetUsageTrendWithFilters(ctx, dashStart, dashEnd, gran, f.UserID, f.APIKeyID, 0, f.GroupID, f.Model, nil, nil, nil)
+			up, err := upstream.GetUsageTrendWithFilters(ctx, from, to, gran, f.UserID, f.APIKeyID, 0, f.GroupID, f.Model, nil, nil, nil)
 			require.NoError(t, err)
-			mine, err := e.svc.UsageTrend(ctx, dashStart, dashEnd, gran, f)
+			mine, err := e.svc.UsageTrend(ctx, from, to, gran, f)
 			require.NoError(t, err)
 			require.Equal(t, gran, mine.Granularity)
 			require.NotEmpty(t, up, "%s/%s", gran, name)
-			if up == nil {
-				up = []usagestats.TrendDataPoint{}
-			}
 			require.Equal(t, up, mine.Trend, "%s/%s: the same points", gran, name)
 		}
 	}

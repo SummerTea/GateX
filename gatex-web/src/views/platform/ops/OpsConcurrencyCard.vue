@@ -607,9 +607,8 @@ const models = computed<ModelRow[]>(() => {
   const listed = new Map<number, number>()
   for (const m of all) for (const p of m.providers) listed.set(p.accountId, (listed.get(p.accountId) ?? 0) + 1)
   for (const m of all) for (const p of m.providers) p.shared = listed.get(p.accountId) ?? 0
-  return all
-    .filter((m) => !props.platform || m.platform === props.platform)
-    .sort((x, y) => num(y.queued) - num(x.queued) || num(y.inflight) - num(x.inflight) || x.code.localeCompare(y.code))
+  // By code: a refresh never moves a row (an open one stays where it is).
+  return all.filter((m) => !props.platform || m.platform === props.platform).sort((x, y) => x.code.localeCompare(y.code))
 })
 
 /** What a model's 在途 and 排队 count; the instances they cover as the in-flight answer says (local: this one only). */

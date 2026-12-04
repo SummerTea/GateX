@@ -98,8 +98,8 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     await waitFor(() => level() === '按模型')
     expect(page.router.currentRoute.value.query).toMatchObject({ platform: 'openai', group_id: '41' })
     expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ gatex-public'])
-    // The openai models only (claude-sonnet-4-5 is the group's anthropic model); the busy ones first, then by code.
-    expect(codes()).toEqual(['gpt-5', 'deepseek-v4.1-flash-1017', 'glm-5.3', 'glm-5.3-flash'])
+    // The openai models only (claude-sonnet-4-5 is the group's anthropic model), by code (gpt-5, the busy one, too).
+    expect(codes()).toEqual(['deepseek-v4.1-flash-1017', 'glm-5.3', 'glm-5.3-flash', 'gpt-5'])
     expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/2')
     // No request now is 0, not missing; the disabled source of glm-5.3 is not one of its providers' count.
     expect(model('deepseek-v4.1-flash-1017')).toBe('deepseek-v4.1-flash-1017 | 在途 0 · 排队 0 | Provider 可用 2/2')
@@ -153,11 +153,16 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(providerEls('glm-5.3')[2].classList.contains('opacity-60')).toBe(true)
     expect(providerEls('glm-5.3')[0].querySelector('[title]')!.getAttribute('title')).toBe('glm-selfhost，上游模型 glm-5.3')
 
-    // A refresh keeps what is open, and asks the catalog and the in-flight requests at once (the group is known).
+    // A refresh keeps what is open where it was, and asks the catalog and the in-flight requests at once (the group
+    // is known). Another model getting busy does not move a row.
+    const body = liveDashboard('', 1, Date.now(), 41)
+    body.models.push({ ...body.models.find((m) => m.model === 'gpt-5')!, model: 'glm-5.3-flash' })
+    setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', body: { code: 0, message: 'success', data: body } })
     const before = { serving: servingReads().length, live: cardLive().length }
     click($('[data-test=ops-refresh]'))
     await waitFor(() => servingReads().length === before.serving + 1 && cardLive().length === before.live + 1)
-    await flushPromises()
+    await waitFor(() => model('glm-5.3-flash').includes('在途 7'))
+    expect(codes()).toEqual(['deepseek-v4.1-flash-1017', 'glm-5.3', 'glm-5.3-flash', 'gpt-5'])
     expect(providers('gpt-5')).toHaveLength(2)
     expect(providers('glm-5.3')).toHaveLength(3)
     click(toggle('gpt-5'))

@@ -17,6 +17,8 @@ const text = (sel: string, root: ParentNode = document) => (root.querySelector(s
 /** The figure of one count of the live block (`in-flight`, a phase, `silent`…). */
 const value = (key: string) => text(`[data-test=live-${key}] [data-test=live-value]`)
 const live = () => cap.where('GET', '/gatex/admin/dashboard/live')
+/** The block shows a read (before one, or when the first failed, an unseen body holds its place: `data-ghost`). */
+const shown = () => !!$('[data-test=live-body]:not([data-ghost])')
 const WIN = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day'
 
 const counts = (over: Partial<LiveCounts>): LiveCounts => ({
@@ -126,7 +128,7 @@ describe('实时在途 on the platform dashboard', () => {
   async function mount(url = WIN) {
     cap = captureRequests()
     await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, url)
-    await waitFor(() => !!$('[data-test=live-counts]'))
+    await waitFor(shown)
     await flushPromises()
   }
 
@@ -157,8 +159,12 @@ describe('实时在途 on the platform dashboard', () => {
     // Without a model filter: per model and account, the backlogged account named.
     expect($$('[data-test=live-model-row]').length).toBe(2)
     expect($$('[data-test=live-account-row]').some((r) => r.textContent!.includes('anthropic-backup'))).toBe(true)
-    // The longest-running requests, opened because something is stuck.
-    expect(($('[data-test=live-oldest]') as HTMLDetailsElement).open).toBe(true)
+    // The longest-running requests: their count in red (something is stuck), one click away; the per-model tab stays.
+    expect($('[data-test=live-tab-models]')!.getAttribute('aria-selected')).toBe('true')
+    expect(text('[data-test=live-oldest-count]')).toBe('20')
+    expect($('[data-test=live-oldest-count]')!.className).toContain('text-danger-500')
+    ;($('[data-test=live-tab-oldest]') as HTMLButtonElement).click()
+    await flushPromises()
     expect($$('[data-test=live-oldest-row]').length).toBe(20)
   })
 
@@ -195,7 +201,8 @@ describe('实时在途 on the platform dashboard', () => {
     cap = captureRequests()
     await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, WIN, async () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', status: 500 }))
     await waitFor(() => !!$('[data-test=live-error]'))
-    expect($('[data-test=live-counts]')).toBeNull()
+    expect(shown()).toBe(false)
+    expect($('[data-test=live-health]')).toBeNull()
     await waitFor(() => !!$('[data-test=dash-south]'))
   })
 })
@@ -204,7 +211,7 @@ describe('实时在途 on 运维监控', () => {
   it('shows the in-flight block of every model once the switch is known to be on', async () => {
     cap = captureRequests()
     await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops')
-    await waitFor(() => !!$('[data-test=live-counts]'))
+    await waitFor(shown)
     expect(live()[0].params.model).toBeUndefined()
     expect(value('in-flight')).toBe('39')
     expect($('[data-test=live-models]')).not.toBeNull()

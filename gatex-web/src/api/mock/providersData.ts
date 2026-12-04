@@ -399,15 +399,43 @@ const MIN = 60_000
  * Bob's key is in Claude 标准 (1), the others in the public group (41): the same model on the same accounts through two
  * groups.
  */
-let liveIdle = false
-/** Dev aid (`?mock_live=idle`): nothing in flight, to look at the quiet state of the live blocks. */
+/**
+ * Dev aids (`?mock_live=…`), to look at 实时在途 in the states the default scene does not reach:
+ * - `idle`: nothing in flight;
+ * - `busy`: a healthy crowd, six models on four accounts each, and more longest-running requests (40) than the server
+ *   lists (20): the per-model table and the list both overflow their box;
+ * - `stuck`: the default scene (stuck requests) answered by one instance, with both notes (Redis unreadable, requests
+ *   beyond the publication cap).
+ */
+export type MockLiveScene = 'default' | 'idle' | 'busy' | 'stuck'
+let liveMode: MockLiveScene = 'default'
+export function setMockLiveScene(scene: MockLiveScene): void {
+  liveMode = scene
+}
 export function setMockLiveIdle(idle: boolean): void {
-  liveIdle = idle
+  liveMode = idle ? 'idle' : 'default'
+}
+const BUSY_MODELS = ['claude-sonnet-4-5', 'gpt-5', 'claude-haiku-4-5', 'deepseek-v3.2', 'glm-4.6', 'qwen3-coder-plus']
+const BUSY_VENDOR = ['anthropic', 'openai', 'anthropic', 'deepseek', 'zhipu', 'qwen']
+/** The busy scene's accounts: 200 + model × 10 + n, four a model. */
+const busyAccount = (id: number): string => (id >= 200 && id < 260 ? `${BUSY_VENDOR[Math.floor((id - 200) / 10)]}-pool-${(id % 10) + 1}` : '')
+
+function busyScene(): LiveReq[] {
+  const out: LiveReq[] = []
+  BUSY_MODELS.forEach((model, m) => {
+    for (let a = 0; a < 4; a++)
+      for (let i = 0; i < 3; i++) {
+        const age = (5 + m * 7 + a * 3 + i * 11) * 1000
+        out.push({ model, account: 200 + m * 10 + a, stream: true, age, firstOut: age - 900 - i * 300, lastOut: 150 + i * 200, frames: 30 + a * 10 + i * 7, key: i % 2 ? 'Alice 主密钥' : 'Admin 密钥', group: 41 })
+      }
+  })
+  return out
 }
 
 function liveScene(): LiveReq[] {
   const out: LiveReq[] = []
-  if (liveIdle) return out
+  if (liveMode === 'idle') return out
+  if (liveMode === 'busy') return busyScene()
   const add = (n: number, f: (i: number) => Omit<LiveReq, 'group'>) => {
     for (let i = 0; i < n; i++) {
       const r = f(i)
@@ -468,7 +496,7 @@ const stats = (values: number[]) => {
 
 export function liveDashboard(model: string, windowMinutes: number, now = Date.now(), groupId = 0) {
   const reqs = liveScene().filter((r) => (!model || r.model === model) && (!groupId || r.group === groupId))
-  const name = (id: number) => (id === 0 ? '' : (Object.values(ACCOUNTS).flat().find((a) => a.id === id)?.name ?? ''))
+  const name = (id: number) => (id === 0 ? '' : (Object.values(ACCOUNTS).flat().find((a) => a.id === id)?.name ?? busyAccount(id)))
   const models = [...new Set(reqs.map((r) => r.model))]
     .map((m) => {
       const mine = reqs.filter((r) => r.model === m)
@@ -480,7 +508,8 @@ export function liveDashboard(model: string, windowMinutes: number, now = Date.n
     .sort((a, b) => b.counts.in_flight - a.counts.in_flight || a.model.localeCompare(b.model))
   const oldest = [...reqs]
     .sort((a, b) => b.age - a.age)
-    .slice(0, 20)
+    // the server lists 20 (live.OldestLimit); the busy scene lists more, to see the box scroll
+    .slice(0, liveMode === 'busy' ? 40 : 20)
     .map((r) => ({
       instance: r.account === 5 ? 'gatex-1-3f9a2c1d' : 'gatex-0-8b1e6d47',
       model: r.model,
@@ -507,9 +536,9 @@ export function liveDashboard(model: string, windowMinutes: number, now = Date.n
   const durIn = reqs.map((r) => r.age)
   return {
     at: new Date(now).toISOString(),
-    scope: 'cluster',
-    instances: 2,
-    unpublished: 0,
+    ...(liveMode === 'stuck'
+      ? { scope: 'local', instances: 1, unpublished: 1234, warning: 'other instances unavailable: dial tcp 10.0.0.7:6379: connection refused' }
+      : { scope: 'cluster', instances: 2, unpublished: 0 }),
     stall_after_ms: STALL_MS,
     model,
     group_id: groupId,

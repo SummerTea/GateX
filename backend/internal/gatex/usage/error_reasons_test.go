@@ -116,8 +116,10 @@ func TestClassifyRealRows(t *testing.T) {
 		"billing":          {own(402, "request", "billing_error", "client", ""), ClassClient, ReasonBalance},
 		"user rate limit":  {own(429, "request", "rate_limit_error", "client", ""), ClassClient, ReasonUserLimit},
 		"client gone":      {own(499, "request", "api_error", "client", ""), ClassClient, ReasonClientClosed},
-		"no owner, 500":    {own(500, "", "", "", ""), ClassClient, ReasonOther},
-		"content, client":  {own(400, "request", "invalid_request_error", "client", markContent), ClassClient, ReasonContentBlocked},
+		// no owner, or one upstream does not write: the platform's (migration 038)
+		"no owner, 500":      {own(500, "internal", "api_error", "", ""), ClassPlatform, ReasonPlatformInternal},
+		"unknown owner, 400": {own(400, "request", "invalid_request_error", "sub2api", ""), ClassPlatform, ReasonPlatformInternal},
+		"content, client":    {own(400, "request", "invalid_request_error", "client", markContent), ClassClient, ReasonContentBlocked},
 
 		// status < 400: logOpsRecoveredUpstream's rows ("Recovered ...")
 		"recovered failover":    {errorSignature{Status: 200, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider", Recovered: true}, classRecovered, ""},

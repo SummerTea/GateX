@@ -17,8 +17,9 @@ import (
 //	business_limited = status >= 400 AND is_business_limited
 //	SLA errors (status >= 400 AND NOT is_business_limited) are, by error_owner:
 //	  provider -> upstream_429 / upstream_529 by COALESCE(upstream_status_code, status_code, 0), else upstream
-//	  platform -> platform
-//	  anything else (client, empty) -> client
+//	  client   -> client
+//	  anything else (platform, empty, unknown) -> platform, as upstream's
+//	              migration 038 normalised an empty owner
 //	recovered        = status < 400 AND error_owner = 'provider' AND NOT is_business_limited
 //	                   AND error_message LIKE 'Recovered %': an upstream failure
 //	                   the request survived (a retry succeeded, on another
@@ -236,10 +237,10 @@ func classOf(s errorSignature) string {
 		return ClassUpstream529
 	case provider:
 		return ClassUpstream
-	case s.Owner == "platform":
-		return ClassPlatform
-	default:
+	case s.Owner == "client":
 		return ClassClient
+	default:
+		return ClassPlatform
 	}
 }
 

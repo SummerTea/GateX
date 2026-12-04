@@ -21,7 +21,8 @@
           <div class="gx-kpi-label">{{ t('ops.errorSummary.total') }}</div>
           <div class="gx-kpi-value gx-kpi-value-lg" :title="why" data-test="ops-error-total">{{ figure(totals?.total) }}</div>
         </div>
-        <div v-for="g in groups" :key="g.key" class="min-w-0 pr-6 sm:pl-6">
+        <!-- The two share the rest of the row and wrap their classes inside it; a group moves to a line of its own only where it has less than 14rem. -->
+        <div v-for="g in groups" :key="g.key" class="min-w-0 flex-1 basis-56 pr-6 sm:pl-6">
           <div class="gx-kpi-label">{{ g.label }}</div>
           <div class="gx-kpi-value" :title="why" :data-test="`ops-error-${g.key}`">{{ figure(g.count) }}</div>
           <!-- A class without errors steps back (its dot fades, its nought is muted): the ones that have some stand out. -->

@@ -30,7 +30,12 @@
     </div>
     <div class="mt-1 flex shrink-0 overflow-hidden text-caption tabular-nums text-ink-500" :style="{ gap: `${gap}px`, paddingLeft: `${GUTTER}px` }" aria-hidden="true" data-test="chart-bar-labels">
       <!-- Every bar keeps its slot so a label stays under its bar; a thinned row lets the label run over the empty slots after it. -->
-      <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'break-words text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
+      <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">
+        <!-- A bucket's label breaks before its hyphen only (100 / -200), never inside a number. Where a bar has less room
+             than a label needs, only the lower ends are written (0 100 200 … 2k+): they read as the axis; the whole range is the bar's title. -->
+        <template v-if="wrapLabels"><span v-for="(part, j) in hyphenParts(it.label).slice(0, lowerEndsOnly ? 1 : undefined)" :key="j" :class="['inline-block whitespace-nowrap', j > 0 && 'text-ink-400']">{{ part }}</span></template>
+        <template v-else>{{ i % labelEvery === 0 ? it.label : '' }}</template>
+      </span>
     </div>
   </div>
 </template>
@@ -98,4 +103,8 @@ onBeforeUnmount(() => observer?.disconnect())
 const slot = computed(() => ((width.value > 0 ? width.value : FALLBACK_WIDTH) - GUTTER.value) / Math.max(props.items.length, 1))
 const gap = computed(() => (slot.value >= 36 ? 12 : slot.value >= 14 ? 4 : slot.value >= 6 ? 2 : 1))
 const labelEvery = computed(() => (props.wrapLabels ? 1 : Math.max(1, Math.ceil(LABEL_WIDTH / slot.value))))
+/** `100-200` → `100`, `-200`: the pieces a bucket's label may be broken into. */
+const hyphenParts = (label: string): string[] => label.split(/(?=-)/)
+/** Bucket labels in bars narrower than a label: the upper ends would run into each other, so only the lower ends are written. */
+const lowerEndsOnly = computed(() => props.wrapLabels && slot.value < LABEL_WIDTH)
 </script>

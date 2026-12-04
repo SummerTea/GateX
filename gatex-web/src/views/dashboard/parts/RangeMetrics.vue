@@ -1,10 +1,11 @@
 <template>
-  <!-- Four cards of one height on a wide screen: 3 + 3 + 2 + 4 of twelve columns, the last the widest for its percentiles beside its figure. -->
+  <!-- Four cards of one height on a wide screen: 3 + 2 + 2 + 5 of twelve columns. The last is the widest so that its
+       percentiles stand beside its figure down to 1280px; under them the neighbours would be left with empty bottoms. -->
   <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-12" data-test="dash-range-cards">
     <!-- 区间请求 / Token -->
-    <PanelError v-if="tokens.error" class="sm:col-span-2 xl:col-span-8" :message="tokens.error" data-test="dash-tokens-error" @retry="emit('retry-tokens')" />
+    <PanelError v-if="tokens.error" class="sm:col-span-2 xl:col-span-7" :message="tokens.error" data-test="dash-tokens-error" @retry="emit('retry-tokens')" />
     <template v-else-if="!tokens.data">
-      <div v-for="i in 3" :key="i" :class="['gx-card flex h-[124px] flex-col justify-center gap-3 p-4', i === 3 ? 'xl:col-span-2' : 'xl:col-span-3']"><GxSkeleton height="14px" width="40%" /><GxSkeleton height="28px" width="55%" /></div>
+      <div v-for="i in 3" :key="i" :class="['gx-card flex h-[124px] flex-col justify-center gap-3 p-4', i === 1 ? 'xl:col-span-3' : 'xl:col-span-2']"><GxSkeleton height="14px" width="40%" /><GxSkeleton height="28px" width="55%" /></div>
     </template>
     <template v-else>
       <!-- Total Token first, the request count beside it, the same size; the parts of the total below. -->
@@ -22,7 +23,7 @@
         </template>
       </GxStatCard>
       <!-- ISL / OSL and the average rate (1000 / the average TPOT of the TTFT / TPOT card), the same size. -->
-      <GxStatCard plain class="xl:col-span-3" :title="t('dash.range.isl')" value="" :help="t('dash.range.islHelp')" data-test="dash-card-isl">
+      <GxStatCard plain class="xl:col-span-2" :title="t('dash.range.isl')" value="" :help="t('dash.range.islHelp')" data-test="dash-card-isl">
         <template #value>
           <span class="tabular-nums" data-test="dash-sequence">{{ sequence }}</span>
           <span class="tabular-nums" data-test="dash-rate-avg">{{ averageRate }}<span v-if="averageRate !== DASH" class="ml-1 text-caption font-normal tracking-normal text-fg-muted">Token/s</span></span>
@@ -42,9 +43,9 @@
     </template>
 
     <!-- 区间 TTFT / TPOT -->
-    <PanelError v-if="latency.error" class="xl:col-span-4" :message="latency.error" data-test="dash-latency-error" @retry="emit('retry-latency')" />
-    <div v-else-if="!latency.data" class="gx-card flex h-[124px] flex-col justify-center gap-3 p-4 xl:col-span-4"><GxSkeleton height="14px" width="40%" /><GxSkeleton height="28px" width="55%" /></div>
-    <GxStatCard v-else plain class="xl:col-span-4" :title="t('dash.range.latency')" :value="latencyValue" :help="t('dash.range.latencyHelp')" data-test="dash-card-latency">
+    <PanelError v-if="latency.error" class="xl:col-span-5" :message="latency.error" data-test="dash-latency-error" @retry="emit('retry-latency')" />
+    <div v-else-if="!latency.data" class="gx-card flex h-[124px] flex-col justify-center gap-3 p-4 xl:col-span-5"><GxSkeleton height="14px" width="40%" /><GxSkeleton height="28px" width="55%" /></div>
+    <GxStatCard v-else plain class="xl:col-span-5" :title="t('dash.range.latency')" :value="latencyValue" :help="t('dash.range.latencyHelp')" data-test="dash-card-latency">
       <template #hint>
         <p v-if="latencyRowsList.length === 0" data-test="dash-latency-none">{{ t('dash.range.noStream') }}</p>
         <!-- Which requests the figures cover: one line, whole in its title where the card is too narrow for it. -->

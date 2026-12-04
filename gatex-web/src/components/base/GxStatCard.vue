@@ -5,7 +5,7 @@
   <div :class="[cell ? 'bg-surface px-4 py-3' : 'gx-card p-4', 'relative min-w-0 cursor-default overflow-hidden']">
     <div v-if="!quiet" :class="['pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-gradient-to-br opacity-70 ring-1 blur-2xl', glowClass]" aria-hidden="true"></div>
     <div :class="['relative flex items-start justify-between', quiet ? 'flex-wrap gap-x-5 gap-y-2' : 'gap-3']">
-      <div :class="['min-w-0 flex-1', $slots.aside && 'basis-40']">
+      <div :class="['min-w-0 flex-1', $slots.aside && 'basis-36']">
         <div :class="['flex min-w-0 items-center gap-1', quiet ? 'gx-kpi-label' : 'text-xs font-medium text-ink-500']" data-test="stat-title">
           <span class="truncate">{{ title }}</span>
           <!-- How the figure is defined: a button, so it opens by click, touch or Enter (and shows as a title on hover). -->

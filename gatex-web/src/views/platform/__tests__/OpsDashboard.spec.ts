@@ -197,10 +197,11 @@ describe('运维监控: the filters', () => {
     // the unit stands beside the title, at the right of the card's head
     expect($('[data-test=ops-latency] h3')!.textContent).toBe('延迟分布')
     expect($('[data-test=ops-latency] h3')!.parentElement!.textContent).toContain('ms')
-    // no label is longer than 7 characters, and a label wraps (at its hyphen) rather than being cut where a bucket is narrow
+    // no label is longer than 7 characters, and a label wraps (before its hyphen) rather than being cut where a bucket is narrow
     const labels = $$('[data-test=ops-latency] [data-test=chart-bar-label]')
     expect(Math.max(...labels.map((l) => l.textContent!.length))).toBeLessThanOrEqual(7)
-    expect(labels.every((l) => l.classList.contains('break-words') && !l.classList.contains('truncate'))).toBe(true)
+    expect(labels.every((l) => !l.classList.contains('truncate'))).toBe(true)
+    expect([...labels[1].querySelectorAll('span')].map((s) => s.textContent)).toEqual(['100', '-200'])
   })
 
   it('a peak the server reports below the current figure is shown as the current figure (QPS and TPS)', async () => {

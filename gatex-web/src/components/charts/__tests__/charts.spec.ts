@@ -221,11 +221,22 @@ describe('BarChart', () => {
   })
 
   it('wrap-labels: every label is written whole and may wrap (at its hyphen), never cut and never thinned', () => {
-    const items = Array.from({ length: 30 }, (_, i) => ({ label: `${i}00-${i + 1}00`, value: i + 1 }))
-    mountReal(BarChart, { props: { items, wrapLabels: true } })
-    const labels = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-label]')]
-    expect(labels.map((l) => l.textContent)).toEqual(items.map((i) => i.label)) // not every nth: all of them
-    expect(labels.every((l) => l.classList.contains('break-words') && !l.classList.contains('truncate'))).toBe(true)
+    // five buckets have room (the 320px a box is taken to be before it is measured): every label whole
+    const few = Array.from({ length: 5 }, (_, i) => ({ label: `${i}00-${i + 1}00`, value: i + 1 }))
+    mountReal(BarChart, { props: { items: few, wrapLabels: true } })
+    let labels = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-label]')]
+    expect(labels.map((l) => l.textContent)).toEqual(few.map((i) => i.label)) // not every nth: all of them
+    expect(labels.every((l) => !l.classList.contains('truncate'))).toBe(true)
+    // the only place a label may break is before its hyphen: each side is a piece that does not wrap
+    const pieces = [...labels[3].querySelectorAll('span')].map((s) => [s.textContent, s.classList.contains('whitespace-nowrap')])
+    expect(pieces).toEqual([['300', true], ['-400', true]])
+    cleanup()
+    // thirty in the same box: still every bar labelled, by its lower end only; the whole range stays the bar's title
+    const many = Array.from({ length: 30 }, (_, i) => ({ label: `${i}00-${i + 1}00`, value: i + 1 }))
+    mountReal(BarChart, { props: { items: many, wrapLabels: true } })
+    labels = [...html().querySelectorAll<HTMLElement>('[data-test=chart-bar-label]')]
+    expect(labels.map((l) => l.textContent)).toEqual(many.map((i) => i.label.split('-')[0]))
+    expect(html().querySelector<HTMLElement>('[data-test=chart-bar-item]')!.title).toContain('000-100')
   })
 
   it('many bars: the gap shrinks and only every nth label is written, each still under its bar', () => {

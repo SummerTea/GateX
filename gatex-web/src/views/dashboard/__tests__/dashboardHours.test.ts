@@ -256,6 +256,21 @@ describe('across the clock changes of Los Angeles', () => {
     expect(localInput(roll.start)).toBe('2026-10-31T23:00')
   })
 
+  it('by the hour across both changes: 01:00 of 11-01 is one key though it happens twice; 02:00 of 03-08 has none', () => {
+    setServerZone(zone)
+    const back = { start: at(2026, 11, 1), end: at(2026, 11, 1, 4) }
+    expect(back.end.getTime() - back.start.getTime()).toBe(5 * HOUR)
+    expect(bucketKeys(back, 'hour')).toEqual(['2026-11-01 00:00', '2026-11-01 01:00', '2026-11-01 02:00', '2026-11-01 03:00'])
+    // a window starting in the second 01:00 hour starts in that key
+    const second = new Date(at(2026, 11, 1, 1).getTime() + HOUR + 30 * 60_000)
+    expect(bucketKeys({ start: second, end: at(2026, 11, 1, 3) }, 'hour')).toEqual(['2026-11-01 01:00', '2026-11-01 02:00'])
+    const forward = { start: at(2026, 3, 8), end: at(2026, 3, 8, 4) }
+    expect(forward.end.getTime() - forward.start.getTime()).toBe(3 * HOUR)
+    expect(bucketKeys(forward, 'hour')).toEqual(['2026-03-08 00:00', '2026-03-08 01:00', '2026-03-08 03:00'])
+    // the trend rows drawn on it: one row per key
+    expect(trendRows(bucketKeys(back, 'hour'), [], [], 'hour').map((r) => r.label)).toEqual(['11-01 00:00', '11-01 01:00', '11-01 02:00', '11-01 03:00'])
+  })
+
   it('set forward on 03-08: 02:00-02:59 never happens, so it has no key', () => {
     setServerZone(zone)
     const start = at(2026, 3, 8, 1, 58)

@@ -316,7 +316,14 @@ export function bucketKeys(r: Pick<DashRange, 'start' | 'end'>, granularity: Gra
     for (let d = startOfDay(r.start.getTime()); d <= lastInstant && keys.length < 400; d = addDays(d, 1)) keys.push(dayText(d, zone))
     return keys
   }
-  for (let t = startOfHour(r.start.getTime()); t <= lastInstant && keys.length < 400; t += HOUR) keys.push(`${dayText(t, zone)} ${String(wallOf(t, zone).h).padStart(2, '0')}:00`)
+  // An hour the clock shows twice (set back) is one key, at its first place, as for minutes.
+  const seen = new Set<string>()
+  for (let t = startOfHour(r.start.getTime()); t <= lastInstant && keys.length < 400; t += HOUR) {
+    const k = `${dayText(t, zone)} ${String(wallOf(t, zone).h).padStart(2, '0')}:00`
+    if (seen.has(k)) continue
+    seen.add(k)
+    keys.push(k)
+  }
   return keys
 }
 

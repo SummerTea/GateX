@@ -811,17 +811,32 @@ func (r *reconciler) run(ctx context.Context) error {
 		// (or on their published version) for the rest of the run.
 		r.settle()
 		want = r.eff.Allowlist()
-		if err := r.channel(ctx); err != nil {
+		// An alias moving to another model never bills one model's calls at
+		// the other's lower price: its price entry is the higher of the two
+		// until its route is rewritten, or (billing modes differ) its route
+		// goes first and the alias is refused until both are written again.
+		rt := r.eff.RetargetsFrom(r.st.Summary)
+		if len(rt.Unroute) > 0 {
+			if err := r.unroute(ctx, rt.Unroute); err != nil {
+				return err
+			}
+		}
+		if err := r.channel(ctx, rt.Hold); err != nil {
 			return err
 		}
 		if err := r.routes(ctx); err != nil {
 			return err
+		}
+		if len(rt.Hold) > 0 {
+			if err := r.channel(ctx, nil); err != nil {
+				return err
+			}
 		}
 	} else {
 		if err := r.routes(ctx); err != nil {
 			return err
 		}
-		if err := r.channel(ctx); err != nil {
+		if err := r.channel(ctx, nil); err != nil {
 			return err
 		}
 		r.accounts(ctx)
@@ -1246,15 +1261,20 @@ WHERE id = 1`, key, string(raw))
 
 // channel: restricted to the catalog codes, billed by the requested model, one
 // pricing entry per code, no channel-level mapping, bound to the group only.
-func (r *reconciler) channel(ctx context.Context) error {
+// hold overrides the price of the names in it (Retarget.Hold).
+func (r *reconciler) channel(ctx context.Context, hold map[string]PricingSummary) error {
 	up := r.s.up
 	cid := r.next.ChannelID
 	ch, err := up.GetChannel(ctx, cid)
 	if err != nil {
 		return stepErr(fmt.Sprintf("read public channel %d", cid), err)
 	}
-	want := r.eff.Pricing()
-	for name, p := range r.eff.PricingWants() {
+	prices := r.eff.PricingWants()
+	for name, p := range hold {
+		prices[name] = p
+	}
+	want := pricingList(prices)
+	for name, p := range prices {
 		r.next.Pricing[name] = p
 	}
 	if channelMatches(ch, r.group.ID, r.next.Pricing) {
@@ -1364,6 +1384,27 @@ func (r *reconciler) routes(ctx context.Context) error {
 	}
 	for alias, code := range r.eff.AliasesOf() {
 		r.next.Aliases[alias] = code
+	}
+	return nil
+}
+
+// unroute deletes the routes of names (Retarget.Unroute), nothing else: the
+// composite group refuses a name without a route.
+func (r *reconciler) unroute(ctx context.Context, names map[string]bool) error {
+	up := r.s.up
+	gid := r.group.ID
+	have, err := up.ListCompositeRoutes(ctx, gid)
+	if err != nil {
+		return stepErr("list routes", err)
+	}
+	for _, rt := range have {
+		if !names[rt.PublicModel] {
+			continue
+		}
+		if err := up.DeleteCompositeRoute(ctx, gid, rt.ID); err != nil {
+			return stepErr("delete route "+rt.PublicModel, err)
+		}
+		r.change("route %s deleted while %s moves to another billing mode", rt.PublicModel, rt.PublicModel)
 	}
 	return nil
 }

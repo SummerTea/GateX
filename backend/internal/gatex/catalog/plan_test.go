@@ -168,6 +168,42 @@ func TestNameKeyIsThePricingKey(t *testing.T) {
 		"the allowlist still folds case only")
 }
 
+// An alias moving to another model keeps a price entry no lower than either
+// model's until its route moves; across billing modes its route goes first.
+func TestRetargetsFrom(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	perReq := func(v float64) PricingSummary {
+		return PricingSummary{Platform: "openai", BillingMode: BillingPerRequest, Prices: Prices{PerRequestPrice: f(v)}}
+	}
+	token := func(in, out float64) PricingSummary {
+		return PricingSummary{Platform: "openai", BillingMode: BillingToken, Prices: Prices{InputPrice: f(in), OutputPrice: f(out),
+			CacheWritePrice: f(in), CacheReadPrice: f(in / 10)}}
+	}
+	prev := Summary{
+		Routes:  map[string]string{"a": "openai", "b": "openai", "c": "openai", "d": "openai", "cheap": "openai", "dear": "openai", "tok": "openai"},
+		Aliases: map[string]string{"a": "dear", "b": "cheap", "c": "tok", "d": "cheap"},
+		Pricing: map[string]PricingSummary{"a": perReq(0.5), "b": perReq(0.01), "c": token(1e-4, 1e-5), "d": perReq(0.01)},
+	}
+	tg := Target{Models: []TargetModel{
+		{ModelID: 1, Code: "cheap", Platform: "openai", BillingMode: BillingPerRequest, Prices: perReq(0.01).Prices, Aliases: []string{"a", "d", "new"}},
+		{ModelID: 2, Code: "dear", Platform: "openai", BillingMode: BillingPerRequest, Prices: perReq(0.5).Prices, Aliases: []string{"b"}},
+		{ModelID: 3, Code: "tok", Platform: "openai", BillingMode: BillingToken, Prices: token(2e-4, 1e-6).Prices},
+		{ModelID: 4, Code: "tok2", Platform: "openai", BillingMode: BillingToken, Prices: token(2e-4, 1e-6).Prices, Aliases: []string{"c"}},
+	}}
+	rt := tg.RetargetsFrom(prev)
+	require.Equal(t, map[string]PricingSummary{"a": perReq(0.5), "b": perReq(0.5), "c": token(2e-4, 1e-5)}, map[string]PricingSummary{
+		"a": rt.Hold["a"], "b": rt.Hold["b"], "c": rt.Hold["c"]}, "the higher of the two, price by price")
+	require.Len(t, rt.Hold, 3, "d stays on cheap; new was never routed")
+	require.Empty(t, rt.Unroute)
+
+	// cheap's alias a moving to a per-token model: no entry is above both.
+	tg.Models[2].Aliases = []string{"a"}
+	tg.Models[0].Aliases = []string{"d"}
+	rt = tg.RetargetsFrom(prev)
+	require.Equal(t, map[string]bool{"a": true}, rt.Unroute)
+	require.NotContains(t, rt.Hold, "a")
+}
+
 func keysOf[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

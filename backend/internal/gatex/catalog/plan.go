@@ -196,12 +196,76 @@ func (t Target) AccountWants() map[int64]map[string]string {
 	return out
 }
 
+// Retarget is how an alias that moves to another model is priced while its
+// route still sends the old code on (correctness/security review 中3). The
+// public channel bills by the requested name, so the alias's one price entry
+// bills calls served by the old model until its route is rewritten, and by
+// the new model after.
+type Retarget struct {
+	// Hold: the price entry while both models may serve the alias, the higher
+	// of the two (each price the larger), written before the route; the new
+	// price follows the route.
+	Hold map[string]PricingSummary
+	// Unroute: aliases whose two models bill in different modes (no entry is
+	// above both): the route is removed first, so the alias is refused until
+	// its new price and route are written.
+	Unroute map[string]bool
+}
+
+// RetargetsFrom compares the target with the applied summary: every alias
+// priced on its own (PricingWants) whose applied route sent another code on.
+func (t Target) RetargetsFrom(prev Summary) Retarget {
+	out := Retarget{Hold: map[string]PricingSummary{}, Unroute: map[string]bool{}}
+	want := t.PricingWants()
+	for alias, code := range t.AliasesOf() {
+		if _, routed := prev.Routes[alias]; !routed || prev.routeUpstream(alias) == code {
+			continue
+		}
+		next, priced := want[alias]
+		old, had := prev.Pricing[alias]
+		if !priced || !had {
+			continue
+		}
+		if hold, ok := higherPrice(old, next); ok {
+			out.Hold[alias] = hold
+		} else {
+			out.Unroute[alias] = true
+		}
+	}
+	return out
+}
+
+// higherPrice is an entry no lower than either: same platform and billing
+// mode, each price the larger. ok=false when the modes or platforms differ.
+func higherPrice(a, b PricingSummary) (PricingSummary, bool) {
+	if a.Platform != b.Platform || a.BillingMode != b.BillingMode {
+		return PricingSummary{}, false
+	}
+	hi := func(x, y *float64) *float64 {
+		switch {
+		case x == nil:
+			return y
+		case y == nil || *x >= *y:
+			return x
+		}
+		return y
+	}
+	return PricingSummary{Platform: a.Platform, BillingMode: a.BillingMode, Prices: Prices{
+		InputPrice: hi(a.Prices.InputPrice, b.Prices.InputPrice), OutputPrice: hi(a.Prices.OutputPrice, b.Prices.OutputPrice),
+		CacheWritePrice: hi(a.Prices.CacheWritePrice, b.Prices.CacheWritePrice),
+		CacheReadPrice:  hi(a.Prices.CacheReadPrice, b.Prices.CacheReadPrice),
+		PerRequestPrice: hi(a.Prices.PerRequestPrice, b.Prices.PerRequestPrice),
+	}}, true
+}
+
 // Pricing is the channel model pricing of the target: one entry per priced
 // name (PricingWants), on the model's platform (a composite group's channel
 // prices per concrete platform, channel_service.go
 // lookupPricingAcrossPlatforms), by name.
-func (t Target) Pricing() []service.ChannelModelPricing {
-	want := t.PricingWants()
+func (t Target) Pricing() []service.ChannelModelPricing { return pricingList(t.PricingWants()) }
+
+// pricingList is the channel pricing for a name -> pricing map, by name.
+func pricingList(want map[string]PricingSummary) []service.ChannelModelPricing {
 	out := make([]service.ChannelModelPricing, 0, len(want))
 	for _, name := range sortedKeys(want) {
 		p := want[name]

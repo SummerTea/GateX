@@ -383,7 +383,7 @@ gatex:
 
 ### 查询代价（没加索引）
 
-- 窗口上限 31 天（`GATEX_PROVIDERS_RANGE_TOO_LARGE`），因为每次对一个模型的整个窗口读一遍。`error-summary` 仍是 93 天（按小时最多 7 天）。
+- 窗口上限 31 天（`GATEX_PROVIDERS_RANGE_TOO_LARGE`），因为每次对一个模型的整个窗口读一遍。`error-summary` 仍是 93 天（按小时最多 7 天，按分钟最多 24 小时）。
 - 列表和详情各只扫一遍 `usage_logs`（一个 `MATERIALIZED` CTE，之后的聚合共用它）、一遍 `ops_error_logs`。`usage_logs` 走 `idx_usage_logs_model_created_at`；`ops_error_logs` 走 `created_at` 索引，`model` 只是过滤条件，没有索引。
 - 读事务为只读、REPEATABLE READ：同一个答案里的多条查询看同一个快照。
 
@@ -397,7 +397,7 @@ gatex:
 
 `GET /gatex/admin/dashboard/error-summary`：全平台仪表盘和运维监控页的「错误分布」卡片共用。
 
-- 参数：`start_time`、`end_time`、`timezone`（与仪表盘其它接口相同）；`granularity` 取 `day`（缺省）或 `hour`，取值和窗口上限跟随共享的 `bucketFormat` 与趋势图（`LatencyTrend`）：按小时最多 7 天（`GATEX_HOURLY_RANGE_TOO_LARGE`），其它取值 400；可选 `group_id`、`platform`（转小写比较，同上游概览）、`model`（原始 `ops_error_logs.model`，同仪表盘的模型筛选）。
+- 参数：`start_time`、`end_time`、`timezone`（与仪表盘其它接口相同）；`granularity` 取 `day`（缺省）、`hour` 或 `minute`，取值和窗口上限与其它趋势共用（`httpapi.queryGranularity`、`usage.granularityFormat`）：按小时最多 7 天（`GATEX_HOURLY_RANGE_TOO_LARGE`），按分钟最多 24 小时（`GATEX_MINUTE_RANGE_TOO_LARGE`），其它取值 400；可选 `group_id`、`platform`（转小写比较，同上游概览）、`model`（原始 `ops_error_logs.model`，同仪表盘的模型筛选）。
 - 返回：`total`、`sla`、`classes`（八个类别的数）、`recovered`（`total`、`upstream`、`upstream_429`、`upstream_529`）、`reasons[]`（`key`、`count`、`sla`、`codes`、`classes`，按次数降序）、`trend[]`（每个桶的 `start`、`total`、`classes`、`recovered`，桶键与其它趋势相同）、`errors`（`available`、`reason`、`retention_days`、`dropped_attempts`）。监控关闭或窗口早于保留期时 `errors.available=false`，计数为 null、列表为空，页面显示「—」和原因，不显示 0。
 - 读哪些行：窗口内全部 `ops_error_logs`，不含 `is_count_tokens`。
 - 类别（与上游概览 `repository/ops_repo_dashboard.go` 对账，集成测试 `TestErrorSummaryMatchesOpsOverview`、`TestErrorSummaryRealRows`）：

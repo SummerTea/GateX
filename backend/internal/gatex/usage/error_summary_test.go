@@ -210,6 +210,22 @@ func TestErrorSummaryHours(t *testing.T) {
 	require.EqualValues(t, 3, bucketOf(t, res, mpT2.In(loc).Format("2006-01-02 15:00")).Total)
 	require.EqualValues(t, 0, bucketOf(t, res, mpStart.In(loc).Format("2006-01-02 15:00")).Total)
 
+	// by the minute: every minute of the window, the busy hour's errors in their own minute
+	start, end := mpT1.Add(-30*time.Minute), mpT1.Add(30*time.Minute)
+	res, err = e.svc.ErrorSummary(context.Background(), start, end, usage.GranularityMinute, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	require.Equal(t, usage.GranularityMinute, res.Granularity)
+	keys := make([]string, 0, len(res.Trend))
+	for _, b := range res.Trend {
+		keys = append(keys, b.Start)
+	}
+	require.Equal(t, usage.BucketKeysIn(loc, start, end, usage.GranularityMinute), keys)
+	require.Len(t, keys, 60)
+	m1 := bucketOf(t, res, mpT1.In(loc).Format(minuteLayout))
+	require.EqualValues(t, 23, m1.Total)
+	require.EqualValues(t, 3, m1.Recovered)
+	require.EqualValues(t, 23, *res.Total)
+
 	_, err = e.svc.ErrorSummary(context.Background(), mpStart, mpStart.Add(usage.MaxHourlyRange+time.Second), usage.GranularityHour, usage.ErrorSummaryFilter{})
 	require.ErrorIs(t, err, usage.ErrHourlyRangeTooLarge)
 	_, err = e.svc.ErrorSummary(context.Background(), mpStart, mpEnd, "week", usage.ErrorSummaryFilter{})
@@ -465,9 +481,10 @@ func TestErrorSummaryGranularitiesFollowTheTrend(t *testing.T) {
 	ctx := context.Background()
 	grans := usage.GranularitiesForTest()
 	require.Contains(t, grans, usage.GranularityHour)
+	require.Contains(t, grans, usage.GranularityMinute)
 	failed := 0
 	for _, g := range append(grans, "week", "") {
-		for _, d := range []time.Duration{time.Hour, 25 * time.Hour, usage.MaxHourlyRange, usage.MaxHourlyRange + time.Hour, usage.MaxRange} {
+		for _, d := range []time.Duration{time.Hour, usage.MaxMinuteRange, usage.MaxMinuteRange + time.Second, 25 * time.Hour, usage.MaxHourlyRange, usage.MaxHourlyRange + time.Hour, usage.MaxRange} {
 			name := fmt.Sprintf("%q over %s", g, d)
 			_, lerr := e.svc.LatencyTrend(ctx, mpStart, mpStart.Add(d), g, usage.DashboardFilter{})
 			_, serr := e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(d), g, usage.ErrorSummaryFilter{})
@@ -484,6 +501,11 @@ func TestErrorSummaryGranularitiesFollowTheTrend(t *testing.T) {
 	require.Positive(t, failed)
 	_, err := e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(usage.MaxRange), usage.GranularityHour, usage.ErrorSummaryFilter{})
 	require.ErrorIs(t, err, usage.ErrHourlyRangeTooLarge)
+	// minutes: at most 24 hours, as every trend (TestMinuteRangeLimit)
+	_, err = e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(usage.MaxMinuteRange), usage.GranularityMinute, usage.ErrorSummaryFilter{})
+	require.NoError(t, err)
+	_, err = e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(25*time.Hour), usage.GranularityMinute, usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrMinuteRangeTooLarge)
 }
 
 func TestErrorSummaryInvalidRange(t *testing.T) {

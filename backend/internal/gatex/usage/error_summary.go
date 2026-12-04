@@ -143,24 +143,20 @@ type ErrorSummaryFilter struct {
 }
 
 // ErrorSummary reads the errors of [start, end) matching f, bucketed by
-// granularity: a key of the shared bucketFormat, the keys from the shared
-// bucketKeys, the range caps of the dashboard's trend (LatencyTrend: hours at
-// most MaxHourlyRange). A granularity added there (and its cap, added here like
-// in LatencyTrend) is one of this read too.
+// granularity: the shared granularityFormat (its range caps, the dashboard
+// trend's: hours at most MaxHourlyRange, minutes at most MaxMinuteRange) and
+// the shared bucketKeys. A granularity added there is one of this read too.
 func (s *Service) ErrorSummary(ctx context.Context, start, end time.Time, granularity string, f ErrorSummaryFilter) (*ErrorSummaryResult, error) {
 	if err := checkRange(start, end); err != nil {
 		return nil, err
 	}
-	format, ok := bucketFormat[granularity]
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidGranularity, granularity)
-	}
-	if granularity == GranularityHour && end.Sub(start) > MaxHourlyRange {
-		return nil, ErrHourlyRangeTooLarge
+	format, err := granularityFormat(granularity, start, end)
+	if err != nil {
+		return nil, err
 	}
 	query, args := errorSummaryQuery(format, start, end, f)
 	res := &ErrorSummaryResult{Start: start, End: end, Granularity: granularity}
-	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
+	err = s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		res.Total, res.SLA, res.Classes, res.Recovered = nil, nil, nil, nil
 		res.Reasons, res.Trend = []ErrorReasonStat{}, []ErrorSummaryBucket{}
 		var err error

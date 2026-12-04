@@ -81,20 +81,18 @@ func providerParams(c *gin.Context) (model, gran string, ok bool) {
 	return model, gran, true
 }
 
-// errorSummary: start_time, end_time, timezone, granularity (default day), and
-// the optional group_id, platform (the ops page's filters) and model (the
-// dashboard's, the raw ops_error_logs.model column). The granularity is
-// checked by the service against the shared bucket formats (usage.bucketFormat,
-// ErrInvalidGranularity → 400): every granularity the dashboard's buckets know
-// is one here, without a list of its own.
+// errorSummary: start_time, end_time, timezone, granularity (queryGranularity:
+// default day, hour or minute; the range caps are the service's), and the
+// optional group_id, platform (the ops page's filters) and model (the
+// dashboard's, the raw ops_error_logs.model column).
 func (a *API) errorSummary(c *gin.Context) {
 	start, end, loc, ok := dashboardRange(c)
 	if !ok {
 		return
 	}
-	gran := c.Query("granularity")
-	if gran == "" {
-		gran = usage.GranularityDay
+	gran, ok := queryGranularity(c)
+	if !ok {
+		return
 	}
 	var f usage.ErrorSummaryFilter
 	if f.GroupID, ok = queryID(c, "group_id"); !ok {

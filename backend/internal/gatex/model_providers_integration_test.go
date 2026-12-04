@@ -235,6 +235,18 @@ VALUES ($1,$2,$2,'upstream','upstream_error','provider',false,$3,'openai','m-htt
 	}
 	big := k.call("GET", "/admin/dashboard/error-summary?start_time=2025-03-01&end_time=2025-03-20&granularity=hour", k.adm, nil)
 	require.Equal(t, []any{400, "GATEX_HOURLY_RANGE_TOO_LARGE"}, []any{big.Status, big.Reason}, big.raw)
+	big = k.call("GET", path+"&granularity=minute", k.adm, nil)
+	require.Equal(t, []any{400, "GATEX_MINUTE_RANGE_TOO_LARGE"}, []any{big.Status, big.Reason}, big.raw)
+
+	// By the minute, over at most 24 hours.
+	var mins map[string]any
+	mid := at.Truncate(time.Minute)
+	day := fmt.Sprintf("start_time=%s&end_time=%s", mid.Add(-12*time.Hour).Format(time.RFC3339), mid.Add(12*time.Hour).Format(time.RFC3339))
+	k.call("GET", "/admin/dashboard/error-summary?"+day+"&granularity=minute", k.adm, nil).into(t, &mins)
+	require.Equal(t, "minute", mins["granularity"])
+	require.EqualValues(t, 3, mins["total"])
+	require.Len(t, mins["trend"].([]any), 1440)
+	require.Regexp(t, `^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$`, mins["trend"].([]any)[0].(map[string]any)["start"])
 
 	// Error logging switched off: unavailable, null counts, no lists.
 	_, err := k.db.Exec(`INSERT INTO settings (key, value) VALUES ('ops_monitoring_enabled', 'false') ON CONFLICT (key) DO UPDATE SET value = 'false'`)

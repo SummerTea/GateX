@@ -130,6 +130,13 @@ export default {
     emptyAdmin: '还没有可展示的分组。',
     emptyMember: '你所在的团队还没有可用分组，请联系管理员授权。',
     noMatch: '没有名称包含“{q}”的模型',
+    kind: { label: '类型', standard: '标准', alias: '兼容' },
+    aliases: '兼容名称',
+    aliasOf: '指向 {model}',
+    aliasCount: '{models} 个兼容名称',
+    aliasEmpty: '暂无兼容名称',
+    aliasLoadFailed: '兼容名称加载失败',
+    aliasLoadFailedDetail: '兼容名称加载失败：{message}',
     rate: '倍率 ×{rate}',
     peak: '高峰 {start}–{end} ×{rate}',
     perRequest: '按次计费 {price} / 次',
@@ -590,6 +597,7 @@ export default {
         none: '最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效'
       },
       notAppliedError: '{why}。最近一次发布的错误：{error}',
+      notAppliedOnlyError: '最近一次发布的错误：{error}',
       note: {
         upstream: '上游并发读取失败：账号的并发、排队和状态暂缺。',
         live: '实时在途读取失败：在途和排队暂缺。',

@@ -394,6 +394,8 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		m.logMirror.SetPollInterval(o.LogMirrorPoll)
 	}
 	m.live = live.NewTracker()
+	// A catalog alias (映射) is counted under its standard model.
+	m.live.SetCanonical(m.Grants.CanonicalModel)
 	m.liveCluster = live.NewCluster(m.live, d.Redis, o.Logger)
 	// The usage audit: its runs read the request log, given once it starts
 	// (startRequestLog); without it settings and past runs stay readable.

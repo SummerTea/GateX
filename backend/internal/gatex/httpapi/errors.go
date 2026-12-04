@@ -186,13 +186,21 @@ var errTable = []errEntry{
 	{err: catalog.ErrNoUpstream, status: http.StatusServiceUnavailable, reason: "GATEX_MODEL_PUBLISH_UNAVAILABLE", msg: "publication is not available on this server"},
 	{err: catalog.ErrNotPublishable, status: http.StatusBadRequest, reason: "GATEX_MODEL_NOT_PUBLISHABLE", msg: "the model cannot be published yet", kind: kindWithData},
 	{err: catalog.ErrNotInProviderMapping, status: http.StatusBadRequest, reason: "GATEX_MODEL_SOURCE_NOT_IN_PROVIDER", msg: "the provider account does not serve this code with the source's upstream model; add the model to the provider first", kind: kindWithData},
-	{err: catalog.ErrAccessConflict, status: http.StatusConflict, reason: "GATEX_MODEL_ACCESS_CONFLICT", msg: "the code is a variant of a served code with different access; the group allowlist could not tell them apart", kind: kindWithData},
+	{err: catalog.ErrAccessConflict, status: http.StatusConflict, reason: "GATEX_MODEL_ACCESS_CONFLICT", msg: "a code or alias of the model is a variant of another served model's name and the two are not both open; the group allowlist could not tell them apart", kind: kindWithData},
 	// A reconciliation cause: it reaches a handler wrapped in ErrReconcileFailed
 	// (matched first, 502); listed for completeness.
 	{err: catalog.ErrForeignPublicObject, status: http.StatusConflict, reason: "GATEX_PUBLIC_NAME_TAKEN", msg: "an upstream group or channel already uses GateX's public name; rename it"},
 	{err: catalog.ErrModelNotFound, status: http.StatusNotFound, reason: "GATEX_MODEL_NOT_FOUND", msg: "model not found"},
 	{err: catalog.ErrStale, status: http.StatusConflict, reason: "GATEX_MODEL_CHANGED", msg: "the model was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeTaken, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_TAKEN", msg: "another model already uses this code", kind: kindWithData},
+	// Aliases (映射): data.field "aliases" (or "model_id"), data.alias, data.reason
+	// and, for a conflict, data.conflict_with. After ErrCodeTaken: a code taken
+	// by an alias is a code error.
+	{err: catalog.ErrAliasConflict, status: http.StatusConflict, reason: "GATEX_ALIAS_CONFLICT", msg: "the alias is already a name of another model, or a variant of one and the two models are not both open", kind: kindWithData},
+	{err: catalog.ErrAliasInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_INVALID", msg: "invalid alias", kind: kindWithData},
+	{err: catalog.ErrAliasTargetInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_TARGET_INVALID", msg: "an alias must point to an existing standard model", kind: kindWithData},
+	{err: catalog.ErrAliasNotFound, status: http.StatusNotFound, reason: "GATEX_ALIAS_NOT_FOUND", msg: "alias not found"},
+	{err: catalog.ErrAliasStale, status: http.StatusConflict, reason: "GATEX_ALIAS_CHANGED", msg: "the alias was changed in the meantime; reload and try again"},
 	{err: catalog.ErrCodeLocked, status: http.StatusConflict, reason: "GATEX_MODEL_CODE_LOCKED", msg: "code and platform cannot change after the model was published"},
 	{err: catalog.ErrVersionFrozen, status: http.StatusConflict, reason: "GATEX_MODEL_VERSION_FROZEN", msg: "the version was published in the meantime; reload and try again"},
 	// Source errors carry data.account_id (the row they are about); checked

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -145,6 +147,105 @@ func TestTapFollowsTheStream(t *testing.T) {
 	require.True(t, fin.Terminal)
 	require.Equal(t, PhaseFinishing, PhaseOf(fin, now))
 	require.False(t, fin.ClientGone)
+}
+
+func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
+	tr := NewTracker()
+	tr.SetCanonical(func(m string) string {
+		if m == "GLM-5.3" || m == "glm5" {
+			return "glm-5.3"
+		}
+		return m
+	})
+	public := &service.Group{ID: 7, Name: "gatex-public"}
+	other := &service.Group{ID: 3, Name: "team-own"}
+	inGroup := func(g *service.Group) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 1, GroupID: &g.ID, Group: g})
+		}
+	}
+	routed := func(name, upstream string) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), service.CompositeRouteDecision{
+				Matched: true, Source: service.CompositeRouteSourceExplicit, PublicModel: name, UpstreamModel: upstream, TargetPlatform: "openai"}))
+		}
+	}
+	done := []func(){
+		holdWith(t, tr, "GLM-5.3", inGroup(public)), holdWith(t, tr, "glm5", inGroup(public)),
+		holdWith(t, tr, "glm-5.3", inGroup(public)), holdWith(t, tr, "deepseek-v4", inGroup(public)),
+		// Another group serves a model of its own under the same name.
+		holdWith(t, tr, "glm5", inGroup(other)),
+		// The routing result comes first: the route that served this request
+		// sent kimi-k2 on (the mapping has changed since, or never had it).
+		holdWith(t, tr, "Kimi-Old", inGroup(public), routed("Kimi-Old", "kimi-k2")),
+		// Not on another group, even with a route of its own.
+		holdWith(t, tr, "Team-Name", inGroup(other), routed("Team-Name", "team-model")),
+	}
+	snap := tr.Snapshot()
+	s := Summarize(snap, time.Now())
+	models := map[string]int64{}
+	for _, m := range s.Models {
+		models[m.Model] = m.Counts.InFlight
+	}
+	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1, "glm5": 1, "kimi-k2": 1, "Team-Name": 1}, models,
+		"no alias row on the public group: its requests count under the standard model")
+	// The public group's row of a standard model counts the calls made with
+	// its aliases (the 并发/排队 card's filter); the other group's glm5 is not one.
+	requested := func(f Filter) []string {
+		out := []string{}
+		for _, r := range Select(snap, f) {
+			out = append(out, r.Model+"@"+strconv.FormatInt(r.GroupID, 10))
+		}
+		sort.Strings(out)
+		return out
+	}
+	require.Equal(t, []string{"glm-5.3@7", "glm-5.3@7", "glm-5.3@7"}, requested(Filter{Model: "glm-5.3", GroupID: 7}))
+	require.Equal(t, []string{"glm5@3"}, requested(Filter{Model: "glm5", GroupID: 3}))
+	require.Equal(t, []string{"kimi-k2@7"}, requested(Filter{Model: "kimi-k2", GroupID: 7}))
+	for _, d := range done {
+		d()
+	}
+	// A key whose group is known by id only: the public group's id (from the
+	// grants source) is enough; another id is not.
+	servermiddleware.SetGatexModelGrantSource(publicGroupSource{id: 7})
+	defer servermiddleware.SetGatexModelGrantSource(nil)
+	byID := func(id int64) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 2, GroupID: &id})
+		}
+	}
+	release := []func(){holdWith(t, tr, "GLM-5.3", byID(7)), holdWith(t, tr, "glm5", byID(3))}
+	got := map[int64]string{}
+	for _, r := range tr.Snapshot() {
+		got[r.GroupID] = r.Model
+	}
+	require.Equal(t, map[int64]string{7: "glm-5.3", 3: "glm5"}, got)
+	for _, d := range release {
+		d()
+	}
+
+	tr.SetCanonical(nil)
+	defer holdWith(t, tr, "GLM-5.3", inGroup(public))()
+	require.Equal(t, "GLM-5.3", tr.Snapshot()[0].Model)
+}
+
+// publicGroupSource names the public group's id; it grants nothing.
+type publicGroupSource struct{ id int64 }
+
+func (s publicGroupSource) PublicGroup() (int64, string, bool) { return s.id, "", true }
+func (s publicGroupSource) Allowlist(int64) ([]string, bool)   { return nil, false }
+func (s publicGroupSource) PublicNames() ([]string, bool)      { return nil, false }
+
+// holdWith is hold with the request context prepared by each of with.
+func holdWith(t *testing.T, tr *Tracker, model string, with ...func(*gin.Context)) func() {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	for _, w := range with {
+		w(c)
+	}
+	e := tr.add(c)
+	e.NoteRequest(c, model, true)
+	return func() { tr.remove(e) }
 }
 
 // The group of the caller's API key goes with the request, to the other

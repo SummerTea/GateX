@@ -84,6 +84,14 @@
           @update:model-value="(v) => addSource(Number(v))"
         />
       </section>
+
+      <!-- 映射 are managed from the list (新建映射); here they are only shown. -->
+      <section v-if="detail?.aliases?.length" class="space-y-2 border-t border-border pt-4" data-test="cf-aliases">
+        <span class="block text-body font-medium text-fg">{{ t('catalogAdmin.form.aliases') }}</span>
+        <div class="flex flex-wrap gap-1.5">
+          <GxTag v-for="a in detail.aliases" :key="a">{{ a }}</GxTag>
+        </div>
+      </section>
     </form>
 
     <template #footer>
@@ -109,8 +117,8 @@ import axios from 'axios'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BILLING_MODES, createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
-import { errorKey, errorMessage } from '@/api/errors'
-import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTextArea, GxToggle, useToast } from '@/components/base'
+import { aliasErrorMessage, errorKey, errorMessage } from '@/api/errors'
+import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTag, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { PLATFORMS, platformName } from '../providers/labels'
 import { blankForm, createBody, defaultUpstream, editedVersion, formFromDetail, isDirty, TOKEN_PRICE_KEYS, updateBody, upstreamOptions, validateForm, type CatalogForm, type FormErrors } from './catalogForm'
@@ -218,9 +226,12 @@ function onPlatform(p: string): void {
   void loadCandidates()
 }
 
+/** The existing code a GATEX_MODEL_CODE_TAKEN names (data.conflict_code), for `codeTakenKey`. */
+const takenBy = ref('')
+
 const msg = (field: string): string | undefined => {
   const key = errors.value[field]
-  return key ? t(`catalogAdmin.error.${key}`) : undefined
+  return key ? t(`catalogAdmin.error.${key}`, { code: takenBy.value }) : undefined
 }
 
 function reset(next: CatalogForm): void {
@@ -293,8 +304,12 @@ const SOURCE_ERRORS: Record<string, string> = {
 
 function fieldError(e: unknown): FormErrors | null {
   const reason = errorKey(e)
-  const data = (e as { data?: { field?: string; account_id?: number } }).data ?? {}
-  if (reason === 'GATEX_MODEL_CODE_TAKEN') return { code: 'codeTaken' }
+  const data = (e as { data?: { field?: string; account_id?: number; conflict_code?: string } }).data ?? {}
+  if (reason === 'GATEX_MODEL_CODE_TAKEN') {
+    // Another spelling of an existing code (claude-*: '.' and '-' are one name upstream).
+    takenBy.value = data.conflict_code ?? ''
+    return { code: data.conflict_code ? 'codeTakenKey' : 'codeTaken' }
+  }
   if (data.account_id && reason && SOURCE_ERRORS[reason]) {
     const i = form.sources.findIndex((s) => s.account_id === data.account_id)
     if (i >= 0) return { [`source.${i}`]: SOURCE_ERRORS[reason] }
@@ -341,7 +356,8 @@ async function submit(): Promise<void> {
     }
     const fe = fieldError(e)
     if (fe) errors.value = { ...errors.value, ...fe }
-    else toast.error(errorMessage(e))
+    // A platform change its aliases refuse (no / on gemini) names the alias.
+    else toast.error(aliasErrorMessage(e) ?? errorMessage(e))
   } finally {
     submitting.value = false
   }

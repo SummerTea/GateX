@@ -604,6 +604,9 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 				c.Abort()
 				return
 			}
+			if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK: the public group serves explicit routes to the caller's own codes only (before the 400 below, which names accounts)
+				return
+			}
 			// 含 OAuth 账号的跨平台歧义是分组配置错误：拒绝而不是放行。否则未解析的
 			// 请求落到默认 Anthropic handler，handler 再按模型名前缀另猜平台，
 			// OAuth 凭据被送进不匹配的协议管线（如 ChatGPT token 发往 Anthropic）。
@@ -639,6 +642,9 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
 					c.Abort()
+					return
+				}
+				if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK: as in compositeTargetPlatformMiddleware
 					return
 				}
 				if decision.Matched {

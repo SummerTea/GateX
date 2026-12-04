@@ -60,7 +60,7 @@ describe.each(ZONES)('in the zone %s', (zone) => {
 
     it('the last 30 days, and a whole-day window of any length ends where the next begins', () => {
       use()
-      expect(text(previousWindow(range(at(2026, 10, 22), NOW())))).toBe('2026-09-22T00:00 ~ 2026-10-21T14:30')
+      expect(text(previousWindow(range(at(2026, 10, 22), NOW(), false, true)))).toBe('2026-09-22T00:00 ~ 2026-10-21T14:30')
       const full = previousWindow(range(at(2026, 11, 1), at(2026, 11, 4)))
       expect(text(full)).toBe('2026-10-29T00:00 ~ 2026-11-01T00:00')
     })
@@ -94,10 +94,10 @@ describe.each(ZONES)('in the zone %s', (zone) => {
   describe('shiftRange: the arrows', () => {
     it('back from a window that runs to now: the whole days before; there is nothing later', () => {
       use()
-      const w = range(at(2026, 11, 14), NOW())
+      const w = range(at(2026, 11, 14), NOW(), false, true)
       expect(text(shiftRange(w, -1, NOW())!)).toBe('2026-11-07T00:00 ~ 2026-11-14T00:00')
       expect(shiftRange(w, 1, NOW())).toBeNull()
-      expect(shiftRange(range(at(2026, 11, 20), NOW()), 1, NOW())).toBeNull()
+      expect(shiftRange(range(at(2026, 11, 20), NOW(), false, true), 1, NOW())).toBeNull()
     })
 
     it('forward moves by the days the window spans and stops at now', () => {

@@ -680,10 +680,13 @@ describe('PlatformDashboardView: what is shown', () => {
     }
   })
 
-  it('a part of a past day from an old address (start and end) is 较上期, not 同期', async () => {
-    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-20T12:00&granularity=hour')
-    expect(gxw('models', { start_time: '2026-11-19T00:00', end_time: '2026-11-19T12:00' })).toHaveLength(1)
-    expect(text('[data-test=dash-cmp-requests]')).toBe('请求 较上期 10 · 环比 0.0%')
+  it('a part of a past day from an old address (start and end) is 较上期, not 同期: the same 12 hours straight before, where ‹ goes', async () => {
+    const { router } = await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-20T12:00&granularity=hour')
+    expect(gxw('models', { start_time: '2026-11-19T12:00', end_time: '2026-11-20T00:00' })).toHaveLength(1)
+    expect(text('[data-test=dash-cmp-requests]')).toMatch(/^请求 较上期 [\d,]+ · 环比 /)
+    click($('[data-test=dash-prev]'))
+    await waitFor(() => router.currentRoute.value.query.start === '2026-11-19T12:00')
+    expect(router.currentRoute.value.query.end).toBe('2026-11-20T00:00')
   })
 
   it('no traffic before the window: only 环比 -, the rate with no traffic too', async () => {

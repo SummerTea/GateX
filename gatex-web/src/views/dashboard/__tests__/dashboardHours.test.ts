@@ -115,20 +115,31 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       expect(text(on)).toBe('2026-11-20T12:00 ~ 2026-11-20T14:37')
       expect(on.open).toBe(true)
       expect(shiftRange(on, 1, NOW())).toBeNull()
-      // some hours from midnight of a past day are hours too, not that day
+      // some hours from midnight of a past day are hours too, not that day; back is its comparison
       const night = range(at(2026, 11, 19), at(2026, 11, 19, 6))
       expect(text(shiftRange(night, -1, NOW())!)).toBe('2026-11-18T18:00 ~ 2026-11-19T00:00')
+      expect(text(previousWindow(night))).toBe(text(shiftRange(night, -1, NOW())!))
       expect(text(shiftRange(night, 1, NOW())!)).toBe('2026-11-19T06:00 ~ 2026-11-19T12:00')
       // today so far (from midnight, up to now) still gives way to yesterday whole
       expect(text(shiftRange(range(at(2026, 11, 20), NOW(), false, true), -1, NOW())!)).toBe('2026-11-19T00:00 ~ 2026-11-20T00:00')
     })
 
-    it('its comparison is the same length straight before; hours from midnight are the same hours of the day before', () => {
+    it('its comparison is the same length straight before, hours from midnight too: where ‹ goes; only a window of days compares by days', () => {
       use()
       const p = previousWindow(range(at(2026, 11, 20, 9), at(2026, 11, 20, 12)))
       expect(text(p)).toBe('2026-11-20T06:00 ~ 2026-11-20T09:00')
       expect(p.label).toBe('previous')
-      expect(text(previousWindow(range(at(2026, 11, 19), at(2026, 11, 19, 6))))).toBe('2026-11-18T00:00 ~ 2026-11-18T06:00')
+      const night = previousWindow(range(at(2026, 11, 19), at(2026, 11, 19, 6)))
+      expect(text(night)).toBe('2026-11-18T18:00 ~ 2026-11-19T00:00')
+      expect(night.label).toBe('previous')
+      // for every closed window, and the rolling ones, the comparison is the window ‹ goes to
+      for (const w of [range(at(2026, 11, 20, 9), at(2026, 11, 20, 12)), range(at(2026, 11, 19), at(2026, 11, 19, 6)), range(at(2026, 11, 18), at(2026, 11, 20)), presetRange('yesterday', NOW()), presetRange('last6h', NOW()), presetRange('last24h', NOW())]) {
+        expect(text(previousWindow(w)), text(w)).toBe(text(shiftRange(w, -1, NOW())!))
+      }
+      // days to now (today so far, the last 7 days): yesterday up to the same time; ‹ is the whole days before
+      const today = presetRange('today', NOW())
+      expect(text(previousWindow(today))).toBe('2026-11-19T00:00 ~ 2026-11-19T14:37')
+      expect(text(shiftRange(today, -1, NOW())!)).toBe('2026-11-19T00:00 ~ 2026-11-20T00:00')
     })
   })
 

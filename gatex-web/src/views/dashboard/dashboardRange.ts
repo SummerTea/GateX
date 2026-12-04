@@ -357,18 +357,28 @@ export interface PreviousWindow {
 }
 
 /**
+ * Whether a window is one of days: from a midnight to a midnight, or to now (today so far, the last 7 days). A rolling
+ * window never is (GateX's own kind, whatever hour it starts at). The comparison (`previousWindow`) and the arrows
+ * (`shiftRange`) both go by the days such a window spans, and by its own length for any other: 较上期 is where ‹ goes.
+ */
+function ofDays(r: Pick<DashRange, 'start' | 'end'> & Partial<Pick<DashRange, 'rolling' | 'open'>>): boolean {
+  const s = r.start.getTime()
+  return !r.rolling && startOfDay(s) === s && (startOfDay(r.end.getTime()) === r.end.getTime() || !!r.open)
+}
+
+/**
  * The window the figures of `r` are compared with, exactly comparable: the same length, the same alignment.
- *  - A window that starts at midnight spans N whole or partial days: it is moved back N days on the wall clock, both ends
- *    (today so far is yesterday up to the same time; yesterday, the day before; the last 7 days, the 7 before, up to the same
- *    time of day). A window of whole days ends where the next one begins; one that ends mid-day leaves the rest of that day out.
- *  - Any other window (a rolling 24 hours, a start at some minute) is the same length straight before its start.
+ *  - A window of days (`ofDays`) spans N whole days, the last one partial when it runs to now: it is moved back N days on the
+ *    wall clock, both ends (today so far is yesterday up to the same time; yesterday, the day before; the last 7 days, the 7
+ *    before, up to the same time of day).
+ *  - Any other window (a rolling one, some hours, a part of a past day) is the same length straight before its start:
+ *    the window ‹ goes to.
  * GateX's reads take both to the minute, so nothing is approximate.
  */
 export function previousWindow(r: Pick<DashRange, 'start' | 'end'> & Partial<Pick<DashRange, 'rolling' | 'open'>>): PreviousWindow {
   const s = r.start.getTime()
   const e = r.end.getTime()
-  // A rolling day is GateX's own kind of window (whatever hour it starts at): the length before it, named 较上期.
-  if (!r.rolling && startOfDay(s) === s) {
+  if (ofDays(r)) {
     const days = Math.max(1, bucketKeys(r, 'day').length)
     const partial = e !== addDays(s, days)
     // "同期" is for a window that runs to now; a part of a past day (an old address) is only 较上期.
@@ -395,16 +405,17 @@ export function refreshedRange(r: DashRange, now = new Date()): DashRange {
 }
 
 /**
- * The window one period earlier (`-1`) or later (`1`), the arrows of the filter bar. A window of days (from midnight to a
- * midnight, or to now: today so far, the last 7 days) moves by the days it spans (a partial last day gives way to the
- * whole days before; later it is cut at now); any other window (a rolling one, some hours of a day) moves by its own
- * length. Later than now there is nothing: null (the arrow is disabled).
+ * The window one period earlier (`-1`) or later (`1`), the arrows of the filter bar. A window of days (`ofDays`: from
+ * midnight to a midnight, or to now: today so far, the last 7 days) moves by the days it spans (a partial last day gives
+ * way to the whole days before; later it is cut at now); any other window (a rolling one, some hours, a part of a past
+ * day) moves by its own length, back to its comparison (`previousWindow`). Later than now there is nothing: null (the
+ * arrow is disabled).
  */
 export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRange | null {
   const s = r.start.getTime()
   const e = r.end.getTime()
   const nowMinute = minuteOf(now).getTime()
-  if (!r.rolling && startOfDay(s) === s && (startOfDay(e) === e || r.open || e >= nowMinute)) {
+  if (ofDays(r)) {
     const days = Math.max(1, bucketKeys(r, 'day').length)
     if (dir < 0) return pickedRange(new Date(addDays(s, -days)), new Date(s), now)
     const start = addDays(s, days)

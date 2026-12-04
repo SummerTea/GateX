@@ -412,8 +412,8 @@ const ACCOUNTS: Array<{ id: number; name: string; platform: string; groups: Arra
 
 /**
  * GET /gatex/admin/catalog/serving over the accounts above: what the public group serves now. siliconflow-pool serves
- * three models (one figure of its own, the same under each); glm-5.3 has a disabled source; glm-5.3-flash is on its
- * way out (a delist not yet applied). The codes with traffic are those of the live scene (gpt-5, claude-sonnet-4-5).
+ * three models (one figure of its own, the same under each); glm-5.3 has a disabled source; glm-5.3-flash has a delist
+ * not complete yet. The codes with traffic are those of the live scene (gpt-5, claude-sonnet-4-5).
  */
 function seedServing() {
   const src = (account_id: number, upstream_model: string, enabled = true) => {

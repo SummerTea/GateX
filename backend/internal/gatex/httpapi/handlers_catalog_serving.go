@@ -32,7 +32,9 @@ type catalogServingModelDTO struct {
 	DisplayName string `json:"display_name"`
 	Status      string `json:"status"`
 	// PendingAction: "" none, publish (a newer version is queued; the sources
-	// are the version serving meanwhile), delist (still served until applied).
+	// are the version serving meanwhile), delist (a delist not complete yet; a
+	// reconciliation takes the model off the allowlist first thing, so it may
+	// no longer take requests).
 	PendingAction string                    `json:"pending_action"`
 	Sources       []catalogServingSourceDTO `json:"sources"`
 }

@@ -12,7 +12,7 @@ import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '.
  * with what is in flight and waiting now (GateX's live requests) and its providers (the source accounts, with
  * upstream's concurrency and availability of the account). The mock world (api/mock/platformData.ts): the public
  * group is 41; gpt-5 runs on siliconflow-pool (6 in flight) and azure-openai (1, overloaded); siliconflow-pool also
- * serves deepseek-v4.1-flash-1017 and glm-5.3; glm-5.3 has a disabled source; glm-5.3-flash is being delisted;
+ * serves deepseek-v4.1-flash-1017 and glm-5.3; glm-5.3 has a disabled source; glm-5.3-flash has a delist not complete;
  * claude-sonnet-4-5 is the public group's anthropic model.
  */
 vi.setConfig({ testTimeout: 20000 })
@@ -97,7 +97,9 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     // No request now is 0, not missing; the disabled source of glm-5.3 is not one of its providers' count.
     expect(model('deepseek-v4.1-flash-1017')).toBe('deepseek-v4.1-flash-1017 | 在途 0 · 排队 0 | Provider 可用 2/2')
     expect(model('glm-5.3')).toBe('glm-5.3 | 在途 0 · 排队 0 | Provider 可用 2/2')
-    expect(model('glm-5.3-flash')).toBe('glm-5.3-flash | 在途 0 · 排队 0 | Provider 可用 1/1 | 下架中')
+    // A delist not complete yet: listed, and says so (no promise it still takes requests).
+    expect(model('glm-5.3-flash')).toBe('glm-5.3-flash | 在途 0 · 排队 0 | Provider 可用 1/1 | 下架未完成')
+    expect(modelRow('glm-5.3-flash')!.querySelector('[data-test=ops-conc-pending]')!.getAttribute('title')).toContain('可能已经不再接受请求')
     // No load percentage on a model: the limits are the accounts'.
     expect(text('[data-test=ops-conc-models]')).not.toContain('%')
     expect(toggle('gpt-5')!.getAttribute('title')).toBe('gpt-5 · GPT-5')

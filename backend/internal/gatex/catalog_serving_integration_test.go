@@ -70,9 +70,9 @@ func modelOf(t *testing.T, ms []servingModel, code string) servingModel {
 }
 
 // What the public group serves now, for the ops page's 并发 / 排队 card: platform admin only; only the models in
-// service (published, with their published version's sources; a pending delist is still served, a pending first
-// publication, a draft and a delisted model are not); every source with its account and provider (empty once the
-// account or the provider record is gone).
+// service (published, with their published version's sources; a delist not complete yet is listed and says so, a
+// pending first publication, a draft and a delisted model are not); every source with its account and provider
+// (empty once the account or the provider record is gone).
 func TestCatalogServingOverHTTP(t *testing.T) {
 	k := newKeysEnvOpts(t, envOpts{catalogUpstream: true})
 
@@ -183,7 +183,7 @@ VALUES ($1,'openai','apikey',$2,'active',true) RETURNING id`, name, `{"api_key":
 	require.Equal(t, "DeepSeek V4.1 Flash", ds.DisplayName)
 	require.Len(t, ds.Sources, 2)
 
-	// A delist not yet applied: still served, and says so.
+	// A delist not complete yet: listed, and says so.
 	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'delist' WHERE id = $1`, glmID)
 	require.NoError(t, err)
 	g := modelOf(t, k.serving().Models, "glm-5.3")

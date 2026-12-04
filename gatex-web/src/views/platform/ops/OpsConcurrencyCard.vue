@@ -54,7 +54,7 @@
                   <span :class="m.queued ? 'font-medium text-warning-700' : 'text-fg-muted'">{{ t('ops.conc.waiting', { n: orDash(m.queued) }) }}</span>
                 </span>
                 <span data-test="ops-conc-providers">{{ m.availability }}</span>
-                <GxTag v-if="m.pending === 'delist'" tone="warning">{{ t('ops.conc.delisting') }}</GxTag>
+                <GxTag v-if="m.pending === 'delist'" tone="warning" :title="t('ops.conc.delistingHint')" data-test="ops-conc-pending">{{ t('ops.conc.delisting') }}</GxTag>
               </div>
               <ul v-if="isOpen(m.code)" :id="`ops-conc-providers-${m.id}`" class="ml-2 mt-2 space-y-2 border-l border-border pl-3" data-test="ops-conc-provider-list">
                 <li v-for="p in m.providers" :key="p.accountId" :class="p.kind === 'off' && !p.inflight && 'opacity-60'" data-test="ops-conc-provider">

@@ -17,10 +17,12 @@ import (
 // its published version and that version's sources. This is loadTarget's
 // fallback reading, not its target: a pending publish is served only once a
 // reconciliation applied it (a first publication still pending is not listed;
-// a new version still pending shows the version that serves meanwhile), and a
-// pending delist is still served until it is applied (listed, PendingAction
-// says so). Drafts and delisted models are not listed. Aliases are not models
-// (they have no row in gatex_models), so they never appear.
+// a new version still pending shows the version that serves meanwhile). A
+// pending delist is listed with PendingAction delist: the delist is not
+// complete yet, and it is no promise of service either (loadTarget leaves the
+// model out of the target, so a reconciliation takes it off the allowlist
+// first thing). Drafts and delisted models are not listed. Aliases are not
+// models (they have no row in gatex_models), so they never appear.
 
 // Serving is the public group and the models it serves.
 type Serving struct {
@@ -37,7 +39,7 @@ type ServingModel struct {
 	DisplayName string
 	Status      string
 	// PendingAction is an intent not yet applied ("" none, publish: a newer
-	// version is queued, delist: the model is on its way out).
+	// version is queued, delist: a delist not complete yet).
 	PendingAction string
 	Sources       []ServingSource
 }

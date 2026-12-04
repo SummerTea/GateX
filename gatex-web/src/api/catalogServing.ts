@@ -2,9 +2,10 @@
  * GET /gatex/admin/catalog/serving (backend/internal/gatex/httpapi/handlers_catalog_serving.go), platform administrator
  * only: the public group and the models it serves now, each with the sources of its published version.
  *
- * In service means applied upstream: published models only (a delist not yet applied is still served and says so in
- * `pending_action`); drafts, delisted models and aliases are never listed. The ops page's 并发 / 排队 card lists these
- * models under the public group, and their sources as the model's providers.
+ * In service means applied upstream: published models only (a delist not complete yet is listed with `pending_action`
+ * delist; it is no promise of service: a reconciliation takes the model off the allowlist first thing); drafts,
+ * delisted models and aliases are never listed. The ops page's 并发 / 排队 card lists these models under the public
+ * group, and their sources as the model's providers.
  */
 import { http } from './http'
 
@@ -26,7 +27,7 @@ export interface ServingModel {
   platform: string
   display_name: string
   status: 'published'
-  /** `delist`: still served until the delist is applied; `publish`: a newer version is queued (the sources are the version serving meanwhile). */
+  /** `delist`: a delist not complete yet (the model may no longer take requests); `publish`: a newer version is queued (the sources are the version serving meanwhile). */
   pending_action: '' | 'publish' | 'delist'
   sources: ServingSource[]
 }

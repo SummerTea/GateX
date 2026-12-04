@@ -542,6 +542,7 @@ export default {
         none: '最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效'
       },
       notAppliedError: '{why}。最近一次发布的错误：{error}',
+      notAppliedOnlyError: '最近一次发布的错误：{error}',
       note: {
         upstream: '上游并发读取失败：账号的并发、排队和状态暂缺。',
         live: '实时在途读取失败：在途和排队暂缺。',

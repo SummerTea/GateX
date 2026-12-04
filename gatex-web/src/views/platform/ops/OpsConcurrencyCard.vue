@@ -95,6 +95,7 @@
               </div>
               <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-muted">
                 <span v-if="r.accounts" data-test="ops-conc-accounts">{{ t('ops.conc.available', { a: r.accounts.available, n: r.accounts.total }) }}</span>
+                <span v-if="r.platformOnly" :title="t('ops.conc.platformOnlyHint', { platform: platformLabel(props.platform) })" data-test="ops-conc-scope">{{ t('ops.conc.platformOnly') }}</span>
                 <GxTag v-if="r.accounts && r.accounts.rateLimited > 0" tone="warning">{{ t('ops.conc.rateLimited', { count: r.accounts.rateLimited }) }}</GxTag>
                 <GxTag v-if="r.accounts && r.accounts.errors > 0" tone="danger">{{ t('ops.conc.errorAccounts', { count: r.accounts.errors }) }}</GxTag>
                 <template v-if="r.state">
@@ -356,6 +357,8 @@ interface Row {
   load: number
   waiting: number
   accounts?: { total: number; available: number; rateLimited: number; errors: number }
+  /** A group spanning platforms (composite) under one platform: its figures are that platform's accounts only. */
+  platformOnly?: boolean
   state?: AccountState
   user?: { id: number; email: string }
   pick?: () => void
@@ -398,6 +401,7 @@ function summary(level: 'platform' | 'group'): Row[] {
         load: pct(used, max),
         waiting: num(load.waiting_in_queue),
         accounts: { total, available: num(av.available_count), rateLimited: num(av.rate_limit_count), errors: num(av.error_count) },
+        platformOnly: level === 'group' && !!props.platform && plat === 'composite',
         pick: level === 'platform' ? () => emit('selectPlatform', k) : typeof gid === 'number' ? () => emit('selectGroup', gid) : undefined,
         pickTitle: level === 'platform' ? t('ops.chart.pickPlatform', { name: platformLabel(k) }) : t('ops.chart.pickGroup', { name: (load as { group_name?: string }).group_name ?? k })
       }

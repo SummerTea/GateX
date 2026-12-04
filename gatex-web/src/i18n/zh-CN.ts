@@ -490,6 +490,8 @@ export default {
       accountOk: '可用',
       unavailable: '不可用',
       accountError: '异常',
+      platformOnly: '仅统计本平台账号',
+      platformOnlyHint: '该分组跨平台：这里只统计其中 {platform} 的账号，其他平台下的同名分组各自统计本平台的账号',
       limitedFor: '限流 {time}',
       overloadedFor: '过载 {time}',
       crumbs: '所在层级',

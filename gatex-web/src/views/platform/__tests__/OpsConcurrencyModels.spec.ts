@@ -83,8 +83,11 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
 
     click(pick('OpenAI'))
     await waitFor(() => level() === '按分组' && rows().length === 2)
-    // upstream's summary of the openai accounts in each group: 8 + 1 of 20 + 10 + 16 + 8, one overloaded and 1 queued
-    expect(rows()).toEqual(['gatex-public9 / 54 · 17%可用 3/4队列 1', 'OpenAI 标准4 / 30 · 13%可用 0/1异常 1'])
+    // upstream's summary of the openai accounts in each group: 8 + 1 of 20 + 10 + 16 + 8, one overloaded and 1 queued.
+    // The public group spans platforms: its row here counts the openai accounts only, and says so.
+    expect(rows()).toEqual(['gatex-public9 / 54 · 17%可用 3/4仅统计本平台账号队列 1', 'OpenAI 标准4 / 30 · 13%可用 0/1异常 1'])
+    expect($$('[data-test=ops-conc-scope]')).toHaveLength(1)
+    expect($('[data-test=ops-conc-scope]')!.getAttribute('title')).toBe('该分组跨平台：这里只统计其中 OpenAI 的账号，其他平台下的同名分组各自统计本平台的账号')
     expect(crumbs()).toEqual(['全部平台', '/ OpenAI'])
     expect(servingReads()).toHaveLength(0)
 

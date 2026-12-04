@@ -134,6 +134,25 @@ describe('LineChart with several series', () => {
     expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('10:01 · A 2')
   })
 
+  it('past 240 positions (a day by the minute) one band reads the pointer: the nearest point is named, no column per position', async () => {
+    const day = Array.from({ length: 1440 }, (_, i) => ({ label: `${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`, value: i }))
+    mountReal(LineChart, { props: { series: [{ key: 'a', label: 'A', points: day }] } })
+    expect(html().querySelectorAll('[data-test=chart-hover]')).toHaveLength(0)
+    const band = html().querySelector<HTMLElement>('[data-test=chart-hover-band]')!
+    // (jsdom lays nothing out: the band is 600px wide from x 0)
+    band.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 160, right: 600, bottom: 160, x: 0, y: 0, toJSON: () => ({}) })
+    // the middle of the plot is position 719.5: 12:00 (720) by rounding; the left padding is the first minute, the right edge the last
+    band.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, bubbles: true }))
+    await nextTick()
+    expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('12:00 · A 720')
+    band.dispatchEvent(new MouseEvent('mousemove', { clientX: 2, bubbles: true }))
+    await nextTick()
+    expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('00:00 · A 0')
+    band.dispatchEvent(new MouseEvent('mousemove', { clientX: 600, bubbles: true }))
+    await nextTick()
+    expect(html().querySelector('[data-test=chart-readout]')!.textContent).toBe('23:59 · A 1439')
+  })
+
   it('a chart with no right-axis series has no right label; no points at all is the empty text; a gap reads "-"', () => {
     mountReal(LineChart, { props: { series: [mk('a', 'A', [1, 2, 3])] } })
     expect(html().querySelector('[data-test=chart-axis-right]')).toBeNull()

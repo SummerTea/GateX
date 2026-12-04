@@ -43,7 +43,7 @@ const modelRow = (code: string) => $$('[data-test=ops-conc-model]').find((r) => 
 /** The model's own line: name, in flight and waiting, providers (not its open provider list). */
 const model = (code: string) => {
   const r = modelRow(code)
-  return [squash(r?.querySelector('[data-test=ops-conc-model-toggle]')), squash(r?.querySelector('[data-test=ops-conc-model-live]')), squash(r?.querySelector('[data-test=ops-conc-providers]')), ...[...(r?.querySelectorAll('.gx-tag') ?? [])].filter((t) => !t.closest('[data-test=ops-conc-provider]')).map(squash)].join(' | ')
+  return [squash(r?.querySelector('[data-test=ops-conc-model-toggle]')), squash(r?.querySelector('[data-test=ops-conc-model-live]')), squash(r?.querySelector('[data-test=ops-conc-providers]')), ...[...(r?.querySelectorAll('[data-test=ops-conc-pending]') ?? [])].map(squash)].join(' | ')
 }
 const toggle = (code: string) => modelRow(code)?.querySelector('[data-test=ops-conc-model-toggle]')
 const providerEls = (code: string) => [...(modelRow(code)?.querySelectorAll('[data-test=ops-conc-provider]') ?? [])]

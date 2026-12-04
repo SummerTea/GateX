@@ -16,10 +16,10 @@
       </GxButton>
     </span>
     <span v-if="zone" class="text-caption text-ink-500" :title="t('dash.zoneHint')" data-test="dash-zone">{{ zone }}</span>
-    <!-- Why a granularity cannot be picked is the title of the field; it is a choice among three, not a message. -->
-    <div class="w-[112px] max-w-full" :title="limits" data-test="dash-granularity-box">
-      <GxSelect id="dash-granularity" :model-value="granularity" :options="granularityOptions" :searchable="false" :aria-label="t('team.dashboard.granularity')" data-test="dash-granularity" @update:model-value="pickGranularity" />
-    </div>
+    <!-- The three granularities, always in their places: one the window does not allow is off, and why is the title of the switch (not a line beside it). -->
+    <span class="inline-flex" :title="limits" data-test="dash-granularity-box">
+      <Segmented :model-value="granularity" :options="granularityOptions" :label="limits ? `${t('team.dashboard.granularity')}（${limits}）` : t('team.dashboard.granularity')" size="md" data-test="dash-granularity" @update:model-value="pickGranularity" />
+    </span>
     <slot />
     <GxButton :loading="busy" class="ml-auto" data-test="dash-refresh" @click="emit('refresh')">
       <template #icon><GxIcon name="refresh" /></template>
@@ -32,7 +32,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GxButton, GxSelect } from '@/components/base'
+import { GxButton } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { GxIcon } from '@/components/icons'
 import { zoneNote } from '@/utils/serverZone'
@@ -129,7 +129,7 @@ const later = computed(() => shiftRange(props.range, 1, new Date(clock.value)))
 const byMinute = computed(() => minuteAllowed(props.range))
 const hourly = computed(() => hourlyAllowed(props.range))
 const presetOptions = computed(() => SEGMENTED.map((p) => ({ value: p, label: t(`dash.presets.${p}`) })))
-const granularityOptions = computed(() => [
+const granularityOptions = computed<Array<{ value: Granularity; label: string; disabled?: boolean }>>(() => [
   { value: 'minute', label: t('team.dashboard.byMinute'), disabled: !byMinute.value },
   { value: 'hour', label: t('team.dashboard.byHour'), disabled: !hourly.value },
   { value: 'day', label: t('team.dashboard.byDay') }
@@ -148,8 +148,8 @@ function pickPreset(key: string): void {
   emit('update:range', r)
 }
 
-function pickGranularity(g: string | number | boolean | null): void {
-  if (g === 'minute' || g === 'hour' || g === 'day') emit('update:granularity', g)
+function pickGranularity(g: Granularity): void {
+  if (g !== props.granularity) emit('update:granularity', g)
 }
 
 function shift(dir: -1 | 1): void {

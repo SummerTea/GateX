@@ -14,7 +14,7 @@ import { adminRoutes, resetAdminData } from './adminData'
 import { auditRoutes, resetAuditData } from './auditData'
 import { catalogRoutes, resetCatalogData } from './catalogData'
 import { dashboardRoutes } from './dashboardData'
-import { setMockProviderErrors } from './providersData'
+import { setMockLiveIdle, setMockProviderErrors } from './providersData'
 import { setMockServerTimezone } from './zone'
 
 export { setMockServerTimezone }
@@ -706,6 +706,8 @@ export function installMock(): void {
   // Dev aid: `?mock_errors=ops_disabled` (or `before_retention`) makes the failed-request data untrustworthy, as the server says then.
   const errors = params.get('mock_errors')
   if (errors === 'ops_disabled' || errors === 'before_retention') setMockProviderErrors({ available: false, reason: errors })
+  // Dev aid: `?mock_live=idle` empties the in-flight scene (the quiet state of 实时在途 and of the concurrency card).
+  if (params.get('mock_live') === 'idle') setMockLiveIdle(true)
   axios.defaults.adapter = mockAdapter
   http.defaults.adapter = mockAdapter
   installMockFetch()

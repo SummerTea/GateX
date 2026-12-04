@@ -1,6 +1,6 @@
 <template>
-  <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="ops-error-dist">
-    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+  <section class="gx-card min-w-0 p-4" data-test="ops-error-dist">
+    <div class="mb-4 flex min-h-[24px] flex-wrap items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-2">
         <h3 class="gx-card-title">{{ t('ops.errorDist') }}</h3>
         <GxTag v-if="scope" class="max-w-[240px] truncate" :title="scope" data-test="ops-error-scope">{{ scope }}</GxTag>
@@ -15,19 +15,22 @@
     <PanelError v-else-if="!data" :message="state.error" data-test="ops-dist-error" @retry="emit('retry')" />
     <template v-else>
       <!-- The figures, and under each its classes: what counts against the SLA and what does not, by who it is on. -->
-      <div class="flex flex-wrap gap-x-10 gap-y-4" data-test="ops-error-figures">
-        <div class="min-w-[96px]">
-          <div class="text-caption text-fg-muted">{{ t('ops.errorSummary.total') }}</div>
-          <div class="text-2xl font-semibold tabular-nums text-fg" :title="why" data-test="ops-error-total">{{ figure(totals?.total) }}</div>
+      <!-- The total is the one large figure of the card; the two it splits into stand beside it, parted by hairlines, each with its classes. -->
+      <div class="flex flex-wrap gap-y-4 divide-border sm:divide-x" data-test="ops-error-figures">
+        <div class="min-w-[112px] pr-6">
+          <div class="gx-kpi-label">{{ t('ops.errorSummary.total') }}</div>
+          <div class="gx-kpi-value gx-kpi-value-lg" :title="why" data-test="ops-error-total">{{ figure(totals?.total) }}</div>
         </div>
-        <div v-for="g in groups" :key="g.key" class="min-w-0">
-          <div class="text-caption text-fg-muted">{{ g.label }}</div>
-          <div class="text-2xl font-semibold tabular-nums text-fg" :title="why" :data-test="`ops-error-${g.key}`">{{ figure(g.count) }}</div>
+        <!-- The two share the rest of the row and wrap their classes inside it; a group moves to a line of its own only where it has less than 14rem. -->
+        <div v-for="g in groups" :key="g.key" class="min-w-0 flex-1 basis-56 pr-6 sm:pl-6">
+          <div class="gx-kpi-label">{{ g.label }}</div>
+          <div class="gx-kpi-value" :title="why" :data-test="`ops-error-${g.key}`">{{ figure(g.count) }}</div>
+          <!-- A class without errors steps back (its dot fades, its nought is muted): the ones that have some stand out. -->
           <ul v-if="totals" class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
             <li v-for="c in g.classes" :key="c.cls" class="inline-flex items-center gap-1.5" :title="t(`ops.errorClassDesc.${c.cls}`)" data-test="ops-error-class" :data-class="c.cls">
-              <span class="h-2 w-2 shrink-0 rounded-full" :class="CLASS_BG[c.cls]" />
+              <span class="h-2 w-2 shrink-0 rounded-sm" :class="[CLASS_BG[c.cls], c.count > 0 ? '' : 'opacity-40']" />
               <span>{{ t(`ops.errorClass.${c.cls}`) }}</span>
-              <span class="tabular-nums text-fg">{{ formatNumber(c.count) }}</span>
+              <span :class="['tabular-nums', c.count > 0 ? 'font-medium text-fg' : '']">{{ formatNumber(c.count) }}</span>
             </li>
           </ul>
         </div>
@@ -37,18 +40,18 @@
       <p v-if="!totals" class="mt-3 text-caption text-fg-muted" data-test="ops-error-unavailable">{{ why }}</p>
       <template v-else>
         <!-- The share of each class: one bar, the same colours as the columns below. -->
-        <div v-if="totals.total > 0" class="mt-4 flex h-2 overflow-hidden rounded-full bg-ink-100" role="img" :aria-label="splitText" data-test="ops-error-split">
-          <span v-for="c in split" :key="c.cls" :class="CLASS_BG[c.cls]" :style="{ width: `${c.share * 100}%` }" :title="`${t(`ops.errorClass.${c.cls}`)} ${pct(c.share)}`" />
+        <div v-if="totals.total > 0" class="gx-meter mt-4" role="img" :aria-label="splitText" data-test="ops-error-split">
+          <span v-for="c in split" :key="c.cls" :class="CLASS_BG[c.cls]" :style="{ flexGrow: c.count }" :title="`${t(`ops.errorClass.${c.cls}`)} ${pct(c.share)}`" />
         </div>
         <p v-if="totals.recovered > 0" class="mt-2 text-caption text-fg-muted" :title="t('ops.errorSummary.recoveredTitle')" data-test="ops-error-recovered">{{ t('ops.errorSummary.recovered', { n: formatNumber(totals.recovered) }) }}</p>
 
         <GxEmpty v-if="totals.total <= 0" class="py-6" data-test="ops-dist-empty">{{ t('ops.noErrors') }}</GxEmpty>
-        <div v-else class="mt-4 grid grid-cols-1 gap-6 xl:grid-cols-5">
+        <div v-else class="mt-4 grid grid-cols-1 gap-x-5 gap-y-4 border-t border-border pt-4 xl:grid-cols-5">
           <!-- A column a bucket of the page's granularity (the server's wall clock), split by class. -->
           <div class="min-w-0 xl:col-span-2">
-            <div class="mb-1 flex items-baseline justify-between text-caption text-fg-muted">
-              <span>{{ t('ops.errorSummary.chart') }}</span>
-              <span class="tabular-nums">{{ formatNumber(peak) }}</span>
+            <div class="mb-2 flex items-baseline justify-between">
+              <h4 class="gx-card-section">{{ t('ops.errorSummary.chart') }}</h4>
+              <span class="text-caption text-fg-muted tabular-nums">{{ formatNumber(peak) }}</span>
             </div>
             <div ref="chart" class="flex h-[160px] items-end border-b border-border" :class="dense ? 'gap-0' : 'gap-px'" role="img" :aria-label="chartText" data-test="ops-error-chart">
               <div v-for="col in columns" :key="col.key" class="flex h-full min-w-0 flex-1 flex-col-reverse" :title="titleOf(col)" data-test="ops-error-bucket">
@@ -63,9 +66,9 @@
           </div>
 
           <!-- The reasons: a name and what it means, how many, which codes, which classes. -->
-          <div class="min-w-0 gx-table-frame max-h-[320px] overflow-auto xl:col-span-3">
-            <table class="gx-table min-w-[600px]" data-test="ops-error-reasons">
-              <thead class="sticky top-0">
+          <div class="min-w-0 gx-table-frame max-h-[236px] overflow-auto xl:col-span-3">
+            <table class="gx-table gx-table-compact gx-table-sticky min-w-[560px]" data-test="ops-error-reasons">
+              <thead>
                 <tr>
                   <th class="text-left">{{ t('ops.errorSummary.reason') }}</th>
                   <th class="w-20 text-right">{{ t('ops.errorSummary.count') }}</th>
@@ -87,7 +90,7 @@
                   <td>
                     <span class="flex flex-col gap-0.5 text-caption">
                       <span v-for="c in r.classes" :key="c" class="inline-flex items-center gap-1.5 whitespace-nowrap" :title="t(`ops.errorClassDesc.${c}`)">
-                        <span class="h-2 w-2 shrink-0 rounded-full" :class="CLASS_BG[c]" />{{ t(`ops.errorClass.${c}`) }}
+                        <span class="h-2 w-2 shrink-0 rounded-sm" :class="CLASS_BG[c]" />{{ t(`ops.errorClass.${c}`) }}
                       </span>
                     </span>
                   </td>

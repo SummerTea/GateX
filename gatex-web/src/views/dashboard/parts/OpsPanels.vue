@@ -1,15 +1,17 @@
 <template>
-  <div v-if="!disabled" class="space-y-4" data-test="dash-ops">
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <OpsThroughputCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
-      <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" heading :label="zonedBucketLabel" @retry="loadSnapshot" />
-    </div>
+  <!-- The page's own charts (the slot) stand between the errors and the ops charts; where ops monitoring is off they stand alone. -->
+  <div v-if="!disabled" class="flex flex-col gap-4" data-test="dash-ops">
     <OpsErrorDistCard :state="errorsView" :scope="model" @retry="loadErrors" />
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-      <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="''" @retry="loadLatency" />
-      <DashAlertEvents class="xl:col-span-2" :state="alertsView" @retry="loadAlerts" />
+    <slot />
+    <!-- Three small charts on one line, their plots level. -->
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)_minmax(0,3fr)]">
+      <OpsThroughputCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :pickable="false" :title="t('ops.throughput')" :height="PLOT" :label="zonedBucketLabel" @retry="loadSnapshot" />
+      <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="long" :stale="''" :height="PLOT" :label="zonedBucketLabel" @retry="loadSnapshot" />
+      <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="''" :height="PLOT + 48" @retry="loadLatency" />
     </div>
+    <DashAlertEvents :state="alertsView" @retry="loadAlerts" />
   </div>
+  <div v-else class="flex flex-col gap-4"><slot /></div>
 </template>
 
 <script setup lang="ts">
@@ -41,6 +43,9 @@ import DashAlertEvents from './DashAlertEvents.vue'
 const props = withDefaults(defineProps<{ range: DashRange; refreshToken: number; granularity?: Granularity; model?: string }>(), { granularity: 'day', model: '' })
 const { t } = useI18n()
 const features = useFeaturesStore()
+
+/** The height of the plots of the three ops charts (the bars are given the legend line and the time axis the trends have, to stand level). */
+const PLOT = 160
 
 const snapshot = reactive(loaded<OpsSnapshot>())
 const latency = reactive(loaded<OpsLatencyHistogram>())

@@ -38,7 +38,8 @@
               <span v-if="p.value > 0" :class="PHASE_BAR[p.key]" :style="{ flexGrow: p.value }" :title="`${p.label} ${formatNumber(p.value)}`" :data-test="`live-bar-${p.key}`"></span>
             </template>
           </div>
-          <dl class="mt-3 flex flex-wrap gap-x-6 gap-y-3">
+          <!-- The five phases on one line down to 1280px (the column is about 360px there). -->
+          <dl class="mt-3 flex flex-wrap gap-x-4 gap-y-3 2xl:gap-x-6">
             <div v-for="p in phases" :key="p.key" class="min-w-[52px]" :title="p.help" :data-test="`live-${p.key}`">
               <dt class="flex items-center gap-1.5 whitespace-nowrap text-caption text-fg-muted">
                 <span :class="['h-2 w-2 shrink-0 rounded-sm', PHASE_BAR[p.key]]" aria-hidden="true"></span>

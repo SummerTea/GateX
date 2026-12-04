@@ -478,7 +478,7 @@ export default {
       pickPlatform: '只看 {name}',
       pickGroup: '只看分组 {name}'
     },
-    latency: '延迟分布 (ms)',
+    latency: '延迟分布',
     errorDist: '错误分布',
     allErrors: '全部错误请求',
     noErrors: '该时间窗口内没有错误请求',

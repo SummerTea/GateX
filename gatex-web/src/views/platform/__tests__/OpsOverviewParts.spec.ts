@@ -187,8 +187,10 @@ describe('the six tiles: colour only where something was measured against a thre
     mountReal(OpsMetricCards, { props: { overview, thresholds: { sla_percent_min: 99.5, request_error_rate_percent_max: null, upstream_error_rate_percent_max: 1, ttft_p99_ms_max: null } } })
     expect(level('ops-sla')).toBe('critical')
     expect(level('ops-error-rate')).toBe('none')
+    // within its threshold: judged (the level says so), and plain: colour is kept for what is wrong
     expect(level('ops-upstream-rate')).toBe('normal')
-    expect(green('ops-upstream-rate')).toBe(true)
+    expect(green('ops-upstream-rate')).toBe(false)
+    expect($('[data-test=ops-sla]')!.className).toContain('text-danger')
   })
 
   it('a figure that is not there is plain, even with a threshold', () => {

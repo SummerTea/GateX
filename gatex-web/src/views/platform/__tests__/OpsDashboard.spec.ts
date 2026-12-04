@@ -194,11 +194,14 @@ describe('运维监控: the filters', () => {
     await mount()
     await waitFor(() => $$('[data-test=ops-latency] [data-test=chart-bar-label]').length === 6)
     expect($$('[data-test=ops-latency] [data-test=chart-bar-label]').map((l) => l.textContent)).toEqual(['0-100', '100-200', '200-500', '500-1k', '1k-2k', '2k+'])
-    expect($('[data-test=ops-latency] h3')!.textContent).toBe('延迟分布 (ms)')
-    // no label is longer than 7 characters, and a label wraps (at its hyphen) rather than being cut where a bucket is narrow
+    // the unit stands beside the title, at the right of the card's head
+    expect($('[data-test=ops-latency] h3')!.textContent).toBe('延迟分布')
+    expect($('[data-test=ops-latency] h3')!.parentElement!.textContent).toContain('ms')
+    // no label is longer than 7 characters, and a label wraps (before its hyphen) rather than being cut where a bucket is narrow
     const labels = $$('[data-test=ops-latency] [data-test=chart-bar-label]')
     expect(Math.max(...labels.map((l) => l.textContent!.length))).toBeLessThanOrEqual(7)
-    expect(labels.every((l) => l.classList.contains('break-words') && !l.classList.contains('truncate'))).toBe(true)
+    expect(labels.every((l) => !l.classList.contains('truncate'))).toBe(true)
+    expect([...labels[1].querySelectorAll('span')].map((s) => s.textContent)).toEqual(['100', '-200'])
   })
 
   it('a peak the server reports below the current figure is shown as the current figure (QPS and TPS)', async () => {
@@ -234,14 +237,17 @@ describe('运维监控: the overview', () => {
     expect($('[data-test=ops-diagnosis-open]')!.getAttribute('aria-expanded')).toBe('true')
     expect($$('[data-test=ops-diagnosis-item]').map((i) => i.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['警告首 Token 时间偏高（1500 ms）用户感知时长增加优化请求处理流程，减少前置逻辑耗时'])
     expect(text('[data-test=ops-requests]')).toBe('1,200')
-    expect(text('[data-test=ops-tokens]')).toBe('5,400,000')
+    // large figures are written short (the whole number is the title)
+    expect(text('[data-test=ops-tokens]')).toBe('5.4M')
+    expect($('[data-test=ops-tokens]')!.getAttribute('title')).toBe('5,400,000')
     expect(text('[data-test=ops-avg-qps]')).toBe('1.1')
-    expect(text('[data-test=ops-avg-tps]')).toBe('4000.0')
+    expect(text('[data-test=ops-avg-tps]')).toBe('4K')
     expect(text('[data-test=ops-sla]')).toBe('99.583%')
     expect(text('[data-test=ops-exceptions]')).toBe('5')
-    expect(text('[data-test=ops-duration-p99]')).toBe('9100')
-    expect(text('[data-test=ops-duration-max]')).toBe('21000')
-    expect(text('[data-test=ops-ttft-p99]')).toBe('1500')
+    // durations carry their unit: seconds from a thousand ms up
+    expect(text('[data-test=ops-duration-p99]')).toBe('9.1s')
+    expect(text('[data-test=ops-duration-max]')).toBe('21.0s')
+    expect(text('[data-test=ops-ttft-p99]')).toBe('1.5s')
     expect(text('[data-test=ops-error-rate]')).toBe('0.42%')
     expect(text('[data-test=ops-error-count]')).toBe('5')
     expect(text('[data-test=ops-business-limited]')).toBe('1')
@@ -272,17 +278,17 @@ describe('运维监控: the overview', () => {
     expect([...card.querySelectorAll('[data-test=ops-system] > section')].map((s) => s.getAttribute('data-test'))).toEqual(['ops-sys-cpu', 'ops-sys-memory', 'ops-sys-db', 'ops-sys-redis', 'ops-sys-goroutines', 'ops-sys-jobs'])
     // the diagnosis list is nowhere in the document until the info mark is opened
     expect($('[data-test=ops-diagnosis]')).toBeNull()
-    // second row: concurrency, account switches, throughput; third: latency, error trend; the error distribution; then the alert events
-    const ids = ['ops-overview', 'ops-concurrency', 'ops-switch-trend', 'ops-throughput-trend', 'ops-latency', 'ops-error-trend', 'ops-error-dist', 'ops-alerts']
+    // second row: concurrency, throughput; third: account switches, the error trend, latency (three plots level); the error distribution; then the alert events
+    const ids = ['ops-overview', 'ops-concurrency', 'ops-throughput-trend', 'ops-switch-trend', 'ops-error-trend', 'ops-latency', 'ops-error-dist', 'ops-alerts']
     await waitFor(() => ids.every((id) => !!$(`[data-test=${id}]`)))
     const follows = ids.slice(1).map((id, i) => ($(`[data-test=${ids[i]}]`)!.compareDocumentPosition($(`[data-test=${id}]`)!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
     expect(follows).toEqual([true, true, true, true, true, true, true])
     // the alert events are the fourth block of the page: after the card and the two rows
     const blocks = [...$('[data-test=ops-overview]')!.parentElement!.children].map((c) => c.getAttribute('data-test') ?? ([...c.querySelectorAll('[data-test]')][0]?.getAttribute('data-test') ?? ''))
-    expect(blocks.filter((b) => ['ops-overview', 'ops-trends', 'ops-latency', 'ops-alerts'].includes(b))).toEqual(['ops-overview', 'ops-trends', 'ops-latency', 'ops-alerts'])
+    expect(blocks.filter((b) => ['ops-overview', 'ops-trends', 'ops-charts', 'ops-error-dist', 'ops-alerts'].includes(b))).toEqual(['ops-overview', 'ops-trends', 'ops-charts', 'ops-error-dist', 'ops-alerts'])
     expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-concurrency]'))).toBe(true)
-    expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-switch-trend]'))).toBe(true)
     expect($('[data-test=ops-trends]')!.contains($('[data-test=ops-throughput-trend]'))).toBe(true)
+    for (const id of ['ops-switch-trend', 'ops-error-trend', 'ops-latency']) expect($('[data-test=ops-charts]')!.contains($(`[data-test=${id}]`)), id).toBe(true)
   })
 
   it('the SLA and the rates colour against the thresholds the server holds: amber within 0.1 point above the minimum', async () => {
@@ -319,7 +325,11 @@ describe('运维监控: the trend charts', () => {
     const chart = $('[data-test=ops-throughput-trend]')!
     expect([...chart.querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['QPS', 'TPS'])
     // each axis has AIStack's ticks of its own: zero and four equal steps
-    const ticks = (side: string) => [...chart.querySelectorAll(`[data-test=chart-axis-${side}], [data-test=chart-tick-${side}]`)].map((e) => Number(e.textContent!.replace(/,/g, '')))
+    const ticks = (side: string) => [...chart.querySelectorAll(`[data-test=chart-axis-${side}], [data-test=chart-tick-${side}]`)].map((e) => {
+      // from a thousand up a tick is written short (1.2K)
+      const s = e.textContent!.replace(/,/g, '').trim()
+      return /K$/.test(s) ? Number(s.slice(0, -1)) * 1000 : /M$/.test(s) ? Number(s.slice(0, -1)) * 1e6 : Number(s)
+    })
     for (const side of ['left', 'right']) {
       const list = ticks(side)
       expect(list, side).toHaveLength(5)

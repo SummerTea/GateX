@@ -1,7 +1,11 @@
 <template>
   <!-- 平均上游切换趋势: the last five hours, whatever the page's window is -->
-  <OpsCard :title="`${t('ops.chart.switchTrend')} · ${t('ops.chart.switchWindow')}`" data-test="ops-switch-trend">
-    <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-switch-trend">{{ stale }}</span></template>
+  <OpsCard :title="t('ops.chart.switchTrend')" data-test="ops-switch-trend">
+    <template #action>
+      <span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-switch-trend">{{ stale }}</span>
+      <!-- Its own window, not the page's: said where the other cards say what is theirs. -->
+      <span v-else class="text-caption text-fg-muted" data-test="ops-switch-window">{{ t('ops.chart.switchWindow') }}</span>
+    </template>
     <GxSkeleton v-if="loading && !trend" :height="`${height}px`" />
     <PanelError v-else-if="error && !trend" :message="error" data-test="ops-switch-error" @retry="emit('retry')" />
     <GxEmpty v-else-if="empty" :style="{ height: `${height}px` }" data-test="ops-switch-empty">{{ t('ops.chart.emptyRequests') }}</GxEmpty>
@@ -21,7 +25,7 @@ import { bucketLabel } from './opsFilters'
 import OpsCard from './OpsCard.vue'
 
 /** 平均上游切换趋势: the upstream switches per request in each bucket of the last five hours (the throughput trend read, switch counts). */
-const props = withDefaults(defineProps<{ trend: OpsThroughputTrend | null; loading: boolean; error: string; stale: string; height?: number }>(), { height: 180 })
+const props = withDefaults(defineProps<{ trend: OpsThroughputTrend | null; loading: boolean; error: string; stale: string; height?: number }>(), { height: 160 })
 const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()
 

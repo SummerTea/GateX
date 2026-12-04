@@ -1,12 +1,12 @@
 <template>
   <GxEmpty v-if="empty" :style="{ height: `${height}px` }" data-test="chart-empty">{{ t('chart.noData') }}</GxEmpty>
 
-  <!-- Several series (recharts look of AIStack's dashboard): a centred dot legend, value ticks on both sides, dashed
-       grid, smooth lines, a tooltip card at the pointer. -->
+  <!-- Several series: a dot legend at the left under the card's title (the dot carries the colour, the name is plain
+       text), value ticks on both sides, dashed grid, smooth lines, a tooltip card at the pointer. -->
   <figure v-else-if="multi" class="relative m-0" data-test="chart-multi">
-    <ul class="mb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-caption" data-test="chart-legend">
-      <li v-for="(s, i) in series" :key="s.key" :class="['flex items-center gap-1', colour(s, i).text]" :data-test="`chart-legend-${s.key}`">
-        <span :class="['h-2.5 w-2.5 shrink-0 rounded-full', s.dashed ? 'border-2 border-current' : colour(s, i).bg]" aria-hidden="true"></span>
+    <ul class="mb-2 flex min-h-[16px] flex-wrap items-center gap-x-4 gap-y-1 text-caption text-fg-muted" data-test="chart-legend">
+      <li v-for="(s, i) in series" :key="s.key" class="flex items-center gap-1.5" :data-test="`chart-legend-${s.key}`">
+        <span :class="['h-2 w-2 shrink-0 rounded-full', colour(s, i).text, s.dashed ? 'border-2 border-current' : colour(s, i).bg]" aria-hidden="true"></span>
         <span>{{ s.label }}</span>
       </li>
     </ul>

@@ -1,7 +1,7 @@
 <template>
   <section class="gx-card min-w-0 p-4" :data-test="testId">
     <CardHeader :title="title" :subtitle="t('dash.trend.tokensSubtitle')" />
-    <GxSkeleton v-if="state.loading && !state.data" height="280px" />
+    <GxSkeleton v-if="state.loading && !state.data" height="268px" />
     <PanelError v-else-if="state.error" :message="state.error" :data-test="`${testId}-error`" @retry="emit('retry')" />
     <LineChart v-else :series="series" :height="220" :aria-label="title" :format-value="formatCompact" />
   </section>

@@ -7,21 +7,28 @@
     <!-- Right now, whatever the window: what usage_logs cannot show until the requests end. -->
     <LiveInflight :state="live.state" :model="model" :breakdown="!model" @retry="live.read" />
 
-    <DashFilterBar :range="range" :granularity="granularity" :busy="busy" @update:range="onRange" @update:granularity="(g) => (granularity = g)" @refresh="refresh" />
+    <!-- Above this line is "now"; everything below follows the window. The filters stay at the top of the content while it scrolls
+         (above the cards and their chart tooltips, below drawers and popovers); the line under them is the divide. -->
+    <div class="sticky top-0 z-20 -mx-5 border-b border-border bg-surface px-5 py-2" data-test="dash-filter-dock">
+      <DashFilterBar :range="range" :granularity="granularity" :busy="busy" @update:range="onRange" @update:granularity="(g) => (granularity = g)" @refresh="refresh" />
+    </div>
 
     <RangeMetrics :tokens="totals" :latency="summary" :previous="previous" @retry-tokens="loadModels" @retry-latency="loadSummary" />
 
-    <!-- AIStack: the four charts, two by two on a wide screen -->
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <ModelDistribution :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
-      <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
-      <TtftPrefillTrend :state="latView" @retry="loadLatTrend" />
-      <TokenTrend :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
-    </div>
+    <!-- The errors of the window come first under its figures; the usage charts stand between them and the ops charts (the slot). -->
+    <OpsPanels :range="range" :refresh-token="opsToken" :granularity="granularity" :model="model">
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <ModelDistribution class="xl:col-span-4" :state="models" :selected="model" :options="modelNames" @update:selected="(m) => (model = m)" @retry="loadModels" @open="openModel" />
+        <TokenTrend class="xl:col-span-8" :state="trendView" :title="t('dash.trend.tokens')" test-id="dash-token-trend" @retry="loadTrend" />
+      </div>
+      <!-- The two charts that carry the first-token time, side by side to be read against each other. -->
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <TtftPrefillTrend :state="latView" @retry="loadLatTrend" />
+        <TokenTtftTrend :state="trendView" :latency-error="latTrend.error" @retry="loadTrend" @retry-latency="loadLatTrend" />
+      </div>
+    </OpsPanels>
 
     <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" :page="rankPage" :page-size="RANK_PAGE" :total="rankTotal" @update:sort="(s) => (sort = s)" @update:page="(p) => ((rankPage = p), loadRanking())" @retry="loadRanking" @open="openUser" />
-
-    <OpsPanels :range="range" :refresh-token="opsToken" :granularity="granularity" :model="model" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>

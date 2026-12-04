@@ -1,6 +1,5 @@
 import { ERROR_CLASSES, type DashboardWindow, type ErrorClass, type ErrorClassCounts, type ErrorReasonStat, type ErrorSummary, type ErrorSummaryBucket } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
-import { SERIES_CLASSES } from '@/components/charts/scale'
 import { bucketLabel, defaultGranularity, spansDays, type Granularity } from '@/views/dashboard/dashboardRange'
 import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
@@ -10,24 +9,23 @@ import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
  */
 export const SLA_CLASSES: readonly ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client']
 
-const series = (i: number): string => SERIES_CLASSES[i].bg
-
 /**
  * Each class keeps its colour (a background class, the same in the legend, the share bar and the columns) whichever
- * others are present: the upstream's warm, the platform's red, the request's blue, the business limits light grey, a
- * stop inside a started stream light blue. A failure inside a started stream is dark grey (ink-700): the house tokens
- * have no hue left (no violet or indigo; the greens read as success), and the shared series palette stays as it is.
- * Provisional until the design's second pass.
+ * others are present. The colour says whose the error is and how bad: what failed is red (the platform's own the
+ * deepest, the upstream's the house red, a failure inside a started stream the light red: a failure all the same,
+ * never a neutral or a green, though it does not count against the SLA); what was held back by a limit is amber (the
+ * upstream's 429 light, its 529 dark); what the caller sent wrong is blue (a stop inside a started stream the light
+ * blue); the business limits, working as meant, are grey. No green anywhere: nothing here went well.
  */
 export const CLASS_BG: Record<ErrorClass, string> = {
-  upstream: series(3),
-  upstream_429: series(2),
-  upstream_529: series(6),
-  platform: series(7),
-  client: series(0),
-  business_limited: series(8),
-  stream_failed: 'bg-ink-700',
-  stream_blocked: series(4)
+  upstream: 'bg-danger-500',
+  upstream_429: 'bg-warning-400',
+  upstream_529: 'bg-warning-600',
+  platform: 'bg-danger-700',
+  client: 'bg-brand-500',
+  business_limited: 'bg-ink-400',
+  stream_failed: 'bg-danger-300',
+  stream_blocked: 'bg-brand-300'
 }
 
 export const isSla = (c: ErrorClass): boolean => SLA_CLASSES.includes(c)

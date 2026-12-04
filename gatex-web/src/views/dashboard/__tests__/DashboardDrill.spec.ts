@@ -6,7 +6,7 @@ import { routes } from '@/router/routes'
 import DashboardModelView from '../DashboardModelView.vue'
 import DashboardUserModelView from '../DashboardUserModelView.vue'
 import DashboardUserView from '../DashboardUserView.vue'
-import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, btn, captureRequests, click, mountView, pickOption, pickSegment, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
@@ -184,7 +184,7 @@ describe('model page', () => {
     expect(gx('latency-summary')[1].params).toMatchObject({ start_time: '2026-11-19T00:00', end_time: '2026-11-20T10:00' })
     expect(gx('models')[1].params).toMatchObject({ end_time: '2026-11-20T10:00' })
     expect(router.currentRoute.value.query).toMatchObject({ model: 'gpt-5', start: '2026-11-19T00:00', end: '2026-11-20T10:00', granularity: 'hour' })
-    await pickOption('dash-granularity', '按天')
+    await pickSegment('dash-granularity','按天')
     await waitFor(() => up('trend').length === 3)
     await ready()
     expect(up('trend')[2].params.granularity).toBe('day')
@@ -193,7 +193,7 @@ describe('model page', () => {
     expect(gx('models')).toHaveLength(2)
     expect(router.currentRoute.value.query.granularity).toBe('day')
     // back to hours: already read, nothing is sent
-    await pickOption('dash-granularity', '按小时')
+    await pickSegment('dash-granularity','按小时')
     await ready()
     expect(up('trend')).toHaveLength(3)
     expect(gx('latency-trend')).toHaveLength(3)

@@ -321,11 +321,11 @@ const ERROR_SHARE: Record<string, number> = { 'claude-sonnet-4-5': 0.6, 'gpt-5':
 
 /**
  * GET /gatex/admin/dashboard/error-summary (usage/error_summary.go): the errors of the window by class, by reason and
- * by hour or day, the same numbers for the same buckets whatever the window around them (each bucket's from its key);
- * every third hour is a bad one. Unavailable: null counts, empty lists.
+ * by minute, hour or day, the same numbers for the same buckets whatever the window around them (each bucket's from its
+ * key); every third hour is a bad one. Unavailable: null counts, empty lists.
  */
-export function errorSummary(start: number, end: number, zone: string, hourly: boolean, f: { model?: string; platform?: string; groupId?: number } = {}) {
-  const base = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), granularity: hourly ? 'hour' : 'day', errors: info() }
+export function errorSummary(start: number, end: number, zone: string, gran: Gran, f: { model?: string; platform?: string; groupId?: number } = {}) {
+  const base = { start: new Date(start).toISOString(), end: new Date(end).toISOString(), granularity: gran, errors: info() }
   if (!availableNow()) return { ...base, total: null, sla: null, classes: null, recovered: null, reasons: [], trend: [] }
   let share = 1
   if (f.model) share *= ERROR_SHARE[f.model] ?? 0
@@ -334,14 +334,16 @@ export function errorSummary(start: number, end: number, zone: string, hourly: b
   const classes = noClasses()
   const recovered = { total: 0, upstream: 0, upstream_429: 0, upstream_529: 0 }
   const reasons = new Map<string, { key: string; count: number; sla: number; codes: Set<number>; classes: ClassCounts }>()
-  const trend = bucketKeysOf(start, end, zone, hourly).map((key) => {
+  const trend = bucketKeysOf(start, end, zone, gran).map((key) => {
     const h = hashOf(key)
-    // a day is 24 hours of it; a bad hour fails five times as often
-    const hours = hourly ? 1 : 24
-    const bad = hourly ? h % 3 === 0 : true
+    // a day is 24 hours of it, a minute a sixtieth of its hour; a bad hour fails five times as often
+    const hours = gran === 'day' ? 24 : gran === 'hour' ? 1 : 1 / 60
+    const bad = gran === 'day' || hashOf(`${key.slice(0, 13)}:00`) % 3 === 0
+    // (a minute's share of an error is one now and then, by chance, not rounded away)
+    const count = (x: number, salt: number): number => (gran === 'minute' ? Math.floor(x + rnd(h, salt)) : Math.round(x))
     const b = { start: key, total: 0, classes: noClasses(), recovered: 0 }
     ERROR_RECIPE.forEach((r, j) => {
-      const n = Math.round(r.rate * hours * (bad ? 2.5 : 0.5) * share * (0.4 + rnd(h, j + 1)))
+      const n = count(r.rate * hours * (bad ? 2.5 : 0.5) * share * (0.4 + rnd(h, j + 1)), 60 + j)
       if (n <= 0) return
       b.classes[r.cls] += n
       classes[r.cls] += n
@@ -354,7 +356,7 @@ export function errorSummary(start: number, end: number, zone: string, hourly: b
       reasons.set(r.reason, acc)
     })
     b.total = sumOf(b.classes)
-    const rec = [502, 429, 529].map((code, j) => ({ code, n: Math.round(hours * share * (bad ? 1.5 : 0.3) * rnd(h, 40 + j) * (code === 502 ? 2 : 1)) }))
+    const rec = [502, 429, 529].map((code, j) => ({ code, n: count(hours * share * (bad ? 1.5 : 0.3) * rnd(h, 40 + j) * (code === 502 ? 2 : 1), 90 + j) }))
     for (const { code, n } of rec) {
       b.recovered += n
       recovered.total += n

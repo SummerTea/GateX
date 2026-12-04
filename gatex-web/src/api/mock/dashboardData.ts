@@ -372,11 +372,9 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     },
     'GET /gatex/admin/dashboard/error-summary': (c) => {
       const { start, end, zone } = gatexWindow(c)
-      const gran = String(q(c).granularity ?? '') || 'day'
-      if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
-      if (gran === 'hour' && end - start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+      const gran = granularityOf(c, { start, end })
       const groupId = Number(q(c).group_id ?? 0)
-      return errorSummary(start, end, zone, gran === 'hour', { model: String(q(c).model ?? '').trim(), platform: String(q(c).platform ?? '').trim().toLowerCase(), groupId: groupId > 0 ? groupId : undefined })
+      return errorSummary(start, end, zone, gran, { model: String(q(c).model ?? '').trim(), platform: String(q(c).platform ?? '').trim().toLowerCase(), groupId: groupId > 0 ? groupId : undefined })
     },
 
     'GET /gatex/admin/dashboard/users-ranking': (c) => {

@@ -108,7 +108,7 @@ describe('仪表盘 · 运维面板', () => {
   it('the errors of the window: the total, what counts against the SLA and what does not, by class; the server\'s figures', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
     const zone = getZone()
-    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false)
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, 'day')
     expect(text('[data-test=ops-error-total]')).toBe(formatNumber(want.total!))
     expect(text('[data-test=ops-error-sla]')).toBe(formatNumber(want.sla!))
     expect(text('[data-test=ops-error-not-sla]')).toBe(formatNumber(want.total! - want.sla!))
@@ -132,7 +132,7 @@ describe('仪表盘 · 运维面板', () => {
   it('the reasons: a plain name and what it means, the count, share, codes and classes; the rest is 其他（HTTP …）', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
     const zone = getZone()
-    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false)
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, 'day')
     const rows = $$('[data-test=ops-error-reason]')
     expect(rows.map((r) => r.getAttribute('data-reason'))).toEqual(want.reasons.map((r) => r.key))
     const row = (key: string) => rows.find((r) => r.getAttribute('data-reason') === key)!
@@ -160,7 +160,7 @@ describe('仪表盘 · 运维面板', () => {
   })
 
   it('a reason the page does not know is 其他 with its codes, or 其他 alone without one', async () => {
-    const summary = errorSummary(wallToMs(2026, 11, 20, 0, 0, getZone()), wallToMs(2026, 11, 21, 0, 0, getZone()), getZone(), false)
+    const summary = errorSummary(wallToMs(2026, 11, 20, 0, 0, getZone()), wallToMs(2026, 11, 21, 0, 0, getZone()), getZone(), 'day')
     const classes = { upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 1, business_limited: 0, stream_failed: 0, stream_blocked: 0 }
     const other = (key: string, codes: number[]) => ({ key, count: 1, sla: 1, codes, classes })
     const data = { ...summary, reasons: [other('brand_new', [418, 451]), other('another', [])] }
@@ -171,7 +171,7 @@ describe('仪表盘 · 运维面板', () => {
     expect(names).toEqual(['其他（HTTP 418、451）', '其他'])
   })
 
-  it('a column a day of the server, or an hour: the request carries the granularity and the server\'s zone', async () => {
+  it('a column a day of the server, an hour or a minute: the request carries the granularity and the server\'s zone', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
     expect(ops('error-summary')).toHaveLength(1)
     expect(ops('error-summary')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-23T00:00', granularity: 'day' })
@@ -189,6 +189,14 @@ describe('仪表盘 · 运维面板', () => {
     expect(bucketTitles()[23]).toMatch(/^2026-11-20 23:00: \d/)
     // the axis is labelled like every trend of the dashboard (bucketLabel)
     expect(text('[data-test=ops-error-axis]')).toContain(bucketLabel('2026-11-20 00:00'))
+
+    cap.stop()
+    cleanup()
+    await mount('/platform/dashboard?start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=minute')
+    expect(ops('error-summary')[0].params).toMatchObject({ start_time: '2026-11-20T09:00', end_time: '2026-11-20T10:00', granularity: 'minute' })
+    expect(bucketTitles()).toHaveLength(60)
+    expect(bucketTitles()[0]).toMatch(/^2026-11-20 09:00: \d/)
+    expect(bucketTitles()[59]).toMatch(/^2026-11-20 09:59: \d/)
   })
 
   it('the error chart follows the page\'s granularity: switched, it is read again in the new buckets', async () => {
@@ -207,7 +215,7 @@ describe('仪表盘 · 运维面板', () => {
     expect(ops('error-summary')[0].params).toMatchObject({ model: 'gpt-5' })
     expect(text('[data-test=ops-error-scope]')).toBe('gpt-5')
     const zone = getZone()
-    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, false, { model: 'gpt-5' })
+    const want = errorSummary(wallToMs(2026, 11, 20, 0, 0, zone), wallToMs(2026, 11, 23, 0, 0, zone), zone, 'day', { model: 'gpt-5' })
     expect(text('[data-test=ops-error-total]')).toBe(formatNumber(want.total!))
   })
 

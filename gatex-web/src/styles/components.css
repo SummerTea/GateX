@@ -732,6 +732,13 @@ input[type='radio'].gx-radio:disabled {
   border-bottom-color: var(--tabs-ink-bar);
   text-shadow: 0 0 0.25px currentcolor;
 }
+/* antd Tabs size="small"（horizontalItemPaddingSM 8px 0）：卡片里的页签 */
+.gx-tabs-sm {
+  gap: 24px;
+}
+.gx-tabs-sm > .gx-tab {
+  padding: 8px 0;
+}
 
 /* ===== 卡片（AIStack .card + CardHeader） ===== */
 .gx-card {

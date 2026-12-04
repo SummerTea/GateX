@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import { $, $$, cleanup, mountReal } from '@/components/base/__tests__/real'
-import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency } from '@/api/dashboardAdmin'
+import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency, LiveModel, LiveRequest } from '@/api/dashboardAdmin'
 import type { Loaded } from '@/views/platform/ops/loaded'
 import LiveInflight from '../parts/LiveInflight.vue'
 
@@ -74,7 +74,9 @@ describe('实时在途: the verdict beside the title', () => {
       expect($(`[data-test=live-${k}] [data-test=live-value]`)!.className, k).toContain('text-fg-muted')
     }
     expect(value('oldest-silent')).toBe('—')
-    expect($('[data-test=live-client-gone]')).toBeNull()
+    // every row is there, a nought stepped back: a row that came and went would move the page
+    expect(value('client-gone')).toBe('0')
+    expect($('[data-test=live-client-gone] [data-test=live-value]')!.className).toContain('text-fg-muted')
     expect($('[data-test=live-models]')).toBeNull()
     expect($('[data-test=live-oldest]')).toBeNull()
     expect($('[data-test=live-stale]')).toBeNull()
@@ -135,27 +137,61 @@ describe('实时在途: what is shown is not the whole truth', () => {
     expect($('[data-test=live-error]')).toBeNull()
   })
 
-  it('nothing to show and the read failed: the error with a retry, no verdict', () => {
+  it('nothing to show and the read failed: the error with a retry, no verdict, over an unseen body that holds the place', () => {
     const w = mount(null, 'network down')
     expect($('[data-test=live-error]')).not.toBeNull()
     expect($('[data-test=live-health]')).toBeNull()
-    expect($('[data-test=live-counts]')).toBeNull()
+    // the body is laid out (the frame keeps the height of a read) but not shown, nor reachable
+    const body = $('[data-test=live-body]')!
+    expect(body.getAttribute('data-ghost')).toBe('true')
+    const hidden = [...body.querySelectorAll('[inert]')]
+    expect(hidden.length).toBe(2)
+    for (const h of hidden) {
+      expect(h.className).toContain('invisible')
+      expect(h.getAttribute('aria-hidden')).toBe('true')
+    }
+    expect(hidden.some((h) => h.contains($('[data-test=live-counts]')))).toBe(true)
+    expect(hidden.some((h) => h.contains($('[data-test=live-tabs]')))).toBe(true)
+    expect($('[data-test=live] .gx-skeleton')).toBeNull()
     ;($('[data-test=live-error] button') as HTMLButtonElement).click()
     expect(w.emitted('retry')).toHaveLength(1)
   })
 
-  it('only the answering instance was read: the scope and a warning say so', () => {
-    mount(dash({ scope: 'local', instances: 1, warning: 'redis unavailable', totals: counts({ in_flight: 1, streaming: 1 }) }))
-    expect(text('[data-test=live-scope]')).toBe('仅本实例')
-    expect(text('[data-test=live-warning]')).toContain('其他实例')
-    expect($('[data-test=live-unpublished]')).toBeNull()
+  it('nothing to show yet: the skeleton over the same unseen body', () => {
+    mount(null)
+    expect($('[data-test=live-body]')!.getAttribute('data-ghost')).toBe('true')
+    expect($$('[data-test=live] .gx-skeleton').length).toBe(2)
+    expect($('[data-test=live-error]')).toBeNull()
+    cleanup()
+    // a read: the body is the read's, nothing hidden
+    mount(dash())
+    expect($('[data-test=live-body]')!.hasAttribute('data-ghost')).toBe(false)
+    expect($$('[data-test=live-body] [inert], [data-test=live-body] .invisible').length).toBe(0)
+    expect($('[data-test=live] .gx-skeleton')).toBeNull()
   })
 
-  it('requests beyond what the instances publish are said, with their number', () => {
+  /** The tag in the title row and its hover text; never a line of its own (it came and went with the reads). */
+  const note = (key: string) => {
+    const el = $(`[data-test=live-${key}]`)!
+    expect(el.closest('header'), key).not.toBeNull()
+    expect(el.classList.contains('gx-tag'), key).toBe(true)
+    return { text: text(`[data-test=live-${key}]`), title: el.getAttribute('title') }
+  }
+
+  it('only the answering instance was read: the scope and a tag say so, the sentence in its title', () => {
+    mount(dash({ scope: 'local', instances: 1, warning: 'redis unavailable', totals: counts({ in_flight: 1, streaming: 1 }) }))
+    expect(text('[data-test=live-scope]')).toBe('仅本实例')
+    expect(note('warning')).toEqual({ text: '其他实例读不到', title: '其他实例的在途请求暂时读不到（Redis 不可用），这里只是应答本次请求的实例的数字。' })
+    expect($('[data-test=live-unpublished]')).toBeNull()
+    expect($('[data-test=live] .gx-alert')).toBeNull()
+  })
+
+  it('requests beyond what the instances publish are said in a tag, with their number', () => {
     mount(dash({ unpublished: 1234, totals: counts({ in_flight: 1, streaming: 1 }) }))
     expect(text('[data-test=live-scope]')).toBe('集群 · 2 个实例')
-    expect(text('[data-test=live-unpublished]')).toContain('1,234')
+    expect(note('unpublished')).toEqual({ text: '1,234 个未列入', title: '另有 1,234 个在途请求超出了实例的发布上限，没有列入（总数已计入实例自身）。' })
     expect($('[data-test=live-warning]')).toBeNull()
+    expect($('[data-test=live] .gx-alert')).toBeNull()
   })
 
   it('the finished requests could not be read: the in-flight figures stand, the table gives way to an error', () => {
@@ -165,6 +201,90 @@ describe('实时在途: what is shown is not the whole truth', () => {
     expect($('[data-test=live-latency-ttft]')).toBeNull()
     expect($('[data-test=live-latency-note-toggle]')).toBeNull()
     expect(value('in-flight')).toBe('2')
+  })
+})
+
+describe('实时在途: one box for per model and the longest-running requests', () => {
+  const req = (i: number, phase: LiveRequest['phase'] = 'streaming'): LiveRequest => ({
+    instance: 'gatex-0',
+    model: 'm',
+    path: '/v1/messages',
+    stream: true,
+    account_id: 1,
+    account_name: 'a',
+    api_key_id: 1,
+    api_key_name: 'k',
+    user_id: 1,
+    phase,
+    started_at_ms: 0,
+    age_ms: 1000 * (30 - i),
+    ttft_ms: 500,
+    since_output_ms: phase === 'stalled' ? 90_000 : 100,
+    output_frames: 10,
+    client_gone: false
+  })
+  const model = (name: string, n: number): LiveModel => ({ model: name, counts: counts({ in_flight: n, streaming: n }), accounts: [{ account_id: 1, name: 'a', platform: 'anthropic', deleted: false, concurrency: n, counts: counts({ in_flight: n, streaming: n }) }] })
+  const tabs = () => $$('[data-test=live-tabs] [role=tab]').map((b) => ({ key: b.getAttribute('data-test'), selected: b.getAttribute('aria-selected') }))
+  const box = () => $('[role=tabpanel]')!
+
+  it('no rows: the box keeps its height and says so in its middle, under either tab', async () => {
+    mount(dash())
+    expect(tabs()).toEqual([
+      { key: 'live-tab-models', selected: 'true' },
+      { key: 'live-tab-oldest', selected: 'false' }
+    ])
+    expect(box().className).toContain('h-[304px]')
+    expect(text('[data-test=live-detail-empty]')).toBe('当前没有在途请求')
+    expect(box().contains($('[data-test=live-detail-empty]'))).toBe(true)
+    ;($('[data-test=live-tab-oldest]') as HTMLButtonElement).click()
+    await nextTick()
+    expect(box().className).toContain('h-[304px]')
+    expect(text('[data-test=live-detail-empty]')).toBe('当前没有在途请求')
+    expect(text('[data-test=live-oldest-count]')).toBe('0')
+  })
+
+  it('rows: the table scrolls inside the box under its sticky heading; the tab is the reader\'s', async () => {
+    mount(dash({ totals: counts({ in_flight: 30, streaming: 30 }), models: [model('m', 20), model('n', 10)], oldest: Array.from({ length: 30 }, (_, i) => req(i)) }))
+    expect(box().className).toMatch(/h-\[304px\].*overflow-auto|overflow-auto.*h-\[304px\]/)
+    expect($('[data-test=live-models]')!.className).toContain('gx-table-sticky')
+    expect($$('[data-test=live-model-row]').length).toBe(2)
+    expect($('[data-test=live-detail-empty]')).toBeNull()
+    ;($('[data-test=live-tab-oldest]') as HTMLButtonElement).click()
+    await nextTick()
+    expect($$('[data-test=live-oldest-row]').length).toBe(30)
+    expect($('[data-test=live-oldest]')!.className).toContain('gx-table-sticky')
+    expect($('[data-test=live-models]')).toBeNull()
+    expect(box().getAttribute('aria-labelledby')).toBe($('[data-test=live-tab-oldest]')!.id)
+    // from the keyboard: back to the first tab
+    $('[data-test=live-tabs]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    await nextTick()
+    expect(tabs()[0].selected).toBe('true')
+  })
+
+  it('a stuck request colours the count of the longest-running ones, and does not switch to them', async () => {
+    const quiet = dash({ totals: counts({ in_flight: 2, streaming: 2 }), models: [model('m', 2)], oldest: [req(0), req(1)] })
+    const w = mount(quiet)
+    expect(text('[data-test=live-oldest-count]')).toBe('2')
+    expect($('[data-test=live-oldest-count]')!.className).not.toContain('text-danger-500')
+    // the next read: something is stuck
+    await w.setProps({ state: state(dash({ totals: counts({ in_flight: 2, streaming: 1, stalled: 1, silent: 1 }), models: [model('m', 2)], oldest: [req(0, 'stalled'), req(1)] })) })
+    expect($('[data-test=live]')!.getAttribute('data-tone')).toBe('bad')
+    expect(tabs()[0]).toEqual({ key: 'live-tab-models', selected: 'true' })
+    expect($('[data-test=live-models]')).not.toBeNull()
+    expect($('[data-test=live-oldest-count]')!.className).toContain('text-danger-500')
+    // the reader's choice stands across the reads, stuck or not
+    ;($('[data-test=live-tab-oldest]') as HTMLButtonElement).click()
+    await nextTick()
+    await w.setProps({ state: state(quiet) })
+    expect(tabs()[1].selected).toBe('true')
+    expect($('[data-test=live-oldest-count]')!.className).not.toContain('text-danger-500')
+  })
+
+  it('without the per-model table (a page of one model): the longest-running requests alone, in a box of the same height', () => {
+    mountReal(LiveInflight, { props: { state: state(dash({ oldest: [req(0)] })), model: 'm' } })
+    expect(tabs()).toEqual([{ key: 'live-tab-oldest', selected: 'true' }])
+    expect(box().className).toContain('h-[304px]')
+    expect($$('[data-test=live-oldest-row]').length).toBe(1)
   })
 })
 

@@ -216,10 +216,13 @@ describe('南向 Provider 分布: the block', () => {
     expect(row('anthropic-legacy').querySelector('[data-test=south-upstream]')).toBeNull()
   })
 
-  it('the columns, in AIStack\'s order', async () => {
+  it('the columns: the four the percentile changes right after the success rate (in sight at 1280px), each naming the percentile', async () => {
     await mount()
     const heads = $$('[data-test=dash-south-table] thead th').map((h) => h.textContent!.trim())
-    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '在途 · 停滞', '成功率', '输入', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', '样本覆盖', 'TTFT', 'TPOT', '输出速率', '请求耗时', '费用'])
+    expect(heads).toEqual(['模型供应商', '时间条', '请求数', '在途 · 停滞', '成功率', 'TTFT P50', 'TPOT P50', '输出速率 P50', '请求耗时 P50', '输入', '输出', '合计', 'Token 占比', '缓存命中率', 'ISL / OSL', '样本覆盖', '费用'])
+    // the cells follow their headings
+    const keys = [...row('anthropic-main').querySelectorAll('td[data-test^=south-]')].map((c) => c.getAttribute('data-test'))
+    expect(keys).toEqual(['south-requests', 'south-live', 'south-success', 'south-ttft', 'south-tpot', 'south-rate', 'south-duration', 'south-input', 'south-output', 'south-total', 'south-share', 'south-cache', 'south-islosl', 'south-coverage', 'south-cost'])
     const main = row('anthropic-main')
     expect(cell(main, 'share')).toMatch(/^\d+\.\d%$/)
     expect(cell(main, 'cost')).toMatch(/^\$/)
@@ -272,6 +275,31 @@ describe('南向 Provider 分布: the percentile', () => {
       await flushPromises()
     }
     expect(cap.calls.length).toBe(calls)
+  })
+
+  it('P99: the four headings say P99 and every one of their cells changes; the other headings stay', async () => {
+    await mount('/platform/dashboard?start=2026-11-01T00:00&end=2026-11-30T00:00&granularity=day')
+    const KEYS = ['ttft', 'tpot', 'rate', 'duration']
+    const heads = () => $$('[data-test=dash-south-table] thead th').map((h) => h.textContent!.trim())
+    const cells = (k: string) => $$(`[data-test=south-${k}]`).map((c) => c.textContent!.trim())
+    const before = Object.fromEntries(KEYS.map((k) => [k, cells(k)]))
+    const others = heads().filter((h) => !/ P\d\d$/.test(h))
+    click($('[data-test=dash-south-percentile] [data-value=p99]'))
+    await flushPromises()
+    expect(heads().slice(5, 9)).toEqual(['TTFT P99', 'TPOT P99', '输出速率 P99', '请求耗时 P99'])
+    expect(heads().filter((h) => / P\d\d$/.test(h))).toHaveLength(4)
+    expect(heads().filter((h) => !/ P\d\d$/.test(h))).toEqual(others)
+    for (const k of KEYS) {
+      const after = cells(k)
+      expect(after, k).toHaveLength(before[k].length)
+      // a row with samples shows another figure; a row without any stays a dash
+      after.forEach((v, i) => (before[k][i] === '—' ? expect(v, `${k} ${i}`).toBe('—') : expect(v, `${k} ${i}`).not.toBe(before[k][i])))
+      expect(after.some((v) => v !== '—'), k).toBe(true)
+    }
+    // the drawer follows the switch: the P99 column is the current one
+    click(row('anthropic-backup'))
+    await waitFor(() => !!$('[data-test=provider-percentiles] th[data-selected=true]'))
+    expect($('[data-test=provider-percentiles] th[data-selected=true]')!.textContent!.trim()).toBe('P99')
   })
 
   it('five percentiles: P50 P75 P90 P95 P99', async () => {

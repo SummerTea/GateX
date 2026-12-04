@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { clearMockFaults, setMockFault } from '@/api/mock'
+import { setMockFlags } from '@/api/mock/adminData'
 import type { LatencyStats, LiveCounts, LiveLatency } from '@/api/dashboardAdmin'
 import { ageText, coverageText, LIVE_PHASES, liftText, liveHealth, livePhases, liveTone, p99Lift, pairText } from '../liveMetrics'
+import DashboardModelView from '../DashboardModelView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import OpsView from '../../platform/OpsView.vue'
 import { $, $$, captureRequests, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
@@ -17,6 +19,8 @@ const text = (sel: string, root: ParentNode = document) => (root.querySelector(s
 /** The figure of one count of the live block (`in-flight`, a phase, `silent`…). */
 const value = (key: string) => text(`[data-test=live-${key}] [data-test=live-value]`)
 const live = () => cap.where('GET', '/gatex/admin/dashboard/live')
+/** The block shows a read (before one, or when the first failed, an unseen body holds its place: `data-ghost`). */
+const shown = () => !!$('[data-test=live-body]:not([data-ghost])')
 const WIN = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day'
 
 const counts = (over: Partial<LiveCounts>): LiveCounts => ({
@@ -122,11 +126,11 @@ describe('实时在途: the helpers', () => {
   })
 })
 
-describe('实时在途 on the platform dashboard', () => {
-  async function mount(url = WIN) {
+describe('实时在途 on 运维监控 (the one page with the block)', () => {
+  async function mount() {
     cap = captureRequests()
-    await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, url)
-    await waitFor(() => !!$('[data-test=live-counts]'))
+    await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops')
+    await waitFor(shown)
     await flushPromises()
   }
 
@@ -135,6 +139,8 @@ describe('实时在途 on the platform dashboard', () => {
     expect(live().length).toBeGreaterThan(0)
     expect(live()[0].params.start_time).toBeUndefined()
     expect(live()[0].params.model).toBeUndefined()
+    // the block shows the last minutes' latency: the read asks for it
+    expect(live()[0].params.latency).toBeUndefined()
     expect(text('[data-test=live-scope]')).toBe('集群 · 2 个实例')
     // The mock scene: 39 in flight, 4 stalled after output, 3 waiting for a slot.
     expect(value('in-flight')).toBe('39')
@@ -157,8 +163,12 @@ describe('实时在途 on the platform dashboard', () => {
     // Without a model filter: per model and account, the backlogged account named.
     expect($$('[data-test=live-model-row]').length).toBe(2)
     expect($$('[data-test=live-account-row]').some((r) => r.textContent!.includes('anthropic-backup'))).toBe(true)
-    // The longest-running requests, opened because something is stuck.
-    expect(($('[data-test=live-oldest]') as HTMLDetailsElement).open).toBe(true)
+    // The longest-running requests: their count in red (something is stuck), one click away; the per-model tab stays.
+    expect($('[data-test=live-tab-models]')!.getAttribute('aria-selected')).toBe('true')
+    expect(text('[data-test=live-oldest-count]')).toBe('20')
+    expect($('[data-test=live-oldest-count]')!.className).toContain('text-danger-500')
+    ;($('[data-test=live-tab-oldest]') as HTMLButtonElement).click()
+    await flushPromises()
     expect($$('[data-test=live-oldest-row]').length).toBe(20)
   })
 
@@ -172,17 +182,42 @@ describe('实时在途 on the platform dashboard', () => {
     expect(text('[data-test=live-latency-note]')).toContain('尚无首 Token')
   })
 
-  it('a model filter narrows the read and drops the per-model table', async () => {
-    await mount(`${WIN}&model=gpt-5`)
-    expect(live().at(-1)!.params.model).toBe('gpt-5')
-    expect(value('in-flight')).toBe('7')
-    expect($('[data-test=live-models]')).toBeNull()
-    expect(text('[data-test=live-model]')).toBe('gpt-5')
+  it('a failed read says so where it would show; the rest of the page stands', async () => {
+    cap = captureRequests()
+    await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', status: 500 }))
+    await waitFor(() => !!$('[data-test=live-error]'))
+    expect(shown()).toBe(false)
+    expect($('[data-test=live-health]')).toBeNull()
+    await waitFor(() => !!$('[data-test=ops-throughput]'))
   })
 
-  it('the south table shows each account\'s requests in flight now, a backlog in red', async () => {
-    await mount()
-    await waitFor(() => $$('[data-test=south-live]').some((c) => c.textContent!.trim() !== '—'))
+  it('ops monitoring switched off: the block is there all the same, under the notice, and no ops endpoint is asked', async () => {
+    cap = captureRequests()
+    await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops', async () => setMockFlags({ ops_monitoring_enabled: false }))
+    await waitFor(() => !!$('[data-test=ops-disabled]') && shown())
+    await flushPromises()
+    expect(value('in-flight')).toBe('39')
+    expect($('[data-test=live-models]')).not.toBeNull()
+    // below the notice, in the page's order
+    expect($('[data-test=ops-disabled]')!.compareDocumentPosition($('[data-test=live]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cap.where('GET', '/admin/ops/')).toHaveLength(0)
+    expect($('[data-test=ops-overview]')).toBeNull()
+  })
+})
+
+describe('the dashboards: no 实时在途 block, the south table still counts what is in flight', () => {
+  const southLive = () => $$('[data-test=south-live]').map((c) => c.textContent!.trim())
+  const filled = () => southLive().some((c) => c !== '—')
+
+  it('全平台: no block; the read asks for the in-flight requests alone (latency=0) and the south column has them, a backlog in red', async () => {
+    cap = captureRequests()
+    await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, WIN)
+    await waitFor(filled)
+    await flushPromises()
+    expect($('[data-test=live]')).toBeNull()
+    expect(live().length).toBeGreaterThan(0)
+    expect(live().every((c) => c.params.latency === 0)).toBe(true)
+    expect(live()[0].params.model).toBeUndefined()
     const row = (name: string) => $$('[data-test=south-row]').find((r) => r.querySelector('[data-test=south-name]')!.textContent === name)!
     const cell = (name: string) => row(name).querySelector('[data-test=south-live] span')!
     expect(cell('anthropic-backup').textContent!.trim()).toBe('13 · 13')
@@ -191,22 +226,32 @@ describe('实时在途 on the platform dashboard', () => {
     expect(row('anthropic-main').querySelector('[data-test=south-coverage]')!.textContent).toMatch(/TPOT \d+\/\d+/)
   })
 
-  it('a failed read says so where it would show; the rest of the page stands', async () => {
+  it('全平台 with a model filter: the read is of that model, still without the latency', async () => {
+    cap = captureRequests()
+    await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, `${WIN}&model=gpt-5`)
+    await waitFor(() => live().some((c) => c.params.model === 'gpt-5'))
+    await flushPromises()
+    expect($('[data-test=live]')).toBeNull()
+    expect(live().at(-1)!.params).toMatchObject({ model: 'gpt-5', latency: 0 })
+  })
+
+  it('模型详情: no block; the model\'s in-flight requests in the south column', async () => {
+    cap = captureRequests()
+    await mountView(DashboardModelView, '/platform/dashboard/models', 'admin@gatex.dev', 0, '/platform/dashboard/models?model=claude-sonnet-4-5&start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day')
+    await waitFor(filled)
+    await flushPromises()
+    expect($('[data-test=live]')).toBeNull()
+    expect(live().length).toBeGreaterThan(0)
+    expect(live().every((c) => c.params.model === 'claude-sonnet-4-5' && c.params.latency === 0)).toBe(true)
+  })
+
+  it('a failed read leaves the south column at dashes and the page as it is: no error box of a block that is not there', async () => {
     cap = captureRequests()
     await mountView(PlatformDashboardView, '/platform/dashboard', 'admin@gatex.dev', 0, WIN, async () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', status: 500 }))
-    await waitFor(() => !!$('[data-test=live-error]'))
-    expect($('[data-test=live-counts]')).toBeNull()
-    await waitFor(() => !!$('[data-test=dash-south]'))
-  })
-})
-
-describe('实时在途 on 运维监控', () => {
-  it('shows the in-flight block of every model once the switch is known to be on', async () => {
-    cap = captureRequests()
-    await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, '/platform/ops')
-    await waitFor(() => !!$('[data-test=live-counts]'))
-    expect(live()[0].params.model).toBeUndefined()
-    expect(value('in-flight')).toBe('39')
-    expect($('[data-test=live-models]')).not.toBeNull()
+    await waitFor(() => $$('[data-test=south-row]').length > 0 && live().length > 0)
+    await flushPromises()
+    expect($('[data-test=live]')).toBeNull()
+    expect($('[data-test=live-error]')).toBeNull()
+    expect(southLive().every((c) => c === '—')).toBe(true)
   })
 })

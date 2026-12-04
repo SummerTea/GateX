@@ -186,7 +186,20 @@ func TestAliasWriteOnAModelServedOnItsPublishedVersion(t *testing.T) {
 	n := e.create("gpt-new", src(3, "gpt-new"))
 	_, err = e.svc.Publish(e.ctx, 8, n.ID, n.RowVersion)
 	require.ErrorIs(t, err, catalog.ErrReconcileFailed)
-	_, err = e.svc.CreateAliases(e.ctx, 8, n.ID, []string{"New-Old"})
+	created, err := e.svc.CreateAliases(e.ctx, 8, n.ID, []string{"New-Old"})
+	require.ErrorIs(t, err, catalog.ErrReconcileFailed)
+	require.NotContains(t, e.up.routeMap(gid), "New-Old")
+
+	// The alias moves to the served model: in effect, whatever the old
+	// model's own failure (correctness re-review N3).
+	require.Len(t, created, 1)
+	moved, err := e.svc.UpdateAlias(e.ctx, 8, created[0].ID, created[0].RowVersion, m.ID)
+	require.NoError(t, err, "gpt-new's own failure is not this write's")
+	require.Equal(t, m.ID, moved.ModelID)
+	require.Equal(t, "openai", e.up.routeMap(gid)["New-Old"])
+	require.NotEmpty(t, e.get(n.ID).LastPublishError, "it shows on gpt-new")
+	// And back: now the model it names is the one not served.
+	_, err = e.svc.UpdateAlias(e.ctx, 8, moved.ID, moved.RowVersion, n.ID)
 	require.ErrorIs(t, err, catalog.ErrReconcileFailed)
 	require.NotContains(t, e.up.routeMap(gid), "New-Old")
 }

@@ -408,7 +408,9 @@ func (s *Service) UpdateAlias(ctx context.Context, actorMemberID, id, rowVersion
 	if err != nil {
 		return nil, err
 	}
-	rerr := s.afterAliasWrite(ctx, live, modelID, cur.ModelID)
+	// Judged by the model the alias now names only: the old model's own
+	// failure (a queued version, a source) is the old model's, shown on it.
+	rerr := s.afterAliasWrite(ctx, live, modelID)
 	out, err := s.GetAlias(ctx, id)
 	if err != nil {
 		return nil, err
@@ -454,15 +456,17 @@ func (s *Service) DeleteAlias(ctx context.Context, id, rowVersion int64) error {
 }
 
 // afterAliasWrite tells the member grants snapshot and, when a served model's
-// names changed, reconciles. Another model's failure is not this write's, nor
-// a model's own failure while it is still served: a queued version that could
-// not be applied falls back to the published one, which carries the model's
-// aliases, so the write is in effect (the failure shows on the model).
+// names changed, reconciles. The write is judged by one model, the one whose
+// names it changed (for a moved alias, the model it now names): any other
+// model's failure is not this write's, nor that model's own failure while it
+// is still served: a queued version that could not be applied falls back to
+// the published one, which carries the model's aliases, so the write is in
+// effect (the failure shows on the model).
 // The snapshot hears of the write first, on every instance, as with SetAccess:
 // an alias that moved is withheld from everybody at once (its applied route
 // still names the old model) instead of after the slower, fallible
 // reconciliation.
-func (s *Service) afterAliasWrite(ctx context.Context, live bool, models ...int64) error {
+func (s *Service) afterAliasWrite(ctx context.Context, live bool, model int64) error {
 	s.notifyChange(ctx)
 	if !live || s.up == nil {
 		return nil
@@ -470,18 +474,16 @@ func (s *Service) afterAliasWrite(ctx context.Context, live bool, models ...int6
 	_, rerr := s.Reconcile(ctx) // notifies the snapshot again
 	var mf *ModelFailures
 	if errors.As(rerr, &mf) {
-		for _, id := range models {
-			e, ok := mf.Errs[id]
-			if !ok {
-				continue
-			}
-			served, err := s.appliedServes(ctx, id)
-			if err != nil {
-				return err
-			}
-			if !served {
-				return fmt.Errorf("%w: %w", ErrReconcileFailed, e)
-			}
+		e, ok := mf.Errs[model]
+		if !ok {
+			return nil
+		}
+		served, err := s.appliedServes(ctx, model)
+		if err != nil {
+			return err
+		}
+		if !served {
+			return fmt.Errorf("%w: %w", ErrReconcileFailed, e)
 		}
 		return nil
 	}

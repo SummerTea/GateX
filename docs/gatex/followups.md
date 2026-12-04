@@ -502,3 +502,20 @@ gatex:
 
 - 「团队」下新增「模型授权」（`/team/model-grants`，团队管理员和平台管理员）：选模型（只列自己可转授的 access=granted 模型），看范围内的持有人，按范围搜索成员添加、确认后移除。
 - 「模型目录」（`/platform/models`）access=granted 的行多一个「授权成员」操作，跳到该页并选中该模型（`?model=<id>`）。
+
+## 2026-12-04 模型目录映射（兼容名称）
+
+设计见 `models-catalog-design.md` §2a。
+
+### 部署清单
+
+- 变体规则收紧了：两个在服务中的模型，名字（编码和映射名）互为变体时，只要不是都对所有人开放就算冲突（以前只查 granted 对 all）。升级后的第一次对账会把冲突里授权的一方剔出网关，两方都是授权时两方都剔除，`last_publish_error` 写明另一方的名字（模型目录行内和「并发 / 排队」卡片来源的「未生效」提示里可见）。
+- 部署前对要升级的库跑一次只读扫描（一个只读事务，只有 SELECT；0024 迁移前的库也能跑，那时没有映射名）。通过表示第一次对账不会剔除任何模型；失败会列出每一对冲突和会被剔除的模型：
+
+  ```
+  cd backend
+  GATEX_SCAN_DATABASE_URL='postgres://USER:PASSWORD@HOST:PORT/DBNAME?sslmode=disable' \
+    go test -tags gatexscan -count=1 -run TestScanVariantConflicts -v ./internal/gatex/catalog/
+  ```
+
+  DSN 必须写库名。2026-12-04 对本地预览副本 `gatex_preview`（11-30 的快照）跑过：3 个在服务模型（deepseek-v4.1-flash-1017 all，glm-5.3、glm-5.3-flash granted），没有冲突。

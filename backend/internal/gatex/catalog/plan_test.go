@@ -241,4 +241,24 @@ func TestPublicMessageHidesInternals(t *testing.T) {
 		PublicMessage(stepErr("group allowlist (open)", typed)))
 	require.Equal(t, "account 7: update account: upstream error", PublicMessage(sourceErr(7, stepErr("update account", raw))))
 	require.Contains(t, PublicMessage(sourceErr(7, ErrNotInProviderMapping)), "provider account's model mapping")
+	// A variant conflict names the other side (last_publish_error of a model a
+	// reconciliation dropped).
+	require.Equal(t, "gatex catalog: glm-5.3 and GLM-5.3-thinking are variants of one model name, and their models are not both open",
+		PublicMessage(&AccessConflictError{Code: "glm-5.3", Other: "GLM-5.3-thinking"}))
+}
+
+// The preview catalog as it is (correctness re-review N1): an open code and
+// two granted codes, one a longer name of the other. None is a candidate form
+// of another, so the tightened rule (granted x granted conflicts too) drops
+// nothing.
+func TestDropConflictsKeepsThePreviewCatalog(t *testing.T) {
+	ds := TargetModel{ModelID: 1, Code: "deepseek-v4.1-flash-1017", Access: AccessAll}
+	glm := TargetModel{ModelID: 2, Code: "glm-5.3", Access: AccessGranted}
+	flash := TargetModel{ModelID: 3, Code: "glm-5.3-flash", Access: AccessGranted}
+	out, bad := dropConflicts(Target{Models: []TargetModel{ds, glm, flash}})
+	require.Empty(t, bad)
+	require.Equal(t, []string{"deepseek-v4.1-flash-1017", "glm-5.3", "glm-5.3-flash"}, out.Codes())
+	for _, p := range [][2]string{{"glm-5.3", "glm-5.3-flash"}, {"glm-5.3", "deepseek-v4.1-flash-1017"}, {"glm-5.3-flash", "deepseek-v4.1-flash-1017"}} {
+		require.False(t, candidateForms(p[0], p[1]), "%s / %s", p[0], p[1])
+	}
 }

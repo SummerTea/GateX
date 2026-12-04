@@ -402,6 +402,13 @@ func PublicMessage(err error) string {
 			e = x.Err
 			continue
 		}
+		// A variant conflict names both sides (catalog names only), so the
+		// model's error says which other code or alias it is held against.
+		var ac *AccessConflictError
+		if errors.As(e, &ac) {
+			parts = append(parts, ac.Error())
+			break
+		}
 		var ae *infraerrors.ApplicationError
 		if errors.As(e, &ae) && ae.Code >= 400 && ae.Code < 500 && ae.Message != "" {
 			parts = append(parts, ae.Message)

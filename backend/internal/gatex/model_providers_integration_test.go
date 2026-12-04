@@ -81,6 +81,26 @@ VALUES ($1,'m-http','m-http',200,'upstream','upstream_error','provider',false,$2
 	require.Equal(t, []string{"buckets", "end", "errors", "granularity", "mapping_chains", "model", "provider", "start", "trend"}, jsonKeys(d))
 	require.Equal(t, []string{"duration_avg", "errors", "output_rate_p50", "output_rate_p90", "requests", "start", "ttft_p50", "ttft_p90"}, jsonKeys(d["trend"].([]any)[0].(map[string]any)))
 
+	// bar_cells: a day by the minute in at most that many cells per row (the grid stays whole), every request kept.
+	mid := at.Truncate(time.Minute)
+	day := fmt.Sprintf("start_time=%s&end_time=%s", mid.Add(-12*time.Hour).Format(time.RFC3339), mid.Add(12*time.Hour).Format(time.RFC3339))
+	var m map[string]any
+	k.call("GET", "/admin/dashboard/model-providers?"+day+"&model=m-http&granularity=minute&bar_cells=360", k.adm, nil).into(t, &m)
+	require.Len(t, m["buckets"], 1440)
+	bar := m["providers"].([]any)[0].(map[string]any)["bar"].([]any)
+	require.Len(t, bar, 360)
+	var served float64
+	for _, cell := range bar {
+		served += cell.(map[string]any)["requests"].(float64)
+	}
+	require.EqualValues(t, 2, served)
+	first := bar[0].(map[string]any)
+	require.Equal(t, m["buckets"].([]any)[0], first["start"])
+	require.Equal(t, m["buckets"].([]any)[3], first["end"])
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/model-providers?"+day+"&model=m-http&granularity=minute&bar_cells=180", k.adm, nil).Header.Get("X-Dashboard-Cache"), "the cells are part of the key")
+	bad := k.call("GET", list+"&bar_cells=abc", k.adm, nil)
+	require.Equal(t, []any{400, httpapi.ReasonInvalidRequest}, []any{bad.Status, bad.Reason}, bad.raw)
+
 	// Cache: the same request is a hit; a new parameter is not.
 	require.Equal(t, "hit", k.call("GET", list+"&granularity=hour", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "hit", k.call("GET", list, k.adm, nil).Header.Get("X-Dashboard-Cache"), "day is the default granularity")

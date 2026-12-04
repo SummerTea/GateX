@@ -117,13 +117,57 @@ type Dist struct {
 // the dashboard trend ("YYYY-MM-DD", "YYYY-MM-DD HH:00" or "YYYY-MM-DD HH:mm"
 // in the database session time zone). TTFTMs is the mean first-token time of the bucket's
 // TTFTSamples samples (null without a sample: buckets are merged weighting it by them);
-// Errors is null while errors are unavailable.
+// Errors is null while errors are unavailable. End is set on a cell of several buckets
+// (MergeBar): the key of its last one.
 type BarBucket struct {
 	Start       string   `json:"start"`
+	End         string   `json:"end,omitempty"`
 	Requests    int64    `json:"requests"`
 	Errors      *int64   `json:"errors"`
 	TTFTMs      *float64 `json:"ttft_ms"`
 	TTFTSamples int64    `json:"ttft_samples"`
+}
+
+// MergeBar returns bar in at most cells cells. Up to cells buckets each is its
+// own cell; past it a cell is the same number of buckets in a row (the last cell
+// fewer): requests, errors and first-token samples summed (errors nil only where
+// every bucket's is), the first token the mean of all their samples, Start the
+// first bucket's key and End the last one's. cells < 1 leaves the bar as it is.
+func MergeBar(bar []BarBucket, cells int) []BarBucket {
+	if cells < 1 || len(bar) <= cells {
+		return bar
+	}
+	size := (len(bar) + cells - 1) / cells
+	out := make([]BarBucket, 0, (len(bar)+size-1)/size)
+	for i := 0; i < len(bar); i += size {
+		group := bar[i:min(i+size, len(bar))]
+		last := group[len(group)-1]
+		cell := BarBucket{Start: group[0].Start, End: last.End}
+		if len(group) > 1 && cell.End == "" {
+			cell.End = last.Start
+		}
+		var weighted float64
+		for _, b := range group {
+			cell.Requests += b.Requests
+			if b.Errors != nil {
+				n := *b.Errors
+				if cell.Errors != nil {
+					n += *cell.Errors
+				}
+				cell.Errors = &n
+			}
+			if b.TTFTMs != nil && b.TTFTSamples > 0 {
+				weighted += *b.TTFTMs * float64(b.TTFTSamples)
+				cell.TTFTSamples += b.TTFTSamples
+			}
+		}
+		if cell.TTFTSamples > 0 {
+			v := weighted / float64(cell.TTFTSamples)
+			cell.TTFTMs = &v
+		}
+		out = append(out, cell)
+	}
+	return out
 }
 
 // ProviderStat is one upstream account's share of a model.

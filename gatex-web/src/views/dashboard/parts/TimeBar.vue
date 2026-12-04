@@ -51,7 +51,7 @@ const summary = computed(() => {
 })
 
 const titleOf = (b: BarBucket): string => {
-  const lines = [b.start, `${t('dash.south.requests')} ${formatNumber(b.requests)}`]
+  const lines = [b.end ? `${b.start} ~ ${b.end}` : b.start, `${t('dash.south.requests')} ${formatNumber(b.requests)}`]
   if (b.ttft_ms !== null) lines.push(`TTFT ${msText(b.ttft_ms)}`)
   if (b.errors !== null && b.errors > 0) lines.push(`${t('dash.south.errors')} ${formatNumber(b.errors)}`)
   return lines.join('\n')

@@ -18,6 +18,7 @@
  *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
 import { dayText, inputText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { mergeBuckets } from '@/views/dashboard/southMetrics'
 import { activeMembers, errorDays, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
 
@@ -342,7 +343,12 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default), hour (at most 7 days) or minute (at most 24 hours). */
     'GET /gatex/admin/dashboard/model-providers': (c) => {
       const { start, end, zone, model, gran } = providersParams(c)
-      return modelProviders(model, rows(start, end, zone).some((r) => r.model === model), start, end, zone, gran)
+      // `bar_cells`: every bar in at most that many cells, as usage.MergeBar
+      const raw = q(c).bar_cells
+      const cells = raw === undefined || raw === '' ? 0 : Number(raw)
+      if (!Number.isInteger(cells) || cells < 0) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid bar_cells')
+      const body = modelProviders(model, rows(start, end, zone).some((r) => r.model === model), start, end, zone, gran)
+      return cells > 0 ? { ...body, providers: body.providers.map((p) => ({ ...p, bar: mergeBuckets(p.bar, cells) })) } : body
     },
     'GET /gatex/admin/dashboard/model-providers/:id': (c) => {
       const { start, end, zone, model, gran } = providersParams(c)

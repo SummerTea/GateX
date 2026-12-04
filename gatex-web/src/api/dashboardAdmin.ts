@@ -184,9 +184,11 @@ export type PercentileKey = 'p50' | 'p75' | 'p90' | 'p95' | 'p99'
 /**
  * One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD`, `YYYY-MM-DD HH:00` or `YYYY-MM-DD HH:mm`), `errors`
  * null while errors are unavailable; `ttft_ms` the mean first token of its `ttft_samples` samples (buckets merge weighting by them).
+ * A cell of several buckets (merged by the server for `bar_cells`, or by the bar) has `end`, the key of its last one.
  */
 export interface BarBucket {
   start: string
+  end?: string
   requests: number
   errors: number | null
   ttft_ms: number | null
@@ -284,7 +286,8 @@ export interface ProviderDetail {
   trend: ProviderTrendPoint[]
 }
 
-export async function getModelProviders(p: DashboardWindow & { model: string; granularity: TrendGranularity }, signal?: AbortSignal): Promise<ModelProviders> {
+/** `bar_cells`: every provider's bar in at most that many cells, runs of buckets merged by the server (`buckets` stays the whole grid). */
+export async function getModelProviders(p: DashboardWindow & { model: string; granularity: TrendGranularity; bar_cells?: number }, signal?: AbortSignal): Promise<ModelProviders> {
   const data = (await http.get<ModelProviders>(`${BASE}/model-providers`, { params: withZone(p), signal })).data
   return { ...data, buckets: data.buckets ?? [], providers: (data.providers ?? []).map((x) => ({ ...x, bar: x.bar ?? [] })) }
 }

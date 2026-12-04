@@ -80,7 +80,8 @@ export const providerName = (p: { name: string; account_id: number }): string =>
  * At most `max` cells of a time bar: up to `max` buckets each is its own cell; past it (a day by the minute) a cell is
  * the same number of buckets in a row: their requests, errors and first-token samples summed (errors null only where
  * every bucket's is), the first token the mean of all their samples (each bucket's mean weighted by its samples), the
- * start `first ~ last` of its keys.
+ * start the first one's key and the end the last one's (its own end where it was already a merged cell); as the
+ * server's usage.MergeBar.
  */
 export function mergeBuckets(buckets: BarBucket[], max: number): BarBucket[] {
   if (buckets.length <= max) return buckets
@@ -100,8 +101,9 @@ export function mergeBuckets(buckets: BarBucket[], max: number): BarBucket[] {
         samples += b.ttft_samples
       }
     }
-    const last = group[group.length - 1].start
-    out.push({ start: group.length > 1 ? `${group[0].start} ~ ${last}` : last, requests, errors, ttft_ms: samples > 0 ? weighted / samples : null, ttft_samples: samples })
+    const last = group[group.length - 1]
+    const end = last.end ?? (group.length > 1 ? last.start : undefined)
+    out.push({ start: group[0].start, ...(end ? { end } : {}), requests, errors, ttft_ms: samples > 0 ? weighted / samples : null, ttft_samples: samples })
   }
   return out
 }

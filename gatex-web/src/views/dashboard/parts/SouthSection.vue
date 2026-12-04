@@ -86,6 +86,13 @@ import ProviderDrawer from './ProviderDrawer.vue'
 import TimeBar from './TimeBar.vue'
 
 /**
+ * The cells of a row's time bar the server merges the buckets into: a day by the minute is 1440 buckets a row; 360
+ * keep what the bar draws (the table's 72 cells of 20 minutes, the drawer's 180 of 8: each a run of the server's
+ * 4-minute cells) at a quarter of the size. Six hours by the minute and less are not merged.
+ */
+const BAR_CELLS = 360
+
+/**
  * 南向 Provider 分布: for one model, the upstream accounts that served it and how each did: requests, success rate,
  * tokens and their share, cache hits, ISL / OSL, TTFT / TPOT / output rate / request time (at the chosen percentile:
  * the answer holds them all, so the switch reads nothing), the time bar and the cost. A row opens the account's
@@ -145,7 +152,7 @@ const load = (): Promise<void> => {
     state,
     async (s) => {
       try {
-        return await getModelProviders({ ...gatexWindow(props.range), model: m, granularity: props.granularity }, s)
+        return await getModelProviders({ ...gatexWindow(props.range), model: m, granularity: props.granularity, bar_cells: BAR_CELLS }, s)
       } catch (e) {
         if (errorKey(e) === SOUTH_RANGE_REASON) refused.value = true
         throw e

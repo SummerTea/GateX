@@ -44,7 +44,7 @@
           <ul class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1" data-test="provider-legend">
             <li v-for="l in LEGEND" :key="l.tone" class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-sm" :class="TONE_CLASS[l.tone]" />{{ l.label }}</li>
           </ul>
-          <span class="tabular-nums">{{ provider.bar[provider.bar.length - 1]?.start ?? '' }}</span>
+          <span class="tabular-nums">{{ lastKey }}</span>
         </div>
       </section>
 
@@ -100,6 +100,11 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
 
 const compact = (v: number | null): string => (v === null ? DASH : formatCompact(v))
+/** The key the bar ends at: its last cell's last bucket (a cell the server merged ends at `end`). */
+const lastKey = computed(() => {
+  const last = props.provider?.bar[props.provider.bar.length - 1]
+  return last?.end ?? last?.start ?? ''
+})
 /** Why the success rate is a dash, said where the dash is. */
 const why = computed(() => (errorsReasonKey(props.errors) ? t(errorsReasonKey(props.errors)) : undefined))
 const failedText = computed(() => (props.provider?.failed_attempts == null ? DASH : formatNumber(props.provider.failed_attempts)))

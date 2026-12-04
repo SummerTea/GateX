@@ -497,7 +497,8 @@ export default {
       noModels: '此分组没有在服务的模型',
       inflight: '在途 {n}',
       waiting: '排队 {n}',
-      liveHint: '此刻在途与等待上游账号的请求（GateX 实时在途，只算经本分组的请求，全部实例合计；走映射名的请求算在标准模型上）',
+      liveHint:
+        '在途：此刻经本分组请求该模型的全部请求（GateX 实时在途，全部实例合计；走映射名的请求算在标准模型上）。排队：其中还没分到上游账号的请求，即在等用户自己的并发名额或还在选号；已选中账号、在等账号空位的请求不算在这里，算在 Provider 的本模型在途和账号排队里',
       providers: 'Provider 可用 {a}/{n}',
       providerCount: 'Provider {n} 个',
       delisting: '下架未完成',

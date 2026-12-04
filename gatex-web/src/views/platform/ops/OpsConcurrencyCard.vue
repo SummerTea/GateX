@@ -145,8 +145,10 @@ import { useOpsPeople } from './people'
  * traffic is counted on the model they point to). Three reads make that level, each one allowed to fail alone:
  * - the catalog (GET /gatex/admin/catalog/serving): which models, and which accounts serve each (its providers);
  * - GateX's in-flight requests made through this group (GET /gatex/admin/dashboard/live?group_id=): a model's
- *   requests in flight and not yet on an account now, and how many are on each provider (a model without requests
- *   reads 0; the same model through another group is not counted);
+ *   requests in flight now, those of them not yet on an account (排队: waiting for the user's own concurrency slot,
+ *   or still choosing one; a request waiting for its chosen account's slot is on that account, in the provider's
+ *   in-flight figure and the account's queue), and how many are on each provider (a model without requests reads 0;
+ *   the same model through another group is not counted);
  * - upstream's concurrency and availability of the group's accounts: each provider account's slots in use, its
  *   limit and its queue (the whole account: the same under every model it serves) and whether it can take requests.
  * A model has no load percentage: the limits are the accounts'. Its providers are its catalog sources (the disabled

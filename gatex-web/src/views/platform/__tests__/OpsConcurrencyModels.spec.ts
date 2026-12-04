@@ -104,6 +104,10 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     // No load percentage on a model: the limits are the accounts'.
     expect(text('[data-test=ops-conc-models]')).not.toContain('%')
     expect(toggle('gpt-5')!.getAttribute('title')).toBe('gpt-5 · GPT-5')
+    // 排队 is what has no account yet; a request waiting for its chosen account's slot is the provider's.
+    const hint = modelRow('gpt-5')!.querySelector('[data-test=ops-conc-model-live]')!.getAttribute('title')!
+    expect(hint).toContain('排队：其中还没分到上游账号的请求，即在等用户自己的并发名额或还在选号')
+    expect(hint).toContain('已选中账号、在等账号空位的请求不算在这里，算在 Provider 的本模型在途和账号排队里')
     // This level's reads: the group's accounts, the catalog, then (the group now known) the in-flight requests.
     expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 41 })
     expect(ops('account-availability').at(-1)!.params).toMatchObject({ platform: 'openai', group_id: 41 })

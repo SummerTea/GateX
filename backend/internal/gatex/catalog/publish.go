@@ -288,11 +288,12 @@ func (s *Service) publishable(ctx context.Context, m *Model, v *Version) error {
 }
 
 // accessConflict refuses a code that the group allowlist cannot tell apart
-// from another served code (published, or queued for publication) whose access
-// differs: upstream's allowlist also admits candidate forms of an entry (the
-// Claude -thinking suffix, an OpenAI reasoning-effort suffix, a models/
-// prefix; service.GroupModelAllowlist.Allows), so a granted code could be
-// reached through a public one, or the reverse.
+// from a name of another served model (published, or queued for publication)
+// unless both models are open to everybody: upstream's allowlist also admits
+// candidate forms of an entry (the Claude -thinking suffix, an OpenAI
+// reasoning-effort suffix, a models/ prefix; service.GroupModelAllowlist.Allows),
+// so a granted code could be reached through a public one, the reverse, or
+// one granted model through another one's holders.
 //
 // Every name of the model counts (its code and its aliases), against every
 // name of the other served models (theirs too).
@@ -310,28 +311,32 @@ func accessConflict(ctx context.Context, q querier, modelID int64, code, access 
 }
 
 // servedNameConflict compares names (of model modelID, whose access is
-// access) with every name of the other served models whose access differs,
-// except the alias row skipAlias (an alias being moved to modelID: it leaves
-// its old model). The caller holds lockNames (it is taken again here,
-// harmlessly).
+// access) with every name of the other served models, except the alias row
+// skipAlias (an alias being moved to modelID: it leaves its old model). Two
+// models open to everybody may share candidate forms (anybody may call
+// either); any other pair may not. The caller holds lockNames (it is taken
+// again here, harmlessly).
 func servedNameConflict(ctx context.Context, q querier, modelID int64, names []string, access string, skipAlias int64) error {
 	if err := lockNames(ctx, q); err != nil {
 		return fmt.Errorf("gatex catalog: access conflicts: %w", err)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT m.code FROM gatex_models m
-WHERE m.id <> $1 AND m.access <> $2 AND (m.status = 'published' OR m.pending_action = 'publish')
+	rows, err := q.QueryContext(ctx, `SELECT m.code, m.access FROM gatex_models m
+WHERE m.id <> $1 AND (m.status = 'published' OR m.pending_action = 'publish')
 UNION ALL
-SELECT a.alias FROM gatex_model_aliases a JOIN gatex_models m ON m.id = a.model_id
-WHERE m.id <> $1 AND m.access <> $2 AND (m.status = 'published' OR m.pending_action = 'publish') AND a.id <> $3
-ORDER BY 1`, modelID, access, skipAlias)
+SELECT a.alias, m.access FROM gatex_model_aliases a JOIN gatex_models m ON m.id = a.model_id
+WHERE m.id <> $1 AND (m.status = 'published' OR m.pending_action = 'publish') AND a.id <> $2
+ORDER BY 1`, modelID, skipAlias)
 	if err != nil {
 		return fmt.Errorf("gatex catalog: access conflicts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var other string
-		if err := rows.Scan(&other); err != nil {
+		var other, otherAccess string
+		if err := rows.Scan(&other, &otherAccess); err != nil {
 			return err
+		}
+		if access == AccessAll && otherAccess == AccessAll {
+			continue
 		}
 		for _, name := range names {
 			if candidateForms(name, other) {
@@ -345,29 +350,36 @@ ORDER BY 1`, modelID, access, skipAlias)
 // dropConflicts is the last line against a variant collision (the checks at
 // publish and access time can be raced, or a code can be renamed under a
 // pending publication): every granted model of the target that is a candidate
-// form of an open one (or the reverse) is taken out of the target and comes
-// back as failed with an AccessConflictError, so the group serves neither it
-// nor its route. The granted side is dropped: failing closed.
+// form of another model (open, or granted too) is taken out of the target and
+// comes back as failed with an AccessConflictError, so the group serves
+// neither it nor its route. The granted side is dropped, both sides when both
+// are granted: failing closed. Two open models may share candidate forms.
 func dropConflicts(t Target) (Target, map[int64]error) {
-	var open, granted []TargetModel
-	for _, m := range t.Models {
-		if m.Access == AccessAll {
-			open = append(open, m)
-		} else {
-			granted = append(granted, m)
-		}
-	}
 	bad := map[int64]error{}
-	for _, g := range granted {
-	open:
-		for _, o := range open {
-			for _, gn := range g.Names() {
-				for _, on := range o.Names() {
-					if candidateForms(gn, on) {
-						bad[g.ModelID] = &AccessConflictError{Code: gn, Other: on}
-						break open
-					}
+	clash := func(a, b TargetModel) (string, string, bool) {
+		for _, an := range a.Names() {
+			for _, bn := range b.Names() {
+				if candidateForms(an, bn) {
+					return an, bn, true
 				}
+			}
+		}
+		return "", "", false
+	}
+	for i, a := range t.Models {
+		for _, b := range t.Models[i+1:] {
+			if a.Access == AccessAll && b.Access == AccessAll {
+				continue
+			}
+			an, bn, ok := clash(a, b)
+			if !ok {
+				continue
+			}
+			if a.Access != AccessAll && bad[a.ModelID] == nil {
+				bad[a.ModelID] = &AccessConflictError{Code: an, Other: bn}
+			}
+			if b.Access != AccessAll && bad[b.ModelID] == nil {
+				bad[b.ModelID] = &AccessConflictError{Code: bn, Other: an}
 			}
 		}
 	}

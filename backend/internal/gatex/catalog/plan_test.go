@@ -125,6 +125,28 @@ func TestDropConflictsComparesAliases(t *testing.T) {
 	require.Equal(t, "qwen3", ac.Other)
 }
 
+// Two granted models whose names are candidate forms of each other: the
+// holders of one would pass admission for the other. Both are dropped. Two
+// open models may share candidate forms (anybody may call either).
+func TestDropConflictsBetweenGrantedModels(t *testing.T) {
+	x := TargetModel{ModelID: 1, Code: "glm-5.3", Access: AccessGranted}
+	z := TargetModel{ModelID: 2, Code: "glm-5.3-pro", Access: AccessGranted, Aliases: []string{"GLM-5.3-thinking"}}
+	other := TargetModel{ModelID: 3, Code: "kimi-k2", Access: AccessGranted}
+	out, bad := dropConflicts(Target{Models: []TargetModel{x, z, other}})
+	require.Equal(t, []string{"kimi-k2"}, out.Codes())
+	var ac *AccessConflictError
+	require.ErrorAs(t, bad[1], &ac)
+	require.Equal(t, AccessConflictError{Code: "glm-5.3", Other: "GLM-5.3-thinking"}, *ac)
+	require.ErrorAs(t, bad[2], &ac)
+	require.Equal(t, AccessConflictError{Code: "GLM-5.3-thinking", Other: "glm-5.3"}, *ac)
+
+	a := TargetModel{ModelID: 4, Code: "qwen3", Access: AccessAll}
+	b := TargetModel{ModelID: 5, Code: "qwen3-thinking", Access: AccessAll}
+	out, bad = dropConflicts(Target{Models: []TargetModel{a, b}})
+	require.Len(t, out.Models, 2)
+	require.Empty(t, bad)
+}
+
 func TestAliasNames(t *testing.T) {
 	for _, ok := range []string{"GLM-5.3", "deepseek-v4", "Qwen38-27b", "a", "vendor/Model_1.2"} {
 		require.NoError(t, validAlias(ok, "openai"), ok)

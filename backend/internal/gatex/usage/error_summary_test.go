@@ -344,6 +344,13 @@ func TestErrorSummaryRealRows(t *testing.T) {
 		{"composite ambiguous", erow{status: 400, phase: "routing", typ: "invalid_request_error", owner: "platform", limited: true, msg: `Model "m" is mapped on multiple provider platforms in this group; configure an explicit composite route`}, want{usage.ClassBusinessLimited, usage.ReasonInvalidRequest}},
 		// the group's allowlist, OpenAI form (group_model_allowlist.go:84)
 		{"model not in allowlist", erow{status: 404, phase: "request", typ: "invalid_request_error", owner: "client", limited: true, msg: `Model "gpt-x" is not available for this group`}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		// the public group's refusals (gatex_model_grants.go GatexRefuseRoute, gatexUnservedEndpoint): local
+		// model configuration + IngressRejectModelNotAllowed, so the phase stays the type's (ops_error_logger.go
+		// classifyOpsErrorLog); 404 in the protocol's shape: a model the caller does not hold, never a bad key or no account
+		{"public group, route refused (anthropic)", erow{status: 404, phase: "request", typ: "not_found_error", owner: "client", limited: true, msg: `Model "glm-5.3" is not available for this group`}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"public group, route refused (openai)", erow{status: 404, phase: "request", typ: "invalid_request_error", owner: "client", limited: true, msg: `Model "GLM-5.3" is not available for this group`}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"public group, cachedContents (gemini)", erow{status: 404, phase: "internal", typ: "api_error", owner: "platform", limited: true, msg: "Model is not available for this group"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"public group, antigravity (anthropic)", erow{status: 404, phase: "request", typ: "not_found_error", owner: "client", limited: true, msg: "Model is not available for this group"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
 		// failed inside a started stream: the wire status (gateway_handler.go:253, :423, :435, :1984)
 		{"every account failed, in a stream", erow{status: 200, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream service temporarily unavailable"}, want{usage.ClassStreamFailed, usage.ReasonUpstreamServerError}},
 		{"queue full, in a stream", erow{status: 200, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, msg: "Too many pending requests, please retry later"}, want{usage.ClassStreamFailed, usage.ReasonUserLimit}},

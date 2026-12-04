@@ -92,6 +92,11 @@ func TestClassifyRealRows(t *testing.T) {
 		// group_model_allowlist.go:84 (ingress, phase request): Anthropic and OpenAI forms
 		"model not in the group's allowlist":         {limited(404, "request", "not_found_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
 		"model not in the group's allowlist, openai": {limited(404, "request", "invalid_request_error", "client", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		// gatex_model_grants.go: the public group refusing a route or an unserved endpoint (local model
+		// configuration + IngressRejectModelNotAllowed: the type's phase); Gemini's shape has no type (api_error,
+		// internal). Should a path log it as routing, its words still say a refusal, not routing capacity.
+		"public group refuses, gemini":        {limited(404, "internal", "api_error", "platform", markAccess), ClassBusinessLimited, ReasonAccessDenied},
+		"public group refuses, phase routing": {limited(404, "routing", "api_error", "platform", markAccess), ClassBusinessLimited, ReasonAccessDenied},
 		// A local model configuration refusal: phase "routing", owner platform
 		// (ops_error_logger.go:2245), not routing capacity.
 		"image size the group cannot serve": {limited(400, "routing", "invalid_request_error", "platform", ""), ClassBusinessLimited, ReasonInvalidRequest},
@@ -216,6 +221,9 @@ func TestMarkersOfRealMessages(t *testing.T) {
 		{"Image generation is not enabled for this group", markAccess},
 		{"This group is restricted to Claude Code clients (/v1/messages only)", markAccess},
 		{`Model "gpt-x" is not available for this group`, markAccess},
+		{"Model is not available for this group", markAccess},
+		{`Model "GLM-5.3" is not available for this group`, markAccess},
+		{`Model "glm-5.3" does not exist or is not available for this group`, markModelMissing},
 		{`Image size "1024x1536" (large tier) is not supported by any account in this group`, ""},
 		{`Model "m" is mapped on multiple provider platforms in this group; configure an explicit composite route`, ""},
 		{"No available accounts", markNoAccount},

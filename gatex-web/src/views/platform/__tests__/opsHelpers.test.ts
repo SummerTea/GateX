@@ -30,9 +30,10 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
     expect(SLA_CLASSES).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client'])
     expect(ERROR_CLASSES.filter((c) => !isSla(c))).toEqual(['business_limited', 'stream_failed', 'stream_blocked'])
     expect(new Set(Object.values(CLASS_BG)).size).toBe(ERROR_CLASSES.length)
-    // no class is drawn in a colour that reads as success; the failure inside a stream is far from the business limits' grey
+    // no class is drawn in a colour that reads as success; a failure inside a stream is a red (a failure), the business limits the one grey
     expect(Object.values(CLASS_BG).filter((c) => c.includes('success'))).toEqual([])
-    expect([CLASS_BG.stream_failed, CLASS_BG.business_limited]).toEqual(['bg-ink-700', 'bg-ink-400'])
+    expect([CLASS_BG.stream_failed, CLASS_BG.business_limited]).toEqual(['bg-danger-300', 'bg-ink-400'])
+    expect(Object.entries(CLASS_BG).filter(([, c]) => c.includes('ink')).map(([k]) => k)).toEqual(['business_limited'])
   })
 
   it('the class split: only the classes with errors, in the fixed order, with their share', () => {

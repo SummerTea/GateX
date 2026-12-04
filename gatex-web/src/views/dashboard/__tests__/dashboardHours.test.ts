@@ -97,6 +97,11 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       expect(rangeIssue(fieldRange(at(2026, 11, 20, 15), at(2026, 11, 20, 16), NOW()))).toBe('order')
       expect(rangeIssue(fieldRange(at(2026, 11, 20, 12), at(2026, 11, 20, 12), NOW()))).toBe('order')
       expect(rangeIssue(fieldRange(at(2026, 11, 20, 12), at(2026, 11, 20, 9), NOW()))).toBe('order')
+      // given the clock, a start later than now has its own reason; the start of the hour now is in is not later
+      expect(rangeIssue(fieldRange(at(2026, 11, 20, 15), at(2026, 11, 20, 16), NOW()), NOW())).toBe('future')
+      expect(rangeIssue(fieldRange(at(2026, 11, 20, 15), at(2026, 11, 20, 9), NOW()), NOW())).toBe('future')
+      expect(rangeIssue(fieldRange(at(2026, 11, 20, 14), at(2026, 11, 20, 16), NOW()), NOW())).toBe('')
+      expect(rangeIssue(fieldRange(at(2026, 11, 20, 12), at(2026, 11, 20, 9), NOW()), NOW())).toBe('order')
     })
 
     it('survives the address: a closed window by its start and end', () => {

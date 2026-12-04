@@ -420,20 +420,25 @@ describe('PlatformDashboardView: the filters', () => {
     expect(gxw('latency-summary', { start_time: '2026-11-17T19:45', end_time: '2026-11-19T08:15' })).toHaveLength(1)
   })
 
-  it('an end not after the start, or a window over 93 days, is refused with its reason and asks nothing', async () => {
+  it('an end not after the start, a start later than now, or a window over 93 days, is refused with its reason and asks nothing', async () => {
     await mount()
     const end = $('[data-test=dash-end]') as HTMLInputElement
+    const start = $('[data-test=dash-start]') as HTMLInputElement
     setField(end, '2026-11-18T00:00')
     await flushPromises()
-    expect(text('[data-test=dash-range-error]')).toBe('结束时间须晚于开始时间')
+    expect(text('[data-test=dash-range-error]')).toBe('结束时间必须晚于开始时间')
     // the start's own hour: no window either
     setField(end, '2026-11-20T00:30')
     await flushPromises()
-    expect(text('[data-test=dash-range-error]')).toBe('结束时间须晚于开始时间')
+    expect(text('[data-test=dash-range-error]')).toBe('结束时间必须晚于开始时间')
     setField(end, '2026-11-21T00:00')
     await flushPromises()
     expect($('[data-test=dash-range-error]')).toBeNull()
-    setField($('[data-test=dash-start]') as HTMLInputElement, '2026-01-01T00:00')
+    // a start that has not come yet is said as such, whatever the end
+    setField(start, '2099-01-01T00:00')
+    await flushPromises()
+    expect(text('[data-test=dash-range-error]')).toBe('开始时间不能晚于现在')
+    setField(start, '2026-01-01T00:00')
     await flushPromises()
     expect(text('[data-test=dash-range-error]')).toBe('时间范围不能超过 93 天')
     expect(gx('latency-summary')).toHaveLength(2)

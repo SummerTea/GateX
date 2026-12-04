@@ -25,7 +25,7 @@
       <template #icon><GxIcon name="refresh" /></template>
       {{ t('ops.refresh') }}
     </GxButton>
-    <p v-if="issue" class="w-full text-body text-danger-500" data-test="dash-range-error">{{ issue === 'long' ? t('dash.rangeTooLong', { days: MAX_RANGE_DAYS }) : t('dash.rangeOrder') }}</p>
+    <p v-if="issue" class="w-full text-body text-danger-500" data-test="dash-range-error">{{ issueText }}</p>
   </div>
 </template>
 
@@ -76,7 +76,8 @@ const HOUR = 3_600_000
 const zone = zoneNote()
 const from = ref(localInput(props.range.start))
 const to = ref(localInput(props.range.end))
-const issue = ref<'' | 'order' | 'long'>('')
+const issue = ref<'' | 'future' | 'order' | 'long'>('')
+const issueText = computed(() => (issue.value === 'long' ? t('dash.rangeTooLong', { days: MAX_RANGE_DAYS }) : issue.value === 'future' ? t('dash.rangeFuture') : t('dash.rangeOrder')))
 
 /**
  * Typed in, a date-time field changes a part at a time (the day, the month, the hour), each a whole value with its own
@@ -175,7 +176,7 @@ function apply(which: Set<'start' | 'end'>): void {
   const start = which.has('start') ? onHour(s) : s
   const end = which.has('end') ? onHour(e) : props.range.open ? new Date(clock.value) : e
   const r = fieldRange(start, end, new Date(clock.value))
-  issue.value = rangeIssue(r)
+  issue.value = rangeIssue(r, new Date(clock.value))
   if (issue.value) return
   if (localInput(r.start) === localInput(props.range.start) && localInput(r.end) === localInput(props.range.end)) {
     from.value = localInput(props.range.start)

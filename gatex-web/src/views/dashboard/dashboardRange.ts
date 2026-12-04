@@ -125,8 +125,12 @@ export function presetRange(key: PresetKey, now = new Date()): DashRange {
   }
 }
 
-/** What is wrong with a window: its end is not after its start, or it is longer than the backend answers for. */
-export function rangeIssue(r: Pick<DashRange, 'start' | 'end'>): '' | 'order' | 'long' {
+/**
+ * What is wrong with a window: given the clock, its start is later than now (the fields: a window that has not begun);
+ * its end is not after its start; or it is longer than the backend answers for.
+ */
+export function rangeIssue(r: Pick<DashRange, 'start' | 'end'>, now?: Date): '' | 'future' | 'order' | 'long' {
+  if (now && r.start.getTime() > now.getTime()) return 'future'
   const ms = r.end.getTime() - r.start.getTime()
   if (!Number.isFinite(ms) || ms <= 0) return 'order'
   return ms > MAX_RANGE_DAYS * DAY ? 'long' : ''

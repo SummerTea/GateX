@@ -1,5 +1,33 @@
 # GateX 交接（2026-11-26 13:10，会话因内存吃紧重启前）
 
+## ★★★★★★★★★ 12-05 云端（两个 PR，未合并、未部署）
+
+任务书「仪表盘 / 运维监控四处修正 + 账号暂停 30 秒探活」，从 origin/main（含 `24b73cd5f`）开两个分支：
+
+| 分支 | 内容 | PR |
+|---|---|---|
+| `claude/dash-ops-ui-fixes` | 第 1 项南向表分位列挪到成功率后、表头带分位；第 2 项实时在途高度固定（提醒改标签、两张表合成固定高度的页签区、骨架屏和出错同高，mock 加 `?mock_live=busy` / `stuck`）；第 4 项运维指标格两行七格、输出速度单独一格、格内纵向居中；第 6 项实时在途只留在运维监控、不受开关控制，仪表盘南向表仍读 `live?latency=0` | https://github.com/zxcrf/GateX/pull/14 |
+| `claude/account-probe-recovery` | 第 5 项：`internal/gatex/pauseprobe` worker，过载、临时不可调度（规则、流超时、健康熔断、传输错误）、没带重置时间的 429、上游故障的模型级限流暂停满 30 秒后用账号测试探活，成功只清那一类，失败 30 秒后再试、不延长；上游窗口、错误、手动暂停、额度用尽、混合暂停不探测；Provider 悬浮提示加「最近探测 … · 下次 …」。上游改动两处（`service/gatex_pause_probe.go`、`ratelimit_service.go` 一行），都已登记 tripwire。没有迁移 | https://github.com/zxcrf/GateX/pull/13 |
+
+**验证**（云端）：
+- 前端两个分支都过了 `pnpm typecheck`、`pnpm lint:check`、`pnpm exec vitest run --maxWorkers=2 --minWorkers=1`（138 个文件，UI 分支 2462 个、探测分支 2455 个测试全过）。单独写 `--maxWorkers=2` 时，vitest 2.1.9 在 4 核机器上会报 minThreads / maxThreads 冲突，所以要加 `--minWorkers=1`。
+- 后端：
+  - `go build ./...`、`go vet -tags integration ./internal/gatex/...` 通过；
+  - `go test -tags unit ./internal/gatex/... ./internal/service/`：9533 个顶层测试通过，tripwire 全过；只有 `TestValidateCreateParams_CheckModeMatrix` 失败（main 上同样失败，与本次无关）；
+  - GateX 全部集成测试串行通过，只有 `TestModelGrantsScopeAndPassingOn` 偶发失败：撤销后快照还没重载完，`secret-x` 仍在白名单里。干净的 main 上跑 10 次也失败 1 次，与本次无关，没修。
+- 浏览器测量表和端到端时间线在各 PR 里。端到端：真实二进制 + PG + Redis + 假 OpenAI 上游，529 后 34.6 秒恢复（以前 10 分钟）；上游持续 529 时，第一次探测失败，30 秒后第二次探测成功，`overload_until` 期间不变。
+
+**没做完 / 要负责人定**：
+- 探测没有开关，也没有按平台或账号排除；Grok 不探测。
+- 兜底 429 和 Bedrock 的默认冷却只有 5 秒，探测赶不上。
+- 探测遇到 401/403 会把账号置为 error（上游账号测试的原有行为）。
+- 悬浮提示是原生 `title`，截图复核要用真实在暂停中的账号。
+- 详见 `followups.md`「2026-12-05 暂态暂停的探测恢复」。
+
+**云端环境备注**：
+- 后台起的 `dockerd` 受后台命令时限约束（默认 30 分钟），到点被停时，正在跑的集成测试会成片失败（这次 `teamsvc` 就是这样，重跑全过）。起 `dockerd` 时把时限设到最长（2 小时）。
+- `golangci-lint` 是用 go1.25 编的，加载不了 go 1.27.4 的模块，没跑。
+
 ## ★★★★★★★★ 12-04 九项改动（本地 main，未推送 GitHub；12-04 17:16 应用户要求以 `bb85073f2` 部署到公网预览；以本节为准）
 
 用户 12-04 01:34 提的九项都已合入本地 main（`--no-ff`，每个切片先在分支上过独立评审、修复、复验）：

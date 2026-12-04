@@ -10,6 +10,7 @@ import { msText, rateOfTpot, rateText, tpotText } from '../dashboardMetrics'
 import { mockServerZone } from '@/api/mock/zone'
 import { wallToMs } from '@/utils/zoned'
 import { localInput } from '../dashboardRange'
+import { onWall } from './wallParams'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -19,7 +20,7 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter((c) => !c.url.includes('/gatex/'))
-const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).map(onWall)
 const DAY = '/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''

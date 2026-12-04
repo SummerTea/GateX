@@ -16,6 +16,7 @@ import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
 import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -23,7 +24,8 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 /** The reads of the block: upstream's ops reads, and `error-days` (GateX's own, of the dashboard's window). */
-const ops = (name: string) => (name === 'error-days' ? cap.where('GET', '/gatex/admin/dashboard/error-days') : cap.where('GET', `/admin/ops/${name}`))
+// (GateX's error-days read names its window in RFC 3339 with the zone's offset: on the wall clock here)
+const ops = (name: string) => (name === 'error-days' ? cap.where('GET', '/gatex/admin/dashboard/error-days').map(onWall) : cap.where('GET', `/admin/ops/${name}`))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const HOUR = 3600_000
 const DAY = 24 * HOUR

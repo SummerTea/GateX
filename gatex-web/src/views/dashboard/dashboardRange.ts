@@ -7,7 +7,7 @@
  *  - GateX's dashboard reads (api/dashboardAdmin.ts) take the window as it is: `start_time`, `end_time`, half-open.
  *  - upstream's trend reads (api/adminDashboard.ts) take WHOLE DAYS, `start_date` and `end_date`, the end day
  *    INCLUDED (handler/admin/dashboard_handler.go parseTimeRange: end = date + 24h).
- * So 11-20 00:00 ~ 11-21 00:00 is `start_time=2026-11-20T00:00 end_time=2026-11-21T00:00` for GateX and
+ * So 11-20 00:00 ~ 11-21 00:00 is `start_time=2026-11-20T00:00:00+08:00 end_time=2026-11-21T00:00:00+08:00` for GateX and
  * `start_date=2026-11-20 end_date=2026-11-20` for upstream: the last instant of the window is the day before
  * its end. Where upstream's answer is hourly, `windowTrend` cuts it back to the window's hours.
  *
@@ -16,7 +16,7 @@
  */
 import type { LocationQuery } from 'vue-router'
 import { getZone } from '@/utils/serverZone'
-import { dayText, inputText, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { dayText, inputText, parseWall, rfc3339Text, wallOf, wallToMs } from '@/utils/zoned'
 
 export type Granularity = 'minute' | 'hour' | 'day'
 
@@ -188,9 +188,13 @@ export function granularityFromQuery(v: unknown, r: Window): Granularity {
   return (g === 'minute' || g === 'hour' || g === 'day') && granularityAllowed(g, r) ? g : defaultGranularity(r)
 }
 
-/** GateX's reads: the window as it is. */
+/**
+ * GateX's reads: the window as it is, each end RFC 3339 with the zone's offset (`2026-11-20T09:00:00+08:00`), to the
+ * minute. The wall clock alone is ambiguous where the clock is set back: the last hour at the second 01:30 of a
+ * fall-back night would be `01:30 ~ 01:30`.
+ */
 export function gatexWindow(r: Pick<DashRange, 'start' | 'end'>): { start_time: string; end_time: string } {
-  return { start_time: localInput(r.start), end_time: localInput(r.end) }
+  return { start_time: rfc3339Text(r.start.getTime(), getZone()), end_time: rfc3339Text(r.end.getTime(), getZone()) }
 }
 
 /** Upstream's reads: whole days; the end day is the day of the last instant of the window. */

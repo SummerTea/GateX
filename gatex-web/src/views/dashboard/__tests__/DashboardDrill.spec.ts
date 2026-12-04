@@ -7,6 +7,7 @@ import DashboardModelView from '../DashboardModelView.vue'
 import DashboardUserModelView from '../DashboardUserModelView.vue'
 import DashboardUserView from '../DashboardUserView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -14,7 +15,7 @@ let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
 const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter((c) => !c.url.includes('/gatex/'))
-const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).map(onWall)
 const WIN = 'start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=hour'
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const value = (card: string) => text(`[data-test=drill-card-${card}] [data-test=stat-value]`)

@@ -12,13 +12,14 @@ import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
 import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
 
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).map(onWall)
 const providers = () => gx('model-providers').filter((c) => /model-providers$/.test(c.url.split('?')[0]))
 const details = () => gx('model-providers').filter((c) => /model-providers\/\d+/.test(c.url.split('?')[0]))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()

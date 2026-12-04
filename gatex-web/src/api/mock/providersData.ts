@@ -399,8 +399,15 @@ const MIN = 60_000
  * Bob's key is in Claude 标准 (1), the others in the public group (41): the same model on the same accounts through two
  * groups.
  */
+let liveIdle = false
+/** Dev aid (`?mock_live=idle`): nothing in flight, to look at the quiet state of the live blocks. */
+export function setMockLiveIdle(idle: boolean): void {
+  liveIdle = idle
+}
+
 function liveScene(): LiveReq[] {
   const out: LiveReq[] = []
+  if (liveIdle) return out
   const add = (n: number, f: (i: number) => Omit<LiveReq, 'group'>) => {
     for (let i = 0; i < n; i++) {
       const r = f(i)

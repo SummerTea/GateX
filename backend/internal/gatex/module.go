@@ -30,6 +30,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/gatex/live"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logincaptcha"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/logmirror"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/pauseprobe"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/ratelimit"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/reqlog"
@@ -90,6 +91,13 @@ type ModuleDeps struct {
 	// AccountLoad reads the accounts' current concurrency for the provider list
 	// (service.ConcurrencyService). Optional.
 	AccountLoad httpapi.AccountLoad
+	// The pause probe (pauseprobe): ProbeTester runs the connection test
+	// (service.AccountTestService), ProbeClearer ends a disproved pause
+	// (service.RateLimitService), ProbeAccounts loads the paused accounts
+	// (service.AccountRepository). Optional: without all three it does not run.
+	ProbeTester   pauseprobe.Tester
+	ProbeClearer  pauseprobe.Clearer
+	ProbeAccounts pauseprobe.Accounts
 
 	Captcha httpapi.Captcha
 
@@ -239,6 +247,11 @@ type Module struct {
 	// instance's for /admin/dashboard/live. nil in unit tests.
 	live        *live.Tracker
 	liveCluster *live.Cluster
+
+	// probeStore holds the pause probe's shared state; probeStop ends its
+	// worker. Both nil while the probe does not run.
+	probeStore *pauseprobe.Store
+	probeStop  func(context.Context)
 
 	// audit is the usage audit (用量审计); nil without a database.
 	audit *audit.Service
@@ -404,13 +417,18 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 		m.audit = audit.New(audit.NewStore(d.DB), audit.NewSettingsStore(d.DB), nil, o.Logger)
 		usageAudit = m.audit
 	}
+	var probes httpapi.PauseProbes
+	if d.probeEnabled() {
+		m.probeStore = pauseprobe.NewStore(d.Redis)
+		probes = m.probeStore
+	}
 	m.api, err = httpapi.New(httpapi.Deps{Live: m.liveCluster, LogMirror: m.logMirror, Auth: auth, Team: team, Usage: m.Usage, RateLimits: m.RateLimits, Store: st, Users: d.Users,
 		Captcha: captcha, MathCaptcha: math, Ready: m.ready, Preflight: m.preflight,
 		JWTAuth: d.JWTAuth, AdminAuth: d.AdminAuth, AuditLog: d.AuditLog, LoginLimit: d.LoginLimit, Heavy: d.Heavy,
 		Global: d.Global, BackendModeGuard: d.BackendModeGuard, AdminCompliance: d.AdminCompliance,
 		BodyLimit: o.BodyLimit, Audit: st, RequestLogStats: m.RequestLogStats, RequestLogEnabled: m.requestLogEnabled,
 		RequestLogRetention: m.retentionStore, SystemSettings: sys, SMTP: smtp, UsageAudit: usageAudit, Catalog: m.Catalog,
-		Providers: m.Providers, AccountLoad: d.AccountLoad, Grants: m.Grants})
+		Providers: m.Providers, AccountLoad: d.AccountLoad, PauseProbes: probes, Grants: m.Grants})
 	if err != nil {
 		return nil, fmt.Errorf("gatex: http api: %w", err)
 	}
@@ -430,6 +448,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	m.startRateLimits(ctx)
 	m.startGrants(ctx)
+	m.startPauseProbe()
 
 	if m.unavailable.Load() != nil {
 		close(m.done)
@@ -674,6 +693,7 @@ func (m *Module) Stop(ctx context.Context) {
 		m.liveCluster.Stop(ctx)
 		m.stopRateLimits(ctx)
 		m.Grants.Stop(ctx)
+		m.stopPauseProbe(ctx)
 	})
 	select {
 	case <-m.done:

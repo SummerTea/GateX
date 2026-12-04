@@ -551,3 +551,57 @@ gatex:
 - 公共分组的模型权限快照没加载好时返回 503「model access is not loaded yet」，这类行不带业务限制标记，计入 SLA（按「平台暂时不可用」处理，已确认可接受）。
 - 区间指标下钻页（模型 / 用户 / Provider 详情）没有单独做第二阶段排版，只跟着公共组件变化；图例点选隐藏序列没做。
 - 仪表盘筛选条在 1280px 宽时折成两行（粒度和刷新在第二行），1440px 起一行。
+
+## 2026-12-05 暂态暂停的探测恢复（账号 30 秒探测）
+
+代码在 `backend/internal/gatex/pauseprobe/`（`classify.go` 分类、`worker.go` 调度、`store.go` Redis、`models.go` 选模型、`source.go` 查库），模块接线在 `gatex/module_pauseprobe.go`。没有迁移，没有开关：模块拿到 Redis、账号测试服务和限流服务就启动。
+
+### 哪些暂停会探测
+
+| 来源 | 写入字段 | 默认时长 | 要不要探测 |
+|---|---|---|---|
+| 上游回 529（过载） | `overload_until` | 10 分钟（`rate_limit.overload_cooldown_minutes` 或系统设置） | 探测 |
+| 临时不可调度规则命中（账号级） | `temp_unschedulable_until` / `_reason`（JSON，`rule_index` ≥ 0） | 规则里管理员设的时长 | 探测 |
+| 流超时 | 同上（`matched_keyword=stream_timeout`） | 5 分钟（功能默认关） | 探测 |
+| OpenAI API Key 健康熔断 | 同上（`matched_keyword=openai_apikey_health_breaker`） | 5 分钟（功能默认关） | 探测 |
+| 上游传输错误（代理 / 网络） | `temp_unschedulable_until`，原因以 `upstream transport error (proxy/network):` 开头 | 10 分钟 | 探测 |
+| 429 没带重置时间（兜底冷却） | `rate_limited_at` / `rate_limit_reset_at`，另由 GATEX-HOOK 在 Redis 记一条「这是兜底」 | 5 秒（设置可调，最长 7200 秒） | 探测 |
+| 临时不可调度规则命中（模型级） | `extra.model_rate_limits[模型]` | 规则里的时长 | 探测（只解这个模型） |
+| Bedrock 限流 429 | `extra.model_rate_limits[模型]`，`reason=bedrock_throttling` | 同 429 兜底冷却 | 探测（只解这个模型） |
+| OpenAI 按账号 + 模型的内存冷却（`openai_account_model_transient.go`） | 进程内存，不落库 | 10 秒 / 45 秒 | 不探测（已经比 30 秒短） |
+| 上游给了重置时间的 429 / 额度窗口（5h/7d、Codex、Gemini、Grok 等） | `rate_limit_reset_at`（无兜底记录）、`extra` 里各平台窗口 | 上游给的 | 不探测 |
+| `status=error` / 停用、手动暂停（`schedulable=false`）、账号过期、账号额度用完、影子账号 | `status`、`schedulable`、`expires_at`、`extra` 额度 | — | 不探测 |
+| 其他 `temp_unschedulable` 原因（调度阈值等带 `source` 的 JSON、不认识的文本） | `temp_unschedulable_reason` | — | 不探测，且整个账号不探测 |
+| 混合：账号级同时有可探测和不可探测的暂停 | — | — | 整个账号不探测（探测解不掉留下的那个） |
+
+不认识的原因一律不探测，上游改名时失败即安全。模型级的不可探测限制不影响账号级探测，但探测不会选这些模型。
+
+### 怎么探测
+
+- 每个副本每 5 秒扫一次（`ScanInterval`），另外在已知的下一次探测到点时立刻扫，所以探测按时跑，不落到下一个 5 秒格子上。扫描只看 active + schedulable 且有未到期暂停的账号（最多 1000 个）。
+- 暂停开始 30 秒后第一次探测（`FirstProbeAfter`）。行里有开始时间的（兜底 429 的 `rate_limited_at`、规则命中的 `triggered_at_unix`、模型限制的 `rate_limited_at`）从它算；过载和传输错误的行里没有开始时间，从任一副本第一次扫到时算（Redis 共享），所以是 529 之后 30–35 秒。
+- 探测复用 `AccountTestService.RunTestBackground`，单次 20 秒超时（`ProbeTimeout`），每副本最多 4 个并发（`MaxConcurrent`）。每个账号一把 Redis 锁（`SET NX PX`，30 秒），三副本同一时刻只有一个在探。
+- 成功：只清这次探测证伪的那几类暂停（逐类比较原值后再写，探测期间新写入的暂停不动）。模型级暂停只在探测用的模型覆盖它时才清。失败：暂停原样保留，30 秒后（`RetryAfter`，从上一次探测结束算）再试；探测绝不延长暂停，暂停到期照常结束。
+- 选模型：先用这个账号在已发布目录里的来源模型，没有再用账号原始 `model_mapping`（不含通配符）；优先选能覆盖最多到期模型级暂停的那个。都没有时不探测，记一次失败（原因「没有可用来探测的模型」），30 秒后再看。不会回落到平台默认模型。
+- 每个账号每轮只探一次；不同模型上的几个模型级暂停轮流探。
+- 每次探测一条 `gatex_pause_probe` 日志：`account_id`、`platform`、`model`、`upstream_model`、`kinds`、`classes`、`scopes`、`paused_for_ms`、`result`、`latency_ms`、`cleared`，失败带 `reason`，还有下一次时带 `next_at`。
+
+### 对上游的改动（都带 `GATEX-HOOK`，已登记在 `gatex_tripwire_test.go`）
+
+- `service/gatex_pause_probe.go`（GateX 自有文件）：四个清除方法（过载、临时不可调度、兜底 429、模型限制），各自重读账号、原值没变才写，并通知调度器；另有兜底 429 的记录钩子 `SetGatexFallback429Note`。
+- `service/ratelimit_service.go`：`apply429FallbackRateLimit` 写完冷却后调一次记录钩子（区分「兜底冷却」和「上游给的窗口」）。
+
+### 探测流量不算用户流量
+
+- `RunTestBackground` 不写 `usage_logs`、不写 `ops_error_logs`，也不计费（集成测试和本地端到端都核对过：两张表里没有探测的行）。所以不进调用明细的用户统计、SLA 和错误分布。
+- 它失败时打一条 `account_test.failed` 警告日志，会进系统日志，不进错误分布。
+- 探测会向上游发一个真实的小请求，由供应商计费；每个暂停中的账号最多每 30 秒一次。
+
+### 已知缺口和决定
+
+- Grok 不探测：Grok 的测试失败时自己会写一段临时不可调度，可能比被探测的暂停更长，违反「绝不延长暂停」。
+- 探测时上游回 401/403，账号测试会把账号置为 `error`（上游原有行为，接受：探测只是让凭据问题早一点暴露）。OpenAI 探测遇到带重置时间的 429 会写上游窗口（之后按窗口处理、不再探测），同样接受。
+- 兜底 429 的默认冷却是 5 秒，30 秒的探测赶不上，只有管理员调长冷却后才有用。Bedrock 同理。
+- 兜底 429 靠 Redis 里的记录认出来；记录丢了（Redis 清空）就当成上游窗口不探测，失败即安全。
+- 探测状态存在 Redis `gatex:pauseprobe:status:{id}`（24 小时），Provider 列表和详情接口带 `probe` 字段（`last_at`、`last_ok`、`last_reason`、`last_model`、`next_at`）；下一次时间已过期太久（超过一次探测加两次扫描）或暂停已结束时不返回 `next_at`。
+- 没有开关，也没有按平台或按账号排除探测的设置。需要时加一个系统设置。

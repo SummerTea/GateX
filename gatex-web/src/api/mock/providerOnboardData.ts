@@ -14,7 +14,7 @@
  * 同时生成目录草稿 through the catalog mock's own create. Also upstream's GET /admin/proxies/all, the proxy
  * picker's list.
  */
-import { CODE_RE, MODEL_TYPES, OPENAI_PROTOCOLS, PROVIDER_KINDS, PROVIDER_LIMITS, SELF_HOSTED_PLATFORMS, VENDOR_PLATFORMS, type ProviderKind } from '../providers'
+import { CODE_RE, MODEL_TYPES, OPENAI_PROTOCOLS, PROVIDER_KINDS, PROVIDER_LIMITS, SELF_HOSTED_PLATFORMS, VENDOR_PLATFORMS, type ProviderKind, type ProviderProbe } from '../providers'
 import { mockAccountStore, type MockStoredAccount } from './accountsData'
 
 interface Req {
@@ -123,8 +123,18 @@ function store(): Map<number, Row> {
   return rows
 }
 
+/** The pause probe's status by account (Redis on the server, not the GateX record); none seeded. */
+let probes = new Map<number, ProviderProbe>()
+
 export function resetProviderOnboardData(): void {
   rows = null
+  probes = new Map()
+}
+
+/** Test hook: what the pause probe last did to an account and plans next (null: nothing). */
+export function setMockProbe(id: number, probe: ProviderProbe | null): void {
+  if (probe) probes.set(id, { ...probe })
+  else probes.delete(id)
 }
 
 /** Test hook: the GateX record of an account (undefined: not a provider). */
@@ -204,7 +214,8 @@ function item(a: MockStoredAccount) {
       needs_recovery: needsRecovery(a),
       version: row.version,
       openai_protocol: protocolOf(a),
-      published_codes: { ...row.published }
+      published_codes: { ...row.published },
+      probe: probes.has(a.id) ? { ...probes.get(a.id)! } : null
     }
   }
 }

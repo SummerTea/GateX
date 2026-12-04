@@ -5,7 +5,8 @@ import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
 import { createProvider, getProvider, recoverProvider } from '@/api/providers'
 import { addMockDefaultGroup, mockAccountRecord, mockAccountsSnapshot, mockAccountTestCalls, patchMockAccount, setMockAccountTest } from '@/api/mock/accountsData'
-import { bumpMockProvider, mockProviderRow, setMockPublishedCodes } from '@/api/mock/providerOnboardData'
+import { bumpMockProvider, mockProviderRow, setMockProbe, setMockPublishedCodes } from '@/api/mock/providerOnboardData'
+import { formatDateTime } from '@/components/house'
 import ProvidersView from '../ProvidersView.vue'
 import { $, $$, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -188,6 +189,38 @@ describe('list (GET /gatex/admin/providers)', () => {
     await waitFor(() => !!$('[data-test=list-error]'))
     click(btn('重试', $('[data-test=list-error]')!)!)
     await waitFor(() => names().length > 0)
+  })
+})
+
+describe('状态悬浮提示: the pause probe (provider.probe)', () => {
+  const local = (h: number, m: number, s: number) => new Date(2026, 11, 5, h, m, s).toISOString()
+  const tip = (name: string) => rowOf(name).querySelector('[data-test=row-status]')!.getAttribute('title')!
+
+  it('a failed probe: 最近探测 HH:mm:ss 失败（原因）· 下次 HH:mm:ss, under the state and its end', async () => {
+    const until = new Date(Date.now() + 9 * 60_000).toISOString()
+    await mount('/platform/providers', async () => {
+      patchMockAccount(2, { overload_until: until })
+      setMockProbe(2, { last_at: local(14, 5, 9), last_ok: false, last_reason: 'API returned 529: overloaded_error', last_model: 'claude-sonnet-5-5', next_at: local(14, 5, 39) })
+    })
+    const lines = tip('anthropic-pool').split('\n')
+    expect(lines[0]).toBe(`过载 至 ${formatDateTime(until)}`)
+    expect(lines[1]).toBe('最近探测 14:05:09 失败（API returned 529: overloaded_error）· 下次 14:05:39')
+  })
+
+  it('a success with nothing planned; before the first probe only the next one; codes are said in words', async () => {
+    await mount('/platform/providers', async () => {
+      setMockProbe(2, { last_at: local(9, 0, 1), last_ok: true, last_reason: '', last_model: 'claude-sonnet-5-5', next_at: null })
+      setMockProbe(1, { last_at: null, last_ok: false, last_reason: '', last_model: '', next_at: local(9, 0, 31) })
+      setMockProbe(7, { last_at: local(9, 0, 2), last_ok: false, last_reason: 'no_model', last_model: '', next_at: local(9, 0, 32) })
+    })
+    expect(tip('anthropic-pool').split('\n')[1]).toBe('最近探测 09:00:01 成功')
+    expect(tip('openai-main').split('\n')[1]).toBe('下次探测 09:00:31')
+    expect(tip('anthropic-broken').split('\n')[1]).toBe('最近探测 09:00:02 失败（没有可用来探测的模型）· 下次 09:00:32')
+  })
+
+  it('no probe: the tooltip is the state alone', async () => {
+    await mount()
+    expect(tip('anthropic-pool')).toBe('正常')
   })
 })
 

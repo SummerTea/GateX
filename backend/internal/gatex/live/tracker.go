@@ -79,7 +79,15 @@ func (t *Tracker) fold(c *gin.Context, key *service.APIKey, model string) string
 			}
 		}
 	}
-	if key == nil || !servermiddleware.GatexIsPublicGroup(key.Group) {
+	if key == nil {
+		return model
+	}
+	// The key's group as loaded, else its id alone (the group the view records).
+	g := key.Group
+	if g == nil && key.GroupID != nil {
+		g = &service.Group{ID: *key.GroupID}
+	}
+	if !servermiddleware.GatexIsPublicGroup(g) {
 		return model
 	}
 	return t.canonical(model)

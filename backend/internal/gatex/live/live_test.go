@@ -184,10 +184,36 @@ func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
 	for _, d := range done {
 		d()
 	}
+	// A key whose group is known by id only: the public group's id (from the
+	// grants source) is enough; another id is not.
+	servermiddleware.SetGatexModelGrantSource(publicGroupSource{id: 7})
+	defer servermiddleware.SetGatexModelGrantSource(nil)
+	byID := func(id int64) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 2, GroupID: &id})
+		}
+	}
+	release := []func(){holdWith(t, tr, "GLM-5.3", byID(7)), holdWith(t, tr, "glm5", byID(3))}
+	got := map[int64]string{}
+	for _, r := range tr.Snapshot() {
+		got[r.GroupID] = r.Model
+	}
+	require.Equal(t, map[int64]string{7: "glm-5.3", 3: "glm5"}, got)
+	for _, d := range release {
+		d()
+	}
+
 	tr.SetCanonical(nil)
 	defer holdWith(t, tr, "GLM-5.3", inGroup(public))()
 	require.Equal(t, "GLM-5.3", tr.Snapshot()[0].Model)
 }
+
+// publicGroupSource names the public group's id; it grants nothing.
+type publicGroupSource struct{ id int64 }
+
+func (s publicGroupSource) PublicGroup() (int64, string, bool) { return s.id, "", true }
+func (s publicGroupSource) Allowlist(int64) ([]string, bool)   { return nil, false }
+func (s publicGroupSource) PublicNames() ([]string, bool)      { return nil, false }
 
 // holdWith is hold with the request context prepared by each of with.
 func holdWith(t *testing.T, tr *Tracker, model string, with ...func(*gin.Context)) func() {

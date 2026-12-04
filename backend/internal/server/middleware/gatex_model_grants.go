@@ -121,6 +121,13 @@ func GatexModelGrants(inner gin.HandlerFunc) gin.HandlerFunc {
 			inner(c)
 			return
 		}
+		if gatexUnservedEndpoint(c) {
+			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+			MarkIngressRejected(c, IngressRejectModelNotAllowed)
+			groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, "Model is not available for this group")
+			c.Abort()
+			return
+		}
 		// The public group without a source (or with its id not read yet) is
 		// refused, never passed through.
 		if src == nil {
@@ -144,6 +151,19 @@ func GatexModelGrants(inner gin.HandlerFunc) gin.HandlerFunc {
 		c.Set(string(ContextKeyAPIKey), &projected)
 		inner(c)
 	}
+}
+
+// gatexUnservedEndpoint reports the entries the public group does not serve,
+// whatever the model: they would reach an account without the composite route
+// check (GatexResolvedAllowed) that keeps a caller to its own codes.
+//   - The routes forced to one platform (/antigravity/v1, /antigravity/v1beta):
+//     upstream schedules them on that platform's accounts directly; GateX does
+//     not serve the public group that way.
+//   - Gemini explicit caching (/v1beta/cachedContents and its records): the
+//     model is in the body of the create call, which no composite middleware
+//     resolves; the records only exist through that call.
+func gatexUnservedEndpoint(c *gin.Context) bool {
+	return HasForcePlatform(c) || strings.HasPrefix(c.FullPath(), "/v1beta/cachedContents")
 }
 
 // GatexProjectGroup re-projects g for userID from the current snapshot (the

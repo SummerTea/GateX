@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { getCatalogServing } from '@/api/catalogServing'
+import { getOpsAvailability } from '@/api/ops'
 import { setMockFault } from '@/api/mock'
 import { mockServingSeed, setMockServing } from '@/api/mock/platformData'
 import { liveDashboard } from '@/api/mock/providersData'
@@ -53,9 +54,11 @@ const cardLive = () => cap.where('GET', '/gatex/admin/dashboard/live').filter((c
 const ops = (name: string) => cap.where('GET', `/admin/ops/${name}`)
 const fault = (path: string, times?: number) => setMockFault({ method: 'GET', path, status: 500, body: { code: 500, message: 'boom' }, times })
 
-async function mount(url: string, setup?: () => void) {
+async function mount(url: string, setup?: () => void | Promise<void>) {
   cap = captureRequests()
-  page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, url, async () => setup?.())
+  page = await mountView(OpsView, '/platform/ops', 'admin@gatex.dev', 0, url, async () => {
+    await setup?.()
+  })
   await waitFor(() => !!$('[data-test=ops-conc-level]') || !!$('[data-test=ops-conc-error]'))
   await flushPromises()
 }
@@ -229,6 +232,33 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     click($('[data-test=ops-refresh]'))
     await waitFor(() => (tag().getAttribute('title') ?? '').includes('upstream unavailable'))
     expect(tag().getAttribute('title')).toBe('新版本已排队等待对账；生效前仍按当前版本的来源服务，下面列的是当前版本的来源。最近一次的错误：upstream unavailable')
+  })
+
+  it('a rate limit or an overload with under a second left (or no time from upstream) reads 限流 / 过载, never 0 秒', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', async () => {
+      const av = await getOpsAvailability({ platform: 'openai', group_id: 41 })
+      av.account['5'] = { ...av.account['5'], is_available: false, is_rate_limited: true, rate_limit_remaining_sec: 0.4 }
+      av.account['6'] = { ...av.account['6'], overload_remaining_sec: undefined }
+      av.account['12'] = { ...av.account['12'], is_available: false, is_rate_limited: true, rate_limit_remaining_sec: 1.2 }
+      setMockFault({ method: 'GET', path: '/admin/ops/account-availability', body: { code: 0, message: 'success', data: av } })
+      // The catalog first fails: the group's accounts are listed.
+      fault('/gatex/admin/catalog/serving', 1)
+    })
+    await waitFor(() => level() === '按账号' && rows().length === 4)
+    const row = (name: string) => rows().find((r) => r.startsWith(name)) ?? ''
+    expect(row('siliconflow-pool')).toContain('限流')
+    expect(row('siliconflow-pool')).not.toContain('秒')
+    expect(row('azure-openai')).toContain('过载')
+    expect(row('azure-openai')).not.toContain('秒')
+    expect(row('deepseek-official')).toContain('限流 1 秒')
+
+    // The same at the models' providers.
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => level() === '按模型')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')[0]).toBe('siliconflow-pool 硅基流动 限流 本模型在途 6 账号并发 8 / 20 · 排队 0 3 个模型共用')
+    expect(providers('gpt-5')[1]).toBe('azure-openai Azure OpenAI 过载 本模型在途 1 账号并发 1 / 10 · 排队 1')
   })
 
   it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {

@@ -100,8 +100,8 @@
                 <GxTag v-if="r.accounts && r.accounts.errors > 0" tone="danger">{{ t('ops.conc.errorAccounts', { count: r.accounts.errors }) }}</GxTag>
                 <template v-if="r.state">
                   <GxTag v-if="r.state.error" tone="danger" :title="r.state.message">{{ t('ops.conc.accountError') }}</GxTag>
-                  <GxTag v-else-if="r.state.limitedFor !== null" tone="warning">{{ t('ops.conc.limitedFor', { time: duration(r.state.limitedFor) }) }}</GxTag>
-                  <GxTag v-else-if="r.state.overloadedFor !== null" tone="warning">{{ t('ops.conc.overloadedFor', { time: duration(r.state.overloadedFor) }) }}</GxTag>
+                  <GxTag v-else-if="r.state.limitedFor !== null" tone="warning">{{ waitText('limited', r.state.limitedFor) }}</GxTag>
+                  <GxTag v-else-if="r.state.overloadedFor !== null" tone="warning">{{ waitText('overloaded', r.state.overloadedFor) }}</GxTag>
                   <GxTag v-else-if="r.state.available" tone="success">{{ t('ops.conc.accountOk') }}</GxTag>
                   <GxTag v-else tone="neutral">{{ t('ops.conc.unavailable') }}</GxTag>
                   <span v-if="r.state.error && r.state.message" class="truncate">{{ r.state.message }}</span>
@@ -496,8 +496,8 @@ interface ModelRow {
 
 function stateTag(s: AccountState): Tag {
   if (s.error) return { tone: 'danger', text: t('ops.conc.accountError'), title: s.message || undefined }
-  if (s.limitedFor !== null) return { tone: 'warning', text: t('ops.conc.limitedFor', { time: duration(s.limitedFor) }) }
-  if (s.overloadedFor !== null) return { tone: 'warning', text: t('ops.conc.overloadedFor', { time: duration(s.overloadedFor) }) }
+  if (s.limitedFor !== null) return { tone: 'warning', text: waitText('limited', s.limitedFor) }
+  if (s.overloadedFor !== null) return { tone: 'warning', text: waitText('overloaded', s.overloadedFor) }
   if (s.available) return { tone: 'success', text: t('ops.conc.accountOk') }
   return { tone: 'neutral', text: t('ops.conc.unavailable') }
 }
@@ -624,6 +624,10 @@ function toggle(code: string): void {
 
 const levelText = (l: number): string => (l >= 90 ? 'text-danger-500' : l >= 70 ? 'text-warning-700' : 'text-fg')
 const levelBar = (l: number): string => (l >= 90 ? 'bg-danger-500' : l >= 70 ? 'bg-warning-500' : 'bg-success-500')
+/** `限流 2 分钟`; the state alone when under a second is left (or upstream gave no time), never `限流 0 秒`. */
+function waitText(kind: 'limited' | 'overloaded', seconds: number): string {
+  return seconds >= 1 ? t(`ops.conc.${kind}For`, { time: duration(seconds) }) : t(`ops.conc.${kind}`)
+}
 /** `45 秒`, `3 分钟`, `2 小时` of a remaining wait. */
 function duration(seconds: number): string {
   if (seconds < 60) return t('duration.s', { s: Math.max(0, Math.round(seconds)) })

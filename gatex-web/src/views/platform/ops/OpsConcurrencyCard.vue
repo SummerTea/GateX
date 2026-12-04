@@ -240,8 +240,9 @@ async function loadResources(signal: AbortSignal): Promise<void> {
   const f = { platform: props.platform || undefined, group_id: gid }
   const askServing = !!gid && (knownPublic === gid || checkedFor !== gid)
   const askLive = !!gid && knownPublic === gid
-  // The requests made through this group only: the same model through another group is not this group's.
-  const liveRead = () => settle(getLiveDashboard({ window_minutes: 1, group_id: gid ?? undefined }, signal))
+  // The requests made through this group only: the same model through another group is not this group's. Nothing of
+  // the finished requests' latency is shown here, so they are not read.
+  const liveRead = () => settle(getLiveDashboard({ window_minutes: 1, group_id: gid ?? undefined, latency: false }, signal))
   const [up, sv, first] = await Promise.all([
     settle(Promise.all([getOpsConcurrency(f, signal), getOpsAvailability(f, signal)])),
     askServing ? settle(getCatalogServing(signal)) : Promise.resolve(null),

@@ -191,7 +191,8 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(codes()).toEqual(['claude-sonnet-4-5'])
     // The requests made through this group only: Bob's key is in Claude 标准, and his 6 requests of the same model on
     // the same two accounts (32 in flight in all) are not this group's.
-    expect(cardLive().at(-1)!.params).toMatchObject({ group_id: 41, window_minutes: 1 })
+    // The in-flight requests alone: the finished ones' latency is not shown here, so not read (latency=0).
+    expect(cardLive().at(-1)!.params).toMatchObject({ group_id: 41, window_minutes: 1, latency: 0 })
     expect(liveDashboard('claude-sonnet-4-5', 1).totals.in_flight).toBe(32)
     expect(model('claude-sonnet-4-5')).toBe('claude-sonnet-4-5 | 在途 26 · 排队 3 | Provider 可用 1/2')
     expect(modelRow('claude-sonnet-4-5')!.querySelector('[data-test=ops-conc-model-live] .text-warning-700')).not.toBeNull()

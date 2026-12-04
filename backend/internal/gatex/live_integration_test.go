@@ -211,7 +211,18 @@ VALUES ($1,$2,$3,$4,$5,'glm-5.3',10,20,0,0,0,0,1,1,1,0,0,TRUE,1100,100,$6)`,
 	require.Zero(t, out.GroupID)
 	require.EqualValues(t, 4, out.Totals.InFlight)
 
-	for _, bad := range []string{"group_id=0", "group_id=-1", "group_id=x"} {
+	for _, bad := range []string{"group_id=0", "group_id=-1", "group_id=x", "latency=x"} {
 		require.Equal(t, 400, k.call("GET", "/admin/dashboard/live?"+bad, k.adm, nil).Status, bad)
 	}
+
+	// latency=0: the in-flight requests alone, no finished ones read (latency null, and no error for it).
+	r := k.call("GET", fmt.Sprintf("/admin/dashboard/live?group_id=%d&latency=0", pub), k.adm, nil)
+	require.Equal(t, 200, r.Status, r.raw)
+	var bare map[string]any
+	r.into(t, &bare)
+	require.Nil(t, bare["latency"])
+	require.NotContains(t, bare, "latency_error")
+	require.EqualValues(t, 3, bare["totals"].(map[string]any)["in_flight"])
+	k.call("GET", fmt.Sprintf("/admin/dashboard/live?group_id=%d&latency=1", pub), k.adm, nil).into(t, &out)
+	require.EqualValues(t, 1, out.Latency.CompletedRequests)
 }

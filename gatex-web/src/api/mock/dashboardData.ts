@@ -247,7 +247,11 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const given = g !== undefined && g !== ''
       const group = given ? Number(g) : 0
       if (given && !(Number.isInteger(group) && group >= 1)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid group_id')
-      return liveDashboard(String(q(c).model ?? '').trim(), w, Date.now(), group)
+      // latency=0: the in-flight requests alone (no finished ones read).
+      const lat = String(q(c).latency ?? '').toLowerCase()
+      if (!['', '0', '1', 'true', 'false'].includes(lat)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid latency')
+      const out = liveDashboard(String(q(c).model ?? '').trim(), w, Date.now(), group)
+      return lat === '0' || lat === 'false' ? { ...out, latency: null } : out
     },
 
     'GET /gatex/admin/dashboard/latency-summary': (c) => {

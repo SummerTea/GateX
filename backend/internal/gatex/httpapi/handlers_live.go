@@ -28,8 +28,10 @@ import (
 // Query: model (optional, exact; the requested model for the in-flight
 // requests, the raw usage_logs.model for the finished ones), group_id
 // (optional; the group of the caller's API key for the in-flight requests,
-// usage_logs.group_id for the finished ones) and window_minutes (1..60,
-// default 5: the finished requests the latency covers).
+// usage_logs.group_id for the finished ones), window_minutes (1..60,
+// default 5: the finished requests the latency covers) and latency (default
+// 1; 0 skips the finished requests: latency is null, for a reader that wants
+// the in-flight requests alone).
 
 // LiveSource is the deployment's in-flight requests (*live.Cluster).
 type LiveSource interface {
@@ -109,6 +111,12 @@ func (a *API) dashboardLive(c *gin.Context) {
 	if !ok {
 		return
 	}
+	withLatency := true
+	if c.Query("latency") != "" {
+		if withLatency, ok = queryBool(c, "latency"); !ok {
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), liveLatencyTimeout)
 	defer cancel()
 
@@ -121,15 +129,17 @@ func (a *API) dashboardLive(c *gin.Context) {
 		Totals: sum.Totals, Models: make([]liveModel, 0, len(sum.Models)), Oldest: make([]liveOldest, 0, len(sum.Oldest)),
 	}
 
-	samples := live.InflightSamples(reqs, col.At)
-	lat, err := a.d.Usage.LiveLatency(ctx, col.At.Add(-window), col.At, usage.DashboardFilter{Model: model, GroupID: groupID}, usage.InflightValues{
-		TTFT: samples.TTFT, TTFTCensored: samples.TTFTCensored, Duration: samples.Duration, TPOT: samples.TPOT,
-	})
-	if err != nil {
-		out.LatencyError = "the finished requests could not be read"
-		liveWarn(c, "reading the finished requests failed", err)
-	} else {
-		out.Latency = lat
+	if withLatency {
+		samples := live.InflightSamples(reqs, col.At)
+		lat, err := a.d.Usage.LiveLatency(ctx, col.At.Add(-window), col.At, usage.DashboardFilter{Model: model, GroupID: groupID}, usage.InflightValues{
+			TTFT: samples.TTFT, TTFTCensored: samples.TTFTCensored, Duration: samples.Duration, TPOT: samples.TPOT,
+		})
+		if err != nil {
+			out.LatencyError = "the finished requests could not be read"
+			liveWarn(c, "reading the finished requests failed", err)
+		} else {
+			out.Latency = lat
+		}
 	}
 
 	ids := liveAccountIDs(sum)

@@ -60,7 +60,7 @@ describe('运维监控: the filters', () => {
     await waitFor(() => ops('dashboard/snapshot-v2').length === 2)
     for (const p of ['dashboard/snapshot-v2', 'dashboard/latency-histogram', 'dashboard/throughput-trend']) expect(ops(p).at(-1)!.params).toMatchObject({ platform: 'openai' })
     await waitFor(() => summary().length === 2)
-    expect(summary().at(-1)!.params).toMatchObject({ platform: 'openai', granularity: 'hour' })
+    expect(summary().at(-1)!.params).toMatchObject({ platform: 'openai', granularity: 'minute' })
     expect(ops('realtime-traffic').at(-1)!.params).toMatchObject({ platform: 'openai', window: '1min' })
     expect(page.router.currentRoute.value.query.platform).toBe('openai')
 

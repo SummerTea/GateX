@@ -59,12 +59,12 @@ describe('OpsView: the five panels and their requests', () => {
     for (const p of PANELS.slice(0, 2)) expect(ops(p)[0].params).toMatchObject({ time_range: '1h' })
     expect(ops('alert-events')[0].params).toMatchObject({ limit: 20 })
     for (const p of ['realtime-traffic', ...PANELS]) expect(ops(p)).toHaveLength(1)
-    // the error summary: the last hour as a start and an end, an hour a column, in the server's zone; upstream's distribution is not read
+    // the error summary: the last hour as a start and an end, a minute a column (the dashboard's default for an hour), in the server's zone; upstream's distribution is not read
     expect(summary()).toHaveLength(1)
     const s = summary()[0].params
     expect(spanOf(s)).toBe(3600_000)
     expect(Math.abs(Date.now() - Date.parse(String(s.end_time)))).toBeLessThan(60_000)
-    expect(s).toMatchObject({ granularity: 'hour' })
+    expect(s).toMatchObject({ granularity: 'minute' })
     expect(typeof s.timezone).toBe('string')
     expect(s.platform).toBeUndefined()
     expect(ops('dashboard/error-distribution')).toHaveLength(0)

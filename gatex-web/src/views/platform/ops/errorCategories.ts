@@ -1,7 +1,7 @@
 import { ERROR_CLASSES, type DashboardWindow, type ErrorClass, type ErrorClassCounts, type ErrorReasonStat, type ErrorSummary, type ErrorSummaryBucket } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
 import { SERIES_CLASSES } from '@/components/charts/scale'
-import { bucketLabel, spansDays, type Granularity } from '@/views/dashboard/dashboardRange'
+import { bucketLabel, defaultGranularity, spansDays, type Granularity } from '@/views/dashboard/dashboardRange'
 import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
 /**
@@ -119,7 +119,8 @@ export function mergeColumns(cols: Column[], max: number): Column[] {
 /**
  * What the ops page asks the error summary for: its window as a start and an end (a custom one as it is, a preset
  * the last so many minutes up to `now` rounded up to the minute, so that the reads of one minute are one, cached,
- * answer), its platform and group, a column an hour (a day beyond the seven days hours are given for).
+ * answer), its platform and group, its columns by the dashboard's default for a window of its length
+ * (`defaultGranularity`: a minute up to 6 hours, an hour up to 2 days, a day beyond).
  */
 export function summaryQuery(f: OpsFilters, now = new Date()): DashboardWindow & { granularity: Granularity; platform?: string; group_id?: number } {
   const end = isCustom(f) ? Date.parse(f.end!) : Math.ceil(now.getTime() / 60_000) * 60_000
@@ -127,7 +128,7 @@ export function summaryQuery(f: OpsFilters, now = new Date()): DashboardWindow &
   return {
     start_time: new Date(start).toISOString(),
     end_time: new Date(end).toISOString(),
-    granularity: end - start <= 7 * 86_400_000 ? 'hour' : 'day',
+    granularity: defaultGranularity({ start: new Date(start), end: new Date(end) }),
     ...(f.platform ? { platform: f.platform } : {}),
     ...(f.groupId ? { group_id: f.groupId } : {})
   }

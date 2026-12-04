@@ -106,10 +106,17 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
     expect(totalsOf(null)).toBeNull()
   })
 
-  it('the ops page asks for its window as a start and an end, hours up to seven days, with its platform and group', () => {
+  it('the ops page asks for its window as a start and an end, by the dashboard\'s default granularity, with its platform and group', () => {
     const now = new Date('2026-11-20T10:00:00Z')
-    expect(summaryQuery({ ...defaultFilters(), range: '6h', platform: 'openai', groupId: 2 }, now)).toEqual({ start_time: '2026-11-20T04:00:00.000Z', end_time: '2026-11-20T10:00:00.000Z', granularity: 'hour', platform: 'openai', group_id: 2 })
+    expect(summaryQuery({ ...defaultFilters(), range: '6h', platform: 'openai', groupId: 2 }, now)).toEqual({ start_time: '2026-11-20T04:00:00.000Z', end_time: '2026-11-20T10:00:00.000Z', granularity: 'minute', platform: 'openai', group_id: 2 })
     expect(summaryQuery({ ...defaultFilters(), range: 'custom', start: '2026-11-01T00:00:00.000Z', end: '2026-11-20T00:00:00.000Z' }, now)).toEqual({ start_time: '2026-11-01T00:00:00.000Z', end_time: '2026-11-20T00:00:00.000Z', granularity: 'day' })
+    // a minute up to 6 hours, an hour up to 2 days, a day beyond (defaultGranularity)
+    const custom = (start: string, end: string) => summaryQuery({ ...defaultFilters(), range: 'custom', start, end }, now).granularity
+    expect((['5m', '30m', '1h', '6h', '24h'] as const).map((range) => summaryQuery({ ...defaultFilters(), range }, now).granularity)).toEqual(['minute', 'minute', 'minute', 'minute', 'hour'])
+    expect(custom('2026-11-20T03:00:00.000Z', '2026-11-20T09:00:00.000Z')).toBe('minute')
+    expect(custom('2026-11-20T03:00:00.000Z', '2026-11-20T09:01:00.000Z')).toBe('hour')
+    expect(custom('2026-11-18T00:00:00.000Z', '2026-11-20T00:00:00.000Z')).toBe('hour')
+    expect(custom('2026-11-17T23:00:00.000Z', '2026-11-20T00:00:00.000Z')).toBe('day')
   })
 
   it('a preset window ends at the next whole minute: every read of that minute is the same (cached) request', () => {

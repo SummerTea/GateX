@@ -114,14 +114,60 @@ type Dist struct {
 }
 
 // BarBucket is one time bucket of the TTFT bar. Start is the same bucket key as
-// the dashboard trend ("YYYY-MM-DD" or "YYYY-MM-DD HH:00" in the database
-// session time zone). TTFTMs is the mean first-token time of the bucket's
-// samples (null without a sample); Errors is null while errors are unavailable.
+// the dashboard trend ("YYYY-MM-DD", "YYYY-MM-DD HH:00" or "YYYY-MM-DD HH:mm"
+// in the database session time zone). TTFTMs is the mean first-token time of the bucket's
+// TTFTSamples samples (null without a sample: buckets are merged weighting it by them);
+// Errors is null while errors are unavailable. End is set on a cell of several buckets
+// (MergeBar): the key of its last one.
 type BarBucket struct {
-	Start    string   `json:"start"`
-	Requests int64    `json:"requests"`
-	Errors   *int64   `json:"errors"`
-	TTFTMs   *float64 `json:"ttft_ms"`
+	Start       string   `json:"start"`
+	End         string   `json:"end,omitempty"`
+	Requests    int64    `json:"requests"`
+	Errors      *int64   `json:"errors"`
+	TTFTMs      *float64 `json:"ttft_ms"`
+	TTFTSamples int64    `json:"ttft_samples"`
+}
+
+// MergeBar returns bar in at most cells cells. Up to cells buckets each is its
+// own cell; past it a cell is the same number of buckets in a row (the last cell
+// fewer): requests, errors and first-token samples summed (errors nil only where
+// every bucket's is), the first token the mean of all their samples, Start the
+// first bucket's key and End the last one's. cells < 1 leaves the bar as it is.
+func MergeBar(bar []BarBucket, cells int) []BarBucket {
+	if cells < 1 || len(bar) <= cells {
+		return bar
+	}
+	size := (len(bar) + cells - 1) / cells
+	out := make([]BarBucket, 0, (len(bar)+size-1)/size)
+	for i := 0; i < len(bar); i += size {
+		group := bar[i:min(i+size, len(bar))]
+		last := group[len(group)-1]
+		cell := BarBucket{Start: group[0].Start, End: last.End}
+		if len(group) > 1 && cell.End == "" {
+			cell.End = last.Start
+		}
+		var weighted float64
+		for _, b := range group {
+			cell.Requests += b.Requests
+			if b.Errors != nil {
+				n := *b.Errors
+				if cell.Errors != nil {
+					n += *cell.Errors
+				}
+				cell.Errors = &n
+			}
+			if b.TTFTMs != nil && b.TTFTSamples > 0 {
+				weighted += *b.TTFTMs * float64(b.TTFTSamples)
+				cell.TTFTSamples += b.TTFTSamples
+			}
+		}
+		if cell.TTFTSamples > 0 {
+			v := weighted / float64(cell.TTFTSamples)
+			cell.TTFTMs = &v
+		}
+		out = append(out, cell)
+	}
+	return out
 }
 
 // ProviderStat is one upstream account's share of a model.
@@ -295,7 +341,7 @@ const (
 //	cost, actual_cost, account_cost, streams, ttft_censored, incomplete,
 //	with_usage, then ttft, tpot, rate, duration each as (count, avg, percentiles)
 //
-// Kinds: p provider totals, b bar bucket (n, ttft mean), u upstream model (k2, n);
+// Kinds: p provider totals, b bar bucket (n, ttft samples and mean), u upstream model (k2, n);
 // detail only: c mapping chain (k2, n), t trend bucket (n, ttft, rate, duration),
 // m the model's total tokens over all accounts (n). In detail mode (accountArg > 0)
 // every kind but m is of that account only.
@@ -313,7 +359,7 @@ func windowQuery(format string, accountArg int, detail bool) string {
   ` + distCols("ttft", "ASC") + `, ` + distCols("tpot", "ASC") + `, ` + distCols("tps", "DESC") + `, ` + distCols("duration", "ASC") + `
 FROM s` + where + ` GROUP BY account_id
 UNION ALL
-SELECT 'b', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, NULL::bigint, AVG(ttft) FILTER (WHERE ttft > 0), NULL::float8[], ` +
+SELECT 'b', account_id, bucket, NULL::text, COUNT(*), ` + nullSums + `, COUNT(*) FILTER (WHERE ttft > 0), AVG(ttft) FILTER (WHERE ttft > 0), NULL::float8[], ` +
 		nullDist + ", " + nullDist + ", " + nullDist + `
 FROM s` + where + ` GROUP BY account_id, bucket
 UNION ALL
@@ -363,6 +409,7 @@ func (d *distScan) dist() Dist   { return scanDist(d.count, d.avg, d.pct) }
 type barCell struct {
 	requests int64
 	ttft     *float64
+	samples  int64
 }
 
 type trendCell struct {
@@ -439,7 +486,7 @@ func loadWindow(ctx context.Context, tx *sql.Tx, start, end time.Time, model, fo
 			if w.bars[acct.Int64] == nil {
 				w.bars[acct.Int64] = map[string]barCell{}
 			}
-			cell := barCell{requests: n}
+			cell := barCell{requests: n, samples: ttft.count.Int64}
 			if ttft.avg.Valid {
 				v := ttft.avg.Float64
 				cell.ttft = &v
@@ -495,7 +542,7 @@ func (w *window) fillBar(p *ProviderStat, keys []string) {
 	p.Bar = make([]BarBucket, len(keys))
 	for j, k := range keys {
 		cell := w.bars[p.AccountID][k]
-		p.Bar[j] = BarBucket{Start: k, Requests: cell.requests, TTFTMs: cell.ttft}
+		p.Bar[j] = BarBucket{Start: k, Requests: cell.requests, TTFTMs: cell.ttft, TTFTSamples: cell.samples}
 	}
 }
 
@@ -660,42 +707,22 @@ func (s *Service) checkProviderQuery(start, end time.Time, model, granularity st
 	if end.Sub(start) > MaxProvidersRange+providersRangeSlack {
 		return "", "", ErrProvidersRangeTooLarge
 	}
-	format, ok := bucketFormat[granularity]
-	if !ok {
-		return "", "", fmt.Errorf("%w: %q", ErrInvalidGranularity, granularity)
-	}
-	if granularity == GranularityHour && end.Sub(start) > MaxHourlyRange {
-		return "", "", ErrHourlyRangeTooLarge
+	format, err := granularityFormat(granularity, start, end)
+	if err != nil {
+		return "", "", err
 	}
 	return model, format, nil
 }
 
-// bucketKeys lists the bucket keys of the window in order, in the database
-// session time zone (the zone of TO_CHAR in the queries and of upstream's trend).
+// bucketKeys lists the bucket keys of the window in order (day, hour or
+// minute), in the database session time zone (the zone of TO_CHAR in the
+// queries and of upstream's trend). See BucketKeysIn.
 func bucketKeys(ctx context.Context, tx *sql.Tx, start, end time.Time, granularity string) ([]string, error) {
-	var zone string
-	if err := tx.QueryRowContext(ctx, `SHOW TimeZone`).Scan(&zone); err != nil {
+	loc, err := sessionLocation(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return nil, fmt.Errorf("gatex usage: database time zone %q: %w", zone, err)
-	}
-	layout, step := "2006-01-02", func(t time.Time) time.Time { return t.AddDate(0, 0, 1) }
-	s := start.In(loc)
-	cur := time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, loc)
-	if granularity == GranularityHour {
-		layout, step = "2006-01-02 15:00", func(t time.Time) time.Time { return t.Add(time.Hour) }
-		cur = time.Date(s.Year(), s.Month(), s.Day(), s.Hour(), 0, 0, 0, loc)
-	}
-	keys := []string{}
-	for ; cur.Before(end); cur = step(cur) {
-		k := cur.Format(layout)
-		if len(keys) == 0 || keys[len(keys)-1] != k { // a repeated hour of a clock change is one key
-			keys = append(keys, k)
-		}
-	}
-	return keys, nil
+	return BucketKeysIn(loc, start, end, granularity), nil
 }
 
 // effectiveCleanup is the error log cleanup that really runs. Upstream re-reads

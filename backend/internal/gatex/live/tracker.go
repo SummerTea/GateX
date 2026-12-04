@@ -106,6 +106,7 @@ type entry struct {
 	apiKeyID     int64
 	apiKeyName   string
 	userID       int64
+	groupID      int64
 	firstByte    time.Time
 	firstOutput  time.Time
 	lastOutput   time.Time
@@ -116,15 +117,19 @@ type entry struct {
 
 var _ service.GatexLiveEntry = (*entry)(nil)
 
-// NoteRequest records the requested model and the caller's API key.
+// NoteRequest records the requested model and the caller's API key (with the
+// key's group: the group the request is scheduled in).
 func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
-	var keyID, userID int64
+	var keyID, userID, groupID int64
 	var keyName string
 	var key *service.APIKey
 	if c != nil {
 		if k, ok := servermiddleware.GetAPIKeyFromContext(c); ok && k != nil {
 			key = k
 			keyID, keyName, userID = k.ID, k.Name, k.UserID
+			if k.GroupID != nil {
+				groupID = *k.GroupID
+			}
 		}
 	}
 	if e.t != nil {
@@ -137,7 +142,7 @@ func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
 	}
 	e.stream = stream
 	if keyID > 0 {
-		e.apiKeyID, e.apiKeyName, e.userID = keyID, keyName, userID
+		e.apiKeyID, e.apiKeyName, e.userID, e.groupID = keyID, keyName, userID, groupID
 	}
 }
 
@@ -177,6 +182,7 @@ type Request struct {
 	APIKeyID     int64  `json:"k,omitempty"`
 	APIKeyName   string `json:"kn,omitempty"`
 	UserID       int64  `json:"u,omitempty"`
+	GroupID      int64  `json:"g,omitempty"` // the caller's API key's group (0: none, or not known yet)
 	FirstByteMs  int64  `json:"fb,omitempty"`
 	FirstOutMs   int64  `json:"fo,omitempty"`
 	LastOutMs    int64  `json:"lo,omitempty"`
@@ -197,7 +203,7 @@ func (e *entry) snapshot() Request {
 	defer e.mu.Unlock()
 	return Request{
 		ID: e.id, StartMs: unixMs(e.start), Path: e.path, Model: e.model, Stream: e.stream,
-		AccountID: e.accountID, APIKeyID: e.apiKeyID, APIKeyName: e.apiKeyName, UserID: e.userID,
+		AccountID: e.accountID, APIKeyID: e.apiKeyID, APIKeyName: e.apiKeyName, UserID: e.userID, GroupID: e.groupID,
 		FirstByteMs: unixMs(e.firstByte), FirstOutMs: unixMs(e.firstOutput), LastOutMs: unixMs(e.lastOutput),
 		OutputFrames: e.outputFrames, Terminal: e.terminal,
 		ClientGone: e.writeFailed || (e.client != nil && e.client.Err() != nil),

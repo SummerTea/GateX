@@ -5,6 +5,7 @@ import { i18n } from '@/i18n'
 import { cacheUsage } from './cacheUsage'
 import type { UsageExtraColumn, UsageSource } from './usageSource'
 import { billingLabel, kindLabel, memberLabel } from './usageLabels'
+import { outputRateCsv } from './usageLatency'
 
 /**
  * Hard cap of an export. The list endpoint is limited to 60 heavy queries per user and minute by default
@@ -182,7 +183,7 @@ export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []):
     'requestId',
     ...(response ? ['responseId', 'statusCode'] : []),
     // the Token columns in the drawer's order: the input, its parts, then the output
-    'model', 'key', 'group', 'kind', 'billing', 'totalInput', 'input', 'cacheCreate', 'cacheRead', 'output', 'cost', 'actualCost', 'rate', 'firstToken', 'duration'
+    'model', 'key', 'group', 'kind', 'billing', 'totalInput', 'input', 'cacheCreate', 'cacheRead', 'output', 'cost', 'actualCost', 'rate', 'firstToken', 'duration', 'outputRate'
   ].map(t)
   const lines = rows.map((r) => {
     // The stored input is the part outside the cache (cacheUsage.ts): 总输入 is it plus the cache read and written.
@@ -207,7 +208,8 @@ export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []):
       r.actual_cost,
       r.rate_multiplier,
       r.first_token_ms,
-      r.duration_ms
+      r.duration_ms,
+      outputRateCsv(r)
     ]
       .map(csvCell)
       .join(',')

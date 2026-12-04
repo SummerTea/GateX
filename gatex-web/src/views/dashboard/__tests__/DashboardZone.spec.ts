@@ -4,10 +4,11 @@ import { cleanup } from '@/components/base/__tests__/real'
 import { getLatencyTrend } from '@/api/dashboardAdmin'
 import { setMockServerTimezone } from '@/api/mock/zone'
 import { setServerZone } from '@/utils/serverZone'
-import { browserZone, dayText, offsetAt, offsetLabel } from '@/utils/zoned'
+import { browserZone, dayText, offsetAt, offsetLabel, rfc3339Text, wallToMs } from '@/utils/zoned'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import DashboardModelView from '../DashboardModelView.vue'
 import { $, $$, captureRequests, click, mountView, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -17,8 +18,10 @@ const SERVER = ['Asia/Kolkata', 'Asia/Kathmandu'].find((z) => offsetAt(Date.now(
 
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
-const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
-const up = (name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter((c) => !c.url.includes('/gatex/'))
+/** GateX's reads as sent (each end RFC 3339 with the zone's offset), and with their window on the wall clock. */
+const gxRaw = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const gx = (name: string) => gxRaw(name).map(onWall)
+const up =(name: string) => cap.where('GET', `/admin/dashboard/${name}`).filter((c) => !c.url.includes('/gatex/'))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''
 
@@ -51,6 +54,9 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
     await mount(DAY)
     for (const c of [...gx('models'), ...gx('latency-summary'), ...gx('latency-trend'), ...gx('users-ranking'), ...up('trend')]) expect(c.params.timezone, c.url).toBe(SERVER)
     expect(gx('models')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
+    // as sent: RFC 3339 with the server zone's offset (a half or three quarters past)
+    expect(gxRaw('models')[0].params.start_time).toMatch(/^2026-11-20T00:00:00\+05:(30|45)$/)
+    expect(gxRaw('models')[0].params).toMatchObject({ start_time: rfc3339Text(wallToMs(2026, 11, 20, 0, 0, SERVER), SERVER), end_time: rfc3339Text(wallToMs(2026, 11, 21, 0, 0, SERVER), SERVER) })
     expect(up('trend')[0].params).toMatchObject({ start_date: '2026-11-20', end_date: '2026-11-20' })
     expect(cap.where('GET', '/settings/public').length).toBeGreaterThan(0)
   })
@@ -101,6 +107,25 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
     cap.stop()
     await mount(DAY, null)
     expect($('[data-test=dash-zone]')).toBeNull()
+  })
+
+  it('where the clock is set back (Los Angeles, 11-01), the last hour at the SECOND 01:30 is an hour: 01:30 PDT ~ 01:30 PST, read without a 400', async () => {
+    const LA = 'America/Los_Angeles'
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // 09:30 UTC is 01:30 PST, the second time the clock shows 01:30 that night
+      vi.setSystemTime(Date.parse('2026-11-01T09:30:00Z'))
+      await mount('/platform/dashboard?range=1h', LA)
+      const read = gxRaw('usage-trend')[0].params
+      expect(read).toMatchObject({ start_time: '2026-11-01T01:30:00-07:00', end_time: '2026-11-01T01:30:00-08:00', granularity: 'minute', timezone: LA })
+      expect(Date.parse(String(read.end_time)) - Date.parse(String(read.start_time))).toBe(3_600_000)
+      // its comparison: the hour before, 00:30 ~ 01:30 PDT
+      expect(gxRaw('latency-summary').map((c) => c.params.start_time)).toContain('2026-11-01T00:30:00-07:00')
+      // every block answered (a 400 is an error with its retry in its block); the hour's minutes are dashboardHours.test's
+      expect($$('[data-test$="-error"]').map((e) => e.getAttribute('data-test'))).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('the model page and the user pages ask in it too', async () => {

@@ -361,13 +361,8 @@ func (a *API) usageTrend(c *gin.Context) {
 	if !ok {
 		return
 	}
-	gran := c.Query("granularity")
-	switch gran {
-	case "":
-		gran = usage.GranularityDay
-	case usage.GranularityDay, usage.GranularityHour:
-	default:
-		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid granularity")
+	gran, ok := queryGranularity(c)
+	if !ok {
 		return
 	}
 	loc, ok := strictLocation(c)

@@ -6,14 +6,17 @@
  * `start_time` and `end_time` are a half-open range [start, end), read in the `timezone` of the request: RFC 3339,
  * or `YYYY-MM-DDTHH:mm` / `YYYY-MM-DD HH:mm` / `YYYY-MM-DD`. Every read here names the SERVER's zone (utils/serverZone.ts,
  * `withZone`), not the browser's that http.ts adds to other reads: buckets and days are the server's. At most 93 days;
- * by hour at most 7 days.
+ * by hour at most 7 days, by the minute at most 24 hours.
  * NOTE: upstream's own trend read (adminDashboard.ts) takes whole days with an INCLUSIVE end day; the conversion of one
  * window to both is `gatexWindow` / `upstreamDays` in views/dashboard/dashboardRange.ts.
  */
 import { withZone } from '@/utils/serverZone'
-import type { PlatformModelStat } from './adminDashboard'
+import type { PlatformModelStat, PlatformTrendPoint } from './adminDashboard'
 import { http } from './http'
 import type { UserLatency } from './types'
+
+/** The buckets of a GateX trend: `YYYY-MM-DD`, `YYYY-MM-DD HH:00` (at most 7 days), `YYYY-MM-DD HH:mm` (at most 24 hours). */
+export type TrendGranularity = 'day' | 'hour' | 'minute'
 
 export interface DashboardWindow {
   start_time: string
@@ -65,7 +68,7 @@ export interface LatencySummary {
   incomplete?: number
 }
 
-/** A bucket with rows only. `date` is the key of upstream's trend bucket (`YYYY-MM-DD` or `YYYY-MM-DD HH:00`). */
+/** A bucket with rows only. `date` is the key of upstream's trend bucket (`YYYY-MM-DD`, `YYYY-MM-DD HH:00` or, by the minute, `YYYY-MM-DD HH:mm`). */
 export interface LatencyBucket {
   date: string
   average_ttft_ms: number | null
@@ -82,7 +85,7 @@ export interface LatencyBucket {
 }
 
 export interface LatencyTrend {
-  granularity: 'day' | 'hour'
+  granularity: TrendGranularity
   buckets: LatencyBucket[]
 }
 
@@ -130,9 +133,18 @@ export async function getLatencySummary(p: DashboardWindow & DashboardFilter, si
   return (await http.get<LatencySummary>(`${BASE}/latency-summary`, { params: withZone(p), signal })).data
 }
 
-export async function getLatencyTrend(p: DashboardWindow & DashboardFilter & { granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<LatencyTrend> {
+export async function getLatencyTrend(p: DashboardWindow & DashboardFilter & { granularity: TrendGranularity }, signal?: AbortSignal): Promise<LatencyTrend> {
   const data = (await http.get<LatencyTrend>(`${BASE}/latency-trend`, { params: withZone(p), signal })).data
   return { ...data, buckets: data.buckets ?? [] }
+}
+
+/**
+ * Upstream's dashboard trend (requests, tokens and cost per bucket; its points field for field) read by GateX: the window
+ * to the minute (upstream's own read takes whole days), by day, hour or minute; buckets with rows only, keyed as the
+ * latency trend is.
+ */
+export async function getUsageTrend(p: DashboardWindow & DashboardFilter & { granularity: TrendGranularity }, signal?: AbortSignal): Promise<PlatformTrendPoint[]> {
+  return (await http.get<{ trend: PlatformTrendPoint[] | null }>(`${BASE}/usage-trend`, { params: withZone(p), signal })).data.trend ?? []
 }
 
 /** The model split of the window to the minute, most tokens first, grouped by the raw `usage_logs.model` column (the one every dashboard filter compares). */
@@ -169,12 +181,18 @@ export interface Dist {
 
 export type PercentileKey = 'p50' | 'p75' | 'p90' | 'p95' | 'p99'
 
-/** One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD` or `YYYY-MM-DD HH:00`), `errors` null while errors are unavailable. */
+/**
+ * One bucket of the time bar; `start` is the bucket key (`YYYY-MM-DD`, `YYYY-MM-DD HH:00` or `YYYY-MM-DD HH:mm`), `errors`
+ * null while errors are unavailable; `ttft_ms` the mean first token of its `ttft_samples` samples (buckets merge weighting by them).
+ * A cell of several buckets (merged by the server for `bar_cells`, or by the bar) has `end`, the key of its last one.
+ */
 export interface BarBucket {
   start: string
+  end?: string
   requests: number
   errors: number | null
   ttft_ms: number | null
+  ttft_samples: number
 }
 
 /** One upstream account's share of a model. */
@@ -229,7 +247,7 @@ export interface Availability {
 /** GET /gatex/admin/dashboard/model-providers */
 export interface ModelProviders {
   model: string
-  granularity: 'day' | 'hour'
+  granularity: TrendGranularity
   start: string
   end: string
   buckets: string[]
@@ -258,7 +276,7 @@ export interface ProviderTrendPoint {
 /** GET /gatex/admin/dashboard/model-providers/:account_id */
 export interface ProviderDetail {
   model: string
-  granularity: 'day' | 'hour'
+  granularity: TrendGranularity
   start: string
   end: string
   buckets: string[]
@@ -268,12 +286,13 @@ export interface ProviderDetail {
   trend: ProviderTrendPoint[]
 }
 
-export async function getModelProviders(p: DashboardWindow & { model: string; granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<ModelProviders> {
+/** `bar_cells`: every provider's bar in at most that many cells, runs of buckets merged by the server (`buckets` stays the whole grid). */
+export async function getModelProviders(p: DashboardWindow & { model: string; granularity: TrendGranularity; bar_cells?: number }, signal?: AbortSignal): Promise<ModelProviders> {
   const data = (await http.get<ModelProviders>(`${BASE}/model-providers`, { params: withZone(p), signal })).data
   return { ...data, buckets: data.buckets ?? [], providers: (data.providers ?? []).map((x) => ({ ...x, bar: x.bar ?? [] })) }
 }
 
-export async function getProviderDetail(accountId: number, p: DashboardWindow & { model: string; granularity: 'day' | 'hour' }, signal?: AbortSignal): Promise<ProviderDetail> {
+export async function getProviderDetail(accountId: number, p: DashboardWindow & { model: string; granularity: TrendGranularity }, signal?: AbortSignal): Promise<ProviderDetail> {
   const data = (await http.get<ProviderDetail>(`${BASE}/model-providers/${accountId}`, { params: withZone(p), signal })).data
   return { ...data, mapping_chains: data.mapping_chains ?? [], trend: data.trend ?? [], provider: { ...data.provider, bar: data.provider?.bar ?? [] } }
 }
@@ -416,6 +435,8 @@ export interface LiveDashboard {
   warning?: string
   stall_after_ms: number
   model: string
+  /** The group asked for (the group of the caller's API key); 0: every group. */
+  group_id?: number
   window_minutes: number
   totals: LiveCounts
   models: LiveModel[]
@@ -426,10 +447,16 @@ export interface LiveDashboard {
   latency_error?: string
 }
 
-export async function getLiveDashboard(p: { model?: string; window_minutes?: number }, signal?: AbortSignal): Promise<LiveDashboard> {
+/**
+ * `group_id`: only the requests made through that group (the group of the caller's API key). `latency: false`: the
+ * in-flight requests alone, the finished ones are not read (`latency` is null).
+ */
+export async function getLiveDashboard(p: { model?: string; window_minutes?: number; group_id?: number; latency?: boolean }, signal?: AbortSignal): Promise<LiveDashboard> {
   const params: Record<string, string | number> = {}
   if (p.model) params.model = p.model
   if (p.window_minutes) params.window_minutes = p.window_minutes
+  if (p.group_id) params.group_id = p.group_id
+  if (p.latency === false) params.latency = 0
   const data = (await http.get<LiveDashboard>(`${BASE}/live`, { params, signal })).data
   return {
     ...data,

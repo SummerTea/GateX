@@ -44,7 +44,7 @@
           <ul class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1" data-test="provider-legend">
             <li v-for="l in LEGEND" :key="l.tone" class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-sm" :class="TONE_CLASS[l.tone]" />{{ l.label }}</li>
           </ul>
-          <span class="tabular-nums">{{ provider.bar[provider.bar.length - 1]?.start ?? '' }}</span>
+          <span class="tabular-nums">{{ lastKey }}</span>
         </div>
       </section>
 
@@ -84,7 +84,7 @@ import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact, formatNumber } from '@/components/house'
 import { loaded } from '@/views/platform/ops/loaded'
 import { DASH, msText, rateText } from '../dashboardMetrics'
-import { gatexWindow, rangeText, type DashRange, type Granularity } from '../dashboardRange'
+import { bucketLabels, gatexWindow, rangeText, type DashRange, type Granularity } from '../dashboardRange'
 import { runPanel } from '../panel'
 import PanelError from '../PanelError.vue'
 import { errorsReasonKey, pctText, providerName, successText, TONE_CLASS, tpotMs, type BarTone } from '../southMetrics'
@@ -100,6 +100,11 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
 
 const compact = (v: number | null): string => (v === null ? DASH : formatCompact(v))
+/** The key the bar ends at: its last cell's last bucket (a cell the server merged ends at `end`). */
+const lastKey = computed(() => {
+  const last = props.provider?.bar[props.provider.bar.length - 1]
+  return last?.end ?? last?.start ?? ''
+})
 /** Why the success rate is a dash, said where the dash is. */
 const why = computed(() => (errorsReasonKey(props.errors) ? t(errorsReasonKey(props.errors)) : undefined))
 const failedText = computed(() => (props.provider?.failed_attempts == null ? DASH : formatNumber(props.provider.failed_attempts)))
@@ -168,10 +173,14 @@ watch(
 )
 onBeforeUnmount(() => detail.controller?.abort())
 
-const label = (start: string): string => start.slice(5)
 const charts = computed(() => {
   const trend = detail.data?.trend ?? []
-  const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p) => ({ label: label(p.start), value: pick(p) as number })), ...extra })
+  // `11-20` / `11-20 14:00` / `14:05` (`11-20 14:05` across days), as the dashboard's own trends.
+  const labels = bucketLabels(
+    trend.map((p) => p.start),
+    detail.data?.granularity ?? props.granularity
+  )
+  const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p, i) => ({ label: labels[i], value: pick(p) as number })), ...extra })
   const out: Array<{ key: string; title: string; series: ChartSeries[]; format: (n: number) => string; tick?: (n: number) => string }> = [
     { key: 'ttft', title: 'TTFT', series: [line('p50', 'P50', (p) => p.ttft_p50), line('p90', 'P90', (p) => p.ttft_p90, { colour: 2 })], format: msText },
     { key: 'rate', title: t('dash.south.rate'), series: [line('p50', 'P50', (p) => p.output_rate_p50), line('p90', 'P90', (p) => p.output_rate_p90, { colour: 2 })], format: rateText },

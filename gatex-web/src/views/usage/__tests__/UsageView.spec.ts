@@ -55,7 +55,7 @@ describe('UsageView: 调用明细', () => {
     expect(statsCalls()).toHaveLength(0)
     expect(rows()).toHaveLength(20)
     // AIStack's columns less the person, the team and the serving account (the rows are the viewer's own)
-    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '请求 ID', '响应 ID', 'API Key', '模型', '套餐', '计费类型', '客户 IP', '状态码', '流式请求', '首 Token 延迟', '总耗时', 'Tokens', '费用', '操作'])
+    expect($$('thead th').map((th) => th.textContent!.trim())).toEqual(['时间', '请求 ID', '响应 ID', 'API Key', '模型', '套餐', '计费类型', '客户 IP', '状态码', '流式请求', '耗时', 'Tokens', '费用', '操作'])
     // the export is a page action at the far right of the filter row
     expect($('[data-test=query-filter-extra] [data-test=export]')).not.toBeNull()
     // upstream's list cannot filter by either id: no such field here

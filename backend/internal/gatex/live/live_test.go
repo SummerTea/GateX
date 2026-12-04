@@ -201,6 +201,63 @@ func holdWith(t *testing.T, tr *Tracker, model string, with ...func(*gin.Context
 	return func() { tr.remove(e) }
 }
 
+// The group of the caller's API key goes with the request, to the other
+// instances too: the in-flight requests of one group can be told apart from
+// another group's requests of the same model.
+func TestTheKeysGroupGoesWithTheRequest(t *testing.T) {
+	gid := int64(41)
+	grouped := &service.APIKey{ID: 7, Name: "k", UserID: 3, GroupID: &gid}
+	tr := NewTracker()
+	noted := func(key *service.APIKey) (got Request) {
+		serve(tr, httptest.NewRequest("POST", "/v1/chat/completions", nil), func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), key)
+			service.NoteGatexLiveRequest(c, "glm-5.3", true)
+			got = tr.Snapshot()[0]
+		})
+		return got
+	}
+	got := noted(grouped)
+	require.EqualValues(t, []int64{41, 7, 3}, []int64{got.GroupID, got.APIKeyID, got.UserID})
+	require.Zero(t, noted(&service.APIKey{ID: 8, UserID: 3}).GroupID, "a key without a group")
+
+	mr := miniredis.RunT(t)
+	ctx := context.Background()
+	a, _ := newTestCluster(t, mr)
+	b, tb := newTestCluster(t, mr)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	c.Set(string(servermiddleware.ContextKeyAPIKey), grouped)
+	e := tb.add(c)
+	defer tb.remove(e)
+	e.NoteRequest(c, "glm-5.3", true)
+	require.NoError(t, b.publish(ctx))
+	var groups []int64
+	for _, r := range a.Collect(ctx).Requests {
+		groups = append(groups, r.GroupID)
+	}
+	require.Equal(t, []int64{41}, groups)
+}
+
+func TestSelectByModelAndGroup(t *testing.T) {
+	reqs := []Request{
+		{ID: 1, Model: "glm-5.3", GroupID: 41},
+		{ID: 2, Model: "glm-5.3", GroupID: 2}, // the same model through another group
+		{ID: 3, Model: "gpt-5", GroupID: 41},
+		{ID: 4, Model: "glm-5.3"}, // no group known
+	}
+	ids := func(f Filter) []uint64 {
+		out := []uint64{}
+		for _, r := range Select(reqs, f) {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	require.Equal(t, []uint64{1, 2, 3, 4}, ids(Filter{}))
+	require.Equal(t, []uint64{1, 2, 4}, ids(Filter{Model: "glm-5.3"}))
+	require.Equal(t, []uint64{1, 3}, ids(Filter{GroupID: 41}))
+	require.Equal(t, []uint64{1}, ids(Filter{Model: "glm-5.3", GroupID: 41}))
+}
+
 func TestTapIgnoresNonStreamBodiesAndWebSockets(t *testing.T) {
 	tr := NewTracker()
 	var got Request

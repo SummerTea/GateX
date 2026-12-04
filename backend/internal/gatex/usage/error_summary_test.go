@@ -19,9 +19,9 @@ import (
 // are any (nil = NULL).
 type erow struct {
 	at                  time.Time
-	status              int
-	upstream            any
-	phase, typ, owner   string
+	status, upstream    any
+	phase, typ          string
+	owner               any
 	limited, countToken bool
 	group, platform     any
 	model               string
@@ -269,19 +269,7 @@ func TestErrorSummaryMatchesOpsOverview(t *testing.T) {
 		"nothing of anything": {usage.ErrorSummaryFilter{Platform: "gemini"}, service.OpsDashboardFilter{Platform: "gemini"}},
 	} {
 		for _, w := range [][2]time.Time{{mpStart, mpEnd}, {mpT1, mpT1.Add(time.Hour)}, {mpT2.Add(-time.Hour), mpEnd}} {
-			res, err := e.svc.ErrorSummary(ctx, w[0], w[1], usage.GranularityHour, c.f)
-			require.NoError(t, err, name)
-			f := c.ovf
-			f.StartTime, f.EndTime, f.QueryMode = w[0], w[1], service.OpsQueryModeRaw
-			ov, err := ops.GetDashboardOverview(ctx, &f)
-			require.NoError(t, err, name)
-			cl, rc, sf := res.Classes, res.Recovered, usage.StreamFailedUpstreamForTest(res)
-			require.Equal(t, ov.BusinessLimitedCount, cl.BusinessLimited, name+": business_limited")
-			require.Equal(t, ov.ErrorCountSLA, cl.SLA(), name+": error_sla")
-			require.Equal(t, ov.ErrorCountTotal, *res.Total-cl.StreamFailed-cl.StreamBlocked, name+": error_total")
-			require.Equal(t, ov.UpstreamErrorCountExcl429529, cl.Upstream+rc.Upstream+sf.Upstream, name+": upstream_excl")
-			require.Equal(t, ov.Upstream429Count, cl.Upstream429+rc.Upstream429+sf.Upstream429, name+": upstream_429")
-			require.Equal(t, ov.Upstream529Count, cl.Upstream529+rc.Upstream529+sf.Upstream529, name+": upstream_529")
+			requireOverview(t, e, ops, w[0], w[1], c.f, c.ovf, name)
 		}
 	}
 	// (the fixture is not trivial: every figure of the whole window is non-zero)
@@ -291,6 +279,94 @@ func TestErrorSummaryMatchesOpsOverview(t *testing.T) {
 	for _, n := range []int64{ov.BusinessLimitedCount, ov.ErrorCountSLA, ov.UpstreamErrorCountExcl429529, ov.Upstream429Count, ov.Upstream529Count} {
 		require.Positive(t, n)
 	}
+}
+
+// requireOverview: the summary of [start, end) for f adds up to upstream's
+// overview for ovf (raw mode).
+func requireOverview(t *testing.T, e *env, ops service.OpsRepository, start, end time.Time, f usage.ErrorSummaryFilter, ovf service.OpsDashboardFilter, name string) {
+	t.Helper()
+	ctx := context.Background()
+	res, err := e.svc.ErrorSummary(ctx, start, end, usage.GranularityHour, f)
+	require.NoError(t, err, name)
+	ovf.StartTime, ovf.EndTime, ovf.QueryMode = start, end, service.OpsQueryModeRaw
+	ov, err := ops.GetDashboardOverview(ctx, &ovf)
+	require.NoError(t, err, name)
+	cl, rc, sf := res.Classes, res.Recovered, usage.StreamFailedUpstreamForTest(res)
+	require.Equal(t, ov.BusinessLimitedCount, cl.BusinessLimited, name+": business_limited")
+	require.Equal(t, ov.ErrorCountSLA, cl.SLA(), name+": error_sla")
+	require.Equal(t, ov.ErrorCountTotal, *res.Total-cl.StreamFailed-cl.StreamBlocked, name+": error_total")
+	require.Equal(t, ov.UpstreamErrorCountExcl429529, cl.Upstream+rc.Upstream+sf.Upstream, name+": upstream_excl")
+	require.Equal(t, ov.Upstream429Count, cl.Upstream429+rc.Upstream429+sf.Upstream429, name+": upstream_429")
+	require.Equal(t, ov.Upstream529Count, cl.Upstream529+rc.Upstream529+sf.Upstream529, name+": upstream_529")
+}
+
+// Rows as the gateway writes them (handler/ops_error_logger.go: classifyOpsErrorLog
+// with a MarkOpsClientBusinessLimited rejection, logOpsStreamError,
+// logOpsRecoveredUpstream), and rows with a null status or owner: the class and
+// the reason of each (one model each), and together they still add up to
+// upstream's overview.
+func TestErrorSummaryRealRows(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	type want struct{ class, reason string }
+	cases := []struct {
+		name string
+		r    erow
+		want want
+	}{
+		// marked rejections: phase auth whatever the type (routes/gateway.go:102, :181;
+		// gateway_handler.go:1006; api_key_auth.go:149, :414)
+		{"images api off", erow{status: 404, phase: "auth", typ: "not_found_error", owner: "client", limited: true, msg: "Images API is not supported for this platform"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"responses subpath", erow{status: 404, phase: "auth", typ: "not_found_error", owner: "client", limited: true, msg: "Unsupported responses subpath"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"beta policy", erow{status: 400, phase: "auth", typ: "invalid_request_error", owner: "client", limited: true, msg: "beta feature interleaved-thinking-2025-05-14 is not allowed"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"admin's policy", erow{status: 400, phase: "auth", typ: "invalid_request_error", owner: "client", limited: true, msg: "custom admin policy message"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"ip restriction", erow{status: 403, phase: "auth", typ: "api_error", owner: "client", limited: true, msg: "Access denied. Your IP is 203.0.113.7"}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		{"group disabled", erow{status: 403, phase: "auth", typ: "api_error", owner: "client", limited: true, msg: "API Key 所属分组已停用"}, want{usage.ClassBusinessLimited, usage.ReasonAPIKey}},
+		// local model configuration: phase routing, owner platform (openai_images.go:193, routes/gateway.go:611)
+		{"image size", erow{status: 400, phase: "routing", typ: "invalid_request_error", owner: "platform", limited: true, msg: `Image size "1024x1536" (large tier) is not supported by any account in this group`}, want{usage.ClassBusinessLimited, usage.ReasonInvalidRequest}},
+		{"composite ambiguous", erow{status: 400, phase: "routing", typ: "invalid_request_error", owner: "platform", limited: true, msg: `Model "m" is mapped on multiple provider platforms in this group; configure an explicit composite route`}, want{usage.ClassBusinessLimited, usage.ReasonInvalidRequest}},
+		// the group's allowlist, OpenAI form (group_model_allowlist.go:84)
+		{"model not in allowlist", erow{status: 404, phase: "request", typ: "invalid_request_error", owner: "client", limited: true, msg: `Model "gpt-x" is not available for this group`}, want{usage.ClassBusinessLimited, usage.ReasonAccessDenied}},
+		// failed inside a started stream: the wire status (gateway_handler.go:253, :423, :435, :1984)
+		{"every account failed, in a stream", erow{status: 200, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream service temporarily unavailable"}, want{usage.ClassStreamFailed, usage.ReasonUpstreamServerError}},
+		{"queue full, in a stream", erow{status: 200, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, msg: "Too many pending requests, please retry later"}, want{usage.ClassStreamFailed, usage.ReasonUserLimit}},
+		{"no account, in a stream", erow{status: 200, phase: "routing", typ: "api_error", owner: "platform", limited: true, msg: "No available accounts"}, want{usage.ClassStreamFailed, usage.ReasonNoAvailableAccount}},
+		// logOpsRecoveredUpstream's two messages
+		{"recovered", erow{status: 200, upstream: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Recovered upstream error 502: bad gateway"}, want{"recovered", ""}},
+		{"recovered account", erow{status: 200, upstream: 401, phase: "account_auth", typ: "upstream_error", owner: "provider", msg: "Recovered account authentication failure"}, want{"recovered", ""}},
+		// nulls
+		{"no owner", erow{status: 500, phase: "internal", typ: "api_error", owner: nil, msg: "Internal server error"}, want{usage.ClassPlatform, usage.ReasonPlatformInternal}},
+		{"no status, no owner", erow{status: nil, phase: "internal", typ: "api_error", owner: nil, msg: "Internal server error"}, want{usage.ClassStreamFailed, usage.ReasonPlatformInternal}},
+		{"no status, provider", erow{status: nil, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed"}, want{usage.ClassStreamFailed, usage.ReasonUpstreamTimeout}},
+	}
+	for i, c := range cases {
+		c.r.at, c.r.model = mpT1, fmt.Sprintf("real-%d", i)
+		e.eput(c.r)
+	}
+	for i, c := range cases {
+		res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{Model: fmt.Sprintf("real-%d", i)})
+		require.NoError(t, err, c.name)
+		if c.want.class == "recovered" {
+			require.EqualValues(t, 1, res.Recovered.Total, c.name)
+			require.EqualValues(t, 0, *res.Total, c.name)
+			continue
+		}
+		require.EqualValues(t, 1, *res.Total, c.name)
+		require.Len(t, res.Reasons, 1, c.name)
+		r := res.Reasons[0]
+		require.Equal(t, c.want.reason, r.Key, c.name)
+		require.EqualValues(t, 1, classCount(r.Classes, c.want.class), "%s: %+v", c.name, r.Classes)
+	}
+	requireOverview(t, e, repository.NewOpsRepository(e.db.DB), mpStart, mpEnd, usage.ErrorSummaryFilter{}, service.OpsDashboardFilter{}, "real rows")
+}
+
+// classCount is the count of a class key.
+func classCount(c usage.ErrorClassCounts, class string) int64 {
+	return map[string]int64{
+		usage.ClassUpstream: c.Upstream, usage.ClassUpstream429: c.Upstream429, usage.ClassUpstream529: c.Upstream529,
+		usage.ClassPlatform: c.Platform, usage.ClassClient: c.Client, usage.ClassBusinessLimited: c.BusinessLimited,
+		usage.ClassStreamFailed: c.StreamFailed, usage.ClassStreamBlocked: c.StreamBlocked,
+	}[class]
 }
 
 // The words of the messages reach the reasons through SQL (markerSQL).

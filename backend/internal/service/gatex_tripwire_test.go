@@ -473,6 +473,10 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/repository/usage_log_repo.go":         2,
 		"internal/handler/model_plaza_handler.go":       1,
 		"internal/handler/available_channel_handler.go": 1,
+		// Pause probe (internal/gatex/pauseprobe): the GateX-owned per-kind clears and the note that
+		// tells the 429 fallback (no reset time) from an upstream rate-limit window.
+		"internal/service/gatex_pause_probe.go": 1,
+		"internal/service/ratelimit_service.go": 1,
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {

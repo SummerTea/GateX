@@ -1307,6 +1307,14 @@ export default {
       noGroup: '未分组',
       neverUsed: '从未使用',
       until: '至 {time}',
+      probe: {
+        last: '最近探测 {time} {result}',
+        next: '下次 {time}',
+        nextOnly: '下次探测 {time}',
+        ok: '成功',
+        failed: '失败（{reason}）',
+        reason: { timeout: '超时', no_model: '没有可用来探测的模型', unknown: '原因未知' }
+      },
       schedulableOf: '{name} 可调度',
       clearError: '清除错误',
       nothingToClear: '没有可清除的错误或限流',

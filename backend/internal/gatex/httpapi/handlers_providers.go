@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/pauseprobe"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/providers"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -24,6 +26,12 @@ import (
 // AccountLoad reads the accounts' current concurrency (service.ConcurrencyService).
 type AccountLoad interface {
 	GetAccountConcurrencyBatch(ctx context.Context, accountIDs []int64) (map[int64]int, error)
+}
+
+// PauseProbes reads what the pause probe last did to accounts and plans next
+// (pauseprobe.Store).
+type PauseProbes interface {
+	Statuses(ctx context.Context, ids []int64) (map[int64]pauseprobe.Status, error)
 }
 
 func (a *API) registerProviders(ad gin.IRouter) {
@@ -70,6 +78,23 @@ type providerInfoDTO struct {
 	// PublishedCodes: code -> upstream model of the catalog codes published
 	// from the account; an edit cannot remove them or change their upstream.
 	PublishedCodes map[string]string `json:"published_codes"`
+	// Probe: the pause probe's last probe of the account and its next one
+	// (null: never probed and none planned).
+	Probe *providerProbeDTO `json:"probe"`
+}
+
+// providerProbeDTO: the pause probe (pauseprobe) on one account. A pause
+// written for a transient upstream failure is probed 30 s in; a success ends
+// it, a failure leaves it and retries 30 s later.
+type providerProbeDTO struct {
+	// LastAt: when the last probe ended (null: none yet).
+	LastAt *time.Time `json:"last_at"`
+	LastOK bool       `json:"last_ok"`
+	// LastReason: why it failed, shortened ("" on success).
+	LastReason string `json:"last_reason"`
+	LastModel  string `json:"last_model"`
+	// NextAt: when the next probe is due (null: none planned).
+	NextAt *time.Time `json:"next_at"`
 }
 
 // providerDTO is upstream's account object (credentials redacted, as upstream's
@@ -120,6 +145,35 @@ func (a *API) loadOf(ctx context.Context, ps []*providers.Provider) map[int64]in
 		return nil // a display figure: Redis trouble shows 0
 	}
 	return load
+}
+
+// withProbes sets the pause probe's status on the providers in out (in the
+// order of ps). Redis trouble leaves it null: a display figure.
+func (a *API) withProbes(ctx context.Context, ps []*providers.Provider, out []providerDTO) {
+	if a.d.PauseProbes == nil || len(ps) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(ps))
+	for _, p := range ps {
+		ids = append(ids, p.Account.ID)
+	}
+	sts, err := a.d.PauseProbes.Statuses(ctx, ids)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for i, p := range ps {
+		st, ok := sts[p.Account.ID]
+		if !ok {
+			continue
+		}
+		v := st.View(now)
+		if v.LastAt == nil && v.NextAt == nil {
+			continue
+		}
+		out[i].Provider.Probe = &providerProbeDTO{LastAt: v.LastAt, LastOK: v.LastOK, LastReason: v.LastReason,
+			LastModel: v.LastModel, NextAt: v.NextAt}
+	}
 }
 
 /* ---------------- requests ---------------- */
@@ -258,6 +312,7 @@ func (a *API) listProviders(c *gin.Context) {
 	for _, p := range ps {
 		out = append(out, toProvider(p, load))
 	}
+	a.withProbes(c.Request.Context(), ps, out)
 	response.Paginated(c, out, int64(total), pg.Page, pg.Size)
 }
 
@@ -266,7 +321,10 @@ func (a *API) providerReply(c *gin.Context, p *providers.Provider, err error) {
 		providerFail(c, err)
 		return
 	}
-	response.Success(c, toProvider(p, a.loadOf(c.Request.Context(), []*providers.Provider{p})))
+	ps := []*providers.Provider{p}
+	out := []providerDTO{toProvider(p, a.loadOf(c.Request.Context(), ps))}
+	a.withProbes(c.Request.Context(), ps, out)
+	response.Success(c, out[0])
 }
 
 func (a *API) getProvider(c *gin.Context) {

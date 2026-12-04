@@ -107,6 +107,9 @@ type Deps struct {
 	// AccountLoad reads the accounts' current concurrency for the provider list.
 	// Optional: without it the figure is 0.
 	AccountLoad AccountLoad
+	// PauseProbes reads the pause probe's status for the provider list.
+	// Optional: without it every provider's probe is null.
+	PauseProbes PauseProbes
 	// Grants manages the member model grants. Optional: without it the
 	// /team/model-grants routes are not mounted.
 	Grants *grants.Service

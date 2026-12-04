@@ -69,6 +69,24 @@ export interface ProviderInfo {
   openai_protocol: OpenAIProtocol | ''
   /** Code → upstream model of the catalog models published (or being published) with this account as a source. */
   published_codes: Record<string, string>
+  /** The pause probe on this account; null when it never probed it and plans no probe. Absent from older servers. */
+  probe?: ProviderProbe | null
+}
+
+/**
+ * The pause probe (backend internal/gatex/pauseprobe): a pause written for a transient upstream failure (529, a
+ * temporary pause, a 429 without a reset time, a model's transient limit) is probed with the account's connection
+ * test 30 s in; a success ends that pause, a failure leaves it and the next probe is 30 s later.
+ */
+export interface ProviderProbe {
+  /** When the last probe ended; null: none yet. */
+  last_at: string | null
+  last_ok: boolean
+  /** Why it failed, shortened: the upstream's error, `timeout`, or `no_model` (the account serves no model to probe with). */
+  last_reason: string
+  last_model: string
+  /** When the next probe is due; null: none planned. */
+  next_at: string | null
 }
 
 /** Upstream's account object (credentials redacted) with the provider fields beside it. */

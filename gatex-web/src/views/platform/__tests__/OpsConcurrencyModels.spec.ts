@@ -266,6 +266,95 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(providers('gpt-5')[1]).toBe('azure-openai Azure OpenAI 过载 本模型在途 1 账号并发 1 / 10 · 排队 1')
   })
 
+  it('a source whose account is gone, one not in the group, one no longer a provider: each says so, none counts as available', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      const gpt = s.models.find((m) => m.code === 'gpt-5')!
+      // azure-openai no longer a provider (its provider record gone: no kind, no vendor).
+      Object.assign(gpt.sources[1], { provider_kind: '', vendor_name: '' })
+      const base = gpt.sources[0]
+      gpt.sources.push(
+        // openai-main is in OpenAI 标准 only.
+        { ...base, account_id: 2, account_name: 'openai-main', vendor_name: 'OpenAI', upstream_model: 'gpt-5' },
+        // A deleted account: no name.
+        { ...base, account_id: 77, account_name: '', vendor_name: 'OpenAI', upstream_model: 'gpt-5' }
+      )
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/4')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 4)
+    expect(providers('gpt-5')).toEqual([
+      'siliconflow-pool 硅基流动 可用 本模型在途 6 账号并发 8 / 20 · 排队 0 3 个模型共用',
+      'azure-openai 过载 40 秒 本模型在途 1 账号并发 1 / 10 · 排队 1',
+      'openai-main OpenAI 不在此分组 本模型在途 0 账号并发 - / - · 排队 -',
+      '#77 OpenAI 账号已删除 本模型在途 0 账号并发 - / - · 排队 -'
+    ])
+  })
+
+  it('the public group moving to another group: the old one lists its accounts and is not asked again; the new one lists the models', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41')
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    const s = mockServingSeed()
+    s.group_id = 2
+    setMockServing(s)
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => level() === '按账号' && rows().length === 4)
+    expect($('[data-test=ops-conc-models]')).toBeNull()
+    // Known now not to be the public group: a refresh asks neither the catalog nor the in-flight requests.
+    const before = { serving: servingReads().length, live: cardLive().length, conc: ops('concurrency').length }
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => ops('concurrency').length === before.conc + 1)
+    await flushPromises()
+    expect([servingReads().length, cardLive().length]).toEqual([before.serving, before.live])
+
+    // The new public group lists the models (in flight: that group's requests).
+    click(crumb('OpenAI'))
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    click(pick('OpenAI 标准'))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    expect(cardLive().at(-1)!.params).toMatchObject({ group_id: 2 })
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ OpenAI 标准'])
+  })
+
+  it('a slow catalog read of the group left behind never lands on the group switched to', async () => {
+    await mount('/platform/ops?platform=openai')
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    // Into the public group with a slow catalog read, and on to OpenAI 标准 (the page's group filter) before it answers.
+    setMockFault({ method: 'GET', path: '/gatex/admin/catalog/serving', delayMs: 300, times: 1 })
+    click(pick('gatex-public'))
+    await waitFor(() => servingReads().length === 1)
+    click($('[data-test=ops-group] button'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    click($$('[role=option]').find((o) => squash(o).includes('OpenAI 标准')))
+    await waitFor(() => level() === '按账号' && rows().length === 1)
+    expect(rows()[0]).toContain('openai-main')
+    // Past the slow answer (it came back with the public group's four accounts): still OpenAI 标准's one account, no
+    // models, no in-flight read for the public group.
+    await new Promise((r) => setTimeout(r, 400))
+    await flushPromises()
+    expect(level()).toBe('按账号')
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toContain('openai-main')
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ OpenAI 标准'])
+    expect($('[data-test=ops-conc-models]')).toBeNull()
+    expect(cardLive()).toHaveLength(0)
+
+    // And the other way: a slow refresh of OpenAI 标准, and on to the public group before it answers.
+    setMockFault({ method: 'GET', path: '/admin/ops/concurrency', delayMs: 300, times: 1 })
+    click($('[data-test=ops-refresh]'))
+    click(crumb('OpenAI'))
+    await waitFor(() => level() === '按分组' && rows().length === 2)
+    click(pick('gatex-public'))
+    await waitFor(() => level() === '按模型' && codes().length === 4)
+    await new Promise((r) => setTimeout(r, 400))
+    await flushPromises()
+    expect(level()).toBe('按模型')
+    expect(crumbs()).toEqual(['全部平台', '/ OpenAI', '/ gatex-public'])
+    expect(codes()).toHaveLength(4)
+  })
+
   it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {
     await mount('/platform/ops?platform=openai&group_id=41', () => {
       const s = mockServingSeed()

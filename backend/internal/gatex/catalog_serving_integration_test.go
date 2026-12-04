@@ -13,27 +13,30 @@ import (
 // written against these keys.
 var (
 	servingKeys       = []string{"group_id", "models"}
-	servingModelKeys  = []string{"code", "display_name", "id", "pending_action", "platform", "sources", "status"}
-	servingSourceKeys = []string{"account_id", "account_name", "enabled", "provider_kind", "upstream_model", "vendor_name"}
+	servingModelKeys  = []string{"code", "display_name", "id", "last_publish_error", "pending_action", "platform", "sources", "status"}
+	servingSourceKeys = []string{"account_id", "account_name", "applied", "enabled", "provider_kind", "unapplied_reason", "upstream_model", "vendor_name"}
 )
 
 type servingSource struct {
-	AccountID     int64  `json:"account_id"`
-	AccountName   string `json:"account_name"`
-	ProviderKind  string `json:"provider_kind"`
-	VendorName    string `json:"vendor_name"`
-	UpstreamModel string `json:"upstream_model"`
-	Enabled       bool   `json:"enabled"`
+	AccountID       int64  `json:"account_id"`
+	AccountName     string `json:"account_name"`
+	ProviderKind    string `json:"provider_kind"`
+	VendorName      string `json:"vendor_name"`
+	UpstreamModel   string `json:"upstream_model"`
+	Enabled         bool   `json:"enabled"`
+	Applied         bool   `json:"applied"`
+	UnappliedReason string `json:"unapplied_reason"`
 }
 
 type servingModel struct {
-	ID            int64           `json:"id"`
-	Code          string          `json:"code"`
-	Platform      string          `json:"platform"`
-	DisplayName   string          `json:"display_name"`
-	Status        string          `json:"status"`
-	PendingAction string          `json:"pending_action"`
-	Sources       []servingSource `json:"sources"`
+	ID               int64           `json:"id"`
+	Code             string          `json:"code"`
+	Platform         string          `json:"platform"`
+	DisplayName      string          `json:"display_name"`
+	Status           string          `json:"status"`
+	PendingAction    string          `json:"pending_action"`
+	LastPublishError string          `json:"last_publish_error"`
+	Sources          []servingSource `json:"sources"`
 }
 
 type servingAnswer struct {
@@ -164,15 +167,26 @@ VALUES ($1,'openai','apikey',$2,'active',true) RETURNING id`, name, `{"api_key":
 	require.Equal(t, []string{"deepseek-v4.1-flash-1017", "glm-5.3"}, codesOf(got.Models))
 	ds := modelOf(t, got.Models, "deepseek-v4.1-flash-1017")
 	require.Equal(t, servingModel{ID: dsID, Code: "deepseek-v4.1-flash-1017", Platform: "openai", DisplayName: "DeepSeek V4.1 Flash", Status: "published", Sources: []servingSource{
-		{AccountID: deepseek, AccountName: "cs-deepseek", ProviderKind: "vendor", VendorName: "DeepSeek", UpstreamModel: "deepseek-chat", Enabled: true},
-		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "deepseek-ai/DeepSeek-V4.1-Flash", Enabled: true},
+		{AccountID: deepseek, AccountName: "cs-deepseek", ProviderKind: "vendor", VendorName: "DeepSeek", UpstreamModel: "deepseek-chat", Enabled: true, Applied: true},
+		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "deepseek-ai/DeepSeek-V4.1-Flash", Enabled: true, Applied: true},
 	}}, ds)
-	// The disabled source is there, marked (the card counts only the enabled ones).
+	// The disabled source is there, marked, and not applied (the card counts only the enabled ones).
 	require.Equal(t, []servingSource{
-		{AccountID: glm, AccountName: "cs-glm", ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true},
-		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "zai-org/GLM-5.3", Enabled: true},
+		{AccountID: glm, AccountName: "cs-glm", ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true, Applied: true},
+		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "zai-org/GLM-5.3", Enabled: true, Applied: true},
 		{AccountID: deepseek, AccountName: "cs-deepseek", ProviderKind: "vendor", VendorName: "DeepSeek", UpstreamModel: "glm-5.3", Enabled: false},
 	}, modelOf(t, got.Models, "glm-5.3").Sources)
+
+	// The provider drops glm-5.3 from the pool's mapping: the next reconciliation drops that source (the model
+	// keeps its other one), and serving says so, with why; the pool's other model is untouched.
+	_, err = k.db.Exec(`UPDATE accounts SET credentials = jsonb_set(credentials, '{model_mapping}', (credentials->'model_mapping') - 'glm-5.3') WHERE id = $1`, pool)
+	require.NoError(t, err)
+	k.call("POST", "/admin/catalog/reconcile", k.adm, nil)
+	got = k.serving()
+	require.Equal(t, servingSource{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "zai-org/GLM-5.3",
+		Enabled: true, UnappliedReason: "not_in_mapping"}, modelOf(t, got.Models, "glm-5.3").Sources[1])
+	require.True(t, modelOf(t, got.Models, "glm-5.3").Sources[0].Applied)
+	require.True(t, modelOf(t, got.Models, "deepseek-v4.1-flash-1017").Sources[1].Applied)
 
 	// A new draft of a published model is not what serves: the published version's sources stay until it is published.
 	r = k.call("PUT", fmt.Sprintf("/admin/catalog/models/%d", dsID), k.adm, map[string]any{"row_version": dsRV, "code": "deepseek-v4.1-flash-1017", "platform": "openai",
@@ -183,19 +197,21 @@ VALUES ($1,'openai','apikey',$2,'active',true) RETURNING id`, name, `{"api_key":
 	require.Equal(t, "DeepSeek V4.1 Flash", ds.DisplayName)
 	require.Len(t, ds.Sources, 2)
 
-	// A delist not complete yet: listed, and says so.
-	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'delist' WHERE id = $1`, glmID)
+	// A delist not complete yet: listed, and says so, with why it has not converged.
+	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'delist', last_publish_error = 'upstream unavailable' WHERE id = $1`, glmID)
 	require.NoError(t, err)
 	g := modelOf(t, k.serving().Models, "glm-5.3")
 	require.Equal(t, "delist", g.PendingAction)
+	require.Equal(t, "upstream unavailable", g.LastPublishError)
 	require.Equal(t, "published", g.Status)
 
-	// The account gone, the provider record gone: the source stays, with empty names.
+	// The account gone, the provider record gone: the source stays, with empty names (applied is what the last
+	// reconciliation relied on; the pool's source, not applied, is no longer a provider's).
 	_, err = k.db.Exec(`UPDATE accounts SET deleted_at = NOW() WHERE id = $1`, glm)
 	require.NoError(t, err)
 	_, err = k.db.Exec(`DELETE FROM gatex_providers WHERE account_id = $1`, pool)
 	require.NoError(t, err)
 	g = modelOf(t, k.serving().Models, "glm-5.3")
-	require.Equal(t, servingSource{AccountID: glm, ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true}, g.Sources[0])
-	require.Equal(t, servingSource{AccountID: pool, AccountName: "cs-pool", UpstreamModel: "zai-org/GLM-5.3", Enabled: true}, g.Sources[1])
+	require.Equal(t, servingSource{AccountID: glm, ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true, Applied: true}, g.Sources[0])
+	require.Equal(t, servingSource{AccountID: pool, AccountName: "cs-pool", UpstreamModel: "zai-org/GLM-5.3", Enabled: true, UnappliedReason: "not_provider"}, g.Sources[1])
 }

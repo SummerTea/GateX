@@ -426,9 +426,10 @@ function seedServing() {
       12: { provider_kind: 'vendor', vendor_name: 'DeepSeek' },
       14: { provider_kind: 'self_hosted', vendor_name: '' }
     }
-    return { account_id, account_name: a?.name ?? '', ...(provider[account_id] ?? { provider_kind: '' as const, vendor_name: '' }), upstream_model, enabled }
+    // Every enabled source applied by the last reconciliation (a disabled one never is).
+    return { account_id, account_name: a?.name ?? '', ...(provider[account_id] ?? { provider_kind: '' as const, vendor_name: '' }), upstream_model, enabled, applied: enabled, unapplied_reason: '' as '' | 'not_provider' | 'not_in_mapping' }
   }
-  const m = (id: number, code: string, platform: string, display_name: string, sources: ReturnType<typeof src>[], pending_action: '' | 'publish' | 'delist' = '') => ({ id, code, platform, display_name, status: 'published' as const, pending_action, sources })
+  const m = (id: number, code: string, platform: string, display_name: string, sources: ReturnType<typeof src>[], pending_action: '' | 'publish' | 'delist' = '') => ({ id, code, platform, display_name, status: 'published' as const, pending_action, last_publish_error: '', sources })
   return {
     group_id: MOCK_PUBLIC_GROUP_ID as number | null,
     models: [

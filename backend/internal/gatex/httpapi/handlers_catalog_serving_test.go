@@ -21,16 +21,18 @@ func TestCatalogServingDTO(t *testing.T) {
 
 	gid := int64(41)
 	raw, err = json.Marshal(toCatalogServing(&catalog.Serving{GroupID: &gid, Models: []catalog.ServingModel{
-		{ID: 3, Code: "glm-5.3", Platform: "openai", DisplayName: "GLM-5.3", Status: "published", PendingAction: "delist", Sources: []catalog.ServingSource{
-			{AccountID: 14, AccountName: "glm-selfhost", ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true},
+		{ID: 3, Code: "glm-5.3", Platform: "openai", DisplayName: "GLM-5.3", Status: "published", PendingAction: "delist", LastPublishError: "upstream unavailable", Sources: []catalog.ServingSource{
+			{AccountID: 14, AccountName: "glm-selfhost", ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true, Applied: true},
 			{AccountID: 5, ProviderKind: "", UpstreamModel: "zai-org/GLM-5.3", Enabled: false},
+			{AccountID: 6, AccountName: "pool", ProviderKind: "vendor", UpstreamModel: "glm", Enabled: true, UnappliedReason: catalog.UnappliedNotInMapping},
 		}},
 		{ID: 4, Code: "glm-5.3-flash", Platform: "openai", Status: "published"},
 	}}))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"group_id":41,"models":[
-  {"id":3,"code":"glm-5.3","platform":"openai","display_name":"GLM-5.3","status":"published","pending_action":"delist","sources":[
-    {"account_id":14,"account_name":"glm-selfhost","provider_kind":"self_hosted","vendor_name":"","upstream_model":"glm-5.3","enabled":true},
-    {"account_id":5,"account_name":"","provider_kind":"","vendor_name":"","upstream_model":"zai-org/GLM-5.3","enabled":false}]},
-  {"id":4,"code":"glm-5.3-flash","platform":"openai","display_name":"","status":"published","pending_action":"","sources":[]}]}`, string(raw))
+  {"id":3,"code":"glm-5.3","platform":"openai","display_name":"GLM-5.3","status":"published","pending_action":"delist","last_publish_error":"upstream unavailable","sources":[
+    {"account_id":14,"account_name":"glm-selfhost","provider_kind":"self_hosted","vendor_name":"","upstream_model":"glm-5.3","enabled":true,"applied":true,"unapplied_reason":""},
+    {"account_id":5,"account_name":"","provider_kind":"","vendor_name":"","upstream_model":"zai-org/GLM-5.3","enabled":false,"applied":false,"unapplied_reason":""},
+    {"account_id":6,"account_name":"pool","provider_kind":"vendor","vendor_name":"","upstream_model":"glm","enabled":true,"applied":false,"unapplied_reason":"not_in_mapping"}]},
+  {"id":4,"code":"glm-5.3-flash","platform":"openai","display_name":"","status":"published","pending_action":"","last_publish_error":"","sources":[]}]}`, string(raw))
 }

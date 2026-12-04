@@ -175,6 +175,31 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')).toBe('此账号不是该模型在模型目录里的来源，但此刻有经本分组的该模型请求在它上面')
   })
 
+  it('a source the last reconciliation dropped is not an available provider, and says why', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      const glm = s.models.find((m) => m.code === 'glm-5.3')!
+      Object.assign(glm.sources[1], { applied: false, unapplied_reason: 'not_in_mapping' })
+      const ds = s.models.find((m) => m.code === 'deepseek-v4.1-flash-1017')!
+      Object.assign(ds.sources[0], { applied: false, unapplied_reason: '' })
+      ds.last_publish_error = 'upstream unavailable'
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    // Not counted among the available providers (an account that can take requests, but the catalog does not route there).
+    expect(model('glm-5.3')).toBe('glm-5.3 | 在途 0 · 排队 0 | Provider 可用 1/2')
+    expect(model('deepseek-v4.1-flash-1017')).toBe('deepseek-v4.1-flash-1017 | 在途 0 · 排队 0 | Provider 可用 1/2')
+    click(toggle('glm-5.3'))
+    await waitFor(() => providers('glm-5.3').length === 3)
+    expect(providers('glm-5.3')[1]).toBe('siliconflow-pool 硅基流动 未生效 本模型在途 0 账号并发 8 / 20 · 排队 0 3 个模型共用')
+    const state = (code: string, i: number) => providerEls(code)[i].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')
+    expect(state('glm-5.3', 1)).toBe('最近一次对账没有用上这个来源：账号的模型映射没有把该模型指向 zai-org/GLM-5.3')
+    // Nothing wrong with the account now: the next reconciliation takes it; the model's last error is there too.
+    click(toggle('deepseek-v4.1-flash-1017'))
+    await waitFor(() => providers('deepseek-v4.1-flash-1017').length === 2)
+    expect(state('deepseek-v4.1-flash-1017', 0)).toBe('最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效。最近一次发布的错误：upstream unavailable')
+  })
+
   it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {
     await mount('/platform/ops?platform=openai&group_id=41', () => {
       const s = mockServingSeed()
@@ -367,8 +392,8 @@ describe('GET /gatex/admin/catalog/serving: the mock answers what the handler do
     const keys = (o: object) => Object.keys(o).sort()
     expect(keys(s)).toEqual(['group_id', 'models'])
     for (const m of s.models) {
-      expect(keys(m)).toEqual(['code', 'display_name', 'id', 'pending_action', 'platform', 'sources', 'status'])
-      for (const x of m.sources) expect(keys(x)).toEqual(['account_id', 'account_name', 'enabled', 'provider_kind', 'upstream_model', 'vendor_name'])
+      expect(keys(m)).toEqual(['code', 'display_name', 'id', 'last_publish_error', 'pending_action', 'platform', 'sources', 'status'])
+      for (const x of m.sources) expect(keys(x)).toEqual(['account_id', 'account_name', 'applied', 'enabled', 'provider_kind', 'unapplied_reason', 'upstream_model', 'vendor_name'])
     }
     // By code, as the handler orders them.
     expect(s.models.map((m) => m.code)).toEqual([...s.models.map((m) => m.code)].sort())

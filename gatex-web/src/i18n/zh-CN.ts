@@ -518,6 +518,13 @@ export default {
       extraSourceHint: '此账号不是该模型在模型目录里的来源，但此刻有经本分组的该模型请求在它上面',
       accountGone: '账号已删除',
       notInGroup: '不在此分组',
+      notApplied: '未生效',
+      notAppliedHint: {
+        not_provider: '最近一次对账没有用上这个来源：账号已不是模型提供方',
+        not_in_mapping: '最近一次对账没有用上这个来源：账号的模型映射没有把该模型指向 {upstream}',
+        none: '最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效'
+      },
+      notAppliedError: '{why}。最近一次发布的错误：{error}',
       note: {
         upstream: '上游并发读取失败：账号的并发、排队和状态暂缺。',
         live: '实时在途读取失败：在途和排队暂缺。',

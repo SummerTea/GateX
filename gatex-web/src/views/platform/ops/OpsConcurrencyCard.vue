@@ -119,7 +119,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
-import { getCatalogServing, type CatalogServing, type ServingSource } from '@/api/catalogServing'
+import { getCatalogServing, type CatalogServing, type ServingModel, type ServingSource } from '@/api/catalogServing'
 import { getLiveDashboard, type LiveDashboard, type LiveModel } from '@/api/dashboardAdmin'
 import { liveOnlyAccounts } from '@/views/dashboard/liveMetrics'
 import { errorKey, errorMessage } from '@/api/errors'
@@ -497,8 +497,25 @@ function stateTag(s: AccountState): Tag {
   return { tone: 'neutral', text: t('ops.conc.unavailable') }
 }
 
+interface ProviderIn {
+  id: number
+  name: string
+  vendor: string
+  upstream: string
+  kind: ProviderRow['kind']
+  /** A source the last reconciliation dropped (not routed to by the catalog), with why when known. */
+  unapplied?: { reason: ServingSource['unapplied_reason']; error: string }
+}
+
+/** Why a source is not applied: as its account reads now, and the model's last publication error. */
+function unappliedHint(a: ProviderIn): string {
+  const u = a.unapplied!
+  const why = t(`ops.conc.notAppliedHint.${u.reason || 'none'}`, { upstream: a.upstream })
+  return u.error ? t('ops.conc.notAppliedError', { why, error: u.error }) : why
+}
+
 /** One account under one model: a catalog source, or an account the model's requests are on now (`extra`). */
-function providerRow(a: { id: number; name: string; vendor: string; upstream: string; kind: ProviderRow['kind'] }, l: LiveModel | undefined): ProviderRow {
+function providerRow(a: ProviderIn, l: LiveModel | undefined): ProviderRow {
   const key = String(a.id)
   const load = conc.value ? conc.value.account?.[key] : undefined
   const av = avail.value ? avail.value.account?.[key] : undefined
@@ -507,6 +524,7 @@ function providerRow(a: { id: number; name: string; vendor: string; upstream: st
   if (a.kind === 'off') tag = { tone: 'neutral', text: t('ops.conc.sourceOff'), title: t('ops.conc.sourceOffHint') }
   else if (a.kind === 'extra') tag = { tone: 'neutral', text: t('ops.conc.extraSource'), title: t('ops.conc.extraSourceHint') }
   else if (!a.name) tag = { tone: 'danger', text: t('ops.conc.accountGone') }
+  else if (a.unapplied) tag = { tone: 'warning', text: t('ops.conc.notApplied'), title: unappliedHint(a) }
   else if (avail.value) tag = av ? stateTag(stateOf(av)) : { tone: 'neutral', text: t('ops.conc.notInGroup') }
   const known = (v: number | undefined): number | null => (conc.value && load ? num(v) : null)
   return {
@@ -515,7 +533,8 @@ function providerRow(a: { id: number; name: string; vendor: string; upstream: st
     name,
     vendor: a.vendor,
     title: a.upstream ? t('ops.conc.upstreamModel', { name, upstream: a.upstream }) : name,
-    available: a.kind === 'source' && !!a.name && !!av?.is_available,
+    // A provider the catalog routes to now, and that can take requests.
+    available: a.kind === 'source' && !!a.name && !a.unapplied && !!av?.is_available,
     inflight: live.value ? num(l?.accounts.find((acc) => acc.account_id === a.id)?.counts.in_flight) : null,
     used: known(load?.current_in_use),
     max: known(load?.max_capacity),
@@ -525,12 +544,13 @@ function providerRow(a: { id: number; name: string; vendor: string; upstream: st
   }
 }
 
-const sourceOf = (x: ServingSource) => ({
+const sourceOf = (x: ServingSource, m: ServingModel): ProviderIn => ({
   id: x.account_id,
   name: x.account_name,
   vendor: x.provider_kind === 'self_hosted' ? t('ops.conc.selfHosted') : x.vendor_name,
   upstream: x.upstream_model,
-  kind: x.enabled ? ('source' as const) : ('off' as const)
+  kind: x.enabled ? 'source' : 'off',
+  unapplied: x.enabled && !x.applied ? { reason: x.unapplied_reason, error: m.last_publish_error } : undefined
 })
 
 const models = computed<ModelRow[]>(() => {
@@ -539,7 +559,7 @@ const models = computed<ModelRow[]>(() => {
   const inflight = new Map((live.value?.models ?? []).map((m) => [m.model, m]))
   const all = s.models.map((m): ModelRow & { platform: string } => {
     const l = inflight.get(m.code)
-    const sources = m.sources.map((x) => providerRow(sourceOf(x), l))
+    const sources = m.sources.map((x) => providerRow(sourceOf(x, m), l))
     // The model's requests on an account that is not one of its sources (requests not yet on an account are 排队), if
     // upstream lists that account in this group.
     const inGroup = (id: number) => !!conc.value?.account?.[String(id)] || !!avail.value?.account?.[String(id)]

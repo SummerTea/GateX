@@ -23,6 +23,13 @@ type catalogServingSourceDTO struct {
 	VendorName    string `json:"vendor_name"`
 	UpstreamModel string `json:"upstream_model"`
 	Enabled       bool   `json:"enabled"`
+	// Applied: the last reconciliation relies on this source (a source it
+	// dropped, or a disabled one, is not).
+	Applied bool `json:"applied"`
+	// UnappliedReason: why an enabled source of an existing account is not
+	// applied, as the account reads now: not_provider, not_in_mapping, or ""
+	// (nothing wrong with it now; the next reconciliation takes it).
+	UnappliedReason string `json:"unapplied_reason"`
 }
 
 type catalogServingModelDTO struct {
@@ -35,8 +42,10 @@ type catalogServingModelDTO struct {
 	// are the version serving meanwhile), delist (a delist not complete yet; a
 	// reconciliation takes the model off the allowlist first thing, so it may
 	// no longer take requests).
-	PendingAction string                    `json:"pending_action"`
-	Sources       []catalogServingSourceDTO `json:"sources"`
+	PendingAction string `json:"pending_action"`
+	// LastPublishError: why the pending intent has not converged yet ("" none).
+	LastPublishError string                    `json:"last_publish_error"`
+	Sources          []catalogServingSourceDTO `json:"sources"`
 }
 
 type catalogServingDTO struct {
@@ -49,10 +58,11 @@ func toCatalogServing(s *catalog.Serving) catalogServingDTO {
 	out := catalogServingDTO{GroupID: s.GroupID, Models: make([]catalogServingModelDTO, 0, len(s.Models))}
 	for _, m := range s.Models {
 		dto := catalogServingModelDTO{ID: m.ID, Code: m.Code, Platform: m.Platform, DisplayName: m.DisplayName, Status: m.Status,
-			PendingAction: m.PendingAction, Sources: make([]catalogServingSourceDTO, 0, len(m.Sources))}
+			PendingAction: m.PendingAction, LastPublishError: m.LastPublishError, Sources: make([]catalogServingSourceDTO, 0, len(m.Sources))}
 		for _, x := range m.Sources {
 			dto.Sources = append(dto.Sources, catalogServingSourceDTO{AccountID: x.AccountID, AccountName: x.AccountName,
-				ProviderKind: x.ProviderKind, VendorName: x.VendorName, UpstreamModel: x.UpstreamModel, Enabled: x.Enabled})
+				ProviderKind: x.ProviderKind, VendorName: x.VendorName, UpstreamModel: x.UpstreamModel, Enabled: x.Enabled,
+				Applied: x.Applied, UnappliedReason: x.UnappliedReason})
 		}
 		out.Models = append(out.Models, dto)
 	}

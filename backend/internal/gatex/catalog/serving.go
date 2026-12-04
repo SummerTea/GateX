@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -23,6 +24,11 @@ import (
 // model out of the target, so a reconciliation takes it off the allowlist
 // first thing). Drafts and delisted models are not listed. Aliases are not
 // models (they have no row in gatex_models), so they never appear.
+//
+// A source counts as applied when the last reconciliation's summary relies on
+// it (applied_summary.accounts[id].uses[code] is its upstream model): a source
+// a reconciliation dropped (settle: not a provider account, or its mapping does
+// not send the code there) is not, nor is a disabled one.
 
 // Serving is the public group and the models it serves.
 type Serving struct {
@@ -41,8 +47,20 @@ type ServingModel struct {
 	// PendingAction is an intent not yet applied ("" none, publish: a newer
 	// version is queued, delist: a delist not complete yet).
 	PendingAction string
-	Sources       []ServingSource
+	// LastPublishError is why the pending intent did not converge yet ("" none).
+	LastPublishError string
+	Sources          []ServingSource
 }
+
+// Reasons a source is not applied, as the source and its account read now
+// (the checks of planAccount).
+const (
+	// UnappliedNotProvider: the account is no longer a model provider.
+	UnappliedNotProvider = "not_provider"
+	// UnappliedNotInMapping: the provider's mapping does not send the code to
+	// the source's upstream model.
+	UnappliedNotInMapping = "not_in_mapping"
+)
 
 // ServingSource is one source of the published version: the account (a model
 // provider) and the model it is asked for upstream.
@@ -56,6 +74,13 @@ type ServingSource struct {
 	VendorName    string
 	UpstreamModel string
 	Enabled       bool
+	// Applied: the last reconciliation relies on this source.
+	Applied bool
+	// UnappliedReason says why an enabled source of an existing account is not
+	// applied, when the account shows it now (UnappliedNotProvider,
+	// UnappliedNotInMapping); "" otherwise (applied, disabled, the account gone,
+	// or nothing wrong with it now: the next reconciliation takes it).
+	UnappliedReason string
 }
 
 // Serving reads the public group and every model in service, by code, with
@@ -63,13 +88,20 @@ type ServingSource struct {
 func (s *Service) Serving(ctx context.Context) (*Serving, error) {
 	out := &Serving{Models: []ServingModel{}}
 	var gid sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT group_id FROM gatex_public_gateway WHERE id = 1`).Scan(&gid)
+	var raw []byte
+	err := s.db.QueryRowContext(ctx, `SELECT group_id, applied_summary FROM gatex_public_gateway WHERE id = 1`).Scan(&gid, &raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("gatex catalog: serving: public gateway: %w", err)
 	}
 	out.GroupID = nullID(gid)
+	var applied Summary
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &applied); err != nil {
+			return nil, fmt.Errorf("gatex catalog: serving: applied summary: %w", err)
+		}
+	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.code, m.platform, m.status, COALESCE(m.pending_action, ''), v.id, v.display_name
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.code, m.platform, m.status, COALESCE(m.pending_action, ''), COALESCE(m.last_publish_error, ''), v.id, v.display_name
 FROM gatex_models m JOIN gatex_model_versions v ON v.id = m.published_version_id
 WHERE m.status = 'published' ORDER BY m.code`)
 	if err != nil {
@@ -80,7 +112,7 @@ WHERE m.status = 'published' ORDER BY m.code`)
 	for rows.Next() {
 		var m ServingModel
 		var vid int64
-		if err := rows.Scan(&m.ID, &m.Code, &m.Platform, &m.Status, &m.PendingAction, &vid, &m.DisplayName); err != nil {
+		if err := rows.Scan(&m.ID, &m.Code, &m.Platform, &m.Status, &m.PendingAction, &m.LastPublishError, &vid, &m.DisplayName); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("gatex catalog: serving: models: %w", err)
 		}
@@ -112,6 +144,9 @@ WHERE s.version_id = ANY($1) ORDER BY s.version_id, s.id`, pq.Array(vids))
 			return nil, fmt.Errorf("gatex catalog: serving: sources: %w", err)
 		}
 		m := &out.Models[byVersion[vid]]
+		if up, ok := applied.Accounts[accountKey(src.AccountID)].Uses[m.Code]; ok && src.Enabled && up == src.UpstreamModel {
+			src.Applied = true
+		}
 		m.Sources = append(m.Sources, src)
 		if !seen[src.AccountID] {
 			seen[src.AccountID] = true
@@ -125,22 +160,34 @@ WHERE s.version_id = ANY($1) ORDER BY s.version_id, s.id`, pq.Array(vids))
 		return out, nil
 	}
 
-	// The account names, through upstream's admin service like every other
-	// catalog read (decorate): one read for every source.
+	// The accounts (names, and the mappings of the sources not applied),
+	// through upstream's admin service like every other catalog read
+	// (decorate): one read for every source.
 	accs, err := s.accounts.GetAccountsByIDs(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("gatex catalog: serving: read accounts: %w", err)
 	}
 	names := make(map[int64]string, len(accs))
+	mappings := make(map[int64]map[string]string, len(accs))
 	for _, a := range accs {
 		if a != nil {
 			names[a.ID] = a.Name
+			mappings[a.ID] = mappingOf(a.Credentials)
 		}
 	}
 	for i := range out.Models {
-		for j := range out.Models[i].Sources {
-			src := &out.Models[i].Sources[j]
+		m := &out.Models[i]
+		for j := range m.Sources {
+			src := &m.Sources[j]
 			src.AccountName = names[src.AccountID]
+			if src.Applied || !src.Enabled || src.AccountName == "" {
+				continue
+			}
+			if src.ProviderKind == "" {
+				src.UnappliedReason = UnappliedNotProvider
+			} else if up, ok := mappings[src.AccountID][m.Code]; !ok || up != src.UpstreamModel {
+				src.UnappliedReason = UnappliedNotInMapping
+			}
 		}
 	}
 	return out, nil

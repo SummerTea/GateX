@@ -19,6 +19,14 @@ export interface ServingSource {
   upstream_model: string
   /** A disabled source is not routed to. */
   enabled: boolean
+  /** The last reconciliation relies on this source (one it dropped, or a disabled one, is not). */
+  applied: boolean
+  /**
+   * Why an enabled source of an existing account is not applied, as the account reads now: no longer a model provider,
+   * or its mapping does not send the code to `upstream_model`; empty otherwise (nothing wrong with it now: the next
+   * reconciliation takes it).
+   */
+  unapplied_reason: '' | 'not_provider' | 'not_in_mapping'
 }
 
 export interface ServingModel {
@@ -29,6 +37,8 @@ export interface ServingModel {
   status: 'published'
   /** `delist`: a delist not complete yet (the model may no longer take requests); `publish`: a newer version is queued (the sources are the version serving meanwhile). */
   pending_action: '' | 'publish' | 'delist'
+  /** Why the pending intent has not converged yet (empty: none). */
+  last_publish_error: string
   sources: ServingSource[]
 }
 
@@ -40,5 +50,12 @@ export interface CatalogServing {
 
 export async function getCatalogServing(signal?: AbortSignal): Promise<CatalogServing> {
   const data = (await http.get<CatalogServing>('/gatex/admin/catalog/serving', { signal })).data
-  return { group_id: data.group_id ?? null, models: (data.models ?? []).map((m) => ({ ...m, sources: m.sources ?? [] })) }
+  return {
+    group_id: data.group_id ?? null,
+    models: (data.models ?? []).map((m) => ({
+      ...m,
+      last_publish_error: m.last_publish_error ?? '',
+      sources: (m.sources ?? []).map((x) => ({ ...x, unapplied_reason: x.unapplied_reason ?? '' }))
+    }))
+  }
 }

@@ -1,5 +1,5 @@
-import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency, LiveModel } from '@/api/dashboardAdmin'
-import { DASH, msText } from './dashboardMetrics'
+import type { LatencyStats, LiveCounts, LiveDashboard, LiveLatency, LiveModel, LivePhase } from '@/api/dashboardAdmin'
+import { DASH } from './dashboardMetrics'
 
 /**
  * 实时在途: the helpers of the live block (LiveInflight.vue). The figures are the server's (GET
@@ -23,15 +23,51 @@ export function ageText(ms: number | null | undefined): string {
 
 export type LiveTone = 'ok' | 'warn' | 'bad'
 
+/** The gateway's stall time when the answer does not say it (live.StallAfter). */
+export const LIVE_STALL_MS = 60_000
+
+/** A wait for the first output is slow from half the stall time on (30s of 60s): before it counts as stuck. */
+export const slowAfter = (stallMs: number = LIVE_STALL_MS): number => stallMs / 2
+
 /**
  * The state of a set of in-flight requests: `bad` when any has been without output for the stall time (queued or
- * waiting that long, or stalled after output), `warn` when any has run for more than a minute, else `ok`.
+ * waiting that long, or stalled after output); `warn` when any waits for a slot or an account (排队), or has waited
+ * for its first output for half the stall time; else `ok`. How long a request has run says nothing here: a long
+ * answer that is still producing output is fine (`over_1m` and the like are shown, never judged).
  */
-export function liveTone(c: LiveCounts | null | undefined): LiveTone {
+export function liveTone(c: LiveCounts | null | undefined, stallMs: number = LIVE_STALL_MS): LiveTone {
   if (!c) return 'ok'
   if (c.silent > 0 || c.stalled > 0) return 'bad'
-  if (c.over_1m > 0) return 'warn'
+  if (c.queued > 0 || (c.oldest_without_output_ms !== null && c.oldest_without_output_ms >= slowAfter(stallMs))) return 'warn'
   return 'ok'
+}
+
+/** The in-flight requests lift a P99 at least twofold: the finished ones no longer tell how long a request takes. */
+export const isLifted = (lift: number | null): boolean => lift !== null && lift >= 2
+
+/** What the block says first: `stale` when what is shown could not be refreshed, `idle` with nothing in flight, else the tone. */
+export type LiveHealth = 'stale' | 'idle' | LiveTone
+
+/**
+ * The verdict of the block: the tone of the totals, raised to `warn` when the in-flight requests lift a P99 of the
+ * last minutes twofold (the same rule that marks the row of the table); `idle` with nothing in flight; `stale`
+ * when the figures on screen are old (the refresh failed), whatever they say.
+ */
+export function liveHealth(d: Pick<LiveDashboard, 'totals' | 'latency' | 'stall_after_ms'> | null | undefined, stale = false): LiveHealth {
+  if (stale) return 'stale'
+  if (!d || d.totals.in_flight <= 0) return 'idle'
+  const tone = liveTone(d.totals, d.stall_after_ms || LIVE_STALL_MS)
+  if (tone === 'ok' && latencyCompare(d.latency).some((r) => isLifted(r.lift))) return 'warn'
+  return tone
+}
+
+/** The place of each phase in the order a request passes through them (停滞 before 收尾: it is the one to see). A phase the API adds must be given a place here. */
+const PHASE_ORDER: Record<LivePhase, number> = { queued: 0, waiting: 1, streaming: 2, stalled: 3, finishing: 4 }
+export const LIVE_PHASES: readonly LivePhase[] = (Object.keys(PHASE_ORDER) as LivePhase[]).sort((a, b) => PHASE_ORDER[a] - PHASE_ORDER[b])
+
+/** The in-flight requests by phase: the segments of the bar and the figures under it. */
+export function livePhases(c: LiveCounts): Array<{ key: LivePhase; value: number }> {
+  return LIVE_PHASES.map((key) => ({ key, value: Math.max(0, c[key] || 0) }))
 }
 
 export const TONE_TEXT: Record<LiveTone, string> = { ok: 'text-fg', warn: 'text-warning-700', bad: 'text-danger-500' }
@@ -39,10 +75,16 @@ export const TONE_TEXT: Record<LiveTone, string> = { ok: 'text-fg', warn: 'text-
 /** A count that is a problem when above zero: its tone. */
 export const countTone = (n: number, bad = true): string => (n > 0 ? (bad ? TONE_TEXT.bad : TONE_TEXT.warn) : TONE_TEXT.ok)
 
-/** `P50 / P99` of one metric. */
+/** `P50 / P99` of one metric, as ages (`889ms`, `2.4s`, `32m19s`): with the in-flight requests folded in they reach minutes. */
 export function pairText(s: LatencyStats | null | undefined): string {
   if (!s || s.sample_count === 0) return DASH
-  return `${msText(s.p50_ms)} / ${msText(s.p99_ms)}`
+  return `${ageText(s.p50_ms)} / ${ageText(s.p99_ms)}`
+}
+
+/** A P99 lift as written: `×1.3`, `×12`, `×2,181`. */
+export function liftText(lift: number | null): string {
+  if (lift === null) return DASH
+  return `×${lift >= 9.95 ? Math.round(lift).toLocaleString('en-US') : lift.toFixed(1)}`
 }
 
 /**

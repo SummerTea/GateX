@@ -6,19 +6,20 @@ import { formatCompact } from '@/components/house'
 import { getModelProviders, getProviderDetail } from '@/api/dashboardAdmin'
 import { setMockProviderErrors } from '@/api/mock/providersData'
 import type { BarBucket } from '@/api/dashboardAdmin'
-import { barTone, pctText, providerName, successText, toneCounts, TONE_CLASS, topModel, tpotMs } from '../southMetrics'
+import { barTone, mergeBuckets, pctText, providerName, successText, toneCounts, TONE_CLASS, topModel, tpotMs } from '../southMetrics'
 import DashboardModelView from '../DashboardModelView.vue'
 import DashboardView from '../DashboardView.vue'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import TeamDashboardView from '../../team/TeamDashboardView.vue'
 import { $, $$, captureRequests, click, mountView, pickOption, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { onWall } from './wallParams'
 
 vi.setConfig({ testTimeout: 15000 })
 
 let cap: ReturnType<typeof captureRequests>
 let con: ReturnType<typeof spyConsole>
 
-const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`)
+const gx = (name: string) => cap.where('GET', `/gatex/admin/dashboard/${name}`).map(onWall)
 const providers = () => gx('model-providers').filter((c) => /model-providers$/.test(c.url.split('?')[0]))
 const details = () => gx('model-providers').filter((c) => /model-providers\/\d+/.test(c.url.split('?')[0]))
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim()
@@ -51,7 +52,8 @@ afterEach(() => {
   cleanup()
 })
 
-const bucket = (over: Partial<BarBucket>): BarBucket => ({ start: '2026-11-20', requests: 10, errors: 0, ttft_ms: 500, ...over })
+const bucket = (over: Partial<BarBucket>): BarBucket => ({ start: '2026-11-20', requests: 10, errors: 0, ttft_ms: 500, ttft_samples: 10, ...over })
+const sum = <T>(xs: T[], f: (x: T) => number): number => xs.reduce((a, x) => a + f(x), 0)
 
 describe('南向 Provider 分布: the colour of a time bar bucket', () => {
   it('first token: up to 1s green, up to 3s amber, beyond red', () => {
@@ -81,6 +83,28 @@ describe('南向 Provider 分布: the colour of a time bar bucket', () => {
     expect(barTone(bucket({ requests: 5, errors: 1, ttft_ms: null }))).toBe('nosample')
     expect(barTone(bucket({ requests: 2, errors: 2, ttft_ms: null }))).toBe('fault')
     expect(TONE_CLASS.nosample).not.toBe(TONE_CLASS.none)
+  })
+
+  it('a day by the minute is at most 180 cells: runs of buckets summed, the first token the mean of all their samples; up to 180 buckets each is a cell', () => {
+    const minutes = Array.from({ length: 1440 }, (_, i) => bucket({ start: `m${i}`, requests: i % 8 === 0 ? 3 : 1, errors: i === 9 ? null : 0, ttft_ms: i % 8 === 0 ? 2000 : null, ttft_samples: i % 8 === 0 ? 2 : 0 }))
+    const cells = mergeBuckets(minutes, 180)
+    expect(cells).toHaveLength(180)
+    // eight minutes a cell: 3 + 7 requests, only the first with first tokens (two samples)
+    expect(cells[0]).toEqual({ start: 'm0', end: 'm7', requests: 10, errors: 0, ttft_ms: 2000, ttft_samples: 2 })
+    // one unknown error count does not make the cell's unknown
+    expect(cells[1].errors).toBe(0)
+    expect(sum(cells, (c) => c.requests)).toBe(sum(minutes, (b) => b.requests))
+    // weighted by the samples, not the requests: 1 sample of 400 and 3 of 800 are 700, however many requests were streamed
+    const mixed = mergeBuckets([bucket({ requests: 9, ttft_ms: 400, ttft_samples: 1 }), bucket({ requests: 3, ttft_ms: 800, ttft_samples: 3 }), bucket({ requests: 0, errors: null, ttft_ms: null, ttft_samples: 0 })], 1)
+    expect(mixed[0]).toMatchObject({ requests: 12, ttft_ms: 700, ttft_samples: 4 })
+    expect(mergeBuckets([bucket({ errors: null }), bucket({ errors: null })], 1)[0].errors).toBeNull()
+    const few = minutes.slice(0, 180)
+    expect(mergeBuckets(few, 180)).toBe(few)
+    // the server's cells (bar_cells: 360 of four minutes) merged again end where their last one ends: the same eight minutes
+    const served = mergeBuckets(minutes, 360)
+    expect(served[0]).toMatchObject({ start: 'm0', end: 'm3' })
+    expect(mergeBuckets(served, 180)[0]).toEqual(cells[0])
+    expect(mergeBuckets(served, 180)).toEqual(cells)
   })
 
   it('a share below 1 is never written as 100; a null is a dash', () => {
@@ -629,6 +653,37 @@ describe('南向 Provider 分布: the width of the time bar', () => {
     cleanup()
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=hour')
     expect(row('anthropic-main').querySelector('[data-test=time-bar]')!.className).toContain('gap-px')
+  })
+
+  it('a day by the minute: the server sends 360 cells of four minutes a row, not 1440; the bars draw what they drew', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=minute')
+    expect(providers()[0].params).toMatchObject({ granularity: 'minute', bar_cells: 360 })
+    const body = await getModelProviders({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', model: 'claude-sonnet-4-5', granularity: 'minute', bar_cells: 360 })
+    expect(body.buckets).toHaveLength(1440)
+    const bar = body.providers.find((p) => p.name === 'anthropic-main')!.bar
+    expect(bar).toHaveLength(360)
+    expect(bar[0]).toMatchObject({ start: '2026-11-20 00:00', end: '2026-11-20 00:03' })
+    // as many cells as before (here 180: no width laid out), each eight minutes, the requests all there
+    const cells = [...row('anthropic-main').querySelectorAll('[data-test=time-bar-cell]')]
+    expect(cells).toHaveLength(180)
+    expect(cells[0].getAttribute('title')).toMatch(/^2026-11-20 00:00 ~ 2026-11-20 00:07\n/)
+    expect(cells[179].getAttribute('title')).toMatch(/^2026-11-20 23:52 ~ 2026-11-20 23:59\n/)
+    const whole = await getModelProviders({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00', model: 'claude-sonnet-4-5', granularity: 'minute' })
+    const all = whole.providers.find((p) => p.name === 'anthropic-main')!
+    expect(all.bar).toHaveLength(1440)
+    expect(mergeBuckets(bar, 180)).toEqual(mergeBuckets(all.bar, 180))
+    // the drawer's bar ends at the last minute, not at the last cell's start
+    click(row('anthropic-main'))
+    await waitFor(() => !!$('[data-test=provider-drawer]'))
+    const edges = [...$('[data-test=provider-bar]')!.querySelectorAll('.tabular-nums')].map((e) => e.textContent!.trim())
+    expect(edges).toEqual(['2026-11-20 00:00', '2026-11-20 23:59'])
+    // an hour by the minute is not merged: a cell a minute, no end
+    cap.stop()
+    cleanup()
+    await mount('/platform/dashboard?start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=minute')
+    const hour = [...row('anthropic-main').querySelectorAll('[data-test=time-bar-cell]')]
+    expect(hour).toHaveLength(60)
+    expect(hour[0].getAttribute('title')).toMatch(/^2026-11-20 09:00\n/)
   })
 })
 

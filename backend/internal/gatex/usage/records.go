@@ -39,6 +39,8 @@ const (
 	MaxRecordPageSize     = 100
 	// MaxHourlyRange is the longest range served with hourly buckets.
 	MaxHourlyRange = 7 * 24 * time.Hour
+	// MaxMinuteRange is the longest range served with minute buckets (1440 of them).
+	MaxMinuteRange = 24 * time.Hour
 )
 
 // Every usage read of this file and of trend.go runs through readTx. They are
@@ -58,6 +60,8 @@ var (
 	ErrInvalidCursor = errors.New("gatex usage: invalid cursor")
 	// ErrHourlyRangeTooLarge: hourly buckets were asked for more than MaxHourlyRange.
 	ErrHourlyRangeTooLarge = errors.New("gatex usage: hourly buckets are limited to 7 days")
+	// ErrMinuteRangeTooLarge: minute buckets were asked for more than MaxMinuteRange.
+	ErrMinuteRangeTooLarge = errors.New("gatex usage: minute buckets are limited to 24 hours")
 )
 
 // RecordFilter narrows a record listing; zero values match everything.

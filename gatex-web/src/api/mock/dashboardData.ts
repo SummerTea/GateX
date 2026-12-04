@@ -12,11 +12,13 @@
  *    when it has rows; hour buckets are `YYYY-MM-DD HH:00`, day buckets `YYYY-MM-DD`, both on the server's clock.
  *  - GateX (gatex/httpapi/handlers_dashboard.go, usage/dashboard.go): `timezone` must name a zone, `start_time`/`end_time`
  *    both required (RFC 3339 with seconds, or `YYYY-MM-DD[T ]HH:mm`, or `YYYY-MM-DD`, read in `timezone`), the half-open
- *    range [start, end), at most 93 days, hourly buckets at most 7 days; the model filter is the raw column; only buckets
+ *    range [start, end), at most 93 days, hourly buckets at most 7 days, minute buckets (`YYYY-MM-DD HH:mm`) at most 24
+ *    hours; usage-trend is upstream's trend points over that range; the model filter is the raw column; only buckets
  *    with rows; models and the ranking take user_id/api_key_id/model filters (the ranking ignores user_id); sort_by
  *    cost|requests|tokens, limit 1..50 (default 12); 403 unless the caller is the platform administrator.
  */
-import { dayText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { dayText, inputText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
+import { mergeBuckets } from '@/views/dashboard/southMetrics'
 import { activeMembers, errorSummary, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
 
@@ -31,6 +33,12 @@ export interface DashboardCtx {
 const q = (c: Req) => (c.params ?? {}) as Record<string, string | number | undefined>
 const pad = (n: number): string => String(n).padStart(2, '0')
 const hourKey = (ms: number, zone: string): string => `${dayText(ms, zone)} ${pad(wallOf(ms, zone).h)}:00`
+const minuteKey = (ms: number, zone: string): string => inputText(ms, zone).replace('T', ' ')
+
+/** GateX's trend buckets. */
+export type MockGranularity = 'day' | 'hour' | 'minute'
+/** The bucket key of an instant, as TO_CHAR writes it on the server's clock. */
+const keyOf = (ms: number, zone: string, g: MockGranularity): string => (g === 'minute' ? minuteKey(ms, zone) : g === 'hour' ? hourKey(ms, zone) : dayText(ms, zone))
 
 /** An instant as the server reads it: RFC 3339 (seconds required, as Go's), or a wall-clock text in `zone`. */
 function wall(raw: string, zone: string): number | null {
@@ -183,17 +191,46 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
     return { start, end, zone: tz }
   }
 
+  /** `granularity`: day (absent), hour (at most 7 days) or minute (at most 24 hours), as usage.CheckGranularity. */
+  const granularityOf = (c: Req, w: { start: number; end: number }): MockGranularity => {
+    const gran = String(q(c).granularity ?? '') || 'day'
+    if (gran !== 'day' && gran !== 'hour' && gran !== 'minute') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
+    if (gran === 'hour' && w.end - w.start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+    if (gran === 'minute' && w.end - w.start > 86400000) ctx.fail(400, 'GATEX_MINUTE_RANGE_TOO_LARGE', 'minute buckets are limited to a range of 24 hours')
+    return gran
+  }
+
   /** The window, the model and the granularity of the two provider reads. */
   const providersParams = (c: Req) => {
     const w = gatexWindow(c)
     const model = String(q(c).model ?? '').trim()
     if (!model) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'model is required')
-    const gran = String(q(c).granularity ?? '') || 'day'
-    if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
-    if (gran === 'hour' && w.end - w.start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+    const gran = granularityOf(c, w)
     // (the code is b-dash's to confirm)
     if (w.end - w.start > 31 * 86400000) ctx.fail(400, 'GATEX_PROVIDERS_RANGE_TOO_LARGE', 'the provider distribution is limited to a range of 31 days')
-    return { ...w, model, hourly: gran === 'hour' }
+    return { ...w, model, gran }
+  }
+
+  /** The trend points of rows by bucket (upstream's TrendDataPoint), buckets with rows only, in key order. */
+  const trendPoints = (list: Row[], zone: string, g: MockGranularity) => {
+    const buckets = new Map<string, Row[]>()
+    for (const r of list) {
+      const key = keyOf(r.at, zone, g)
+      buckets.set(key, [...(buckets.get(key) ?? []), r])
+    }
+    return [...buckets.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, rs]) => ({
+        date,
+        requests: rs.length,
+        input_tokens: sum(rs, (r) => r.input),
+        output_tokens: sum(rs, (r) => r.output),
+        cache_creation_tokens: sum(rs, (r) => r.cacheCreation),
+        cache_read_tokens: sum(rs, (r) => r.cacheRead),
+        total_tokens: sum(rs, tokensOf),
+        cost: round2(sum(rs, (r) => r.cost)),
+        actual_cost: round2(sum(rs, (r) => r.actual))
+      }))
   }
 
   return {
@@ -215,25 +252,19 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const { from, to, zone } = upstreamWindow(c)
       const hourly = q(c).granularity === 'hour'
       const f = filterOf(c)
-      const buckets = new Map<string, Row[]>()
-      for (const r of rows(from, to, zone).filter((x) => matches(x, f))) {
-        const key = hourly ? hourKey(r.at, zone) : dayText(r.at, zone)
-        buckets.set(key, [...(buckets.get(key) ?? []), r])
-      }
-      const trend = [...buckets.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, list]) => ({
-          date,
-          requests: list.length,
-          input_tokens: sum(list, (r) => r.input),
-          output_tokens: sum(list, (r) => r.output),
-          cache_creation_tokens: sum(list, (r) => r.cacheCreation),
-          cache_read_tokens: sum(list, (r) => r.cacheRead),
-          total_tokens: sum(list, tokensOf),
-          cost: round2(sum(list, (r) => r.cost)),
-          actual_cost: round2(sum(list, (r) => r.actual))
-        }))
+      const trend = trendPoints(
+        rows(from, to, zone).filter((x) => matches(x, f)),
+        zone,
+        hourly ? 'hour' : 'day'
+      )
       return { trend, start_date: q(c).start_date, end_date: q(c).end_date, granularity: hourly ? 'hour' : 'day' }
+    },
+
+    /** GateX: upstream's trend points over [start, end) to the minute, by day, hour or minute (usage/dashboard_trend.go). */
+    'GET /gatex/admin/dashboard/usage-trend': (c) => {
+      const w = gatexWindow(c)
+      const gran = granularityOf(c, w)
+      return { granularity: gran, trend: trendPoints(rows(w.start, w.end, w.zone).filter((x) => matches(x, filterOf(c))), w.zone, gran) }
     },
 
     /** GateX: the requests in flight now (handlers_live.go); never cached, no time range. */
@@ -242,7 +273,16 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const raw = q(c).window_minutes
       const w = raw === undefined || raw === '' ? 5 : Number(raw)
       if (!Number.isInteger(w) || w < 1 || w > 60) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'window_minutes must be 1..60')
-      return liveDashboard(String(q(c).model ?? '').trim(), w)
+      // group_id (optional): the requests made through that group only.
+      const g = q(c).group_id
+      const given = g !== undefined && g !== ''
+      const group = given ? Number(g) : 0
+      if (given && !(Number.isInteger(group) && group >= 1)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid group_id')
+      // latency=0: the in-flight requests alone (no finished ones read).
+      const lat = String(q(c).latency ?? '').toLowerCase()
+      if (!['', '0', '1', 'true', 'false'].includes(lat)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid latency')
+      const out = liveDashboard(String(q(c).model ?? '').trim(), w, Date.now(), group)
+      return lat === '0' || lat === 'false' ? { ...out, latency: null } : out
     },
 
     'GET /gatex/admin/dashboard/latency-summary': (c) => {
@@ -264,12 +304,10 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
 
     'GET /gatex/admin/dashboard/latency-trend': (c) => {
       const { start, end, zone } = gatexWindow(c)
-      const gran = String(q(c).granularity ?? '') || 'day'
-      if (gran !== 'day' && gran !== 'hour') ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid granularity')
-      if (gran === 'hour' && end - start > 7 * 86400000) ctx.fail(400, 'GATEX_HOURLY_RANGE_TOO_LARGE', 'hourly buckets are limited to a range of 7 days')
+      const gran = granularityOf(c, { start, end })
       const buckets = new Map<string, Row[]>()
       for (const r of rows(start, end, zone).filter((x) => matches(x, filterOf(c)))) {
-        const key = gran === 'hour' ? hourKey(r.at, zone) : dayText(r.at, zone)
+        const key = keyOf(r.at, zone, gran)
         buckets.set(key, [...(buckets.get(key) ?? []), r])
       }
       const mean = (xs: number[]): number | null => (xs.length ? round2(xs.reduce((s, v) => s + v, 0) / xs.length) : null)
@@ -311,15 +349,20 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       return { models, start_date: dayText(start, zone), end_date: dayText(end - 1, zone) }
     },
 
-    /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default) or hour (at most 7 days). */
+    /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default), hour (at most 7 days) or minute (at most 24 hours). */
     'GET /gatex/admin/dashboard/model-providers': (c) => {
-      const { start, end, zone, model, hourly } = providersParams(c)
-      return modelProviders(model, rows(start, end, zone).some((r) => r.model === model), start, end, zone, hourly)
+      const { start, end, zone, model, gran } = providersParams(c)
+      // `bar_cells`: every bar in at most that many cells, as usage.MergeBar
+      const raw = q(c).bar_cells
+      const cells = raw === undefined || raw === '' ? 0 : Number(raw)
+      if (!Number.isInteger(cells) || cells < 0) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid bar_cells')
+      const body = modelProviders(model, rows(start, end, zone).some((r) => r.model === model), start, end, zone, gran)
+      return cells > 0 ? { ...body, providers: body.providers.map((p) => ({ ...p, bar: mergeBuckets(p.bar, cells) })) } : body
     },
     'GET /gatex/admin/dashboard/model-providers/:id': (c) => {
-      const { start, end, zone, model, hourly } = providersParams(c)
+      const { start, end, zone, model, gran } = providersParams(c)
       const id = Number(/\/model-providers\/(\d+)/.exec(String(c.url))?.[1])
-      const body = providerDetail(model, id, rows(start, end, zone).some((r) => r.model === model), start, end, zone, hourly)
+      const body = providerDetail(model, id, rows(start, end, zone).some((r) => r.model === model), start, end, zone, gran)
       if (!body) ctx.fail(404, 'GATEX_NOT_FOUND', 'account not found')
       return body
     },

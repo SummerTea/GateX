@@ -12,7 +12,7 @@
  * Errors can be switched off (`setMockProviderErrors`), as the server does when ops logging is off or the window
  * starts before the error log retention: every rate is then null.
  */
-import { dayText, wallOf, wallToMs } from '@/utils/zoned'
+import { dayText, inputText, wallOf, wallToMs } from '@/utils/zoned'
 
 interface Account {
   id: number
@@ -96,11 +96,16 @@ function rnd(a: number, b: number): number {
 }
 const hashOf = (s: string): number => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7)
 
-/** The buckets of a window as the server keys them: `YYYY-MM-DD`, or `YYYY-MM-DD HH:00`. */
-export function bucketKeysOf(start: number, end: number, zone: string, hourly: boolean): string[] {
+/** A granularity of GateX's trends. */
+type Gran = 'day' | 'hour' | 'minute'
+
+/** The buckets of a window as the server keys them: `YYYY-MM-DD`, `YYYY-MM-DD HH:00`, or by the minute `YYYY-MM-DD HH:mm`. */
+export function bucketKeysOf(start: number, end: number, zone: string, hourly: boolean | Gran): string[] {
   const keys: string[] = []
   const w = wallOf(start, zone)
-  if (hourly) {
+  if (hourly === 'minute') {
+    for (let at = Math.floor(start / 60_000) * 60_000; at < end && keys.length < 1500; at += 60_000) keys.push(inputText(at, zone).replace('T', ' '))
+  } else if (hourly === true || hourly === 'hour') {
     for (let at = wallToMs(w.y, w.mo, w.d, w.h, 0, zone); at < end && keys.length < 200; at += 3600_000) keys.push(`${dayText(at, zone)} ${pad(wallOf(at, zone).h)}:00`)
   } else {
     for (let i = 0; i < 100; i++) {
@@ -120,14 +125,15 @@ interface Bucket {
 }
 
 /** One account's buckets. `zero`: the account is known but did not serve or fail anything. */
-function bucketsOf(model: string, a: Account, keys: string[], hourly: boolean, zero: boolean): Bucket[] {
+function bucketsOf(model: string, a: Account, keys: string[], gran: Gran, zero: boolean): Bucket[] {
   const p = profileOf(model)
-  const per = (p.perDay / (hourly ? 24 : 1)) * a.share
+  const hourly = gran !== 'day'
+  const per = (p.perDay / (gran === 'minute' ? 1440 : hourly ? 24 : 1)) * a.share
   const burstAt = Math.max(0, Math.floor(keys.length * 0.7))
   return keys.map((start, i) => {
     if (zero) return { start, requests: 0, errors: 0, ttft: null }
     const seed = a.id * 1000 + i
-    // the day has a shape: quiet at night, busy by day (hourly), a little unevenness by day (daily)
+    // the day has a shape: quiet at night, busy by day (hourly, by the minute), a little unevenness by day (daily)
     const hour = hourly ? Number(start.slice(11, 13)) : 12
     const wave = hourly ? 0.35 + 1.1 * Math.max(0, Math.sin(((hour - 6) / 24) * Math.PI * 2 * 0.5 + 0.2)) : 0.8 + 0.4 * rnd(i, hashOf(model))
     if (a.onlyFails) return { start, requests: 0, errors: rnd(seed, 3) < 0.55 ? Math.round(3 + 9 * rnd(seed, 4)) : 0, ttft: null }
@@ -193,16 +199,17 @@ function statOf(model: string, a: Account, b: Bucket[], modelTokens: number) {
     tpot: distOf(streamed, p.tpot * sq, { avg: 1.05, p75: 1.1, p90: 1.25, p95: 1.4, p99: 1.8 }),
     output_rate: distOf(streamed, p.rate / sq, { avg: 0.97, p75: 0.88, p90: 0.72, p95: 0.62, p99: 0.45 }),
     duration: distOf(requests, p.duration * Math.pow(a.slow, 0.7), { avg: 1.2, p75: 1.3, p90: 1.9, p95: 2.4, p99: 3.5 }),
-    bar: b.map((x) => ({ start: x.start, requests: x.requests, errors: ok ? x.errors : null, ttft_ms: x.ttft }))
+    // (a streamed bucket: every request of it has a first token)
+    bar: b.map((x) => ({ start: x.start, requests: x.requests, errors: ok ? x.errors : null, ttft_ms: x.ttft, ttft_samples: x.ttft === null ? 0 : x.requests }))
   }
 }
 
 const info = () => ({ ...errorsInfo })
 
 /** The accounts of the model with their buckets (those with nothing at all are left out, as the server does). */
-function listed(model: string, keys: string[], hourly: boolean) {
+function listed(model: string, keys: string[], gran: Gran) {
   const accounts = accountsOf(model)
-  const all = accounts.map((a) => ({ a, b: bucketsOf(model, a, keys, hourly, false) }))
+  const all = accounts.map((a) => ({ a, b: bucketsOf(model, a, keys, gran, false) }))
   const tokens = (b: Bucket[]): number => {
     const p = profileOf(model)
     return b.reduce((s, x) => s + x.requests, 0) * (p.input + p.cacheCreation + p.cacheRead + p.output)
@@ -211,9 +218,9 @@ function listed(model: string, keys: string[], hourly: boolean) {
   return { all, modelTokens }
 }
 
-export function modelProviders(model: string, known: boolean, start: number, end: number, zone: string, hourly: boolean) {
-  const keys = bucketKeysOf(start, end, zone, hourly)
-  const { all, modelTokens } = listed(model, keys, hourly)
+export function modelProviders(model: string, known: boolean, start: number, end: number, zone: string, gran: Gran) {
+  const keys = bucketKeysOf(start, end, zone, gran)
+  const { all, modelTokens } = listed(model, keys, gran)
   const providers = known
     ? all
         .map(({ a, b }) => statOf(model, a, b, modelTokens))
@@ -226,7 +233,7 @@ export function modelProviders(model: string, known: boolean, start: number, end
   const ok = availableNow()
   return {
     model,
-    granularity: hourly ? 'hour' : 'day',
+    granularity: gran,
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
     buckets: keys,
@@ -243,13 +250,13 @@ export function modelProviders(model: string, known: boolean, start: number, end
 }
 
 /** The account of the model: its answer, an answer of zeros for a known account without traffic, or null for an unknown id. */
-export function providerDetail(model: string, accountId: number, known: boolean, start: number, end: number, zone: string, hourly: boolean) {
+export function providerDetail(model: string, accountId: number, known: boolean, start: number, end: number, zone: string, gran: Gran) {
   const a = accountsOf(model).find((x) => x.id === accountId)
   if (!a) return null
-  const keys = bucketKeysOf(start, end, zone, hourly)
-  const { all, modelTokens } = listed(model, keys, hourly)
+  const keys = bucketKeysOf(start, end, zone, gran)
+  const { all, modelTokens } = listed(model, keys, gran)
   const mine = all.find((x) => x.a.id === accountId)!
-  const buckets = known ? mine.b : bucketsOf(model, a, keys, hourly, true)
+  const buckets = known ? mine.b : bucketsOf(model, a, keys, gran, true)
   const provider = statOf(model, a, buckets, modelTokens)
   const p = profileOf(model)
   const sq = Math.sqrt(a.slow)
@@ -273,7 +280,7 @@ export function providerDetail(model: string, accountId: number, known: boolean,
             { chain: `${model} → ${a.upstream}-preview`, requests: requests - Math.round(requests * 0.8) }
           ]
         : [{ chain: a.upstream === model ? model : `${model} → ${a.upstream}`, requests }]
-  return { model, granularity: hourly ? 'hour' : 'day', start: new Date(start).toISOString(), end: new Date(end).toISOString(), buckets: keys, errors: info(), provider, mapping_chains: chains, trend }
+  return { model, granularity: gran, start: new Date(start).toISOString(), end: new Date(end).toISOString(), buckets: keys, errors: info(), provider, mapping_chains: chains, trend }
 }
 
 export function activeMembers(zone: string, now = Date.now()) {
@@ -378,6 +385,8 @@ interface LiveReq {
   terminal?: boolean
   gone?: boolean
   key: string
+  /** The group of the key (platformData's groups: 41 the catalog's public group, 1 Claude 标准). */
+  group: number
 }
 const STALL_MS = 60_000
 const MIN = 60_000
@@ -385,11 +394,16 @@ const MIN = 60_000
 /**
  * The scene: anthropic-backup (3) of claude-sonnet-4-5 has a backlog, requests waiting minutes for a first token and
  * streams that stopped; a few wait for a slot; anthropic-main and gpt-5 stream normally; nothing of claude-haiku-4-5.
+ * Bob's key is in Claude 标准 (1), the others in the public group (41): the same model on the same accounts through two
+ * groups.
  */
 function liveScene(): LiveReq[] {
   const out: LiveReq[] = []
-  const add = (n: number, f: (i: number) => LiveReq) => {
-    for (let i = 0; i < n; i++) out.push(f(i))
+  const add = (n: number, f: (i: number) => Omit<LiveReq, 'group'>) => {
+    for (let i = 0; i < n; i++) {
+      const r = f(i)
+      out.push({ ...r, group: r.key === 'Bob 密钥' ? 1 : 41 })
+    }
   }
   const m = 'claude-sonnet-4-5'
   add(14, (i) => ({ model: m, account: 1, stream: true, age: 3000 + i * 900, firstOut: 2400 + i * 700, lastOut: 200 + (i % 4) * 150, frames: 40 + i * 6, key: 'Alice 主密钥' }))
@@ -443,8 +457,8 @@ const stats = (values: number[]) => {
   return { sample_count: v.length, avg_ms: v.length ? v.reduce((s, x) => s + x, 0) / v.length : null, p50_ms: pct(v, 0.5), p90_ms: pct(v, 0.9), p95_ms: pct(v, 0.95), p99_ms: pct(v, 0.99) }
 }
 
-export function liveDashboard(model: string, windowMinutes: number, now = Date.now()) {
-  const reqs = liveScene().filter((r) => !model || r.model === model)
+export function liveDashboard(model: string, windowMinutes: number, now = Date.now(), groupId = 0) {
+  const reqs = liveScene().filter((r) => (!model || r.model === model) && (!groupId || r.group === groupId))
   const name = (id: number) => (id === 0 ? '' : (Object.values(ACCOUNTS).flat().find((a) => a.id === id)?.name ?? ''))
   const models = [...new Set(reqs.map((r) => r.model))]
     .map((m) => {
@@ -489,6 +503,7 @@ export function liveDashboard(model: string, windowMinutes: number, now = Date.n
     unpublished: 0,
     stall_after_ms: STALL_MS,
     model,
+    group_id: groupId,
     window_minutes: windowMinutes,
     totals: liveCounts(reqs),
     models,

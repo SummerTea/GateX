@@ -52,8 +52,9 @@ describe('运维监控: 并发 / 排队', () => {
   it('the level follows the filter: platforms, then the groups of a platform, then the accounts of a group; a row is the way down', async () => {
     await mount()
     expect(text('[data-test=ops-conc-level]')).toBe('按平台')
-    // anthropic: 18 + 2 of 30 (67 %), 2 queued; one of its two accounts is rate limited. openai: 4 of 30, its only account is in error
-    expect(rows()).toEqual(['Anthropic20 / 30 · 67%可用 1/2限流 1队列 2', 'OpenAI4 / 30 · 13%可用 0/1异常 1'])
+    // anthropic: 18 + 13 of 36 (86 %), 2 queued; one of its two accounts is rate limited. openai: 13 of 84 over five
+    // accounts, one in error and one overloaded (not available), 1 queued
+    expect(rows()).toEqual(['Anthropic31 / 36 · 86%可用 1/2限流 1队列 2', 'OpenAI13 / 84 · 15%可用 3/5异常 1队列 1'])
     expect(ops('concurrency')[0].params.platform).toBeUndefined()
     expect(ops('account-availability')).toHaveLength(1)
 
@@ -62,8 +63,10 @@ describe('运维监控: 并发 / 排队', () => {
     expect(ops('concurrency').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(ops('account-availability').at(-1)!.params).toMatchObject({ platform: 'anthropic' })
     expect(page.router.currentRoute.value.query.platform).toBe('anthropic')
-    await waitFor(() => rows().length === 1)
+    // its accounts are in two groups: their own and the catalog's public group (a composite group, listed too)
+    await waitFor(() => rows().length === 2)
     expect(rows()[0]).toContain('Claude 标准')
+    expect(rows()[1]).toContain('gatex-public')
 
     click($('[data-test=ops-conc-pick]'))
     await waitFor(() => text('[data-test=ops-conc-level]') === '按账号')

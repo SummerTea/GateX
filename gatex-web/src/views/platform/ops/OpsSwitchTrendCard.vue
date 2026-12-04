@@ -1,5 +1,5 @@
 <template>
-  <!-- 平均账号切换趋势: the last five hours, whatever the page's window is -->
+  <!-- 平均上游切换趋势: the last five hours, whatever the page's window is -->
   <OpsCard :title="`${t('ops.chart.switchTrend')} · ${t('ops.chart.switchWindow')}`" data-test="ops-switch-trend">
     <template #action><span v-if="stale" class="text-caption text-warning-700" data-test="ops-stale-switch-trend">{{ stale }}</span></template>
     <GxSkeleton v-if="loading && !trend" :height="`${height}px`" />
@@ -20,7 +20,7 @@ import { num } from './loaded'
 import { bucketLabel } from './opsFilters'
 import OpsCard from './OpsCard.vue'
 
-/** 平均账号切换趋势: the account switches per request in each bucket of the last five hours (the throughput trend read, switch counts). */
+/** 平均上游切换趋势: the upstream switches per request in each bucket of the last five hours (the throughput trend read, switch counts). */
 const props = withDefaults(defineProps<{ trend: OpsThroughputTrend | null; loading: boolean; error: string; stale: string; height?: number }>(), { height: 180 })
 const emit = defineEmits<{ (e: 'retry'): void }>()
 const { t } = useI18n()

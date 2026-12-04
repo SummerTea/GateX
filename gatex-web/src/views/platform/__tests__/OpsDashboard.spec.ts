@@ -361,6 +361,8 @@ describe('运维监控: the trend charts', () => {
     await mount()
     const chart = $('[data-test=ops-switch-trend]')!
     expect(chart.textContent).toContain('近 5 小时')
+    expect(chart.textContent).toContain('上游切换趋势')
+    expect(chart.textContent).not.toContain('账号切换')
     expect(chart.querySelector('[data-test=chart-path-switch]')).not.toBeNull()
     // a bucket with 1 switch in 20 requests is 0.05
     expect(chart.querySelector('[data-test=chart-axis-left]')!.textContent).toMatch(/^0\.0\d\d$/)

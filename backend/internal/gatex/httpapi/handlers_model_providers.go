@@ -14,8 +14,12 @@ import (
 // (see usage/model_providers.go for the data and its limits).
 
 // Both endpoints take start_time, end_time, timezone, model (required, the raw
-// usage_logs.model column) and granularity (day|hour, default day). All
+// usage_logs.model column) and granularity (day|hour|minute, default day). All
 // percentiles are returned, so the page switches them without refetching.
+//
+// The list also takes bar_cells (optional, a positive integer): every provider's
+// bar in at most that many cells (usage.MergeBar), so a day by the minute is not
+// 1440 cells per row; buckets stays the full grid.
 
 func (a *API) modelProviders(c *gin.Context) {
 	start, end, loc, ok := dashboardRange(c)
@@ -26,9 +30,20 @@ func (a *API) modelProviders(c *gin.Context) {
 	if !ok {
 		return
 	}
+	cells, ok := queryID(c, "bar_cells")
+	if !ok {
+		return
+	}
 	f := usage.DashboardFilter{Model: model}
-	a.dashboardServe(c, dashboardKey("providers", start, end, loc, f, gran), func(ctx context.Context) (any, error) {
-		return a.d.Usage.ModelProviders(ctx, start, end, model, gran)
+	a.dashboardServe(c, dashboardKey("providers", start, end, loc, f, gran, cells), func(ctx context.Context) (any, error) {
+		res, err := a.d.Usage.ModelProviders(ctx, start, end, model, gran)
+		if err != nil {
+			return nil, err
+		}
+		for i := range res.Providers {
+			res.Providers[i].Bar = usage.MergeBar(res.Providers[i].Bar, int(cells))
+		}
+		return res, nil
 	})
 }
 
@@ -60,13 +75,7 @@ func providerParams(c *gin.Context) (model, gran string, ok bool) {
 		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "model is required")
 		return "", "", false
 	}
-	gran = c.Query("granularity")
-	switch gran {
-	case "":
-		gran = usage.GranularityDay
-	case usage.GranularityDay, usage.GranularityHour:
-	default:
-		failReason(c, http.StatusBadRequest, ReasonInvalidRequest, "invalid granularity")
+	if gran, ok = queryGranularity(c); !ok {
 		return "", "", false
 	}
 	return model, gran, true

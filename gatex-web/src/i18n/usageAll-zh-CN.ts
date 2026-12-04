@@ -90,16 +90,22 @@ export default {
     status: '状态码',
     stream: '流式请求',
     kind: '请求类型',
-    ttft: '首 Token 延迟',
-    duration: '总耗时',
+    latency: '耗时',
     tokens: 'Tokens',
     cost: '费用',
     actions: '操作'
   },
   /** The title of a header whose name alone does not say what it measures. */
   columnHelp: {
-    ttft: '网关开始处理请求到返回第一个 Token 的时间；非流式请求没有首 Token，显示为 -',
-    duration: '网关处理这次请求的总时间，到响应结束为止；流式请求算到最后一个 Token 返回'
+    latency:
+      '首字：网关开始处理请求到返回第一个 Token 的时间，没有首 Token 时显示 -。总耗时：到响应结束为止，流式请求算到最后一个 Token 返回。输出速率：输出 Token ÷ 总耗时（含首字等待），单位 tok/s，输出可能含推理 Token。左侧色条上端随首字、下端随总耗时变色：首字 10 秒内正常，超过 10 / 30 / 60 秒依次偏慢、缓慢、严重；总耗时的界限是 1 / 3 / 5 分钟。'
+  },
+  /** The 耗时 cell's three figures. */
+  latency: {
+    firstToken: '首字',
+    duration: '总耗时',
+    rate: '输出速率',
+    rateHint: '输出 Token ÷ 总耗时（包含首字等待），单位 tok/s。输出 Token 可能包含推理 Token。'
   },
   copy: { request: '复制请求 ID', response: '复制响应 ID' },
   billingType: { balance: '余额计费', subscription: '订阅计费' },

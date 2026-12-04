@@ -42,6 +42,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/latency-trend?" + rng + "&granularity=hour",
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=requests&limit=5",
 		"/admin/dashboard/models?" + rng,
+		"/admin/dashboard/usage-trend?" + rng + "&granularity=minute",
 	}
 	for _, p := range paths {
 		require.Equal(t, 200, k.call("GET", p, k.adm, nil).Status, p)
@@ -76,6 +77,29 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Len(t, tr.Buckets, 1)
 	require.Equal(t, []string{"average_duration_ms", "average_ttft_ms", "date", "prefill_input_avg", "ttft_p50_ms", "ttft_p90_ms", "ttft_sample_count"}, jsonKeys(tr.Buckets[0]))
 	require.EqualValues(t, 3, tr.Buckets[0]["ttft_sample_count"])
+	// By the minute: one bucket, 06:10 in the database session zone, keyed as the latency trend is.
+	k.call("GET", "/admin/dashboard/latency-trend?"+rng+"&granularity=minute", k.adm, nil).into(t, &tr)
+	require.Equal(t, "minute", tr.Granularity)
+	require.Len(t, tr.Buckets, 1)
+	minuteKey := tr.Buckets[0]["date"]
+	var zone string
+	require.NoError(t, k.db.QueryRow(`SHOW TimeZone`).Scan(&zone))
+	sessionLoc, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+	require.Equal(t, at.In(sessionLoc).Format("2006-01-02 15:04"), minuteKey)
+
+	// The usage trend: upstream's points, field for field, by the same key.
+	var ut struct {
+		Granularity string           `json:"granularity"`
+		Trend       []map[string]any `json:"trend"`
+	}
+	k.call("GET", paths[4], k.adm, nil).into(t, &ut)
+	require.Equal(t, "minute", ut.Granularity)
+	require.Len(t, ut.Trend, 1)
+	require.Equal(t, []string{"actual_cost", "cache_creation_tokens", "cache_read_tokens", "cost", "date", "input_tokens", "output_tokens", "requests", "total_tokens"}, jsonKeys(ut.Trend[0]))
+	require.Equal(t, []any{minuteKey, 3.0, 30.0, 100.0, 130.0, 7.0}, []any{ut.Trend[0]["date"], ut.Trend[0]["requests"], ut.Trend[0]["input_tokens"], ut.Trend[0]["output_tokens"], ut.Trend[0]["total_tokens"], ut.Trend[0]["cost"]})
+	k.call("GET", paths[4]+"&api_key_id="+strconv.FormatInt(k.erinKey, 10), k.adm, nil).into(t, &ut)
+	require.EqualValues(t, 1, ut.Trend[0]["requests"], "the filter reaches the query")
 
 	var rk struct {
 		Ranking    []map[string]any `json:"ranking"`
@@ -137,7 +161,8 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/latency-summary?" + rng + "&user_id=x",
 		"/admin/dashboard/latency-summary?" + rng + "&group_id=0x1",
 		"/admin/dashboard/latency-trend?" + rng + "&granularity=week",
-		"/admin/dashboard/latency-trend?" + rng + "&granularity=minute",
+		"/admin/dashboard/latency-trend?" + rng + "&granularity=second",
+		"/admin/dashboard/usage-trend?" + rng + "&granularity=week",
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=price",
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=",
 		"/admin/dashboard/users-ranking?" + rng + "&limit=0",
@@ -153,11 +178,14 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		require.Equal(t, httpapi.ReasonInvalidRequest, got.Reason, p)
 	}
 	for p, reason := range map[string]string{
-		"/admin/dashboard/latency-summary?start_time=2025-03-11&end_time=2025-03-10":                "GATEX_INVALID_RANGE",
-		"/admin/dashboard/latency-trend?start_time=2025-01-01&end_time=2025-12-31":                  "GATEX_RANGE_TOO_LARGE",
-		"/admin/dashboard/users-ranking?start_time=2025-01-01&end_time=2025-12-31":                  "GATEX_RANGE_TOO_LARGE",
-		"/admin/dashboard/users-ranking?start_time=2025-03-10&end_time=2025-03-10+00:00":            "GATEX_INVALID_RANGE",
-		"/admin/dashboard/latency-trend?start_time=2025-03-01&end_time=2025-03-09&granularity=hour": "GATEX_HOURLY_RANGE_TOO_LARGE",
+		"/admin/dashboard/latency-summary?start_time=2025-03-11&end_time=2025-03-10":                              "GATEX_INVALID_RANGE",
+		"/admin/dashboard/latency-trend?start_time=2025-01-01&end_time=2025-12-31":                                "GATEX_RANGE_TOO_LARGE",
+		"/admin/dashboard/users-ranking?start_time=2025-01-01&end_time=2025-12-31":                                "GATEX_RANGE_TOO_LARGE",
+		"/admin/dashboard/users-ranking?start_time=2025-03-10&end_time=2025-03-10+00:00":                          "GATEX_INVALID_RANGE",
+		"/admin/dashboard/latency-trend?start_time=2025-03-01&end_time=2025-03-09&granularity=hour":               "GATEX_HOURLY_RANGE_TOO_LARGE",
+		"/admin/dashboard/latency-trend?start_time=2025-03-10T00:00&end_time=2025-03-11T00:01&granularity=minute": "GATEX_MINUTE_RANGE_TOO_LARGE",
+		"/admin/dashboard/usage-trend?start_time=2025-03-10T00:00&end_time=2025-03-11T00:01&granularity=minute":   "GATEX_MINUTE_RANGE_TOO_LARGE",
+		"/admin/dashboard/usage-trend?start_time=2025-03-01&end_time=2025-03-09&granularity=hour":                 "GATEX_HOURLY_RANGE_TOO_LARGE",
 	} {
 		got := k.call("GET", p, k.adm, nil)
 		require.Equal(t, []any{400, reason}, []any{got.Status, got.Reason}, "%s: %s", p, got.raw)
@@ -175,7 +203,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	// request is answered from the cache (no query), any changed parameter is not.
 	first := k.call("GET", paths[0], k.adm, nil)
 	require.Equal(t, "hit", first.Header.Get("X-Dashboard-Cache"), "paths[0] was asked before")
-	_, err := k.db.Exec(`DELETE FROM usage_logs`)
+	_, err = k.db.Exec(`DELETE FROM usage_logs`)
 	require.NoError(t, err)
 	again := k.call("GET", paths[0], k.adm, nil)
 	require.Equal(t, "hit", again.Header.Get("X-Dashboard-Cache"))

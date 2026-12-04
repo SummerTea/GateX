@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -162,6 +164,12 @@ func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
 			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 1, GroupID: &g.ID, Group: g})
 		}
 	}
+	routed := func(name, upstream string) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), service.CompositeRouteDecision{
+				Matched: true, Source: service.CompositeRouteSourceExplicit, PublicModel: name, UpstreamModel: upstream, TargetPlatform: "openai"}))
+		}
+	}
 	done := []func(){
 		holdWith(t, tr, "GLM-5.3", inGroup(public)), holdWith(t, tr, "glm5", inGroup(public)),
 		holdWith(t, tr, "glm-5.3", inGroup(public)), holdWith(t, tr, "deepseek-v4", inGroup(public)),
@@ -169,18 +177,31 @@ func TestAliasesCountUnderTheirStandardModel(t *testing.T) {
 		holdWith(t, tr, "glm5", inGroup(other)),
 		// The routing result comes first: the route that served this request
 		// sent kimi-k2 on (the mapping has changed since, or never had it).
-		holdWith(t, tr, "Kimi-Old", inGroup(public), func(c *gin.Context) {
-			c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), service.CompositeRouteDecision{
-				Matched: true, Source: service.CompositeRouteSourceExplicit, PublicModel: "Kimi-Old", UpstreamModel: "kimi-k2", TargetPlatform: "openai"}))
-		}),
+		holdWith(t, tr, "Kimi-Old", inGroup(public), routed("Kimi-Old", "kimi-k2")),
+		// Not on another group, even with a route of its own.
+		holdWith(t, tr, "Team-Name", inGroup(other), routed("Team-Name", "team-model")),
 	}
-	s := Summarize(tr.Snapshot(), time.Now())
+	snap := tr.Snapshot()
+	s := Summarize(snap, time.Now())
 	models := map[string]int64{}
 	for _, m := range s.Models {
 		models[m.Model] = m.Counts.InFlight
 	}
-	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1, "glm5": 1, "kimi-k2": 1}, models,
+	require.Equal(t, map[string]int64{"glm-5.3": 3, "deepseek-v4": 1, "glm5": 1, "kimi-k2": 1, "Team-Name": 1}, models,
 		"no alias row on the public group: its requests count under the standard model")
+	// The public group's row of a standard model counts the calls made with
+	// its aliases (the 并发/排队 card's filter); the other group's glm5 is not one.
+	requested := func(f Filter) []string {
+		out := []string{}
+		for _, r := range Select(snap, f) {
+			out = append(out, r.Model+"@"+strconv.FormatInt(r.GroupID, 10))
+		}
+		sort.Strings(out)
+		return out
+	}
+	require.Equal(t, []string{"glm-5.3@7", "glm-5.3@7", "glm-5.3@7"}, requested(Filter{Model: "glm-5.3", GroupID: 7}))
+	require.Equal(t, []string{"glm5@3"}, requested(Filter{Model: "glm5", GroupID: 3}))
+	require.Equal(t, []string{"kimi-k2@7"}, requested(Filter{Model: "kimi-k2", GroupID: 7}))
 	for _, d := range done {
 		d()
 	}

@@ -61,14 +61,24 @@ func (t *Tracker) canonical(model string) string {
 	return model
 }
 
-// fold is the name a request for model is counted under. The routing result
-// comes first: when the composite middleware resolved this very name, the
-// model its route sent on (an alias's code, as the route that served the
-// request had it). Otherwise, on the public group only, the alias mapping
-// applied there (SetCanonical): another group may serve the same name as a
-// model of its own.
-func (t *Tracker) fold(c *gin.Context, key *service.APIKey, model string) string {
-	if model == "" {
+// fold is the name a request for model is counted under. Only a request
+// recorded on the public group (groupID, the group the entry records) is
+// folded, so the folded model and the recorded group select it together
+// (Filter{Model: code, GroupID: public group}); another group may serve the
+// same name as a model of its own. The routing result comes first: when the
+// composite middleware resolved this very name, the model its route sent on
+// (an alias's code, as the route that served the request had it). Otherwise
+// the alias mapping applied there (SetCanonical).
+func (t *Tracker) fold(c *gin.Context, key *service.APIKey, groupID int64, model string) string {
+	if model == "" || key == nil || groupID <= 0 {
+		return model
+	}
+	// The recorded group, with its name when the key has it loaded.
+	g := key.Group
+	if g == nil || g.ID != groupID {
+		g = &service.Group{ID: groupID}
+	}
+	if !servermiddleware.GatexIsPublicGroup(g) {
 		return model
 	}
 	if c != nil && c.Request != nil {
@@ -78,17 +88,6 @@ func (t *Tracker) fold(c *gin.Context, key *service.APIKey, model string) string
 				return up
 			}
 		}
-	}
-	if key == nil {
-		return model
-	}
-	// The key's group as loaded, else its id alone (the group the view records).
-	g := key.Group
-	if g == nil && key.GroupID != nil {
-		g = &service.Group{ID: *key.GroupID}
-	}
-	if !servermiddleware.GatexIsPublicGroup(g) {
-		return model
 	}
 	return t.canonical(model)
 }
@@ -141,7 +140,7 @@ func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
 		}
 	}
 	if e.t != nil {
-		model = e.t.fold(c, key, model)
+		model = e.t.fold(c, key, groupID, model)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()

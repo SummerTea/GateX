@@ -408,8 +408,8 @@ export function refreshedRange(r: DashRange, now = new Date()): DashRange {
  * The window one period earlier (`-1`) or later (`1`), the arrows of the filter bar. A window of days (`ofDays`: from
  * midnight to a midnight, or to now: today so far, the last 7 days) moves by the days it spans (a partial last day gives
  * way to the whole days before; later it is cut at now); any other window (a rolling one, some hours, a part of a past
- * day) moves by its own length, back to its comparison (`previousWindow`). Later than now there is nothing: null (the
- * arrow is disabled).
+ * day) moves by its own length, back to its comparison (`previousWindow`); one that runs to now, back by its length up
+ * to whole hours. Later than now there is nothing: null (the arrow is disabled).
  */
 export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRange | null {
   const s = r.start.getTime()
@@ -423,7 +423,10 @@ export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRan
     const end = Math.min(addDays(start, days), nowMinute)
     return pickedRange(new Date(start), new Date(end), now, end === nowMinute)
   }
-  const len = e - s
+  // Back from a window that runs to now (some hours picked by hand: 09:00 ~ now 14:37), by its length up to whole hours:
+  // 03:00 ~ 09:00, on the hours the hand picks, not 03:23 ~ 09:00. Its comparison keeps the exact length (the same
+  // minutes on either side of 环比).
+  const len = r.open && dir < 0 ? Math.ceil((e - s) / HOUR) * HOUR : e - s
   if (dir < 0) return pickedRange(new Date(s - len), new Date(s), now)
   if (e >= nowMinute) return null
   const end = Math.min(e + len, nowMinute)

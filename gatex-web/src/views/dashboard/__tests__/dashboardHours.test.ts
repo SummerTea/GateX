@@ -115,6 +115,15 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       expect(text(on)).toBe('2026-11-20T12:00 ~ 2026-11-20T14:37')
       expect(on.open).toBe(true)
       expect(shiftRange(on, 1, NOW())).toBeNull()
+      // back from a window up to now: its length up to whole hours, so ‹ › ‹ lands where it started
+      expect(text(shiftRange(on, -1, NOW())!)).toBe('2026-11-20T09:00 ~ 2026-11-20T12:00')
+      const picked = fieldRange(at(2026, 11, 20, 9), at(2026, 11, 20, 15), NOW())
+      expect(text(picked)).toBe('2026-11-20T09:00 ~ 2026-11-20T14:37')
+      expect(text(shiftRange(picked, -1, NOW())!)).toBe('2026-11-20T03:00 ~ 2026-11-20T09:00')
+      // its comparison keeps the exact length: the same minutes on either side
+      expect(text(previousWindow(picked))).toBe('2026-11-20T03:23 ~ 2026-11-20T09:00')
+      // a rolling window is whole hours already
+      expect(text(shiftRange(presetRange('last6h', NOW()), -1, NOW())!)).toBe('2026-11-20T02:37 ~ 2026-11-20T08:37')
       // some hours from midnight of a past day are hours too, not that day; back is its comparison
       const night = range(at(2026, 11, 19), at(2026, 11, 19, 6))
       expect(text(shiftRange(night, -1, NOW())!)).toBe('2026-11-18T18:00 ~ 2026-11-19T00:00')

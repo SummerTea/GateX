@@ -140,22 +140,29 @@ func (t Target) AliasesOf() map[string]string {
 	return out
 }
 
+// nameKey is the key public names (codes and aliases) are compared by:
+// upstream's channel pricing key (service.GatexPricingNameKey; gatex_name_key()
+// in SQL), trimmed, lower case, and for claude-* names '.' read as '-'. Two
+// names with one key are one price entry upstream, and a channel listing both
+// is refused (MODEL_PATTERN_CONFLICT), which would stop every reconciliation.
+func nameKey(name string) string { return service.GatexPricingNameKey(name) }
+
 // PricingWants is, per priced name, the channel pricing it needs: the code's,
 // and the same for every alias, so a call billed by the requested name (the
 // public channel's billing source) pays the model's price. Channel pricing is
-// looked up without regard to case and upstream refuses two entries that
-// differ by case only, so an alias that differs from a priced name by case is
-// priced by that name.
+// looked up by nameKey and upstream refuses two entries with one key, so an
+// alias that shares its key with a priced name (another spelling of its own
+// code: the only such alias the catalog accepts) is priced by that name.
 func (t Target) PricingWants() map[string]PricingSummary {
 	out := map[string]PricingSummary{}
 	seen := map[string]bool{}
 	for _, m := range t.Models {
-		seen[strings.ToLower(m.Code)] = true
+		seen[nameKey(m.Code)] = true
 		out[m.Code] = PricingSummary{Platform: m.Platform, BillingMode: m.BillingMode, Prices: m.Prices}
 	}
 	for _, m := range t.Models {
 		for _, a := range m.Aliases {
-			if k := strings.ToLower(a); !seen[k] {
+			if k := nameKey(a); !seen[k] {
 				seen[k] = true
 				out[a] = PricingSummary{Platform: m.Platform, BillingMode: m.BillingMode, Prices: m.Prices}
 			}

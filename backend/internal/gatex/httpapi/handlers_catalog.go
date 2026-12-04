@@ -345,6 +345,11 @@ func catalogFail(c *gin.Context, err error) {
 	if errors.As(err, &ac) {
 		data["conflict_code"] = ac.Other
 	}
+	// A code that shares its price key with another code (claude-x.1, claude-x-1).
+	var ke *catalog.CodeKeyError
+	if errors.As(err, &ke) {
+		data["conflict_code"] = ke.Other
+	}
 	// An alias error names the alias (data.alias), why (data.reason) and, for a
 	// conflict, the name it collides with (data.conflict_with). A code taken
 	// by an alias stays a code error (field code) naming the alias.

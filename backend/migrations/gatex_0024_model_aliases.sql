@@ -10,11 +10,15 @@
 -- versions of its own, and is served only while its model is.
 --
 -- Aliases keep their case (old gateways exposed GLM-5.3 as well as glm-5.3);
--- codes are lower case only and stay in gatex_models. Two aliases may not
--- differ by case only (the unique index below). An alias may not equal another
--- model's code case-insensitively, nor its own model's code exactly (a case
--- variant of its own code is allowed: the allowlist compares without case, the
--- composite route with case). That cross-table rule is the service's
+-- codes are lower case only and stay in gatex_models. Names are compared by
+-- their pricing key, gatex_name_key() below: upstream's channel pricing key
+-- (trimmed, lower case, and for claude-* names '.' read as '-';
+-- service.GatexPricingNameKey), under which two names are one price entry and
+-- a channel listing both is refused. Two aliases may not share a key (the
+-- unique index below). An alias may not share a key with another model's
+-- code, nor equal its own model's code exactly (another spelling of its own
+-- code is allowed and priced by the code: the allowlist compares without case,
+-- the composite route exactly). That cross-table rule is the service's
 -- (catalog.Service), checked under the public gateway row lock that publication
 -- takes too; aliases point only at gatex_models, so an alias of an alias cannot
 -- exist.
@@ -24,6 +28,12 @@
 -- Immutable once released: never edit, add gatex_NNNN_*.sql instead.
 
 SET LOCAL lock_timeout = '5s';
+
+CREATE OR REPLACE FUNCTION gatex_name_key(name text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN starts_with(k, 'claude-') THEN replace(k, '.', '-') ELSE k END
+  FROM (SELECT lower(btrim(name)) AS k) s
+$$;
 
 CREATE TABLE IF NOT EXISTS gatex_model_aliases (
   id BIGSERIAL PRIMARY KEY,
@@ -37,7 +47,7 @@ CREATE TABLE IF NOT EXISTS gatex_model_aliases (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS gatex_model_aliases_lower_key ON gatex_model_aliases (lower(alias));
+CREATE UNIQUE INDEX IF NOT EXISTS gatex_model_aliases_name_key ON gatex_model_aliases (gatex_name_key(alias));
 CREATE INDEX IF NOT EXISTS gatex_model_aliases_model_idx ON gatex_model_aliases(model_id);
 
 DROP TRIGGER IF EXISTS gatex_model_aliases_no_truncate ON gatex_model_aliases;

@@ -147,6 +147,35 @@ func TestDropConflictsBetweenGrantedModels(t *testing.T) {
 	require.Empty(t, bad)
 }
 
+// nameKey is upstream's channel pricing key: claude-* spellings with '.' and
+// '-' are one name; others only fold case.
+func TestNameKeyIsThePricingKey(t *testing.T) {
+	require.Equal(t, "claude-sonnet-4-5", nameKey(" Claude-Sonnet-4.5 "))
+	require.Equal(t, nameKey("claude-sonnet-4-5"), nameKey("claude-sonnet-4.5"))
+	require.Equal(t, "glm-5.3", nameKey("GLM-5.3"))
+	require.NotEqual(t, nameKey("gpt-5.1"), nameKey("gpt-5-1"))
+
+	_, err := normalizeAliasNames([]string{"claude-sonnet-4.5", "Claude-Sonnet-4-5"})
+	require.ErrorIs(t, err, ErrAliasInvalid, "one key twice")
+
+	// Another spelling of its own code is priced by the code: one entry per key.
+	m := TargetModel{ModelID: 1, Code: "claude-sonnet-4-5", Platform: "anthropic", Access: AccessAll,
+		Aliases: []string{"claude-sonnet-4.5", "Claude-Sonnet-4-5", "sonnet-old"}}
+	require.Equal(t, []string{"claude-sonnet-4-5", "sonnet-old"}, sortedKeys(Target{Models: []TargetModel{m}}.PricingWants()))
+	require.ElementsMatch(t, []string{"claude-sonnet-4-5", "claude-sonnet-4.5", "Claude-Sonnet-4-5", "sonnet-old"},
+		keysOf(Target{Models: []TargetModel{m}}.RouteWants()), "every spelling has its own route (routes compare exactly)")
+	require.Equal(t, []string{"claude-sonnet-4-5", "claude-sonnet-4.5", "sonnet-old"}, Target{Models: []TargetModel{m}}.Allowlist(),
+		"the allowlist still folds case only")
+}
+
+func keysOf[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 func TestAliasNames(t *testing.T) {
 	for _, ok := range []string{"GLM-5.3", "deepseek-v4", "Qwen38-27b", "a", "vendor/Model_1.2"} {
 		require.NoError(t, validAlias(ok, "openai"), ok)

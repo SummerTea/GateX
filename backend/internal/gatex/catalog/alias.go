@@ -63,9 +63,9 @@ const (
 // AliasError reasons. Conflicts (ErrAliasConflict): taken, own_code, variant.
 // Invalid names (ErrAliasInvalid): the others.
 const (
-	AliasReasonTaken      = "taken"    // the name, ignoring case, is another model's code or another alias
+	AliasReasonTaken      = "taken"    // the name shares its key (nameKey) with another model's code or another alias
 	AliasReasonOwnCode    = "own_code" // the name is the model's own code
-	AliasReasonVariant    = "variant"  // an allowlist variant of a served name with other access
+	AliasReasonVariant    = "variant"  // an allowlist variant of another served model's name, unless both models are open
 	AliasReasonFormat     = "format"
 	AliasReasonGemini     = "gemini_slash"
 	AliasReasonDuplicate  = "duplicate"
@@ -149,7 +149,8 @@ func validAlias(name, platform string) error {
 }
 
 // normalizeAliasNames trims the names and refuses an empty list, too many
-// names, and a name given twice (without regard to case).
+// names, and two names with one key (nameKey: the same without regard to case,
+// or claude-* spellings that differ by '.' and '-').
 func normalizeAliasNames(names []string) ([]string, error) {
 	out := make([]string, 0, len(names))
 	seen := map[string]bool{}
@@ -158,10 +159,10 @@ func normalizeAliasNames(names []string) ([]string, error) {
 		if n == "" {
 			continue
 		}
-		if seen[strings.ToLower(n)] {
+		if seen[nameKey(n)] {
 			return nil, aliasInvalid(n, AliasReasonDuplicate)
 		}
-		seen[strings.ToLower(n)] = true
+		seen[nameKey(n)] = true
 		out = append(out, n)
 	}
 	if len(out) == 0 {
@@ -531,23 +532,40 @@ func lockNames(ctx context.Context, q querier) error {
 	return nil
 }
 
-// checkAliasName refuses a name that is (without regard to case) another
-// model's code or another alias, or exactly the model's own code. self is the
-// alias's own id when it exists already.
+// checkAliasName refuses a name that shares its key (nameKey) with another
+// model's code or another alias, or that is exactly the model's own code.
+// Another spelling of the model's own code passes (priced by the code). self
+// is the alias's own id when it exists already.
 func checkAliasName(ctx context.Context, q querier, name string, m *Model, self int64) error {
-	var id int64
-	var code string
-	err := q.QueryRowContext(ctx, `SELECT id, code FROM gatex_models WHERE code = lower($1)`, name).Scan(&id, &code)
-	switch {
-	case err == nil && id != m.ID:
-		return aliasConflict(name, AliasReasonTaken, code)
-	case err == nil && code == name:
-		return aliasConflict(name, AliasReasonOwnCode, code)
-	case err != nil && !errors.Is(err, sql.ErrNoRows):
+	rows, err := q.QueryContext(ctx, `SELECT id, code FROM gatex_models WHERE gatex_name_key(code) = gatex_name_key($1) ORDER BY id`, name)
+	if err != nil {
 		return err
 	}
+	var clash error
+	for rows.Next() {
+		var id int64
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		switch {
+		case id != m.ID && clash == nil:
+			clash = aliasConflict(name, AliasReasonTaken, code)
+		case id == m.ID && code == name:
+			clash = aliasConflict(name, AliasReasonOwnCode, code)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	if clash != nil {
+		return clash
+	}
 	var other string
-	err = q.QueryRowContext(ctx, `SELECT alias FROM gatex_model_aliases WHERE lower(alias) = lower($1) AND id <> $2`, name, self).Scan(&other)
+	err = q.QueryRowContext(ctx, `SELECT alias FROM gatex_model_aliases WHERE gatex_name_key(alias) = gatex_name_key($1) AND id <> $2`, name, self).Scan(&other)
 	switch {
 	case err == nil:
 		return aliasConflict(name, AliasReasonTaken, other)
@@ -570,22 +588,38 @@ func aliasAccessConflict(ctx context.Context, q querier, m *Model, name string, 
 	return err
 }
 
-// codeAliasClash refuses a code that is, without regard to case, an alias of
-// another model, or exactly an alias of its own model (self; 0 for a new
-// model). It wraps ErrCodeTaken.
+// codeAliasClash refuses a code that shares its key (nameKey) with an alias of
+// another model or another model's code, or that is exactly an alias of its own
+// model (self; 0 for a new model). It wraps ErrCodeTaken.
 func codeAliasClash(ctx context.Context, q querier, code string, self int64) error {
 	var alias string
 	var mid int64
-	err := q.QueryRowContext(ctx, `SELECT alias, model_id FROM gatex_model_aliases WHERE lower(alias) = $1`, code).Scan(&alias, &mid)
+	err := q.QueryRowContext(ctx, `SELECT alias, model_id FROM gatex_model_aliases WHERE gatex_name_key(alias) = gatex_name_key($1)`, code).Scan(&alias, &mid)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil
 	case err != nil:
 		return err
 	case mid != self || alias == code:
 		return fmt.Errorf("%w: %w", ErrCodeTaken, aliasConflict(alias, AliasReasonTaken, code))
 	}
-	return nil
+	var other string
+	err = q.QueryRowContext(ctx, `SELECT code FROM gatex_models WHERE gatex_name_key(code) = gatex_name_key($1) AND code <> $1 AND id <> $2
+ORDER BY id LIMIT 1`, code, self).Scan(&other)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrCodeTaken, &CodeKeyError{Other: other})
+}
+
+// CodeKeyError: a code that shares its key (nameKey) with another model's
+// code, such as claude-x.1 and claude-x-1 (one price entry upstream).
+type CodeKeyError struct{ Other string }
+
+func (e *CodeKeyError) Error() string {
+	return "gatex catalog: one price key with model code " + e.Other
 }
 
 // mapAliasPG turns the alias constraint violations into alias errors.
@@ -593,7 +627,7 @@ func mapAliasPG(err error, name string) error {
 	var pe *pq.Error
 	if errors.As(err, &pe) {
 		switch {
-		case pe.Code == "23505" && pe.Constraint == "gatex_model_aliases_lower_key":
+		case pe.Code == "23505" && pe.Constraint == "gatex_model_aliases_name_key":
 			return aliasConflict(name, AliasReasonTaken, name)
 		case pe.Code == "23503":
 			return ErrAliasTargetInvalid

@@ -160,7 +160,7 @@ VALUES ($1,$2,$2,'upstream','upstream_error','provider',false,$3,'openai','m-htt
 	require.NoError(t, json.Unmarshal(r.Data, &out), r.raw)
 	require.Equal(t, []string{"classes", "end", "errors", "granularity", "reasons", "recovered", "sla", "start", "total", "trend"}, jsonKeys(out))
 	require.Equal(t, []string{"available", "dropped_attempts", "reason", "retention_days"}, jsonKeys(out["errors"].(map[string]any)))
-	classKeys := []string{"business_limited", "client", "platform", "stream_blocked", "upstream", "upstream_429", "upstream_529"}
+	classKeys := []string{"business_limited", "client", "platform", "stream_blocked", "stream_failed", "upstream", "upstream_429", "upstream_529"}
 	require.Equal(t, classKeys, jsonKeys(out["classes"].(map[string]any)))
 	require.Equal(t, []string{"total", "upstream", "upstream_429", "upstream_529"}, jsonKeys(out["recovered"].(map[string]any)))
 	require.Equal(t, "hour", out["granularity"])

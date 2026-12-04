@@ -469,8 +469,9 @@ export default {
       total: '错误总数',
       sla: '计入 SLA',
       notSla: '不计入 SLA',
-      recovered: '另有 {n} 次上游失败已由其他账号重试成功，不算错误',
+      recovered: '另有 {n} 次上游失败重试后成功，不算错误',
       recoveredTitle: '上游运维概览的上游错误数包含这些已恢复的失败',
+      notListed: '这些错误发生在回答开始之后（HTTP 200），不在错误明细列表里',
       reason: '原因',
       count: '次数',
       share: '占比',
@@ -486,6 +487,7 @@ export default {
       platform: '平台错误',
       client: '请求错误',
       business_limited: '业务限制',
+      stream_failed: '回答开始后失败',
       stream_blocked: '流中拦截'
     },
     errorClassDesc: {
@@ -495,6 +497,7 @@ export default {
       platform: '网关自身或调度出错，计入 SLA',
       client: '调用方的请求有问题，网关拒绝；与上游运维概览一致，计入 SLA',
       business_limited: '限流、额度、权限等规则拦下的请求，不计入 SLA',
+      stream_failed: '回答已经开始后才失败（HTTP 200，错误在流中返回），比如所有账号都失败或排队已满；与上游运维概览一致，不计入 SLA',
       stream_blocked: '回答开始后被内容策略截断（HTTP 200），不计入 SLA，上游运维概览也不计'
     },
     errorReason: {

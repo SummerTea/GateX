@@ -5,12 +5,16 @@ import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
 /**
  * The classes of the errors of a window (api/dashboardAdmin.ts ErrorSummary), in the order they are shown: the five that
- * count against the SLA, then the two that do not.
+ * count against the SLA, then the three that do not.
  */
 export const SLA_CLASSES: readonly ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client']
 
-/** Each class keeps its colour (an index of SERIES_CLASSES) whichever others are present: the upstream's warm, the platform's red, the request's blue, the rest grey. */
-export const CLASS_COLOUR: Record<ErrorClass, number> = { upstream: 3, upstream_429: 2, upstream_529: 6, platform: 7, client: 0, business_limited: 8, stream_blocked: 4 }
+/**
+ * Each class keeps its colour (an index of SERIES_CLASSES) whichever others are present: the upstream's warm, the
+ * platform's red, the request's blue, the business limits grey, the two inside a started stream the palette's last free
+ * ones.
+ */
+export const CLASS_COLOUR: Record<ErrorClass, number> = { upstream: 3, upstream_429: 2, upstream_529: 6, platform: 7, client: 0, business_limited: 8, stream_failed: 5, stream_blocked: 4 }
 
 export const isSla = (c: ErrorClass): boolean => SLA_CLASSES.includes(c)
 
@@ -29,12 +33,15 @@ export function classRows(classes: ErrorClassCounts | null | undefined): ClassRo
 }
 
 /**
- * What the error list opens at for a reason: its status codes, in the view its errors are in (all of them count against
- * the SLA: 计入 SLA; none: 不计入 SLA; some: 全部). The list filters on the codes alone, so it can hold other reasons of
- * the same code too.
+ * What the error list opens at for a reason: its status codes, in the view its listed errors are in (all of them count
+ * against the SLA: 计入 SLA; none: 不计入 SLA; some: 全部). The list filters on the codes alone, so it can hold other
+ * reasons of the same code too. The failures inside a started stream (`stream_failed`, HTTP 200) are not in the list:
+ * a reason of only those opens nothing (null).
  */
-export function listOf(r: Pick<ErrorReasonStat, 'codes' | 'count' | 'sla'>): { codes: number[]; view: OpsErrorView } {
-  const view: OpsErrorView = r.sla >= r.count ? 'errors' : r.sla <= 0 ? 'excluded' : 'all'
+export function listOf(r: Pick<ErrorReasonStat, 'codes' | 'count' | 'sla' | 'classes'>): { codes: number[]; view: OpsErrorView } | null {
+  const listed = r.count - num(r.classes?.stream_failed)
+  if (listed <= 0) return null
+  const view: OpsErrorView = r.sla >= listed ? 'errors' : r.sla <= 0 ? 'excluded' : 'all'
   return { codes: [...r.codes], view }
 }
 

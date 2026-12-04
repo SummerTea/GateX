@@ -60,6 +60,12 @@ func OpsQueryForTest(format string, accountArg int, withAvailability bool) strin
 	return opsQuery(format, accountArg, withAvailability)
 }
 
+// StreamFailedUpstreamForTest is the provider part of the summary's
+// stream_failed, for the comparison with upstream's overview.
+func StreamFailedUpstreamForTest(r *ErrorSummaryResult) RecoveredCounts {
+	return r.streamFailedUpstream
+}
+
 // SetLateralMaxForTest changes the id count up to which the per-id query form is
 // used and returns a function that restores it.
 func SetLateralMaxForTest(n int) func() {

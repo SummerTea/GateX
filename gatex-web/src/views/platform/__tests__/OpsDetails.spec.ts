@@ -163,38 +163,47 @@ describe('运维监控: 并发 / 排队', () => {
 })
 
 describe('运维监控: 错误分布 and 错误明细', () => {
-  const counts = (o: Record<string, number> = {}) => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0, ...o })
-  /** A summary of known numbers: three reasons, one all SLA, one none, one both. */
+  const counts = (o: Record<string, number> = {}) => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_failed: 0, stream_blocked: 0, ...o })
+  /** A summary of known numbers: three reasons, one all SLA, one none, one both; one more of failures inside a stream only. */
   const FIXED = {
     start: '',
     end: '',
     granularity: 'hour',
     errors: { available: true, reason: '', retention_days: null, dropped_attempts: 0 },
-    total: 6,
+    total: 7,
     sla: 4,
-    classes: counts({ upstream: 3, platform: 1, business_limited: 2 }),
+    classes: counts({ upstream: 3, platform: 1, business_limited: 2, stream_failed: 1 }),
     recovered: { total: 2, upstream: 2, upstream_429: 0, upstream_529: 0 },
     reasons: [
       { key: 'upstream_server_error', count: 3, sla: 3, codes: [502], classes: counts({ upstream: 3 }) },
       { key: 'no_available_account', count: 2, sla: 1, codes: [503], classes: counts({ platform: 1, business_limited: 1 }) },
-      { key: 'user_limit', count: 1, sla: 0, codes: [429], classes: counts({ business_limited: 1 }) }
+      { key: 'user_limit', count: 1, sla: 0, codes: [429], classes: counts({ business_limited: 1 }) },
+      { key: 'upstream_timeout', count: 1, sla: 0, codes: [504], classes: counts({ stream_failed: 1 }) }
     ],
-    trend: [{ start: '2026-11-20 10:00', total: 6, classes: counts({ upstream: 3, platform: 1, business_limited: 2 }), recovered: 2 }]
+    trend: [{ start: '2026-11-20 10:00', total: 7, classes: counts({ upstream: 3, platform: 1, business_limited: 2, stream_failed: 1 }), recovered: 2 }]
   }
   const fixed = () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/error-summary', body: { code: 0, message: 'success', data: FIXED } })
   const openReason = (key: string) => click($(`[data-test=ops-error-reason][data-reason=${key}] [data-test=ops-error-reason-open]`))
 
   it('the distribution: the total, SLA or not by class, the reasons; a reason opens the list at its codes in its view, and the codes can be dropped', async () => {
     await mount('/platform/ops', fixed)
-    await waitFor(() => $$('[data-test=ops-error-reason]').length === 3)
-    expect(text('[data-test=ops-error-total]')).toBe('6')
+    await waitFor(() => $$('[data-test=ops-error-reason]').length === 4)
+    expect(text('[data-test=ops-error-total]')).toBe('7')
     expect(text('[data-test=ops-error-sla]')).toBe('4')
-    expect(text('[data-test=ops-error-not-sla]')).toBe('2')
-    expect(text('[data-test=ops-error-recovered]')).toContain('另有 2 次上游失败')
+    expect(text('[data-test=ops-error-not-sla]')).toBe('3')
+    expect(text('[data-test=ops-error-recovered]')).toBe('另有 2 次上游失败重试后成功，不算错误')
     // a class keeps its colour wherever it is drawn: upstream red, platform light red, business-limited grey
     expect($('[data-test=ops-error-class][data-class=upstream] span')!.className).toContain('bg-danger-400')
     expect($('[data-test=ops-error-class][data-class=business_limited] span')!.className).toContain('bg-ink-400')
-    expect($$('[data-test=ops-error-split] span').map((s) => s.getAttribute('style'))).toEqual(['width: 50%;', 'width: 16.666666666666664%;', 'width: 33.33333333333333%;'])
+    expect($$('[data-test=ops-error-split] span').map((s) => s.getAttribute('style'))).toEqual([3, 1, 2, 1].map((n) => `width: ${(n / 7) * 100}%;`))
+    // the failures inside a started stream are not in the error list: that reason opens nothing, and says why
+    const inStream = $('[data-test=ops-error-reason][data-reason=upstream_timeout]')!
+    expect(inStream.querySelector('[data-test=ops-error-reason-open]')).toBeNull()
+    expect(inStream.querySelector('td > span')!.getAttribute('title')).toContain('不在错误明细列表里')
+    const asked = ops('request-errors').length
+    click(inStream)
+    await flushPromises()
+    expect(ops('request-errors')).toHaveLength(asked)
 
     // every error of the reason counts against the SLA: 计入 SLA
     openReason('upstream_server_error')
@@ -221,7 +230,7 @@ describe('运维监控: 错误分布 and 错误明细', () => {
 
   it('全部错误请求 opens the list in the SLA view, without codes, after a reason opened it elsewhere', async () => {
     await mount('/platform/ops', fixed)
-    await waitFor(() => $$('[data-test=ops-error-reason]').length === 3)
+    await waitFor(() => $$('[data-test=ops-error-reason]').length === 4)
     openReason('user_limit')
     await waitFor(() => errorRows().length === 1)
     click($('[data-test=ops-all-errors]'))

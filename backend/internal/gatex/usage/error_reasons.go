@@ -19,24 +19,40 @@ import (
 //	  provider -> upstream_429 / upstream_529 by COALESCE(upstream_status_code, status_code, 0), else upstream
 //	  platform -> platform
 //	  anything else (client, empty) -> client
-//	stream_blocked   = status < 400 AND error_type = 'cyber_policy': a stream the
-//	                   upstream's content policy cut after it had started (the
-//	                   wire status was already 200; handler/openai_gateway_handler.go
-//	                   buildCyberPolicyOpsErrorEntry). Upstream's error lists show
-//	                   it, its overview counts it nowhere.
-//	recovered        = status < 400 AND error_owner = 'provider' AND NOT is_business_limited:
-//	                   an upstream failure the request survived (failover to
-//	                   another account, handler/ops_error_logger.go
-//	                   logOpsRecoveredUpstream). Not an error of the request, but
-//	                   upstream's "upstream errors" (upstream_excl / 429 / 529)
-//	                   count it, so it is kept apart with its own 429 / 529 split.
-//	anything else with status < 400 (an in-band notice that did not fail the
-//	request) is counted nowhere, as upstream does.
+//	recovered        = status < 400 AND error_owner = 'provider' AND NOT is_business_limited
+//	                   AND error_message LIKE 'Recovered %': an upstream failure
+//	                   the request survived (a retry succeeded, on another
+//	                   account or the same one; handler/ops_error_logger.go
+//	                   logOpsRecoveredUpstream, the only writer of that prefix).
+//	                   Not an error of the request, but upstream's "upstream
+//	                   errors" (upstream_excl / 429 / 529) count it, so it is
+//	                   kept apart with its own 429 / 529 split.
+//	stream_blocked   = any other status < 400 row with error_type = 'cyber_policy':
+//	                   a stream the upstream's content policy cut after it had
+//	                   started (handler/openai_gateway_handler.go
+//	                   buildCyberPolicyOpsErrorEntry). Upstream's error lists
+//	                   show it, its overview counts it nowhere.
+//	stream_failed    = any other status < 400 row: a request that failed after
+//	                   its answer had started. A streaming request whose stream
+//	                   is open (a ping while it queued, or the first bytes) can
+//	                   only send its error inside the stream
+//	                   (handler/gateway_handler.go handleStreamingAwareErrorWithCode):
+//	                   every account failed, the queue was full, no account was
+//	                   free. Upstream calls it "a visible request failure"
+//	                   (ops_error_logger.go logOpsStreamError) and records it with
+//	                   the wire status, 200, unless the handler marked it to count
+//	                   (MarkOpsStreamFailure: then the row has its intended status
+//	                   >= 400 and is in the classes above). So, as upstream, it is
+//	                   outside the SLA and outside overview.error_total; its
+//	                   provider-owned, not business-limited part is in upstream's
+//	                   upstream error counts, kept apart with its own 429 / 529
+//	                   split like recovered.
 //
 // So, for one window and filter: overview.business_limited = business_limited;
 // overview.error_sla = upstream + upstream_429 + upstream_529 + platform + client;
 // overview.error_total = that + business_limited; overview.upstream_excl =
-// upstream + recovered.upstream, and likewise for 429 and 529.
+// upstream + recovered.upstream + the provider part of stream_failed's upstream,
+// and likewise for 429 and 529.
 //
 // A REASON is what happened, in words a reader without the technical background
 // understands (the page names and explains each key). It is decided per class
@@ -55,6 +71,7 @@ const (
 	ClassPlatform        = "platform"
 	ClassClient          = "client"
 	ClassBusinessLimited = "business_limited"
+	ClassStreamFailed    = "stream_failed"
 	ClassStreamBlocked   = "stream_blocked"
 	// classRecovered is a row of RecoveredCounts, never of ErrorClassCounts.
 	classRecovered = "recovered"
@@ -170,20 +187,28 @@ type errorSignature struct {
 	Limited bool
 	// Marker is the errorMarkers key of the messages, "" for none.
 	Marker string
+	// Recovered: error_message starts with "Recovered " (logOpsRecoveredUpstream).
+	Recovered bool
 }
 
-// classOf is the row's class, "" for a row counted nowhere.
+// recoveredSQL is the SQL of errorSignature.Recovered (ops_error_logs e).
+const recoveredSQL = `COALESCE(e.error_message, '') LIKE 'Recovered %'`
+
+// classOf is the row's class: every row the summary reads has one.
 func classOf(s errorSignature) string {
 	provider := s.Owner == "provider"
 	switch {
 	case s.Status < 400:
-		if provider && !s.Limited {
+		switch {
+		case provider && !s.Limited && s.Recovered:
 			return classRecovered
-		}
-		if s.Type == "cyber_policy" {
+		case s.Type == "cyber_policy" && !(provider && !s.Limited):
+			// (a provider-owned cyber row that is not business-limited is not
+			// written; were it, upstream's upstream counts would hold it)
 			return ClassStreamBlocked
+		default:
+			return ClassStreamFailed
 		}
-		return ""
 	case s.Limited:
 		return ClassBusinessLimited
 	case provider && s.Code == 429:
@@ -199,15 +224,27 @@ func classOf(s errorSignature) string {
 	}
 }
 
-// classify is the row's class and reason; a row counted nowhere and a recovered
-// one have no reason.
+// classify is the row's class and reason; a recovered row has no reason.
 func classify(s errorSignature) (class, reason string) {
 	class = classOf(s)
 	switch class {
-	case "", classRecovered:
+	case classRecovered:
 		return class, ""
 	case ClassStreamBlocked:
 		return class, ReasonContentBlocked
+	case ClassStreamFailed:
+		// The reason is the failure's own, as if it had been answered with its
+		// status: who it is on and what it says.
+		switch {
+		case s.Limited:
+			return class, limitedReason(s)
+		case s.Owner == "provider":
+			return class, providerReason(s)
+		case s.Owner == "client":
+			return class, clientReason(s)
+		default:
+			return class, platformReason(s)
+		}
 	case ClassUpstream, ClassUpstream429, ClassUpstream529:
 		return class, providerReason(s)
 	case ClassBusinessLimited:

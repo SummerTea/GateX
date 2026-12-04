@@ -15,10 +15,10 @@ import (
 // error_reasons.go, the classes add up to upstream's ops overview), why (one
 // reason per row), and how they spread over the window's hours or days.
 //
-// Rows: ops_error_logs in [start, end), without count_tokens requests (as
-// upstream's overview: repository/ops_repo_dashboard.go buildErrorWhere), whose
-// status is >= 400, or that are a content-policy stop inside a stream, or a
-// recovered upstream failure. Buckets are the database session time zone's
+// Rows: every ops_error_logs row in [start, end) but count_tokens requests (as
+// upstream's overview: repository/ops_repo_dashboard.go buildErrorWhere); a
+// recovered upstream failure is counted apart (RecoveredCounts), any other row
+// is an error of one class. Buckets are the database session time zone's
 // hours or calendar days (TO_CHAR of created_at), like every bucket of the
 // dashboard.
 //
@@ -37,6 +37,7 @@ type ErrorClassCounts struct {
 	Platform        int64 `json:"platform"`
 	Client          int64 `json:"client"`
 	BusinessLimited int64 `json:"business_limited"`
+	StreamFailed    int64 `json:"stream_failed"`
 	StreamBlocked   int64 `json:"stream_blocked"`
 }
 
@@ -54,6 +55,8 @@ func (c *ErrorClassCounts) add(class string, n int64) {
 		c.Client += n
 	case ClassBusinessLimited:
 		c.BusinessLimited += n
+	case ClassStreamFailed:
+		c.StreamFailed += n
 	case ClassStreamBlocked:
 		c.StreamBlocked += n
 	}
@@ -65,10 +68,13 @@ func (c ErrorClassCounts) SLA() int64 {
 }
 
 // Total is every error of the window.
-func (c ErrorClassCounts) Total() int64 { return c.SLA() + c.BusinessLimited + c.StreamBlocked }
+func (c ErrorClassCounts) Total() int64 {
+	return c.SLA() + c.BusinessLimited + c.StreamFailed + c.StreamBlocked
+}
 
 // RecoveredCounts are upstream failures the request survived (status < 400):
-// not errors of the window, but part of upstream's upstream error counts.
+// not errors of the window, but part of upstream's upstream error counts. The
+// same split holds the provider part of stream_failed.
 type RecoveredCounts struct {
 	Total       int64 `json:"total"`
 	Upstream    int64 `json:"upstream"`
@@ -121,6 +127,11 @@ type ErrorSummaryResult struct {
 	Recovered   *RecoveredCounts     `json:"recovered"`
 	Reasons     []ErrorReasonStat    `json:"reasons"`
 	Trend       []ErrorSummaryBucket `json:"trend"`
+
+	// streamFailedUpstream is the provider-owned, not business-limited part of
+	// Classes.StreamFailed: with Recovered, what upstream's upstream error
+	// counts hold besides the upstream classes (error_reasons.go).
+	streamFailedUpstream RecoveredCounts
 }
 
 // ErrorSummaryFilter narrows the summary; zero fields are absent.
@@ -167,7 +178,7 @@ func (s *Service) ErrorSummary(ctx context.Context, start, end time.Time, granul
 			var bucket string
 			var sig errorSignature
 			var n int64
-			if err := rows.Scan(&bucket, &sig.Status, &sig.Code, &sig.Phase, &sig.Type, &sig.Owner, &sig.Limited, &sig.Marker, &n); err != nil {
+			if err := rows.Scan(&bucket, &sig.Status, &sig.Code, &sig.Phase, &sig.Type, &sig.Owner, &sig.Limited, &sig.Marker, &sig.Recovered, &n); err != nil {
 				return err
 			}
 			agg.add(bucket, sig, n)
@@ -204,12 +215,11 @@ func errorSummaryQuery(format string, start, end time.Time, f ErrorSummaryFilter
 	return `SELECT TO_CHAR(e.created_at, '` + format + `'),
        COALESCE(e.status_code, 0), COALESCE(e.upstream_status_code, e.status_code, 0),
        COALESCE(e.error_phase, ''), COALESCE(e.error_type, ''), COALESCE(e.error_owner, ''), e.is_business_limited,
-       ` + marker + `,
+       ` + marker + `, ` + recoveredSQL + `,
        COUNT(*)
 FROM ops_error_logs e
-WHERE e.created_at >= $1 AND e.created_at < $2 AND NOT e.is_count_tokens
-  AND (COALESCE(e.status_code, 0) >= 400 OR e.error_type = 'cyber_policy' OR (e.error_owner = 'provider' AND NOT e.is_business_limited))` + cond.String() + `
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`, args
+WHERE e.created_at >= $1 AND e.created_at < $2 AND NOT e.is_count_tokens` + cond.String() + `
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`, args
 }
 
 type reasonAcc struct {
@@ -222,8 +232,10 @@ type errorAggregate struct {
 	keys      []string
 	classes   ErrorClassCounts
 	recovered RecoveredCounts
-	reasons   map[string]*reasonAcc
-	buckets   map[string]*ErrorSummaryBucket
+	// the provider part of stream_failed
+	failedUpstream RecoveredCounts
+	reasons        map[string]*reasonAcc
+	buckets        map[string]*ErrorSummaryBucket
 }
 
 func newErrorAggregate(keys []string) *errorAggregate {
@@ -236,9 +248,6 @@ func newErrorAggregate(keys []string) *errorAggregate {
 
 func (a *errorAggregate) add(bucket string, sig errorSignature, n int64) {
 	class, reason := classify(sig)
-	if class == "" {
-		return
-	}
 	b := a.buckets[bucket]
 	if b == nil {
 		// (a key outside the grid cannot happen for a row of the window; it is kept rather than lost)
@@ -250,6 +259,9 @@ func (a *errorAggregate) add(bucket string, sig errorSignature, n int64) {
 		a.recovered.add(sig.Code, n)
 		b.Recovered += n
 		return
+	}
+	if class == ClassStreamFailed && sig.Owner == "provider" && !sig.Limited {
+		a.failedUpstream.add(sig.Code, n)
 	}
 	a.classes.add(class, n)
 	b.Classes.add(class, n)
@@ -268,6 +280,7 @@ func (a *errorAggregate) finish(res *ErrorSummaryResult) {
 	total, sla := a.classes.Total(), a.classes.SLA()
 	classes, recovered := a.classes, a.recovered
 	res.Total, res.SLA, res.Classes, res.Recovered = &total, &sla, &classes, &recovered
+	res.streamFailedUpstream = a.failedUpstream
 	for _, r := range a.reasons {
 		r.stat.SLA = r.stat.Classes.SLA()
 		r.stat.Codes = make([]int, 0, len(r.codes))

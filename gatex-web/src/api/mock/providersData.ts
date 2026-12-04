@@ -281,11 +281,11 @@ export function activeMembers(zone: string, now = Date.now()) {
   return { today_active: 9, yesterday_active: 14, month_active: 31, today: dayText(now, zone), month_start: `${w.y}-${pad(w.mo)}-01`, timezone: zone }
 }
 
-type ErrorClass = 'upstream' | 'upstream_429' | 'upstream_529' | 'platform' | 'client' | 'business_limited' | 'stream_blocked'
+type ErrorClass = 'upstream' | 'upstream_429' | 'upstream_529' | 'platform' | 'client' | 'business_limited' | 'stream_failed' | 'stream_blocked'
 type ClassCounts = Record<ErrorClass, number>
-const ERROR_CLASSES: ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked']
+const ERROR_CLASSES: ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_failed', 'stream_blocked']
 const SLA_CLASSES: ErrorClass[] = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client']
-const noClasses = (): ClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0 })
+const noClasses = (): ClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_failed: 0, stream_blocked: 0 })
 const sumOf = (c: ClassCounts, of: ErrorClass[] = ERROR_CLASSES): number => of.reduce((s, k) => s + c[k], 0)
 
 /** What fails in an hour of traffic (each reason in the class and with the code the server would give it), on average. */
@@ -303,6 +303,9 @@ const ERROR_RECIPE: Array<{ reason: string; cls: ErrorClass; code: number; rate:
   { reason: 'user_limit', cls: 'business_limited', code: 429, rate: 1.6 },
   { reason: 'balance', cls: 'business_limited', code: 403, rate: 0.3 },
   { reason: 'model_not_found', cls: 'business_limited', code: 404, rate: 0.3 },
+  // failed inside a stream that had started (HTTP 200): every account failed, the queue was full
+  { reason: 'upstream_timeout', cls: 'stream_failed', code: 504, rate: 0.4 },
+  { reason: 'user_limit', cls: 'stream_failed', code: 200, rate: 0.2 },
   { reason: 'content_blocked', cls: 'stream_blocked', code: 200, rate: 0.15 },
   { reason: 'other', cls: 'client', code: 418, rate: 0.1 }
 ]

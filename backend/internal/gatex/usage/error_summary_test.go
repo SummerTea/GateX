@@ -51,7 +51,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($11,''),$12,NULLIF(
 //	  business-limited: 2 user concurrency, 1 routing capacity, 1 balance, 1 upstream-owned GateX rate limit
 //	  stream_blocked: 1 cyber_policy with status 200
 //	  recovered: 2 (upstream 502), 1 (upstream 429)
-//	  counted nowhere: an in-band 200 of the client, a count_tokens 500
+//	  stream_failed (status 200, failed inside a started stream): every account
+//	    failed (upstream 500), an upstream 429, the queue full (client, limited),
+//	    no available accounts (platform, limited)
+//	  counted nowhere: a count_tokens 500
 //	day 2 (mpT2), model m-b:
 //	  group 7 / openai: 1 upstream 502 (upstream 500), 1 client 400, 1 recovered (upstream 529)
 //	  group 8 / anthropic: 1 business-limited 429 (model m-a)
@@ -81,7 +84,11 @@ func seedErrorSummary(e *env) {
 	e.eput(erow{at: t1, status: 200, upstream: 502, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a", msg: "Recovered upstream error 502", n: 2})
 	e.eput(erow{at: t1, status: 200, upstream: 429, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a", msg: "Recovered upstream error 429"})
 
-	e.eput(erow{at: t1, status: 200, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, model: "m-a", msg: "in-band notice"})
+	e.eput(erow{at: t1, status: 200, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", model: "m-a", msg: "Upstream service temporarily unavailable"})
+	e.eput(erow{at: t1, status: 200, upstream: 429, phase: "upstream", typ: "rate_limit_error", owner: "provider", model: "m-a", msg: "Upstream rate limit exceeded, please retry later"})
+	e.eput(erow{at: t1, status: 200, phase: "request", typ: "rate_limit_error", owner: "client", limited: true, model: "m-a", msg: "Too many pending requests, please retry later"})
+	e.eput(erow{at: t1, status: 200, phase: "routing", typ: "api_error", owner: "platform", limited: true, model: "m-a", msg: "No available accounts"})
+
 	e.eput(erow{at: t1, status: 500, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", countToken: true, model: "m-a", msg: "count tokens failed"})
 
 	e.eput(erow{at: t2, status: 502, upstream: 500, phase: "upstream", typ: "upstream_error", owner: "provider", group: 7, platform: "openai", model: "m-b", msg: "Upstream service temporarily unavailable"})
@@ -123,10 +130,11 @@ func TestErrorSummaryClassesAndReasons(t *testing.T) {
 	res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
 	require.NoError(t, err)
 	require.True(t, res.Errors.Available, res.Errors.Reason)
-	require.Equal(t, usage.ErrorClassCounts{Upstream: 6, Upstream429: 2, Upstream529: 1, Platform: 3, Client: 3, BusinessLimited: 6, StreamBlocked: 1}, *res.Classes)
-	require.EqualValues(t, 22, *res.Total)
+	require.Equal(t, usage.ErrorClassCounts{Upstream: 6, Upstream429: 2, Upstream529: 1, Platform: 3, Client: 3, BusinessLimited: 6, StreamFailed: 4, StreamBlocked: 1}, *res.Classes)
+	require.EqualValues(t, 26, *res.Total)
 	require.EqualValues(t, 15, *res.SLA)
 	require.Equal(t, usage.RecoveredCounts{Total: 4, Upstream: 2, Upstream429: 1, Upstream529: 1}, *res.Recovered)
+	require.Equal(t, usage.RecoveredCounts{Total: 2, Upstream: 1, Upstream429: 1}, usage.StreamFailedUpstreamForTest(res))
 
 	// One reason per error: they add up to the total.
 	var sum int64
@@ -135,31 +143,32 @@ func TestErrorSummaryClassesAndReasons(t *testing.T) {
 		require.Equal(t, r.Classes.Total(), r.Count, r.Key)
 		require.Equal(t, r.Classes.SLA(), r.SLA, r.Key)
 	}
-	require.EqualValues(t, 22, sum)
+	require.EqualValues(t, 26, sum)
 	for i := 1; i < len(res.Reasons); i++ {
 		require.GreaterOrEqual(t, res.Reasons[i-1].Count, res.Reasons[i].Count)
 	}
 
 	for key, want := range map[string]struct {
-		count, sla int64
-		codes      []int
+		count, sla, streamFailed int64
+		codes                    []int
 	}{
-		usage.ReasonUpstreamServerError: {4, 4, []int{500}},
-		usage.ReasonUpstreamRateLimited: {2, 2, []int{429}},
-		usage.ReasonUpstreamOverloaded:  {1, 1, []int{529}},
-		usage.ReasonUpstreamTimeout:     {1, 1, []int{502}},
-		usage.ReasonUpstreamAuth:        {1, 1, []int{401}},
-		usage.ReasonNoAvailableAccount:  {2, 1, []int{503}},
-		usage.ReasonPlatformInternal:    {1, 1, []int{500}},
-		usage.ReasonClientClosed:        {1, 1, []int{499}},
-		usage.ReasonInvalidRequest:      {3, 3, []int{400}},
-		usage.ReasonUserLimit:           {4, 0, []int{429}},
-		usage.ReasonBalance:             {1, 0, []int{403}},
-		usage.ReasonContentBlocked:      {1, 0, []int{200}},
+		usage.ReasonUpstreamServerError: {5, 4, 1, []int{500}},
+		usage.ReasonUpstreamRateLimited: {3, 2, 1, []int{429}},
+		usage.ReasonUpstreamOverloaded:  {1, 1, 0, []int{529}},
+		usage.ReasonUpstreamTimeout:     {1, 1, 0, []int{502}},
+		usage.ReasonUpstreamAuth:        {1, 1, 0, []int{401}},
+		usage.ReasonNoAvailableAccount:  {3, 1, 1, []int{200, 503}},
+		usage.ReasonPlatformInternal:    {1, 1, 0, []int{500}},
+		usage.ReasonClientClosed:        {1, 1, 0, []int{499}},
+		usage.ReasonInvalidRequest:      {3, 3, 0, []int{400}},
+		usage.ReasonUserLimit:           {5, 0, 1, []int{200, 429}},
+		usage.ReasonBalance:             {1, 0, 0, []int{403}},
+		usage.ReasonContentBlocked:      {1, 0, 0, []int{200}},
 	} {
 		r := reasonOf(t, res, key)
 		require.Equal(t, want.count, r.Count, key)
 		require.Equal(t, want.sla, r.SLA, key)
+		require.Equal(t, want.streamFailed, r.Classes.StreamFailed, key)
 		require.Equal(t, want.codes, r.Codes, key)
 	}
 	require.Len(t, res.Reasons, 12)
@@ -177,7 +186,7 @@ func TestErrorSummaryClassesAndReasons(t *testing.T) {
 			require.Less(t, res.Trend[i-1].Start, b.Start)
 		}
 	}
-	require.EqualValues(t, 22, total)
+	require.EqualValues(t, 26, total)
 	require.EqualValues(t, 4, recovered)
 	d2 := bucketOf(t, res, k2)
 	require.Equal(t, usage.ErrorClassCounts{Upstream: 1, Client: 1, BusinessLimited: 1}, d2.Classes)
@@ -191,10 +200,10 @@ func TestErrorSummaryHours(t *testing.T) {
 	res, err := e.svc.ErrorSummary(context.Background(), mpStart, mpEnd, usage.GranularityHour, usage.ErrorSummaryFilter{})
 	require.NoError(t, err)
 	require.Equal(t, usage.GranularityHour, res.Granularity)
-	// every hour of the 48; the busy one holds day 1's 19 errors and 3 recovered failures
+	// every hour of the 48; the busy one holds day 1's 23 errors and 3 recovered failures
 	require.GreaterOrEqual(t, len(res.Trend), 48)
 	h1 := bucketOf(t, res, mpT1.In(loc).Format("2006-01-02 15:00"))
-	require.EqualValues(t, 19, h1.Total)
+	require.EqualValues(t, 23, h1.Total)
 	require.EqualValues(t, 3, h1.Recovered)
 	require.EqualValues(t, 3, bucketOf(t, res, mpT2.In(loc).Format("2006-01-02 15:00")).Total)
 	require.EqualValues(t, 0, bucketOf(t, res, mpStart.In(loc).Format("2006-01-02 15:00")).Total)
@@ -229,7 +238,7 @@ func TestErrorSummaryFilters(t *testing.T) {
 	}
 	// the model filter is the raw model column: m-a has every day-1 row and the group 8 one
 	ma := run(usage.ErrorSummaryFilter{Model: "m-a"})
-	require.EqualValues(t, 20, *ma.Total)
+	require.EqualValues(t, 24, *ma.Total)
 	require.EqualValues(t, 6, ma.Classes.BusinessLimited)
 
 	// A filter that matches nothing is an empty, available answer: zeros, not nulls.
@@ -265,13 +274,13 @@ func TestErrorSummaryMatchesOpsOverview(t *testing.T) {
 			f.StartTime, f.EndTime, f.QueryMode = w[0], w[1], service.OpsQueryModeRaw
 			ov, err := ops.GetDashboardOverview(ctx, &f)
 			require.NoError(t, err, name)
-			cl, rc := res.Classes, res.Recovered
+			cl, rc, sf := res.Classes, res.Recovered, usage.StreamFailedUpstreamForTest(res)
 			require.Equal(t, ov.BusinessLimitedCount, cl.BusinessLimited, name+": business_limited")
 			require.Equal(t, ov.ErrorCountSLA, cl.SLA(), name+": error_sla")
-			require.Equal(t, ov.ErrorCountTotal, *res.Total-cl.StreamBlocked, name+": error_total")
-			require.Equal(t, ov.UpstreamErrorCountExcl429529, cl.Upstream+rc.Upstream, name+": upstream_excl")
-			require.Equal(t, ov.Upstream429Count, cl.Upstream429+rc.Upstream429, name+": upstream_429")
-			require.Equal(t, ov.Upstream529Count, cl.Upstream529+rc.Upstream529, name+": upstream_529")
+			require.Equal(t, ov.ErrorCountTotal, *res.Total-cl.StreamFailed-cl.StreamBlocked, name+": error_total")
+			require.Equal(t, ov.UpstreamErrorCountExcl429529, cl.Upstream+rc.Upstream+sf.Upstream, name+": upstream_excl")
+			require.Equal(t, ov.Upstream429Count, cl.Upstream429+rc.Upstream429+sf.Upstream429, name+": upstream_429")
+			require.Equal(t, ov.Upstream529Count, cl.Upstream529+rc.Upstream529+sf.Upstream529, name+": upstream_529")
 		}
 	}
 	// (the fixture is not trivial: every figure of the whole window is non-zero)
@@ -359,7 +368,7 @@ func TestErrorSummaryUnavailable(t *testing.T) {
 	res, err := e.svc.ErrorSummary(ctx, mpStart, mpEnd, usage.GranularityDay, usage.ErrorSummaryFilter{})
 	require.NoError(t, err)
 	require.True(t, res.Errors.Available, "inside the retention")
-	require.EqualValues(t, 22, *res.Total)
+	require.EqualValues(t, 26, *res.Total)
 }
 
 func TestErrorSummaryInvalidRange(t *testing.T) {

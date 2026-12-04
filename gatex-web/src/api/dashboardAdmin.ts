@@ -297,17 +297,19 @@ export async function getActiveMembers(signal?: AbortSignal): Promise<ActiveMemb
 /**
  * The classes of the errors (backend/internal/gatex/usage/error_reasons.go): who an error is put on and whether it counts
  * against the SLA. They are upstream's ops overview split so that each error has one: the five first count against the
- * SLA (upstream's `error_count_sla`), `business_limited` is upstream's `business_limited_count`, `stream_blocked` is a
- * stream a content policy cut after it had started (HTTP 200; upstream's overview counts it nowhere).
+ * SLA (upstream's `error_count_sla`), `business_limited` is upstream's `business_limited_count`, `stream_failed` is a
+ * request that failed after its answer had started (the error sent inside the stream, HTTP 200: outside the SLA as
+ * upstream records it), `stream_blocked` is a stream a content policy cut after it had started (HTTP 200; upstream's
+ * overview counts it nowhere). Neither of the last two is in upstream's request error list.
  */
-export const ERROR_CLASSES = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'] as const
+export const ERROR_CLASSES = ['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_failed', 'stream_blocked'] as const
 export type ErrorClass = (typeof ERROR_CLASSES)[number]
 export type ErrorClassCounts = Record<ErrorClass, number>
 
 /**
- * Upstream failures the request survived (another account answered): not errors of the window, but upstream's overview
- * counts them in its upstream errors (`upstream_error_count_excl_429_529` = class `upstream` + `recovered.upstream`, and
- * likewise 429 and 529).
+ * Upstream failures the request survived (a retry answered): not errors of the window, but upstream's overview
+ * counts them in its upstream errors (`upstream_error_count_excl_429_529` = class `upstream` + `recovered.upstream` +
+ * the upstream's part of `stream_failed`, and likewise 429 and 529).
  */
 export interface RecoveredCounts {
   total: number

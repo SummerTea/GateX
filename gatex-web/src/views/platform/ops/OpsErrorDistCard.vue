@@ -75,10 +75,10 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in reasons" :key="r.key" :class="selectable ? 'cursor-pointer' : ''" data-test="ops-error-reason" :data-reason="r.key" @click="selectable && openReason(r.stat)">
+                <tr v-for="r in reasons" :key="r.key" :class="selectable && r.list ? 'cursor-pointer' : ''" data-test="ops-error-reason" :data-reason="r.key" @click="selectable && r.list && emit('open', r.list)">
                   <td class="max-w-[280px]">
-                    <button v-if="selectable" type="button" class="gx-link text-left" :aria-label="t('ops.errorSummary.openReason', { name: r.name })" data-test="ops-error-reason-open" @click.stop="openReason(r.stat)">{{ r.name }}</button>
-                    <span v-else class="text-fg">{{ r.name }}</span>
+                    <button v-if="selectable && r.list" type="button" class="gx-link text-left" :aria-label="t('ops.errorSummary.openReason', { name: r.name })" data-test="ops-error-reason-open" @click.stop="emit('open', r.list)">{{ r.name }}</button>
+                    <span v-else class="text-fg" :title="selectable ? t('ops.errorSummary.notListed') : undefined">{{ r.name }}</span>
                     <div class="truncate text-caption text-fg-muted" :title="r.desc">{{ r.desc }}</div>
                   </td>
                   <td class="text-right tabular-nums text-fg">{{ formatNumber(r.stat.count) }}</td>
@@ -122,7 +122,7 @@ import { CLASS_COLOUR, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsO
  * Where the error log cannot be trusted for the window the figures are a dash and the card says why.
  *
  * `selectable` (the ops page): 全部错误请求 and each reason open the error list, a reason at its status codes in
- * the view its errors are in.
+ * the view its errors are in (one whose errors all failed inside a started stream is not in the list: no link).
  */
 const props = withDefaults(
   defineProps<{
@@ -190,8 +190,9 @@ const reasons = computed(() => {
     name: nameOf(stat),
     desc: descOf(stat),
     share: total > 0 ? stat.count / total : 0,
-    classes: ERROR_CLASSES.filter((c) => (stat.classes?.[c] ?? 0) > 0)
+    classes: ERROR_CLASSES.filter((c) => (stat.classes?.[c] ?? 0) > 0),
+    /** Where the error list opens for it; null: none of its errors is in the list. */
+    list: listOf(stat)
   }))
 })
-const openReason = (r: ErrorReasonStat): void => emit('open', listOf(r))
 </script>

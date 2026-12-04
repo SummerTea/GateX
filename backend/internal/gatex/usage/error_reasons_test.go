@@ -3,6 +3,7 @@
 package usage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -114,12 +115,23 @@ func TestClassifyRealRows(t *testing.T) {
 		"no owner, 500":    {own(500, "", "", "", ""), ClassClient, ReasonOther},
 		"content, client":  {own(400, "request", "invalid_request_error", "client", markContent), ClassClient, ReasonContentBlocked},
 
-		// status < 400
-		"recovered failover":     {errorSignature{Status: 200, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, classRecovered, ""},
-		"recovered 429":          {errorSignature{Status: 200, Code: 429, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, classRecovered, ""},
-		"cyber in a stream":      {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "cyber_policy", Owner: "provider", Limited: true}, ClassStreamBlocked, ReasonContentBlocked},
-		"in-band notice, client": {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "rate_limit_error", Owner: "client", Limited: true}, "", ""},
-		"in-band, platform":      {errorSignature{Status: 200, Code: 200, Phase: "internal", Type: "api_error", Owner: "platform"}, "", ""},
+		// status < 400: logOpsRecoveredUpstream's rows ("Recovered ...")
+		"recovered failover":    {errorSignature{Status: 200, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider", Recovered: true}, classRecovered, ""},
+		"recovered 429":         {errorSignature{Status: 200, Code: 429, Phase: "upstream", Type: "upstream_error", Owner: "provider", Recovered: true}, classRecovered, ""},
+		"recovered account":     {errorSignature{Status: 200, Code: 401, Phase: "account_auth", Type: "upstream_error", Owner: "provider", Recovered: true}, classRecovered, ""},
+		"cyber in a stream":     {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "cyber_policy", Owner: "provider", Limited: true}, ClassStreamBlocked, ReasonContentBlocked},
+		"cyber in a stream too": {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "cyber_policy", Owner: "client", Limited: true}, ClassStreamBlocked, ReasonContentBlocked},
+		// status < 400: logOpsStreamError's rows, a failure sent inside a started
+		// stream (gateway_handler.go handleStreamingAwareErrorWithCode), with the
+		// wire status 200 and the upstream status of the context
+		"every account failed in a stream":  {errorSignature{Status: 200, Code: 500, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, ClassStreamFailed, ReasonUpstreamServerError},
+		"upstream 429 in a stream":          {errorSignature{Status: 200, Code: 429, Phase: "upstream", Type: "rate_limit_error", Owner: "provider"}, ClassStreamFailed, ReasonUpstreamRateLimited},
+		"queue full in a stream":            {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "rate_limit_error", Owner: "client", Limited: true, Marker: markUserLimit}, ClassStreamFailed, ReasonUserLimit},
+		"no available accounts in a stream": {errorSignature{Status: 200, Code: 200, Phase: "routing", Type: "api_error", Owner: "platform", Limited: true, Marker: markNoAccount}, ClassStreamFailed, ReasonNoAvailableAccount},
+		"internal error in a stream":        {errorSignature{Status: 200, Code: 200, Phase: "internal", Type: "api_error", Owner: "platform"}, ClassStreamFailed, ReasonPlatformInternal},
+		"bad request in a stream":           {errorSignature{Status: 200, Code: 200, Phase: "request", Type: "invalid_request_error", Owner: "client"}, ClassStreamFailed, ReasonInvalidRequest},
+		// a provider row without the prefix is not recovered, whatever its status
+		"provider 200, no prefix": {errorSignature{Status: 200, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider"}, ClassStreamFailed, ReasonUpstreamServerError},
 	} {
 		class, reason := classify(c.sig)
 		require.Equal(t, c.class, class, name)
@@ -134,21 +146,28 @@ func TestClassOfMatchesUpstreamPredicates(t *testing.T) {
 			for _, owner := range []string{"", "client", "platform", "provider", "other"} {
 				for _, limited := range []bool{false, true} {
 					for _, typ := range []string{"upstream_error", "cyber_policy"} {
-						s := errorSignature{Status: status, Code: code, Owner: owner, Limited: limited, Type: typ}
-						class := classOf(s)
-						failed := status >= 400
-						upstreamRow := owner == "provider" && !limited
-						// upstream's error_total, business_limited, error_sla
-						require.Equal(t, failed && limited, class == ClassBusinessLimited)
-						sla := class == ClassUpstream || class == ClassUpstream429 || class == ClassUpstream529 || class == ClassPlatform || class == ClassClient
-						require.Equal(t, failed && !limited, sla)
-						// upstream's upstream_429 / 529 / excl: the failed ones in a class, the others recovered
-						is429 := class == ClassUpstream429 || (class == classRecovered && code == 429)
-						is529 := class == ClassUpstream529 || (class == classRecovered && code == 529)
-						excl := class == ClassUpstream || (class == classRecovered && code != 429 && code != 529)
-						require.Equal(t, upstreamRow && code == 429, is429)
-						require.Equal(t, upstreamRow && code == 529, is529)
-						require.Equal(t, upstreamRow && code != 429 && code != 529, excl)
+						for _, recovered := range []bool{false, true} {
+							s := errorSignature{Status: status, Code: code, Owner: owner, Limited: limited, Type: typ, Recovered: recovered}
+							class := classOf(s)
+							name := fmt.Sprintf("%+v: %s", s, class)
+							failed := status >= 400
+							upstreamRow := owner == "provider" && !limited
+							// upstream's error_total, business_limited, error_sla
+							require.Equal(t, failed && limited, class == ClassBusinessLimited, name)
+							sla := class == ClassUpstream || class == ClassUpstream429 || class == ClassUpstream529 || class == ClassPlatform || class == ClassClient
+							require.Equal(t, failed && !limited, sla, name)
+							// the others are status < 400 rows
+							require.Equal(t, !failed, class == classRecovered || class == ClassStreamFailed || class == ClassStreamBlocked, name)
+							// upstream's upstream_429 / 529 / excl: the failed ones in a class,
+							// the others recovered or the provider part of stream_failed
+							apart := class == classRecovered || (class == ClassStreamFailed && upstreamRow)
+							is429 := class == ClassUpstream429 || (apart && code == 429)
+							is529 := class == ClassUpstream529 || (apart && code == 529)
+							excl := class == ClassUpstream || (apart && code != 429 && code != 529)
+							require.Equal(t, upstreamRow && code == 429, is429, name)
+							require.Equal(t, upstreamRow && code == 529, is529, name)
+							require.Equal(t, upstreamRow && code != 429 && code != 529, excl, name)
+						}
 					}
 				}
 			}

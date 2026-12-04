@@ -112,9 +112,11 @@ describe('仪表盘 · 运维面板', () => {
     expect(text('[data-test=ops-error-not-sla]')).toBe(formatNumber(want.total! - want.sla!))
     // every class is named, with its count, under the figure it belongs to
     const classes = $$('[data-test=ops-error-class]')
-    expect(classes.map((c) => c.getAttribute('data-class'))).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'])
+    expect(classes.map((c) => c.getAttribute('data-class'))).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_failed', 'stream_blocked'])
     expect(classes.map((c) => c.textContent!.replace(/\s+/g, ''))).toEqual(
-      (['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_blocked'] as const).map((k, i) => `${['上游错误', '上游429', '上游529', '平台错误', '请求错误', '业务限制', '流中拦截'][i]}${formatNumber(want.classes![k])}`)
+      (['upstream', 'upstream_429', 'upstream_529', 'platform', 'client', 'business_limited', 'stream_failed', 'stream_blocked'] as const).map(
+        (k, i) => `${['上游错误', '上游429', '上游529', '平台错误', '请求错误', '业务限制', '回答开始后失败', '流中拦截'][i]}${formatNumber(want.classes![k])}`
+      )
     )
     expect($('[data-test=ops-error-sla]')!.closest('div')!.parentElement!.textContent).toContain('上游 429')
     expect($('[data-test=ops-error-not-sla]')!.closest('div')!.parentElement!.textContent).toContain('业务限制')
@@ -144,6 +146,8 @@ describe('仪表盘 · 运维面板', () => {
     // a reason of two classes names both
     expect(row('no_available_account').textContent).toContain('平台错误')
     expect(row('no_available_account').textContent).toContain('业务限制')
+    expect(row('upstream_timeout').textContent).toContain('上游错误')
+    expect(row('upstream_timeout').textContent).toContain('回答开始后失败')
     expect(row('other').textContent).toContain('其他（HTTP 418）')
     expect(row('content_blocked').textContent).toContain('内容被拦截')
   })

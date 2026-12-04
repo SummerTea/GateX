@@ -24,11 +24,11 @@ describe('short labels and ids', () => {
 })
 
 describe('error summary helpers (the classes and reasons of the window)', () => {
-  const counts = (o: Partial<ErrorClassCounts> = {}): ErrorClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_blocked: 0, ...o })
+  const counts = (o: Partial<ErrorClassCounts> = {}): ErrorClassCounts => ({ upstream: 0, upstream_429: 0, upstream_529: 0, platform: 0, client: 0, business_limited: 0, stream_failed: 0, stream_blocked: 0, ...o })
 
   it('the five classes that count against the SLA come first; each class keeps its colour', () => {
     expect(SLA_CLASSES).toEqual(['upstream', 'upstream_429', 'upstream_529', 'platform', 'client'])
-    expect(ERROR_CLASSES.filter((c) => !isSla(c))).toEqual(['business_limited', 'stream_blocked'])
+    expect(ERROR_CLASSES.filter((c) => !isSla(c))).toEqual(['business_limited', 'stream_failed', 'stream_blocked'])
     expect(new Set(Object.values(CLASS_COLOUR)).size).toBe(ERROR_CLASSES.length)
   })
 
@@ -41,10 +41,13 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
     expect(classRows(counts())).toEqual([])
   })
 
-  it('a reason opens the list at its codes, in the view its errors are in', () => {
-    expect(listOf({ codes: [502, 500], count: 4, sla: 4 })).toEqual({ codes: [502, 500], view: 'errors' })
-    expect(listOf({ codes: [429], count: 4, sla: 0 })).toEqual({ codes: [429], view: 'excluded' })
-    expect(listOf({ codes: [503], count: 4, sla: 1 })).toEqual({ codes: [503], view: 'all' })
+  it('a reason opens the list at its codes, in the view its listed errors are in; one of failures inside a stream only, nowhere', () => {
+    expect(listOf({ codes: [502, 500], count: 4, sla: 4, classes: counts({ upstream: 4 }) })).toEqual({ codes: [502, 500], view: 'errors' })
+    expect(listOf({ codes: [429], count: 4, sla: 0, classes: counts({ business_limited: 4 }) })).toEqual({ codes: [429], view: 'excluded' })
+    expect(listOf({ codes: [503], count: 4, sla: 1, classes: counts({ platform: 1, business_limited: 3 }) })).toEqual({ codes: [503], view: 'all' })
+    // the failures inside a started stream are not in the list: the rest decide the view
+    expect(listOf({ codes: [500], count: 5, sla: 4, classes: counts({ upstream: 4, stream_failed: 1 }) })).toEqual({ codes: [500], view: 'errors' })
+    expect(listOf({ codes: [500], count: 2, sla: 0, classes: counts({ stream_failed: 2 }) })).toBeNull()
   })
 
   it('a column a bucket, split by class in the fixed order, labelled like every trend of the dashboard (bucketLabel)', () => {

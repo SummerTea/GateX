@@ -134,7 +134,8 @@ function shift(dir: -1 | 1): void {
 /**
  * One end picked (a native field answers once its value is whole): the window, or the reason it is not one. The end
  * picked is put on its hour (the picker offers whole hours; a minute typed in is dropped); the other keeps its own, and
- * an end that ran up to now still does.
+ * an end that ran up to now still does. Where that is the window already (a minute typed into its own hour), the
+ * fields show it again: nothing is left in them that is not the window.
  */
 function apply(which: 'start' | 'end'): void {
   clock.value = Date.now()
@@ -149,8 +150,12 @@ function apply(which: 'start' | 'end'): void {
   const end = which === 'end' ? onHour(e) : props.range.open ? new Date(clock.value) : e
   const r = fieldRange(start, end, new Date(clock.value))
   issue.value = rangeIssue(r)
-  const same = localInput(r.start) === localInput(props.range.start) && localInput(r.end) === localInput(props.range.end)
-  if (issue.value || same) return
+  if (issue.value) return
+  if (localInput(r.start) === localInput(props.range.start) && localInput(r.end) === localInput(props.range.end)) {
+    from.value = localInput(props.range.start)
+    to.value = localInput(props.range.end)
+    return
+  }
   const g = granularityFor(r, props.range, props.granularity)
   if (g !== props.granularity) emit('update:granularity', g)
   emit('update:range', r)

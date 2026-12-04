@@ -367,6 +367,22 @@ describe('PlatformDashboardView: the filters', () => {
     expect(router.currentRoute.value.query).toMatchObject({ end: '2026-11-20T09:00', granularity: 'minute' })
   })
 
+  it('a minute typed into the hour the window already has changes nothing, and the field shows the window again', async () => {
+    const { router } = await mount()
+    const start = $('[data-test=dash-start]') as HTMLInputElement
+    const end = $('[data-test=dash-end]') as HTMLInputElement
+    const reads = gx('latency-summary').length
+    setField(start, '2026-11-20T00:40')
+    await flushPromises()
+    expect(start.value).toBe('2026-11-20T00:00')
+    setField(end, '2026-11-21T00:25')
+    await flushPromises()
+    expect(end.value).toBe('2026-11-21T00:00')
+    expect($('[data-test=dash-range-error]')).toBeNull()
+    expect(gx('latency-summary')).toHaveLength(reads)
+    expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T00:00', end: '2026-11-21T00:00' })
+  })
+
   it('a window from an address keeps its minutes until another is picked; the fields show them', async () => {
     await mount('/platform/dashboard?start=2026-11-19T08:15&end=2026-11-20T20:45&granularity=hour')
     expect(($('[data-test=dash-start]') as HTMLInputElement).value).toBe('2026-11-19T08:15')

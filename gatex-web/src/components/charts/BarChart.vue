@@ -28,7 +28,7 @@
         </div>
       </div>
     </div>
-    <div class="mt-1 flex shrink-0 overflow-hidden text-caption text-ink-500" :style="{ gap: `${gap}px`, paddingLeft: `${GUTTER}px` }" aria-hidden="true" data-test="chart-bar-labels">
+    <div class="mt-1 flex shrink-0 overflow-hidden text-caption tabular-nums text-ink-500" :style="{ gap: `${gap}px`, paddingLeft: `${GUTTER}px` }" aria-hidden="true" data-test="chart-bar-labels">
       <!-- Every bar keeps its slot so a label stays under its bar; a thinned row lets the label run over the empty slots after it. -->
       <span v-for="(it, i) in items" :key="i" :class="['min-w-0 flex-1', wrapLabels ? 'break-words text-center leading-tight' : labelEvery === 1 ? 'truncate text-center' : 'whitespace-nowrap']" data-test="chart-bar-label">{{ i % labelEvery === 0 ? it.label : '' }}</span>
     </div>

@@ -1,6 +1,6 @@
 <template>
-  <section class="min-w-0 overflow-hidden rounded-lg border border-border bg-surface" data-test="ops-alerts">
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+  <section class="gx-card min-w-0 overflow-hidden" data-test="ops-alerts">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
       <h3 class="gx-card-title">{{ t('ops.alerts') }}</h3>
       <div class="flex flex-wrap items-center gap-2" data-test="ops-alert-filters">
         <GxSelect class="w-[110px]" :model-value="range" :options="rangeOptions" :aria-label="t('ops.window')" :searchable="false" data-test="ops-alert-range" @update:model-value="(v) => ((range = String(v)), first())" />
@@ -17,10 +17,11 @@
     <PanelError v-if="error && !loaded" class="m-4" :message="error" data-test="ops-alerts-error" @retry="first" />
     <GxSkeleton v-else-if="!loaded" class="m-4" height="80px" />
     <GxEmpty v-else-if="events.length === 0" class="px-4 py-8" data-test="ops-alerts-empty">{{ filtered ? t('house.list.noResults') : t('ops.noAlerts') }}</GxEmpty>
-    <template v-else>
+    <!-- Ten rows show; the rest (and 加载更多) scroll inside the card, which never grows past them. -->
+    <div v-else class="max-h-[330px] overflow-y-auto" data-test="ops-alert-list">
       <ul class="divide-y divide-border">
         <li v-for="a in events" :key="a.id" :data-id="a.id" data-test="ops-alert">
-          <button type="button" class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left text-body hover:bg-canvas-hover" data-test="ops-alert-open" @click="open(a)">
+          <button type="button" class="flex min-h-[33px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-left text-body hover:bg-canvas-hover" data-test="ops-alert-open" @click="open(a)">
             <GxTag :tone="severityTone(a.severity)" data-test="ops-severity">{{ severityText(a.severity) }}</GxTag>
             <span class="min-w-0 flex-1 truncate text-fg" :title="a.description">{{ a.title || a.description || `#${a.rule_id}` }}</span>
             <span :class="a.status === 'firing' ? 'text-danger-500' : 'text-fg-muted'">{{ statusText(a.status) }}</span>
@@ -32,7 +33,7 @@
         <p v-if="moreError" class="gx-form-error" data-test="ops-alerts-more-error">{{ moreError }}</p>
         <GxButton size="sm" :loading="loadingMore" data-test="ops-alerts-more" @click="more">{{ moreError ? t('house.list.retry') : t('ops.alertMore') }}</GxButton>
       </div>
-    </template>
+    </div>
 
     <GxDrawer :show="!!selected" :title="selected?.title || t('ops.alerts')" size="lg" @close="selected = null">
       <div v-if="selected" class="space-y-4" data-test="ops-alert-detail">

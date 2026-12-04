@@ -1,7 +1,7 @@
 <template>
   <Page>
     <!-- The upstream switch is off: nothing is collected, and where to turn it on (系统设置). -->
-    <section v-if="disabled" class="rounded-lg border border-border bg-surface" data-test="ops-disabled">
+    <section v-if="disabled" class="gx-card" data-test="ops-disabled">
       <GxEmptyState :title="t('ops.disabledTitle')" :description="t('ops.disabledDesc')">
         <template #action>
           <RouterLink to="/platform/settings" class="gx-btn gx-btn-md gx-btn-default" data-test="ops-settings-link">
@@ -12,15 +12,14 @@
     </section>
 
     <template v-else>
-      <!-- The overview (health, diagnosis, the tiles) is the snapshot's: when its refresh fails what is shown is old, and says so. -->
-      <p v-if="staleOf(snapshot, stale)" class="text-caption text-warning-700" data-test="ops-stale-overview">{{ staleOf(snapshot, stale) }}</p>
-
       <!-- One card holds what to look at first: health and the rate now, the six figures of the window, the system. -->
       <OpsOverviewCard>
         <template #header>
           <OpsFilterBar :filters="filters" :groups="groups" @update:filters="setFilters" />
           <div class="flex items-center gap-2">
-            <span v-if="updatedAt" class="text-caption text-fg-muted tabular-nums max-sm:hidden" data-test="ops-updated">{{ t('ops.updatedAt', { time: updatedAt }) }}</span>
+            <!-- The overview (health, diagnosis, the tiles) is the snapshot's: when its refresh fails what is shown is old, and says so where the time of the data is written. -->
+            <span v-if="staleOf(snapshot, stale)" class="text-caption text-warning-700 tabular-nums" data-test="ops-stale-overview">{{ staleOf(snapshot, stale) }}</span>
+            <span v-else-if="updatedAt" class="text-caption text-fg-muted tabular-nums max-sm:hidden" data-test="ops-updated">{{ t('ops.updatedAt', { time: updatedAt }) }}</span>
             <GxButton size="sm" :loading="refreshing" :aria-label="t('ops.refresh')" :title="t('ops.refresh')" data-test="ops-refresh" @click="refreshAll">
               <GxIcon name="refresh" />
             </GxButton>
@@ -56,11 +55,12 @@
       <!-- The gateway's requests in flight now (every model; not narrowed by the filters): the backlog the windowed figures only count once it ends. -->
       <LiveInflight v-if="ready" :state="live.state" breakdown @retry="live.read" />
 
-      <!-- Second row (upstream's order): who is loaded, how often accounts switch, the throughput. -->
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" data-test="ops-trends">
+      <!-- Who is loaded, beside the throughput of the window. -->
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-12" data-test="ops-trends">
         <!-- The panels that read on their own wait until the switch is known: a page that turns out to be off asks nothing. -->
         <OpsConcurrencyCard
           v-if="ready"
+          class="xl:col-span-4"
           :platform="filters.platform"
           :group-id="filters.groupId"
           :refresh-token="refreshToken"
@@ -68,9 +68,8 @@
           @select-group="(id) => setFilters({ ...filters, groupId: id })"
           @refused="refused = true"
         />
-        <OpsSwitchTrendCard :trend="switchTrend.data" :loading="switchTrend.loading" :error="switchTrend.error" :stale="staleOf(switchTrend, stale)" :height="TREND_HEIGHT" @retry="loadSwitch" />
         <OpsThroughputCard
-          class="md:col-span-2"
+          class="xl:col-span-8"
           :snapshot="snapshot.data"
           :error="snapshot.error"
           :long-window="longWindow"
@@ -82,10 +81,11 @@
         />
       </div>
 
-      <!-- Third row: how long, how many errors. -->
-      <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="staleOf(latency, stale)" @retry="loadLatency" />
-        <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="longWindow" :stale="staleOf(snapshot, stale)" @retry="loadSnapshot" />
+      <!-- Three small charts on one line, their plots level: how often the upstream is switched, how many errors, how long. -->
+      <div class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,5fr)_minmax(0,4fr)]" data-test="ops-charts">
+        <OpsSwitchTrendCard :trend="switchTrend.data" :loading="switchTrend.loading" :error="switchTrend.error" :stale="staleOf(switchTrend, stale)" :height="TREND_HEIGHT" @retry="loadSwitch" />
+        <OpsErrorTrendCard :snapshot="snapshot.data" :error="snapshot.error" :long-window="longWindow" :stale="staleOf(snapshot, stale)" :height="TREND_HEIGHT" @retry="loadSnapshot" />
+        <OpsLatencyCard :latency="latency.data" :loading="latency.loading" :error="latency.error" :stale="staleOf(latency, stale)" :height="TREND_HEIGHT + CHART_FRAME" @retry="loadLatency" />
       </div>
 
       <!-- Which errors: by class and reason, an hour a column; a reason opens the list at its status codes. -->
@@ -238,8 +238,10 @@ const alertSettings = ref(false)
 const overview = computed(() => snapshot.data?.overview ?? null)
 /** The QPS of each bucket of the window: the line under the realtime figures. */
 const qpsTrend = computed(() => (snapshot.data?.throughput_trend?.points ?? []).map((p) => num(p.qps)))
-/** The height of the charts of the second row, so that they stand level with the list beside them. */
+/** The height of the plots of the trend charts, the same on every row. */
 const TREND_HEIGHT = 160
+/** What a trend chart adds around its plot (the legend line and the time axis): a chart without them (the bars) is given it, to stand level. */
+const CHART_FRAME = 48
 
 /** The endpoints answered 404 OPS_DISABLED (the switch is off, whatever the settings read said). */
 const refused = ref(false)

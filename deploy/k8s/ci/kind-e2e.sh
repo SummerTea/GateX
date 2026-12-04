@@ -38,7 +38,8 @@ if [ -n "$PREV_BUNDLE" ]; then
 else
   START=$BUNDLE; START_TAG=$NEW_TAG
 fi
-for img in postgres:18-alpine redis:8-alpine; do docker pull -q "$img"; kind load docker-image "$img" --name "$CLUSTER"; done
+# postgres / redis: the kind node pulls them from Docker Hub itself. (kind load of a multi-arch image pulled
+# by a Docker that uses the containerd image store fails: "content digest ... not found".)
 echo "start: gatex:$START_TAG  ->  upgrade to: gatex:$NEW_TAG"
 
 step "1. deploy.sh installs gatex:$START_TAG"

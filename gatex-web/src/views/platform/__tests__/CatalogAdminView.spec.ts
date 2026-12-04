@@ -454,6 +454,38 @@ describe('映射 (aliases)', () => {
     expect($('#ca-target')).not.toBeNull()
   })
 
+  it('a write the gateway could not apply yet is kept: the dialog closes and says 待重新对账', async () => {
+    await mount()
+    click($('[data-test=catalog-alias-create]'))
+    await waitFor(() => !!$('#ca-target'))
+    await pickTarget('gpt-4o（')
+    setInput($('#ca-names') as HTMLTextAreaElement, 'GPT-4o')
+    setMockFault({ method: 'POST', path: '/gatex/admin/catalog/aliases', status: 502,
+      body: { code: 502, message: 'reconcile failed', reason: 'GATEX_MODEL_PUBLISH_FAILED', data: { model: { id: 2 } } }, times: 1 })
+    click($('[data-test=ca-save]'))
+    await dialogGone()
+    await waitFor(() => toasts().includes('映射已保存，公共网关待重新对账'))
+  })
+
+  it('a missing model lands on the model field; a variant names both names', async () => {
+    await mount()
+    click($('[data-test=catalog-alias-create]'))
+    await waitFor(() => !!$('#ca-target'))
+    await pickTarget('gpt-4o（')
+    setInput($('#ca-names') as HTMLTextAreaElement, 'gpt-4o-old')
+    setMockFault({ method: 'POST', path: '/gatex/admin/catalog/aliases', status: 400,
+      body: { code: 400, message: 'invalid', reason: 'GATEX_ALIAS_TARGET_INVALID', data: { field: 'model_id' } }, times: 1 })
+    click($('[data-test=ca-save]'))
+    await waitFor(() => !!$('[data-test=ca-target-error]'))
+    expect($('[data-test=ca-target-error]')!.textContent).toBe('标准模型不存在，请重新选择')
+
+    setMockFault({ method: 'POST', path: '/gatex/admin/catalog/aliases', status: 409,
+      body: { code: 409, message: 'conflict', reason: 'GATEX_ALIAS_CONFLICT', data: { field: 'aliases', reason: 'variant', alias: 'gpt-4o-old', conflict_with: 'gpt-4o' } }, times: 1 })
+    click($('[data-test=ca-save]'))
+    await waitFor(() => $('.modal-content')!.textContent!.includes('「gpt-4o-old」与「gpt-4o」互为变体'))
+    expect($('#ca-target')).not.toBeNull()
+  })
+
   it('修改指向 sends the row version; 删除映射 asks first', async () => {
     await mount()
     click(rowOf('gpt5-legacy').querySelector('[data-test=row-inline]'))

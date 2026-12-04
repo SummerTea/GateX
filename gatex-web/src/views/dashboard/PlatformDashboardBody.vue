@@ -4,9 +4,6 @@
 
     <SystemMetrics :state="stats" :active="active" @retry="loadStats" @retry-active="loadActive" />
 
-    <!-- Right now, whatever the window: what usage_logs cannot show until the requests end. -->
-    <LiveInflight :state="live.state" :model="model" :breakdown="!model" @retry="live.read" />
-
     <!-- Above this line is "now"; everything below follows the window. The filters stay at the top of the content while it scrolls
          (above the cards and their chart tooltips, below drawers and popovers); the line under them is the divide. -->
     <div class="sticky top-0 z-20 -mx-5 border-b border-border bg-surface px-5 py-2" data-test="dash-filter-dock">
@@ -51,7 +48,6 @@ import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
 import { useLiveDashboard } from './useLiveDashboard'
 import DashFilterBar from './parts/DashFilterBar.vue'
-import LiveInflight from './parts/LiveInflight.vue'
 import ModelDistribution from './parts/ModelDistribution.vue'
 import OpsPanels from './parts/OpsPanels.vue'
 import SouthSection from './parts/SouthSection.vue'
@@ -87,8 +83,12 @@ watch(
   { immediate: true }
 )
 
-/** The requests in flight now (every few seconds; of the page's model, else of every model). */
-const live = useLiveDashboard(() => model.value)
+/**
+ * The requests in flight now (every few seconds; of the page's model, else of every model), for the south table's
+ * 在途 · 停滞 column and its note of accounts busy outside the window. The 实时在途 block itself is on 运维监控 alone,
+ * so the latency of the last minutes is not asked for (`latency=0`).
+ */
+const live = useLiveDashboard(() => model.value, () => true, { latency: false })
 const stats = reactive(loaded<PlatformStats>())
 const active = reactive(loaded<ActiveMembers>())
 const trend = reactive(loaded<PlatformTrendPoint[]>())

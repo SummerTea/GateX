@@ -13,9 +13,11 @@ const clock = (d: Date): string => `${pad(d.getHours())}:${pad(d.getMinutes())}:
 /**
  * The live block's read: at once, then every LIVE_POLL_MS while the tab is visible (usePolling: a hidden tab asks
  * nothing, a failing server is asked less often). A failed read keeps what is on screen (shown as stale with its
- * time); another model starts from nothing. While `enabled` is false nothing is asked. Call it in a component's setup.
+ * time); another model starts from nothing. While `enabled` is false nothing is asked. `latency: false` asks for the
+ * in-flight requests alone (`latency=0`: the server skips the finished requests and answers `latency: null`), for a
+ * page that only counts what is in flight (the south table's 在途 column). Call it in a component's setup.
  */
-export function useLiveDashboard(model: () => string = () => '', enabled: () => boolean = () => true) {
+export function useLiveDashboard(model: () => string = () => '', enabled: () => boolean = () => true, opts: { latency?: boolean } = {}) {
   const { t } = useI18n()
   const state = reactive(loaded<LiveDashboard>())
   let controller: AbortController | null = null
@@ -26,7 +28,7 @@ export function useLiveDashboard(model: () => string = () => '', enabled: () => 
     const mine = (controller = new AbortController())
     state.loading = true
     try {
-      const data = await getLiveDashboard({ model: model() || undefined }, mine.signal)
+      const data = await getLiveDashboard({ model: model() || undefined, latency: opts.latency }, mine.signal)
       if (mine.signal.aborted) return true
       state.data = data
       state.error = ''

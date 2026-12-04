@@ -227,7 +227,9 @@ import PanelError from '../PanelError.vue'
 /**
  * 实时在途: the gateway requests in flight right now on every instance (GET /gatex/admin/dashboard/live, read every few
  * seconds by the page: useLiveDashboard). Every other block of the dashboard and of 运维监控 counts a request when it
- * ENDS; a backlog of requests waiting for a stalled upstream shows here at once.
+ * ENDS; a backlog of requests waiting for a stalled upstream shows here at once. It is on 运维监控 alone (the
+ * dashboards keep the read for the south table's 在途 column only); `model` and `breakdown` off are for a page that is
+ * narrowed to one model.
  *
  * Read in this order: the verdict beside the title (idle / fine / queued or slow / stuck; "stale" when the refresh
  * failed and the figures are old); how many are in flight and in which

@@ -20,7 +20,7 @@
 <script setup lang="ts">
 /**
  * The one card at the top of the ops page (upstream's header card): its own header (filters, refresh), the health and
- * the realtime rate on the left, the six figures of the window on the right, and the system figures along the bottom.
+ * the realtime rate on the left, the seven figures of the window on the right, and the system figures along the bottom.
  * The zones and the figures inside them are parted by hairlines alone.
  */
 </script>

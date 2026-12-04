@@ -12,7 +12,7 @@
     </section>
 
     <template v-else>
-      <!-- One card holds what to look at first: health and the rate now, the six figures of the window, the system. -->
+      <!-- One card holds what to look at first: health and the rate now, the seven figures of the window, the system. -->
       <OpsOverviewCard>
         <template #header>
           <OpsFilterBar :filters="filters" :groups="groups" @update:filters="setFilters" />
@@ -51,10 +51,13 @@
         </template>
         <template #system><OpsSystemCards :overview="overview" /></template>
       </OpsOverviewCard>
+    </template>
 
-      <!-- The gateway's requests in flight now (every model; not narrowed by the filters): the backlog the windowed figures only count once it ends. -->
-      <LiveInflight v-if="ready" :state="live.state" breakdown @retry="live.read" />
+    <!-- The gateway's requests in flight now (every model; not narrowed by the filters): the backlog the windowed figures only count once it ends.
+         GateX's own read (/gatex/admin/dashboard/live), not an ops endpoint: it is here whether ops monitoring is on or off. -->
+    <LiveInflight :state="live.state" breakdown @retry="live.read" />
 
+    <template v-if="!disabled">
       <!-- Who is loaded, beside the throughput of the window. -->
       <div class="grid grid-cols-1 gap-4 xl:grid-cols-12" data-test="ops-trends">
         <!-- The panels that read on their own wait until the switch is known: a page that turns out to be off asks nothing. -->
@@ -364,11 +367,11 @@ usePolling(tick, POLL_MS)
 
 /** The switch is known (the settings were read): the panels that read on their own may start. */
 const ready = ref(false)
-/** The live in-flight block: read once the switch is known to be on (it reads on its own cadence). */
-const live = useLiveDashboard(
-  () => '',
-  () => ready.value && !disabled.value
-)
+/**
+ * The live in-flight block, read at once and on its own cadence: it is GateX's own read, not an ops endpoint, so the
+ * ops monitoring switch does not hold it back (the page shows it under the switched-off notice too).
+ */
+const live = useLiveDashboard()
 
 onMounted(async () => {
   void loadGroups()

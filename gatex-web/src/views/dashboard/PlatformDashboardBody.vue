@@ -67,7 +67,7 @@ const router = useRouter()
 
 const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? '')).trim()
 const range = ref<DashRange>(rangeFromQuery(route.query))
-// The address's granularity where the window allows it; else the window's default (minutes up to 6 hours, hours up to 7 days).
+// The address's granularity where the window allows it; else the window's default (`defaultGranularity`).
 const granularity = ref<Granularity>(granularityFromQuery(route.query.granularity, range.value))
 const model = ref(first(route.query.model))
 // `sort_by` as AIStack names it; the old `sort` is still read.

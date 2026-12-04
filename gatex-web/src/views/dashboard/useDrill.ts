@@ -36,7 +36,7 @@ export function useDrill(o: { scope: () => DrillScope; keyId?: () => number; ena
   const router = useRouter()
 
   const range = ref<DashRange>(rangeFromQuery(route.query))
-  // The address's granularity where the window allows it; else the window's default (minutes up to 6 hours, hours up to 7 days).
+  // The address's granularity where the window allows it; else the window's default (`defaultGranularity`).
   const granularity = ref<Granularity>(granularityFromQuery(route.query.granularity, range.value))
   const keyId = (): number => o.keyId?.() ?? 0
 

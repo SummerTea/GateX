@@ -212,7 +212,7 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(text('[data-test=dash-requests]')).toBe('15')
   })
 
-  it('no window in the address: today so far (AIStack opens on 今日), 今日 pressed, named in the address; by hour, by the minute while today is at most 6 hours old', async () => {
+  it('no window in the address: today so far (AIStack opens on 今日), 今日 pressed, named in the address; by the hour, even in the first hours of the day', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(wallToMs(2026, 11, 20, 10, 0, mockServerZone()))
@@ -224,14 +224,13 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
       expect(Date.parse(String(a.end_time)) - Date.parse(String(a.start_time))).toBeGreaterThanOrEqual(60_000)
       cleanup()
       cap.stop()
-      // at 05:00 today is five hours: by the minute, GateX's usage trend (upstream's trend has no minutes)
+      // at 05:00 today is five hours, and still by the hour (upstream's trend; GateX's usage trend is for minutes)
       vi.setSystemTime(wallToMs(2026, 11, 20, 5, 0, mockServerZone()))
       const early = await mount('/platform/dashboard')
-      expect(early.router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'minute' })
-      expect(up('trend')).toHaveLength(0)
-      expect(gx('usage-trend')).toHaveLength(1)
-      expect(gx('usage-trend')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-20T05:00', granularity: 'minute' })
-      expect(gx('latency-trend')[0].params.granularity).toBe('minute')
+      expect(early.router.currentRoute.value.query).toEqual({ range: 'today', granularity: 'hour' })
+      expect(up('trend').map((c) => c.params.granularity)).toEqual(['hour'])
+      expect(gx('usage-trend')).toHaveLength(0)
+      expect(gx('latency-trend')[0].params.granularity).toBe('hour')
     } finally {
       vi.useRealTimers()
     }
@@ -496,7 +495,7 @@ describe('PlatformDashboardView: the filters', () => {
     }
   })
 
-  it('a quick range opens with its default granularity: up to 6 hours by the minute, up to 7 days by the hour, a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
+  it('a quick range opens with its default granularity: the last hour and six by the minute, today and yesterday by the hour, a week or a month by the day; after an arrow no quick range is pressed, even when the window equals one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(wallToMs(2026, 11, 20, 10, 0, mockServerZone()))
@@ -504,8 +503,10 @@ describe('PlatformDashboardView: the filters', () => {
       for (const [key, g] of [
         ['last30d', 'day'],
         ['last1h', 'minute'],
-        ['last7d', 'hour'],
+        ['last7d', 'day'],
         ['last6h', 'minute'],
+        ['yesterday', 'hour'],
+        ['last7d', 'day'],
         ['today', 'hour']
       ]) {
         click($(`[data-test=dash-presets] [data-value=${key}]`))

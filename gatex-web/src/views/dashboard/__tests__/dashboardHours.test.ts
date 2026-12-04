@@ -144,20 +144,38 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       expect(granularityAllowed('day', w(90 * 24 * HOUR))).toBe(true)
     })
 
-    it('opens by the minute up to 6 hours, by the hour up to 7 days, by the day beyond', () => {
+    it('a quick range opens with its own: the last hour and six by the minute, today, yesterday and the last 24 hours by the hour, a week or a month by the day', () => {
+      use()
+      const of = (k: Parameters<typeof presetRange>[0], now = NOW()) => defaultGranularity(presetRange(k, now))
+      expect([of('last1h'), of('last6h'), of('today'), of('yesterday'), of('last24h'), of('last7d'), of('last14d'), of('last30d'), of('thisMonth'), of('lastMonth')]).toEqual([
+        'minute',
+        'minute',
+        'hour',
+        'hour',
+        'hour',
+        'day',
+        'day',
+        'day',
+        'day',
+        'day'
+      ])
+      // today at five in the morning is five hours, and still by the hour; the last 7 days are by the day whatever their length
+      expect(of('today', at(2026, 11, 20, 5))).toBe('hour')
+      expect(of('last7d', at(2026, 11, 20, 0, 30))).toBe('day')
+    })
+
+    it('a window picked by hand opens by the minute up to 6 hours, by the hour up to 2 days, by the day beyond', () => {
       use()
       const s = at(2026, 11, 20)
       const w = (ms: number) => ({ start: s, end: new Date(s.getTime() + ms) })
       expect(defaultGranularity(w(HOUR))).toBe('minute')
       expect(defaultGranularity(w(6 * HOUR))).toBe('minute')
       expect(defaultGranularity(w(6 * HOUR + 60_000))).toBe('hour')
-      expect(defaultGranularity(w(7 * 24 * HOUR))).toBe('hour')
-      expect(defaultGranularity(w(8 * 24 * HOUR))).toBe('day')
-      // the quick ranges: the last hour and six by the minute, today (in the afternoon), yesterday, the last 7 days by the hour, 30 days by the day
-      const of = (k: Parameters<typeof presetRange>[0]) => defaultGranularity(presetRange(k, NOW()))
-      expect([of('last1h'), of('last6h'), of('today'), of('yesterday'), of('last24h'), of('last7d'), of('last30d')]).toEqual(['minute', 'minute', 'hour', 'hour', 'hour', 'hour', 'day'])
-      // today at five in the morning is five hours: by the minute
-      expect(defaultGranularity(presetRange('today', at(2026, 11, 20, 5)))).toBe('minute')
+      expect(defaultGranularity(w(48 * HOUR))).toBe('hour')
+      expect(defaultGranularity(w(48 * HOUR + 60_000))).toBe('day')
+      expect(defaultGranularity(w(7 * 24 * HOUR))).toBe('day')
+      // (by the hour is still allowed there, up to 7 days)
+      expect(granularityAllowed('hour', w(7 * 24 * HOUR))).toBe(true)
     })
 
     it('a change of window keeps the granularity while it is allowed; a window picked of another kind takes its default; an address asks only for what the window allows', () => {

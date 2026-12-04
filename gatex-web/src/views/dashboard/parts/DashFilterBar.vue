@@ -63,8 +63,9 @@ import {
  * granularity (minutes for a window of at most 24 hours, hours for at most 7 days) and the refresh. All in the SERVER's
  * zone; when it is not the browser's its offset is named beside the window. A window with minutes (an address, a
  * rolling one) shows them here and keeps them until another is picked. A quick range opens with its default granularity
- * (minutes up to 6 hours, hours up to 7 days, days beyond); a window picked by hand too, when it is of another kind than
- * the one before. Page-specific filters go in the slot.
+ * (the last hour or six by the minute, 今日 and 昨日 by the hour, a week or a month by the day); a window picked by hand
+ * too, when it is of another kind than the one before (minutes up to 6 hours, hours up to 2 days, days beyond).
+ * Page-specific filters go in the slot.
  */
 const props = defineProps<{ range: DashRange; granularity: Granularity; busy: boolean }>()
 const emit = defineEmits<{ (e: 'update:range', r: DashRange): void; (e: 'update:granularity', g: Granularity): void; (e: 'refresh'): void }>()
@@ -112,7 +113,7 @@ const limits = computed(() => {
   return why.length ? why.join('；') : undefined
 })
 
-/** A quick range opens with its default granularity: an hour or six by the minute, a day or a week by the hour, a month by the day. */
+/** A quick range opens with its default granularity: an hour or six by the minute, a day by the hour, a week or a month by the day. */
 function pickPreset(key: string): void {
   if (!SEGMENTED.includes(key as PresetKey)) return
   const r = presetRange(key as PresetKey)

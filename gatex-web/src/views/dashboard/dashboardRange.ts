@@ -37,8 +37,9 @@ export const MAX_RANGE_DAYS = 93
 export const HOURLY_MAX_DAYS = 7
 /** GateX: a read by the minute over more than this is a 400 GATEX_MINUTE_RANGE_TOO_LARGE. */
 export const MINUTE_MAX_HOURS = 24
-/** A window of at most this many hours opens by the minute (`defaultGranularity`). */
+/** A window picked by hand of at most this many hours opens by the minute, of at most HOUR_DEFAULT_DAYS by the hour (`defaultGranularity`). */
 export const MINUTE_DEFAULT_HOURS = 6
+export const HOUR_DEFAULT_DAYS = 2
 
 const MINUTE = 60_000
 const HOUR = 3_600_000
@@ -131,7 +132,7 @@ export function rangeIssue(r: Pick<DashRange, 'start' | 'end'>): '' | 'order' | 
   return ms > MAX_RANGE_DAYS * DAY ? 'long' : ''
 }
 
-type Window = Pick<DashRange, 'start' | 'end'>
+type Window = Pick<DashRange, 'start' | 'end'> & Partial<Pick<DashRange, 'preset'>>
 const lengthOf = (r: Window): number => r.end.getTime() - r.start.getTime()
 
 /** Whether a window can be read in buckets of `g`: minutes up to 24 hours, hours up to 7 days, days always. */
@@ -145,10 +146,28 @@ export const hourlyAllowed = (r: Window): boolean => granularityAllowed('hour', 
 /** A read by the minute is possible for a window of at most 24 hours. */
 export const minuteAllowed = (r: Window): boolean => granularityAllowed('minute', r)
 
-/** The granularity a window opens with: minutes for at most 6 hours, hours for at most 7 days, days beyond. */
+/** The granularity each quick range opens with: the last hour or six by the minute, a day by the hour, a week or more by the day. */
+const PRESET_GRANULARITY: Record<PresetKey, Granularity> = {
+  last1h: 'minute',
+  last6h: 'minute',
+  today: 'hour',
+  yesterday: 'hour',
+  last24h: 'hour',
+  last7d: 'day',
+  last14d: 'day',
+  last30d: 'day',
+  thisMonth: 'day',
+  lastMonth: 'day'
+}
+
+/**
+ * The granularity a window opens with: a quick range its own (`PRESET_GRANULARITY`: 今日 by the hour even before 06:00,
+ * 近 7 天 by the day); any other window by its length: minutes for at most 6 hours, hours for at most 2 days, days beyond.
+ */
 export function defaultGranularity(r: Window): Granularity {
+  if (r.preset) return PRESET_GRANULARITY[r.preset]
   const ms = lengthOf(r)
-  return ms <= MINUTE_DEFAULT_HOURS * HOUR ? 'minute' : ms <= HOURLY_MAX_DAYS * DAY ? 'hour' : 'day'
+  return ms <= MINUTE_DEFAULT_HOURS * HOUR ? 'minute' : ms <= HOUR_DEFAULT_DAYS * DAY ? 'hour' : 'day'
 }
 
 /** The granularity a window is read with after a change of window that names none: the one shown while the window allows it, else the window's default. */

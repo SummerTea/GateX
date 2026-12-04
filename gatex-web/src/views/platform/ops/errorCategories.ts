@@ -65,11 +65,11 @@ export function columnsOf(trend: ErrorSummaryBucket[]): Column[] {
 
 /**
  * What the ops page asks the error summary for: its window as a start and an end (a custom one as it is, a preset
- * the last so many minutes up to `now`, as the error list reads it), its platform and group, a column an hour (a
- * day beyond the seven days hours are given for).
+ * the last so many minutes up to `now` rounded up to the minute, so that the reads of one minute are one, cached,
+ * answer), its platform and group, a column an hour (a day beyond the seven days hours are given for).
  */
 export function summaryQuery(f: OpsFilters, now = new Date()): DashboardWindow & { granularity: Granularity; platform?: string; group_id?: number } {
-  const end = isCustom(f) ? Date.parse(f.end!) : now.getTime()
+  const end = isCustom(f) ? Date.parse(f.end!) : Math.ceil(now.getTime() / 60_000) * 60_000
   const start = isCustom(f) ? Date.parse(f.start!) : end - rangeMinutes(f) * 60_000
   return {
     start_time: new Date(start).toISOString(),

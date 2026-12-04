@@ -75,6 +75,16 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
     expect(summaryQuery({ ...defaultFilters(), range: '6h', platform: 'openai', groupId: 2 }, now)).toEqual({ start_time: '2026-11-20T04:00:00.000Z', end_time: '2026-11-20T10:00:00.000Z', granularity: 'hour', platform: 'openai', group_id: 2 })
     expect(summaryQuery({ ...defaultFilters(), range: 'custom', start: '2026-11-01T00:00:00.000Z', end: '2026-11-20T00:00:00.000Z' }, now)).toEqual({ start_time: '2026-11-01T00:00:00.000Z', end_time: '2026-11-20T00:00:00.000Z', granularity: 'day' })
   })
+
+  it('a preset window ends at the next whole minute: every read of that minute is the same (cached) request', () => {
+    const at = (iso: string) => summaryQuery({ ...defaultFilters(), range: '1h' }, new Date(iso))
+    expect(at('2026-11-20T10:00:20.500Z')).toMatchObject({ start_time: '2026-11-20T09:01:00.000Z', end_time: '2026-11-20T10:01:00.000Z' })
+    expect(at('2026-11-20T10:00:59.999Z')).toEqual(at('2026-11-20T10:00:00.001Z'))
+    expect(at('2026-11-20T10:00:00.000Z').end_time).toBe('2026-11-20T10:00:00.000Z')
+    // a custom window is kept as it is
+    const custom = { ...defaultFilters(), range: 'custom' as const, start: '2026-11-20T09:00:30.000Z', end: '2026-11-20T10:00:30.000Z' }
+    expect(summaryQuery(custom, new Date('2026-11-20T10:05:00Z'))).toMatchObject({ start_time: custom.start, end_time: custom.end })
+  })
 })
 
 describe('error detail payloads', () => {

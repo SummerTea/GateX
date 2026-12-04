@@ -147,8 +147,10 @@ var errorMarkers = []struct {
 	{markContent, []string{"cyber_policy", "content_policy", "content policy", "content_filter", "moderation"}},
 	{markOverloaded, []string{"overloaded"}},
 	{markTimeout, []string{"timeout", "timed out", "deadline exceeded"}},
+	// `Post "http://…": EOF`, `read tcp …`: Go's transport errors, the upstream
+	// message of a request that got no answer.
 	{markConnection, []string{"connection refused", "connection reset", "no such host", "unexpected eof", "stream disconnected", "upstream disconnected",
-		"broken pipe", "network is unreachable", "tls handshake", "server closed"}},
+		"broken pipe", "network is unreachable", "tls handshake", "server closed", `": eof`, "read tcp", "dial tcp", "i/o timeout"}},
 }
 
 // markerMessageChars is how much of each message is searched.
@@ -189,10 +191,16 @@ type errorSignature struct {
 	Marker string
 	// Recovered: error_message starts with "Recovered " (logOpsRecoveredUpstream).
 	Recovered bool
+	// NoUpstreamCode: upstream_status_code is null, the upstream never answered.
+	NoUpstreamCode bool
 }
 
-// recoveredSQL is the SQL of errorSignature.Recovered (ops_error_logs e).
-const recoveredSQL = `COALESCE(e.error_message, '') LIKE 'Recovered %'`
+// recoveredSQL and noUpstreamCodeSQL are the SQL of errorSignature.Recovered
+// and NoUpstreamCode (ops_error_logs e).
+const (
+	recoveredSQL      = `COALESCE(e.error_message, '') LIKE 'Recovered %'`
+	noUpstreamCodeSQL = `e.upstream_status_code IS NULL`
+)
 
 // classOf is the row's class: every row the summary reads has one.
 func classOf(s errorSignature) string {
@@ -281,7 +289,9 @@ func providerReason(s errorSignature) string {
 	case s.Phase == "account_auth" || s.Code == 401 || s.Code == 402 || s.Code == 403 || s.Marker == markBalance:
 		// The credential of the platform's upstream account: invalid, refused, or out of credit.
 		return ReasonUpstreamAuth
-	case s.Code == 408 || s.Code == 504 || s.Code == 524 || s.Marker == markTimeout || s.Marker == markConnection || s.Code == 0:
+	case s.Code == 408 || s.Code == 504 || s.Code == 524 || s.Marker == markTimeout || s.Marker == markConnection || s.Code == 0 || s.NoUpstreamCode:
+		// No upstream status: the upstream never answered (the gateway's 502 for
+		// a refused, reset or closed connection is not the upstream's error).
 		return ReasonUpstreamTimeout
 	case s.Code == 413 || s.Marker == markTooLarge:
 		return ReasonRequestTooLarge

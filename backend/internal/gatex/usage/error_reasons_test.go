@@ -42,6 +42,10 @@ func TestClassifyRealRows(t *testing.T) {
 		"stream interval timeout":    {up(502, 502, "upstream_error", markTimeout), ClassUpstream, ReasonUpstreamTimeout},
 		"connection refused":         {up(502, 502, "upstream_error", markConnection), ClassUpstream, ReasonUpstreamTimeout},
 		"upstream status 0":          {up(502, 0, "upstream_error", ""), ClassUpstream, ReasonUpstreamTimeout},
+		// no upstream status: the gateway's 502 for an upstream that never answered
+		"no upstream answer":         {errorSignature{Status: 502, Code: 502, Phase: "upstream", Type: "upstream_error", Owner: "provider", NoUpstreamCode: true}, ClassUpstream, ReasonUpstreamTimeout},
+		"no upstream answer, 429":    {errorSignature{Status: 429, Code: 429, Phase: "upstream", Type: "rate_limit_error", Owner: "provider", NoUpstreamCode: true}, ClassUpstream429, ReasonUpstreamRateLimited},
+		"no upstream answer, stream": {errorSignature{Status: 200, Code: 200, Phase: "upstream", Type: "upstream_error", Owner: "provider", NoUpstreamCode: true}, ClassStreamFailed, ReasonUpstreamTimeout},
 		"upstream prompt too long":   {up(400, 400, "invalid_request_error", markTooLarge), ClassUpstream, ReasonRequestTooLarge},
 		"upstream 413":               {up(413, 413, "invalid_request_error", ""), ClassUpstream, ReasonRequestTooLarge},
 		"upstream 400":               {up(400, 400, "invalid_request_error", ""), ClassUpstream, ReasonUpstreamRejected},
@@ -212,6 +216,11 @@ func TestMarkersOfRealMessages(t *testing.T) {
 		{`Model "m" is mapped on multiple provider platforms in this group; configure an explicit composite route`, ""},
 		{"No available accounts", markNoAccount},
 		{"Too many pending requests, please retry later", markUserLimit},
+		// Go's transport errors (the upstream message of a 502 without an upstream status)
+		{`Post "http://10.0.0.5:8080/v1/messages": EOF`, markConnection},
+		{"read tcp 10.0.0.2:51234->10.0.0.5:443: use of closed network connection", markConnection},
+		{"dial tcp 10.0.0.5:443: connect: network is down", markConnection},
+		{"read tcp 10.0.0.2:51234->10.0.0.5:443: i/o timeout", markTimeout},
 	} {
 		require.Equal(t, c.want, markerOf(c.msg, ""), c.msg)
 	}

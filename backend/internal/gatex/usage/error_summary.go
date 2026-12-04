@@ -178,7 +178,7 @@ func (s *Service) ErrorSummary(ctx context.Context, start, end time.Time, granul
 			var bucket string
 			var sig errorSignature
 			var n int64
-			if err := rows.Scan(&bucket, &sig.Status, &sig.Code, &sig.Phase, &sig.Type, &sig.Owner, &sig.Limited, &sig.Marker, &sig.Recovered, &n); err != nil {
+			if err := rows.Scan(&bucket, &sig.Status, &sig.Code, &sig.Phase, &sig.Type, &sig.Owner, &sig.Limited, &sig.Marker, &sig.Recovered, &sig.NoUpstreamCode, &n); err != nil {
 				return err
 			}
 			agg.add(bucket, sig, n)
@@ -215,11 +215,11 @@ func errorSummaryQuery(format string, start, end time.Time, f ErrorSummaryFilter
 	return `SELECT TO_CHAR(e.created_at, '` + format + `'),
        COALESCE(e.status_code, 0), COALESCE(e.upstream_status_code, e.status_code, 0),
        COALESCE(e.error_phase, ''), COALESCE(e.error_type, ''), COALESCE(e.error_owner, ''), e.is_business_limited,
-       ` + marker + `, ` + recoveredSQL + `,
+       ` + marker + `, ` + recoveredSQL + `, ` + noUpstreamCodeSQL + `,
        COUNT(*)
 FROM ops_error_logs e
 WHERE e.created_at >= $1 AND e.created_at < $2 AND NOT e.is_count_tokens` + cond.String() + `
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`, args
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`, args
 }
 
 type reasonAcc struct {

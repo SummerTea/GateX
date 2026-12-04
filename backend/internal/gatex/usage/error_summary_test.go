@@ -311,6 +311,12 @@ func TestErrorSummaryMessageMarkers(t *testing.T) {
 		limited(400, "request", "api_error", "client", "clientXdisconnected"),
 		{at: mpT1, status: 400, upstream: 400, phase: "upstream", typ: "invalid_request_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: "prompt is too long: 250000 tokens"},
 		{at: mpT1, status: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: "dial tcp: connection refused"},
+		// a 502 without an upstream status: Go's transport error, or nothing at all
+		{at: mpT1, status: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: `Post "http://10.0.0.5:8080/v1/messages": EOF`},
+		{at: mpT1, status: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed", upstreamMsg: "read tcp 10.0.0.2:51234->10.0.0.5:443: use of closed network connection"},
+		{at: mpT1, status: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed"},
+		// with one, the same words are the upstream's own error
+		{at: mpT1, status: 502, upstream: 502, phase: "upstream", typ: "upstream_error", owner: "provider", msg: "Upstream request failed"},
 	} {
 		e.eput(r)
 	}
@@ -321,14 +327,15 @@ func TestErrorSummaryMessageMarkers(t *testing.T) {
 		got[r.Key] = r.Count
 	}
 	require.Equal(t, map[string]int64{
-		usage.ReasonNoAvailableAccount: 1,
-		usage.ReasonModelNotFound:      1,
-		usage.ReasonAccessDenied:       1,
-		usage.ReasonBalance:            1,
-		usage.ReasonRequestTooLarge:    2,
-		usage.ReasonAPIKey:             1,
-		usage.ReasonOther:              1,
-		usage.ReasonUpstreamTimeout:    1,
+		usage.ReasonNoAvailableAccount:  1,
+		usage.ReasonModelNotFound:       1,
+		usage.ReasonAccessDenied:        1,
+		usage.ReasonBalance:             1,
+		usage.ReasonRequestTooLarge:     2,
+		usage.ReasonAPIKey:              1,
+		usage.ReasonOther:               1,
+		usage.ReasonUpstreamTimeout:     4,
+		usage.ReasonUpstreamServerError: 1,
 	}, got)
 }
 

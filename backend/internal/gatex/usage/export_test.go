@@ -4,6 +4,7 @@ package usage
 
 import (
 	"context"
+	"sort"
 	"time"
 )
 
@@ -58,6 +59,16 @@ func WindowQueryForTest(format string, accountArg int, detail bool) string {
 
 func OpsQueryForTest(format string, accountArg int, withAvailability bool) string {
 	return opsQuery(format, accountArg, withAvailability)
+}
+
+// GranularitiesForTest are the keys of the shared bucketFormat, sorted.
+func GranularitiesForTest() []string {
+	keys := make([]string, 0, len(bucketFormat))
+	for k := range bucketFormat {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // StreamFailedUpstreamForTest is the provider part of the summary's

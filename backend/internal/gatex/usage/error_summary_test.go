@@ -4,6 +4,7 @@ package usage_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -369,6 +370,36 @@ func TestErrorSummaryUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Errors.Available, "inside the retention")
 	require.EqualValues(t, 26, *res.Total)
+}
+
+// The granularities and their range caps are the dashboard trend's: for every
+// granularity of the shared bucketFormat (and two it does not have), on windows
+// up to the longest, the summary fails exactly when LatencyTrend fails, with the
+// same error. A granularity added there without its cap here fails this test.
+func TestErrorSummaryGranularitiesFollowTheTrend(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	grans := usage.GranularitiesForTest()
+	require.Contains(t, grans, usage.GranularityHour)
+	failed := 0
+	for _, g := range append(grans, "week", "") {
+		for _, d := range []time.Duration{time.Hour, 25 * time.Hour, usage.MaxHourlyRange, usage.MaxHourlyRange + time.Hour, usage.MaxRange} {
+			name := fmt.Sprintf("%q over %s", g, d)
+			_, lerr := e.svc.LatencyTrend(ctx, mpStart, mpStart.Add(d), g, usage.DashboardFilter{})
+			_, serr := e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(d), g, usage.ErrorSummaryFilter{})
+			if lerr == nil {
+				require.NoError(t, serr, name)
+				continue
+			}
+			failed++
+			require.Error(t, serr, name)
+			require.Equal(t, lerr.Error(), serr.Error(), name)
+		}
+	}
+	// (the caps are reached: an hour a column over 93 days, an unknown granularity)
+	require.Positive(t, failed)
+	_, err := e.svc.ErrorSummary(ctx, mpStart, mpStart.Add(usage.MaxRange), usage.GranularityHour, usage.ErrorSummaryFilter{})
+	require.ErrorIs(t, err, usage.ErrHourlyRangeTooLarge)
 }
 
 func TestErrorSummaryInvalidRange(t *testing.T) {

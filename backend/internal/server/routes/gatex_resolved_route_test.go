@@ -6,6 +6,7 @@ package routes
 // middleware.GatexResolvedAllowed).
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -127,6 +128,41 @@ func TestGatexPublicGroupServesOnlyTheCallersRoutes(t *testing.T) {
 	src.users[2] = []string{"claude-opus-4-1", "Opus-Old", "GLM-5.3-thinking"}
 	src.mu.Unlock()
 	refused(gatexRouteCall(r, 2, "/v1/chat/completions", "GLM-5.3-thinking"), "GLM-5.3-thinking")
+}
+
+func TestGatexPublicGroupRefusesBeforeTheAmbiguityError(t *testing.T) {
+	// A name of the caller's projection that has no explicit route and that
+	// accounts of several platforms (one with OAuth) claim: upstream answers
+	// 400 naming the group's account setup; the public group answers the 404
+	// every refusal gets. Another group keeps upstream's 400.
+	installRoutesGrants(t, &routesGrantSource{group: grantsPublicGroupID, ready: true, users: map[int64][]string{1: {"gpt-5"}}})
+	gin.SetMode(gin.TestMode)
+	resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{})
+	resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (service.CompositeModelOwnership, error) {
+		return service.CompositeModelOwnership{Ambiguous: true, OpenAIGatewayOAuthClaimed: true}, nil
+	})
+	call := func(gid int64, name string) *httptest.ResponseRecorder {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{ID: 5, UserID: 1, GroupID: &gid,
+				Group: &service.Group{ID: gid, Name: name, Platform: service.PlatformComposite, Status: service.StatusActive, Hydrated: true}})
+			c.Next()
+		})
+		r.Use(servermiddleware.GatexModelGrants(servermiddleware.GroupModelAllowlist()))
+		r.POST("/v1/chat/completions", compositeTargetPlatformMiddleware(resolver), func(c *gin.Context) { c.String(http.StatusOK, "served") })
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","messages":[]}`))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		return w
+	}
+	w := call(grantsPublicGroupID, "gatex-public")
+	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `Model \"gpt-5\" is not available for this group`)
+	require.NotContains(t, w.Body.String(), "platforms")
+	w = call(7, "team-composite")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "multiple provider platforms")
 }
 
 func TestGatexRouteCheckLeavesOtherGroupsAlone(t *testing.T) {

@@ -512,6 +512,10 @@ func TestGatexTripwire_ModelGrantHooks(t *testing.T) {
 	// route middlewares and on a WebSocket session's first frame and later turns.
 	require.Equal(t, 2, strings.Count(string(routes), "if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK"))
 	require.Equal(t, 2, strings.Count(string(routes), "resolver.Resolve("), "every composite resolution of the routes is checked")
+	refuse := strings.Index(string(routes), "if middleware.GatexRefuseRoute(c, apiKey, model, decision) { // GATEX-HOOK")
+	ambiguous := strings.Index(string(routes), "if decision.OAuthAmbiguous() {")
+	require.Equal(t, 1, strings.Count(string(routes), "if decision.OAuthAmbiguous() {"))
+	require.True(t, refuse >= 0 && refuse < ambiguous, "the public group's refusal precedes the 400 that names the group's accounts")
 	require.Equal(t, 1, strings.Count(string(ws), "gatexWSRouteRefusal(c, apiKey, reqModel, decision)"))
 	require.Equal(t, 1, strings.Count(string(ws), "gatexWSRouteRefusal(c, apiKey, model, gatexWSSessionRoute(ctx))"))
 	require.Equal(t, 1, strings.Count(string(ws), "h.compositeResolver.Resolve("), "the session resolves its route once")

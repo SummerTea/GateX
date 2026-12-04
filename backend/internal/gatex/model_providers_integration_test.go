@@ -69,7 +69,7 @@ VALUES ($1,'m-http','m-http',200,'upstream','upstream_error','provider',false,$2
 	require.InDelta(t, 2.0/3, p["success_rate"], 1e-9)
 	require.InDelta(t, 200, p["ttft"].(map[string]any)["avg"], 1e-9)
 	require.Equal(t, "prov-1", p["name"])
-	require.Equal(t, []string{"errors", "requests", "start", "ttft_ms"}, jsonKeys(p["bar"].([]any)[0].(map[string]any)))
+	require.Equal(t, []string{"errors", "requests", "start", "ttft_ms", "ttft_samples"}, jsonKeys(p["bar"].([]any)[0].(map[string]any)))
 	require.Len(t, p["bar"], len(out["buckets"].([]any)))
 	// a recovered failover is not a failed request: 2 served, 0 failed, 1 recovered
 	av := out["model_availability"].(map[string]any)

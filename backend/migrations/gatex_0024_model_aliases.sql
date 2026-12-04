@@ -52,3 +52,13 @@ CREATE TRIGGER gatex_model_aliases_log_row AFTER INSERT OR DELETE ON gatex_model
 DROP TRIGGER IF EXISTS gatex_model_aliases_log_upd ON gatex_model_aliases;
 CREATE TRIGGER gatex_model_aliases_log_upd AFTER UPDATE OF alias, model_id ON gatex_model_aliases
   FOR EACH STATEMENT EXECUTE FUNCTION gatex_grant_changed();
+
+-- The snapshot hands an alias out only while the route the last
+-- reconciliation applied (applied_summary.aliases) names the model it points
+-- at now: an applied change of the aliases is a change of the snapshot too.
+-- Row level, so the reconciliation's other writes of the summary (accounts)
+-- do not move the fingerprint.
+DROP TRIGGER IF EXISTS gatex_public_gateway_aliases_log ON gatex_public_gateway;
+CREATE TRIGGER gatex_public_gateway_aliases_log AFTER UPDATE OF applied_summary ON gatex_public_gateway
+  FOR EACH ROW WHEN (OLD.applied_summary->'aliases' IS DISTINCT FROM NEW.applied_summary->'aliases')
+  EXECUTE FUNCTION gatex_grant_changed();

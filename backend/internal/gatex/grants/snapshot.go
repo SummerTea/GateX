@@ -3,6 +3,7 @@ package grants
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -25,7 +26,8 @@ type snapshot struct {
 	// own: users holding grants: public plus their granted published codes,
 	// each followed by its aliases.
 	own map[int64][]string
-	// aliases: every alias -> its model's code (whatever the model's status).
+	// aliases: every alias as the last reconciliation applied it -> the code
+	// its route rewrites a call to (gatex_public_gateway.applied_summary).
 	aliases  map[string]string
 	loadedAt time.Time
 }
@@ -50,23 +52,37 @@ func loadSnapshot(ctx context.Context, db *sql.DB) (*snapshot, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	snap := &snapshot{public: []string{}, active: map[int64]struct{}{}, own: map[int64][]string{}, aliases: map[string]string{}}
+	// The aliases as the last reconciliation applied them (alias -> code):
+	// what their routes rewrite a call to. Written by the same run that writes
+	// the routes, after them; a change of it is logged (gatex_0024).
+	var applied []byte
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(applied_summary->'aliases', '{}'::jsonb) FROM gatex_public_gateway WHERE id = 1`).Scan(&applied); err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("gatex grants: applied aliases: %w", err)
+	}
+	if len(applied) > 0 {
+		if err := json.Unmarshal(applied, &snap.aliases); err != nil {
+			return nil, fmt.Errorf("gatex grants: applied aliases: %w", err)
+		}
+	}
 	// Aliases (映射) are served with their model and need its access: a
-	// granted model's aliases go with its grants.
+	// granted model's aliases go with its grants. An alias is handed out only
+	// while its applied route names the model it points at now: one moved to
+	// another model (or deleted and created again elsewhere) is nobody's until
+	// the reconciliation has rewritten its route, so a call through it can
+	// never reach the old model under the new model's access.
 	byCode := map[string][]string{}
-	rows, err := tx.QueryContext(ctx, `SELECT a.alias, m.code, m.status = 'published' FROM gatex_model_aliases a
-JOIN gatex_models m ON m.id = a.model_id ORDER BY lower(a.alias)`)
+	rows, err := tx.QueryContext(ctx, `SELECT a.alias, m.code FROM gatex_model_aliases a
+JOIN gatex_models m ON m.id = a.model_id WHERE m.status = 'published' ORDER BY lower(a.alias)`)
 	if err != nil {
 		return nil, fmt.Errorf("gatex grants: aliases: %w", err)
 	}
 	for rows.Next() {
 		var alias, code string
-		var published bool
-		if err := rows.Scan(&alias, &code, &published); err != nil {
+		if err := rows.Scan(&alias, &code); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		snap.aliases[alias] = code
-		if published {
+		if snap.aliases[alias] == code {
 			byCode[code] = append(byCode[code], alias)
 		}
 	}

@@ -454,12 +454,16 @@ func (s *Service) DeleteAlias(ctx context.Context, id, rowVersion int64) error {
 
 // afterAliasWrite tells the member grants snapshot and, when a served model's
 // names changed, reconciles. Another model's failure is not this write's.
+// The snapshot hears of the write first, on every instance, as with SetAccess:
+// an alias that moved is withheld from everybody at once (its applied route
+// still names the old model) instead of after the slower, fallible
+// reconciliation.
 func (s *Service) afterAliasWrite(ctx context.Context, live bool, models ...int64) error {
+	s.notifyChange(ctx)
 	if !live || s.up == nil {
-		s.notifyChange(ctx)
 		return nil
 	}
-	_, rerr := s.Reconcile(ctx) // notifies the snapshot
+	_, rerr := s.Reconcile(ctx) // notifies the snapshot again
 	var mf *ModelFailures
 	if errors.As(rerr, &mf) {
 		for _, id := range models {

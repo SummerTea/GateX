@@ -115,9 +115,10 @@ func (s *Service) Allowlist(userID int64) ([]string, bool) {
 	return snap.allowlist(userID), true
 }
 
-// CanonicalModel returns the code an alias (映射) names, or name itself when
-// it is not an alias (or no snapshot is loaded). Aliases compare with case, as
-// the composite routes that serve them do.
+// CanonicalModel returns the code an alias (映射) is served as, or name itself
+// when it is not an alias (or no snapshot is loaded): the mapping the last
+// reconciliation applied, which is what the alias's route rewrites a call to.
+// Aliases compare with case, as the composite routes that serve them do.
 func (s *Service) CanonicalModel(name string) string {
 	if snap := s.snap.Load(); snap != nil {
 		if code, ok := snap.aliases[name]; ok {

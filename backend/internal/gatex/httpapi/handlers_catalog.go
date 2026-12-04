@@ -39,8 +39,10 @@ func (a *API) registerCatalog(ad gin.IRouter) {
 	g.POST("/models/:id/access", a.setCatalogAccess)
 	g.POST("/reconcile", a.reconcileCatalog)
 	g.GET("/gateway", a.d.Heavy, a.catalogGateway)
-	// What the public group serves now (handlers_catalog_serving.go).
-	g.GET("/serving", a.catalogServing)
+	// What the public group serves now (handlers_catalog_serving.go): several
+	// catalog reads and every source account's credentials, polled by the ops
+	// page, so rate-limited like the other heavy admin reads.
+	g.GET("/serving", a.d.Heavy, a.catalogServing)
 	// Reads the platform's accounts with their credentials: rate-limited like
 	// the other heavy admin reads, and only one platform at a time.
 	g.GET("/source-candidates", a.d.Heavy, a.catalogCandidates)

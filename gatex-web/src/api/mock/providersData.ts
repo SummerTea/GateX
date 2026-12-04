@@ -316,6 +316,8 @@ interface LiveReq {
   terminal?: boolean
   gone?: boolean
   key: string
+  /** The group of the key (platformData's groups: 41 the catalog's public group, 1 Claude 标准). */
+  group: number
 }
 const STALL_MS = 60_000
 const MIN = 60_000
@@ -323,11 +325,16 @@ const MIN = 60_000
 /**
  * The scene: anthropic-backup (3) of claude-sonnet-4-5 has a backlog, requests waiting minutes for a first token and
  * streams that stopped; a few wait for a slot; anthropic-main and gpt-5 stream normally; nothing of claude-haiku-4-5.
+ * Bob's key is in Claude 标准 (1), the others in the public group (41): the same model on the same accounts through two
+ * groups.
  */
 function liveScene(): LiveReq[] {
   const out: LiveReq[] = []
-  const add = (n: number, f: (i: number) => LiveReq) => {
-    for (let i = 0; i < n; i++) out.push(f(i))
+  const add = (n: number, f: (i: number) => Omit<LiveReq, 'group'>) => {
+    for (let i = 0; i < n; i++) {
+      const r = f(i)
+      out.push({ ...r, group: r.key === 'Bob 密钥' ? 1 : 41 })
+    }
   }
   const m = 'claude-sonnet-4-5'
   add(14, (i) => ({ model: m, account: 1, stream: true, age: 3000 + i * 900, firstOut: 2400 + i * 700, lastOut: 200 + (i % 4) * 150, frames: 40 + i * 6, key: 'Alice 主密钥' }))
@@ -381,8 +388,8 @@ const stats = (values: number[]) => {
   return { sample_count: v.length, avg_ms: v.length ? v.reduce((s, x) => s + x, 0) / v.length : null, p50_ms: pct(v, 0.5), p90_ms: pct(v, 0.9), p95_ms: pct(v, 0.95), p99_ms: pct(v, 0.99) }
 }
 
-export function liveDashboard(model: string, windowMinutes: number, now = Date.now()) {
-  const reqs = liveScene().filter((r) => !model || r.model === model)
+export function liveDashboard(model: string, windowMinutes: number, now = Date.now(), groupId = 0) {
+  const reqs = liveScene().filter((r) => (!model || r.model === model) && (!groupId || r.group === groupId))
   const name = (id: number) => (id === 0 ? '' : (Object.values(ACCOUNTS).flat().find((a) => a.id === id)?.name ?? ''))
   const models = [...new Set(reqs.map((r) => r.model))]
     .map((m) => {
@@ -427,6 +434,7 @@ export function liveDashboard(model: string, windowMinutes: number, now = Date.n
     unpublished: 0,
     stall_after_ms: STALL_MS,
     model,
+    group_id: groupId,
     window_minutes: windowMinutes,
     totals: liveCounts(reqs),
     models,

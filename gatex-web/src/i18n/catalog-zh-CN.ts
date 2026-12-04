@@ -85,6 +85,7 @@ export default {
       targetRequired: '请选择标准模型',
       namesRequired: '请至少输入一个旧名称',
       taken: '「{alias}」已被「{with}」使用',
+      takenSame: '「{alias}」已被其他模型或映射使用',
       own_code: '「{alias}」与标准模型编码完全相同，无需映射',
       variant: '「{alias}」与「{with}」可用范围不同且互为变体，白名单无法区分',
       format: '「{alias}」只能用字母、数字和 . _ / -，以字母或数字开头，最多 128 个字符',
@@ -114,6 +115,7 @@ export default {
   },
   billing: { token: '按 Token', per_request: '按次', image: '按图片', video: '按视频' },
   deleteMessage: '草稿「{code}」将被永久删除。确定继续吗？',
+  deleteWithAliasesMessage: '草稿「{code}」和它的 {n} 个映射将被永久删除。确定继续吗？',
   delistMessage: '「{code}」将从公共网关移除，之后调用它的请求会失败。确定继续吗？',
   toast: {
     created: '已创建',

@@ -43,7 +43,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createCatalogAliases, listCatalogModels, updateCatalogAlias, type CatalogAliasRow, type CatalogListItem } from '@/api/catalog'
-import { errorKey, errorMessage } from '@/api/errors'
+import { aliasErrorMessage, errorKey, errorMessage } from '@/api/errors'
 import { GxButton, GxModal, GxSelect, GxTextArea } from '@/components/base'
 import { platformName } from '../providers/labels'
 
@@ -115,14 +115,6 @@ watch(
 /** One name per line; commas and blanks also separate (a name has none). */
 const parsed = (): string[] => names.value.split(/[\s,，]+/).filter(Boolean)
 
-/** The server's alias errors name the alias and why (catalog.AliasError). */
-function aliasError(e: unknown): string | null {
-  const data = ((e as { data?: Record<string, unknown> }).data ?? {}) as { reason?: string; alias?: string; conflict_with?: string }
-  const key = `catalogAdmin.alias.error.${data.reason ?? ''}`
-  if (!data.reason || !['GATEX_ALIAS_CONFLICT', 'GATEX_ALIAS_INVALID'].includes(errorKey(e))) return null
-  return t(key, { alias: data.alias ?? '', with: data.conflict_with ?? '' })
-}
-
 async function submit(): Promise<void> {
   if (submitting.value) return
   delete errors.target
@@ -147,7 +139,7 @@ async function submit(): Promise<void> {
       emit('saved', { count: props.editing ? 1 : list.length, pending: true })
       return
     }
-    const named = aliasError(e)
+    const named = aliasErrorMessage(e)
     if (named && props.editing) errors.form = named
     else if (named) errors.names = named
     else if (errorKey(e) === 'GATEX_ALIAS_TARGET_INVALID') errors.target = errorMessage(e)

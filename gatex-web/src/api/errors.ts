@@ -17,6 +17,21 @@ export function errorKey(e: unknown): string {
   return ''
 }
 
+/**
+ * A catalog alias error (catalog.AliasError: 409 GATEX_ALIAS_CONFLICT, 400 GATEX_ALIAS_INVALID, also on a model
+ * save that its aliases refuse) names the alias and why; null for anything else.
+ */
+export function aliasErrorMessage(e: unknown): string | null {
+  const data = ((e as { data?: unknown } | null)?.data ?? {}) as { reason?: string; alias?: string; conflict_with?: string }
+  if (!data.reason || !['GATEX_ALIAS_CONFLICT', 'GATEX_ALIAS_INVALID'].includes(errorKey(e))) return null
+  const { t, te } = i18n.global
+  // Taken by a name spelled like it (or one the server could not name): "「x」已被「x」使用" says nothing.
+  const reason = data.reason === 'taken' && (!data.conflict_with || data.conflict_with === data.alias) ? 'takenSame' : data.reason
+  const key = `catalogAdmin.alias.error.${reason}`
+  if (!te(key)) return null
+  return t(key, { alias: data.alias ?? '', with: data.conflict_with ?? '' })
+}
+
 export function errorMessage(e: unknown, fallback = ''): string {
   const err = (e ?? {}) as Partial<ApiError>
   const key = errorKey(e)

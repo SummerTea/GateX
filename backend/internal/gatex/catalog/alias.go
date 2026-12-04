@@ -651,7 +651,8 @@ func mapAliasPG(err error, name string) error {
 	if errors.As(err, &pe) {
 		switch {
 		case pe.Code == "23505" && pe.Constraint == "gatex_model_aliases_name_key":
-			return aliasConflict(name, AliasReasonTaken, name)
+			// Another alias with this key won a race; its spelling is not known here.
+			return aliasConflict(name, AliasReasonTaken, "")
 		case pe.Code == "23503":
 			return ErrAliasTargetInvalid
 		case pe.Code == "23514":

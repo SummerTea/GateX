@@ -117,7 +117,7 @@ import axios from 'axios'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BILLING_MODES, createCatalogModel, getCatalogModel, listSourceCandidates, MODEL_TYPES, updateCatalogModel, type CatalogCandidate, type CatalogDetail, type ModelType, type SourceHealth } from '@/api/catalog'
-import { errorKey, errorMessage } from '@/api/errors'
+import { aliasErrorMessage, errorKey, errorMessage } from '@/api/errors'
 import { GxAlert, GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxSkeleton, GxTag, GxTextArea, GxToggle, useToast } from '@/components/base'
 import { Segmented } from '@/components/house'
 import { PLATFORMS, platformName } from '../providers/labels'
@@ -349,7 +349,8 @@ async function submit(): Promise<void> {
     }
     const fe = fieldError(e)
     if (fe) errors.value = { ...errors.value, ...fe }
-    else toast.error(errorMessage(e))
+    // A platform change its aliases refuse (no / on gemini) names the alias.
+    else toast.error(aliasErrorMessage(e) ?? errorMessage(e))
   } finally {
     submitting.value = false
   }

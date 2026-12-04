@@ -174,6 +174,10 @@ func (a *API) Register(r gin.IRouter) {
 	tm.GET("/me/transfers", a.ownTransfers)
 	// What GateX adds to the caller's own usage rows (upstream's GET /usage).
 	tm.GET("/me/usage-extras", a.ownUsageExtras)
+	// The aliases (映射) the caller may call, for the model plaza (模型目录).
+	if a.d.Grants != nil {
+		tm.GET("/me/model-aliases", a.ownModelAliases)
+	}
 	mgr := tm.Group("", RequireTeamAdmin())
 	mgr.GET("/teams", a.listTeams)
 	mgr.POST("/teams", a.createTeam)

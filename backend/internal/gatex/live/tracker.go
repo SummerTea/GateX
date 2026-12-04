@@ -34,9 +34,62 @@ const StallAfter = 60 * time.Second
 type Tracker struct {
 	now    func() time.Time
 	nextID atomic.Uint64
+	canon  atomic.Pointer[func(string) string]
 
 	mu      sync.Mutex
 	entries map[uint64]*entry
+}
+
+// SetCanonical installs the function that turns a requested model name into
+// the name the in-flight view counts it under (nil removes it): a catalog
+// alias (映射) is counted under its standard model, never on a row of its own.
+// The gateway normally reports the standard name already (an alias's
+// composite route rewrites the request before the handler notes it); fold
+// covers any path that notes the name the client wrote.
+func (t *Tracker) SetCanonical(fn func(string) string) {
+	if fn == nil {
+		t.canon.Store(nil)
+		return
+	}
+	t.canon.Store(&fn)
+}
+
+func (t *Tracker) canonical(model string) string {
+	if p := t.canon.Load(); p != nil && model != "" {
+		return (*p)(model)
+	}
+	return model
+}
+
+// fold is the name a request for model is counted under. Only a request
+// recorded on the public group (groupID, the group the entry records) is
+// folded, so the folded model and the recorded group select it together
+// (Filter{Model: code, GroupID: public group}); another group may serve the
+// same name as a model of its own. The routing result comes first: when the
+// composite middleware resolved this very name, the model its route sent on
+// (an alias's code, as the route that served the request had it). Otherwise
+// the alias mapping applied there (SetCanonical).
+func (t *Tracker) fold(c *gin.Context, key *service.APIKey, groupID int64, model string) string {
+	if model == "" || key == nil || groupID <= 0 {
+		return model
+	}
+	// The recorded group, with its name when the key has it loaded.
+	g := key.Group
+	if g == nil || g.ID != groupID {
+		g = &service.Group{ID: groupID}
+	}
+	if !servermiddleware.GatexIsPublicGroup(g) {
+		return model
+	}
+	if c != nil && c.Request != nil {
+		ctx := c.Request.Context()
+		if req, ok := service.RequestedPublicModelFromContext(ctx); ok && req == model {
+			if up, ok := service.ResolvedUpstreamModelFromContext(ctx); ok {
+				return up
+			}
+		}
+	}
+	return t.canonical(model)
 }
 
 // NewTracker returns an empty tracker.
@@ -51,6 +104,7 @@ type entry struct {
 	start  time.Time
 	path   string
 	client context.Context // the server's request context: done once the client is gone
+	t      *Tracker
 
 	mu           sync.Mutex
 	model        string
@@ -75,13 +129,18 @@ var _ service.GatexLiveEntry = (*entry)(nil)
 func (e *entry) NoteRequest(c *gin.Context, model string, stream bool) {
 	var keyID, userID, groupID int64
 	var keyName string
+	var key *service.APIKey
 	if c != nil {
 		if k, ok := servermiddleware.GetAPIKeyFromContext(c); ok && k != nil {
+			key = k
 			keyID, keyName, userID = k.ID, k.Name, k.UserID
 			if k.GroupID != nil {
 				groupID = *k.GroupID
 			}
 		}
+	}
+	if e.t != nil {
+		model = e.t.fold(c, key, groupID, model)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -181,7 +240,7 @@ func (t *Tracker) Len() int {
 }
 
 func (t *Tracker) add(c *gin.Context) *entry {
-	e := &entry{id: t.nextID.Add(1), start: t.now(), path: c.Request.URL.Path, client: c.Request.Context()}
+	e := &entry{id: t.nextID.Add(1), start: t.now(), path: c.Request.URL.Path, client: c.Request.Context(), t: t}
 	t.mu.Lock()
 	t.entries[e.id] = e
 	t.mu.Unlock()

@@ -53,7 +53,7 @@ type PlatformRecordFilter struct {
 	APIKeyID  int64
 	AccountID int64
 	GroupID   int64
-	Model     string // the requested model, exact
+	Model     string // the requested model, exact, or a standard code (RecordFilter.Model)
 	// RequestID: exact, bare or "client:" form (RecordFilter).
 	RequestID string
 	// ResponseID: a case-insensitive part of the response id (RecordFilter).

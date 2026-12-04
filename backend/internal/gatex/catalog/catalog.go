@@ -245,6 +245,9 @@ type Model struct {
 	// its access now: they come back into force when its access is 'granted'.
 	// Filled by Get and List only.
 	GrantCount int
+	// Aliases are the model's other public names (映射), sorted. Filled by Get
+	// and List only.
+	Aliases []string
 }
 
 // Version is one snapshot of a model's content.
@@ -286,20 +289,31 @@ type Detail struct {
 	Published *Version
 }
 
-// ListItem is one row of the catalog list. Version (with its sources) is the
-// published version when there is one, else the draft; PendingDraft says a
-// draft differs from it.
+// ListItem is one row of the catalog list: a standard model, or (Alias set) an
+// alias. For a model, Version (with its sources) is the published version when
+// there is one, else the draft; PendingDraft says a draft differs from it. For
+// an alias the other fields are zero.
 type ListItem struct {
 	Model
 	Version      *Version
 	PendingDraft bool
+	Alias        *Alias
 }
 
-// ListFilter narrows List. Empty fields do not filter.
+// Kinds of catalog rows (ListFilter.Kind).
+const (
+	KindStandard = "standard"
+	KindAlias    = "alias"
+)
+
+// ListFilter narrows List. Empty fields do not filter. An alias row matches
+// Platform and Status by its model's, Search by its own name or its model's
+// code.
 type ListFilter struct {
 	Search   string
 	Platform string
 	Status   string
+	Kind     string
 }
 
 // Page is a LIMIT / OFFSET window.

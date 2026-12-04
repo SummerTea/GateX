@@ -205,10 +205,33 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(providers('glm-5.3')[1]).toBe('siliconflow-pool 硅基流动 未生效 本模型在途 0 账号并发 8 / 20 · 排队 0 3 个模型共用')
     const state = (code: string, i: number) => providerEls(code)[i].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')
     expect(state('glm-5.3', 1)).toBe('最近一次对账没有用上这个来源：账号的模型映射没有把该模型指向 zai-org/GLM-5.3')
-    // Nothing wrong with the account now: the next reconciliation takes it; the model's last error is there too.
+    // Nothing wrong with the account now, but the model has an error (dropped for a variant conflict, say):
+    // the error alone, not "the next reconciliation takes it".
     click(toggle('deepseek-v4.1-flash-1017'))
     await waitFor(() => providers('deepseek-v4.1-flash-1017').length === 2)
-    expect(state('deepseek-v4.1-flash-1017', 0)).toBe('最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效。最近一次发布的错误：upstream unavailable')
+    expect(state('deepseek-v4.1-flash-1017', 0)).toBe('最近一次发布的错误：upstream unavailable')
+  })
+
+  it('a source not applied: without a model error it waits for the next reconciliation; a reason on the account keeps the error after it', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      const ds = s.models.find((m) => m.code === 'deepseek-v4.1-flash-1017')!
+      Object.assign(ds.sources[0], { applied: false, unapplied_reason: '' })
+      const glm = s.models.find((m) => m.code === 'glm-5.3')!
+      Object.assign(glm.sources[1], { applied: false, unapplied_reason: 'not_in_mapping' })
+      glm.last_publish_error = 'gatex catalog: glm-5.3 and GLM-5.3-thinking are variants of one model name, and their models are not both open'
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    const state = (code: string, i: number) => providerEls(code)[i].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')
+    click(toggle('deepseek-v4.1-flash-1017'))
+    await waitFor(() => providers('deepseek-v4.1-flash-1017').length === 2)
+    expect(state('deepseek-v4.1-flash-1017', 0)).toBe('最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效')
+    click(toggle('glm-5.3'))
+    await waitFor(() => providers('glm-5.3').length === 3)
+    expect(state('glm-5.3', 1)).toBe(
+      '最近一次对账没有用上这个来源：账号的模型映射没有把该模型指向 zai-org/GLM-5.3。最近一次发布的错误：gatex catalog: glm-5.3 and GLM-5.3-thinking are variants of one model name, and their models are not both open'
+    )
   })
 
   it('a publication in progress is said on the model, and its new version\'s source carrying requests is told apart', async () => {

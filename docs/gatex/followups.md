@@ -475,7 +475,7 @@ gatex:
 - 模块注册路由时若数据源没装（`!GatexModelGrantSourceInstalled()`），`RegisterRoutes` 返回 `ErrGrantSourceNotInstalled`，进程不启动（与 `ErrGuardNotInstalled` 同法）。
 - 发布也为 access=granted 的模型写路由、定价和账号绑定，但**分组白名单只列 access=all 的编码**（失败即关闭）：钩子缺席或被绕过（直接读分组白名单的上游列表）时授权模型不在白名单里。SetAccess 因此仍要对账（白名单随 access 变）：先提交、立刻重载快照，再对账；对账失败时 502 `GATEX_MODEL_PUBLISH_FAILED` 带回模型，其 access 已生效，前端提示「可用范围已生效，兜底白名单待重新对账」。
 - 变体冲突（`-thinking`、推理强度后缀等互为变体且 access 不同的编码）三层防守：Publish 和 SetAccess 在检查前先 `SELECT … FOR UPDATE` 公共网关行（消除写偏斜）；有发布进行中（pending_action=publish）的模型不能改编码；对账时对整个目标集合做两两检查，冲突的授权一方被剔出目标并记 `last_publish_error`。
-- `/antigravity/models` 读的是请求上下文里的原分组白名单（现在只含 access=all 的编码），不列授权编码。模型广场（`/model-plaza`，默认关）的代码不读分组白名单，读渠道定价；真实网关证明里开启广场后它的返回是空的（没有为它配置广场分组），所以授权编码是否会在配好的广场里露出名字和价格**没有验证**（见已知缺口）。
+- `/antigravity/models` 读的是请求上下文里的原分组白名单（现在只含 access=all 的编码），不列授权编码。模型广场（`/model-plaza`）见已知缺口下的「已修复」一条。
 - 授权按成员行：`gatex_model_grants(model_id, member_id, granted_by_member_id, created_at)`，(model_id, member_id) 唯一（迁移 `gatex_0012_model_grants.sql`）。成员被移除（status=removed 或 deleted_at）时触发器删掉其授权。
 - 谁能授权 / 撤销：平台管理员对任何成员；团队管理员只对本团队及下级团队成员，且只能转授自己持有的模型（转授），不能对自己或上游管理员行操作（`GATEX_ROOT_RESERVED`）。撤销范围相同，重复撤销返回 `removed:false`。
 - 「没持有」和「不存在」对团队管理员一律 404 `GATEX_GRANT_MODEL_NOT_FOUND`（不再有 `GATEX_GRANT_NOT_HELD`）；持有人列表里范围外的授权人显示为「上级管理员」。
@@ -492,7 +492,9 @@ gatex:
 
 - 异步任务（任务提交时只在准入检查一次，之后异步完成）和 WebSocket 首帧之后的会话：只在准入或每轮检查时按当时的快照判断，撤销不会中断已经受理的异步任务（评审安全 L6，本切片不修）。
 - 快照重载没有合并和去抖：密集变更时每次变更各重载一次（评审 I2，本切片不修）。
-- 「模型广场」：授权模型有渠道定价，而广场代码不看分组白名单，配好广场分组后它可能向所有能看到公共分组的登录用户露出授权模型的名字和价格；本切片没有配出这种广场来验证。广场默认关，GateX 控制台不用它；要用需先给它加成员过滤（上游代码，另议）。
+- ~~「模型广场」：授权模型有渠道定价，而广场代码不看分组白名单，配好广场分组后它可能向所有能看到公共分组的登录用户露出授权模型的名字和价格。~~ **已修复**（映射切片，安全评审中2）：缺口确实存在，开广场后公共分组会把授权模型的编码和映射名连同价格列给所有人，`require_auth` 关闭时匿名访客也能看到。修法：`ModelPlazaHandler.Get` 加一行 GATEX-HOOK，调用 `middleware.GatexPlazaGroups`。公共分组只保留调用者能调的名字，按名字精确比较：登录用户按自己的投影（access=all 的已发布编码、自己持有的授权编码，以及它们的映射名）；匿名访客只保留 access=all 的已发布编码和指向它们的映射名。快照未加载、公共分组 id 未读到、没有数据源时，整个公共分组不列（失败即关闭）。其他分组不变。测试见 `server/middleware/gatex_plaza_groups_test.go` 和 `gatex/model_aliases_visibility_integration_test.go`。
+- **已修复**（映射切片，安全复核 S-a）：「可用渠道」页（`GET /api/v1/channels/available`，上游开关 `available_channels_enabled` 打开后）同样把公共分组渠道的全部定价名连同价格列给每个登录用户。修法同广场：`AvailableChannelHandler.List` 加一行 GATEX-HOOK，调用 `middleware.GatexAvailableChannels`。绑定公共分组的渠道只保留调用者投影里的名字（与广场共用 `gatexCallerNames`），没有数据源、快照未加载、id 未读到或过滤后为空时整条渠道不列。测试见 `server/middleware/gatex_available_channels_test.go` 和同一个集成测试。
+- **已修复**（映射切片，安全复核 S-b）：两类入口不经组合路由检查（`GatexResolvedAllowed`）：平台强制的 `/antigravity/v1/*`、`/antigravity/v1beta/*`（直接调度到 antigravity 账号），和 Gemini 显式缓存 `/v1beta/cachedContents`（模型在创建请求体里，没有组合中间件解析它）。公共分组不需要这两类入口：`GatexModelGrants` 对公共分组的这些请求一律 404（各协议的 model_not_found 形状，文案 `Model is not available for this group`），不论模型、不论快照是否就绪、没有数据源时也一样。缓存的查、改、删一并拒绝（记录只能经创建产生）。其他分组不变。测试见 `server/middleware/gatex_unserved_endpoints_test.go` 和 `server/routes/gatex_model_grants_routes_test.go`（真实路由链，覆盖 `/antigravity/v1`）。
 - 触发器写在上游 `users` 表上（仅 `UPDATE OF status, deleted_at` 与 DELETE，语句级）：上游升级若重建该表需重跑迁移。
 - 直接改库且不碰上述列的变化（例如手工改 `gatex_members.role`）不会进变更日志，只能等 30 秒无条件重载；快照不读这些列，所以不影响授权结果。
 
@@ -500,3 +502,26 @@ gatex:
 
 - 「团队」下新增「模型授权」（`/team/model-grants`，团队管理员和平台管理员）：选模型（只列自己可转授的 access=granted 模型），看范围内的持有人，按范围搜索成员添加、确认后移除。
 - 「模型目录」（`/platform/models`）access=granted 的行多一个「授权成员」操作，跳到该页并选中该模型（`?model=<id>`）。
+
+## 2026-12-04 模型目录映射（兼容名称）
+
+设计见 `models-catalog-design.md` §2a。
+
+### 部署清单
+
+- 变体规则收紧了：两个在服务中的模型，名字（编码和映射名）互为变体时，只要不是都对所有人开放就算冲突（以前只查 granted 对 all）。升级后的第一次对账会把冲突里授权的一方剔出网关，两方都是授权时两方都剔除，`last_publish_error` 写明另一方的名字（模型目录行内和「并发 / 排队」卡片来源的「未生效」提示里可见）。
+- 部署前对要升级的库跑一次只读扫描（一个只读事务，只有 SELECT；0024 迁移前的库也能跑，那时没有映射名）。通过表示第一次对账不会剔除任何模型；失败会列出每一对冲突和会被剔除的模型：
+
+  ```
+  cd backend
+  GATEX_SCAN_DATABASE_URL='postgres://USER:PASSWORD@HOST:PORT/DBNAME?sslmode=disable' \
+    go test -tags gatexscan -count=1 -run TestScanVariantConflicts -v ./internal/gatex/catalog/
+  ```
+
+  DSN 必须写库名。2026-12-04 对本地预览副本 `gatex_preview`（11-30 的快照）跑过：3 个在服务模型（deepseek-v4.1-flash-1017 all，glm-5.3、glm-5.3-flash granted），没有冲突。
+
+### 已知缺口（复核后决定本切片不做）
+
+- 复核小问题 2（`catalog.aliasState`）：映射的状态只分「生效」（目标模型在服务，且最近一次对账已把这个名字指向它的编码）和「待对账」（目标在服务或待发布，其余情况），另有目标草稿、目标已下架。目标模型自己发布失败、或因变体冲突被剔出网关时，映射也只显示「待对账」，没有单独的失败状态；原因看目标模型行上的 `last_publish_error`。
+- 并发竞争没有专门的测试：映射写入与发布、改 access、改编码、另一条映射写入同时发生时，靠同一把锁串行（`lockTargets` 锁模型行，`lockNames` 锁公共网关行，检查都在锁内），对账时 `dropConflicts` 再兜底；但没有像 `TestAccessChecksSerialise` 那样对映射写入做并发压测。
+- 多副本时上游渠道定价缓存有毫秒级滞后：改指向（中3）时本实例按「先保留两边的较高价 → 换路由 → 再写新价」的顺序写，但其他副本的定价缓存各自刷新，换路由后的极短时间内，别的副本上的调用可能仍按旧价计费。

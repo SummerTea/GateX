@@ -517,6 +517,9 @@ interface ProviderIn {
 /** Why a source is not applied: as its account reads now, and the model's last publication error. */
 function unappliedHint(a: ProviderIn): string {
   const u = a.unapplied!
+  // Nothing wrong with the account now, but the model failed (dropped for a variant conflict, say): the
+  // error says why, and "the next reconciliation takes it" would not be true.
+  if (!u.reason && u.error) return t('ops.conc.notAppliedOnlyError', { error: u.error })
   const why = t(`ops.conc.notAppliedHint.${u.reason || 'none'}`, { upstream: a.upstream })
   return u.error ? t('ops.conc.notAppliedError', { why, error: u.error }) : why
 }

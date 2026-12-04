@@ -360,6 +360,16 @@ describe('row actions', () => {
     expect(mockCatalogModel(5)).toBeUndefined()
   })
 
+  it('删除 of a draft with 映射 says they go with it', async () => {
+    await mount()
+    click(await rowMenu('kimi-k2', '删除'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('草稿「kimi-k2」和它的 1 个映射将被永久删除')
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => !codes().includes('kimi-k2'))
+    await waitFor(() => !codes().includes('Kimi-Latest'))
+  })
+
   it('a stale row version says so and reloads the list', async () => {
     await mount()
     bumpMockCatalogModel(1)
@@ -394,6 +404,11 @@ describe('映射 (aliases)', () => {
     expect(cell('Opus-Old', 'row-status')).toBe('未生效仅授权成员')
     expect(cell('Opus-Old', 'row-alias-reason')).toBe('标准模型已下架')
     expect(cell('Kimi-Latest', 'row-alias-reason')).toBe('标准模型未发布')
+    // 未生效 is neutral; only 待对账 (an action is due) is a warning.
+    const tone = (code: string) => rowOf(code).querySelector('[data-test=row-alias-state]')!.className
+    expect(tone('Opus-Old')).toContain('bg-ink-100')
+    expect(tone('Kimi-Latest')).toContain('bg-ink-100')
+    expect(tone('GPT-5')).toContain('bg-success-500/15')
     // No price or sources of its own.
     expect(cell('GPT-5', 'row-price')).toBe('—')
     expect(cell('GPT-5', 'row-sources')).toBe('—')
@@ -598,6 +613,18 @@ describe('the drawer: edit the draft', () => {
     expect(marked.map((li) => li.getAttribute('data-account'))).toEqual(['6'])
     expect(marked[0].textContent).toContain('只有 API Key 账号可以作为来源')
     expect(toasts()).toEqual([])
+  })
+
+  it('a save its aliases refuse names the alias (no / on gemini)', async () => {
+    await mount()
+    await openEdit('gemini-2.5-pro')
+    setMockFault({ method: 'PUT', path: '/gatex/admin/catalog/models/:id', status: 400,
+      body: { code: 400, message: 'invalid', reason: 'GATEX_ALIAS_INVALID', data: { field: 'aliases', reason: 'gemini_slash', alias: 'google/Gemini-Old' } }, times: 1 })
+    setInput($('#cf-name') as HTMLInputElement, 'Gemini 2.5 Pro (preview)')
+    save()
+    await waitFor(() => toasts().length > 0)
+    expect(toasts()).toEqual(['Gemini 平台的映射名称不能含 /：「google/Gemini-Old」'])
+    expect($('#cf-code')).not.toBeNull()
   })
 
   it('closing with unsaved changes asks first', async () => {

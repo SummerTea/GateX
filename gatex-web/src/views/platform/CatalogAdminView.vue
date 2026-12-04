@@ -202,7 +202,8 @@ const statusOptions = computed(() => [all.value, ...STATUSES.map((s) => ({ value
 const kindOptions = computed(() => [all.value, ...KINDS.map((k) => ({ value: k, label: t(`catalogAdmin.kind.${k}`) }))])
 
 function aliasBadge(s: CatalogAliasState): string {
-  return s === 'active' ? 'success' : s === 'pending' ? 'warning' : s === 'target_delisted' ? 'inactive' : 'neutral'
+  // 待对账 waits for an action (warning); 未生效 (its model not served, a draft or delisted) is neutral.
+  return s === 'active' ? 'success' : s === 'pending' ? 'warning' : 'neutral'
 }
 
 const priceOf = (row: CatalogListItem) => priceSummary(row.version)
@@ -260,7 +261,11 @@ function menuItems(row: CatalogRow): RowMenuItem[] {
     items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), icon: 'closeCircle', confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
   }
   if (row.status === 'draft' && !row.code_locked && !row.pending_action) {
-    items.push({ key: 'delete', label: t('catalogAdmin.delete'), icon: 'trash', danger: true, confirm: { title: t('catalogAdmin.delete'), message: t('catalogAdmin.deleteMessage', { code: row.code }) } })
+    // Its 映射 go with it (the server deletes them in the same transaction).
+    const deleteMessage = row.aliases.length > 0
+      ? t('catalogAdmin.deleteWithAliasesMessage', { code: row.code, n: row.aliases.length })
+      : t('catalogAdmin.deleteMessage', { code: row.code })
+    items.push({ key: 'delete', label: t('catalogAdmin.delete'), icon: 'trash', danger: true, confirm: { title: t('catalogAdmin.delete'), message: deleteMessage } })
   }
   return items
 }

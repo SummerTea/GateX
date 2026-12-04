@@ -5,7 +5,7 @@ import { useToast } from '@/components/base'
 import { FARM_FP, mockAuditAllowlist, mockAuditKey, mockAuditRuns, setMockAuditAvailable, setMockAuditModelDown, setMockAuditRequestsPurged, setMockAuditReviewVerdict, setMockAuditSettings } from '@/api/mock/auditData'
 import { auditPoll } from '../audit/auditLabels'
 import UsageAuditView from '../UsageAuditView.vue'
-import { $, $$, btn, captureRequests, click, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, answered, btn, captureRequests, click, mountView, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -252,6 +252,10 @@ describe('用量审计: settings', () => {
     await waitFor(() => cap.where('PUT', `${BASE}/settings`).length === 3)
     expect(cap.where('PUT', `${BASE}/settings`)[2].body).toMatchObject({ llm_api_key: '' })
     await waitFor(() => input('audit-llm-key').placeholder === '模型不需要密钥时可以留空')
+    // The placeholder follows the toggle, not the answer: wait for the save to be answered, or its answer
+    // (the cleared key, the toast) lands in the next test.
+    await answered()
+    expect(mockAuditKey()).toBe('')
   })
 
   it('an address moved to another host does not take the stored key along', async () => {

@@ -38,7 +38,8 @@
           </thead>
           <tbody>
             <tr v-for="p in state.data.providers" :key="p.account_id" tabindex="0" role="button" :aria-label="providerName(p)" class="cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" data-test="south-row" @click="openRow(p, $event)" @keydown.enter.prevent="openRow(p, $event)" @keydown.space.prevent="openRow(p, $event)">
-              <td class="max-w-[240px]">
+              <!-- 200px: at 1280px the four percentile columns still end inside the frame (names truncate, with a title) -->
+              <td class="max-w-[200px]">
                 <div class="flex min-w-0 items-center gap-1.5">
                   <span class="truncate font-medium text-fg" :title="providerName(p)" data-test="south-name">{{ providerName(p) }}</span>
                   <span class="shrink-0 text-fg-muted">{{ platformLabel(p.platform) }}</span>
@@ -208,12 +209,19 @@ const coverageCell = (p: ProviderStat): string =>
 
 const numeric = computed<Array<{ key: string; label: string; help?: string; cell: (p: ProviderStat) => string; tone?: (p: ProviderStat) => string }>>(() => {
   const k = percentile.value
+  // The four columns the switch changes say which percentile they show, and come right after the success rate: at
+  // 1280px the table scrolls sideways, and the switch has to change something in sight.
+  const at = (label: string): string => `${label} ${k.toUpperCase()}`
   const c = (v: number | null): string => (v === null ? DASH : formatCompact(v))
   const errors = state.data?.errors
   return [
     { key: 'requests', label: t('dash.south.requests'), cell: (p) => formatNumber(p.requests) },
     { key: 'live', label: t('dash.south.live'), help: t('dash.south.liveHelp'), cell: liveCell, tone: (p) => ((liveOf(p)?.silent ?? 0) > 0 ? 'font-semibold text-danger-500' : '') },
     { key: 'success', label: t('dash.south.successRate'), cell: (p) => successText(p.success_rate, errors) },
+    { key: 'ttft', label: at('TTFT'), cell: (p) => ttftText(p, k) },
+    { key: 'tpot', label: at('TPOT'), cell: (p) => tpotText(p, k) },
+    { key: 'rate', label: at(t('dash.south.rate')), cell: (p) => outputRateText(p, k) },
+    { key: 'duration', label: at(t('dash.south.duration')), cell: (p) => durationText(p, k) },
     { key: 'input', label: t('dash.south.input'), cell: (p) => formatCompact(p.prompt_tokens) },
     { key: 'output', label: t('dash.south.output'), cell: (p) => formatCompact(p.output_tokens) },
     { key: 'total', label: t('dash.south.total'), cell: (p) => formatCompact(p.total_tokens) },
@@ -221,10 +229,6 @@ const numeric = computed<Array<{ key: string; label: string; help?: string; cell
     { key: 'cache', label: t('dash.south.cacheHit'), cell: (p) => pctText(p.cache_hit_rate) },
     { key: 'islosl', label: 'ISL / OSL', cell: (p) => `${c(p.isl)} / ${c(p.osl)}` },
     { key: 'coverage', label: t('dash.south.coverage'), help: t('dash.south.coverageHelp'), cell: coverageCell, tone: (p) => ((p.ttft_censored ?? 0) + (p.incomplete ?? 0) > 0 ? 'text-warning-700' : '') },
-    { key: 'ttft', label: 'TTFT', cell: (p) => ttftText(p, k) },
-    { key: 'tpot', label: 'TPOT', cell: (p) => tpotText(p, k) },
-    { key: 'rate', label: t('dash.south.rate'), cell: (p) => outputRateText(p, k) },
-    { key: 'duration', label: t('dash.south.duration'), cell: (p) => durationText(p, k) },
     { key: 'cost', label: t('dash.south.cost'), cell: (p) => formatMoney(p.actual_cost) }
   ]
 })

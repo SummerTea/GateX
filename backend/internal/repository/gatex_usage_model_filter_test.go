@@ -37,10 +37,10 @@ func TestGatexUsageListWithAnyNameModelFilter(t *testing.T) {
 	// A user's own list: the exact total first, then the page.
 	filters := usagestats.UsageLogFilters{UserID: 42, Model: "glm-5.3", ModelFilterSource: usagestats.ModelSourceGatexAnyName}
 	where := "FROM usage_logs WHERE user_id = \\$1 AND " + gatexAnyName("2")
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) " + where + "$").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\) "+where+"$").
 		WithArgs(int64(42), "glm-5.3").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
-	mock.ExpectQuery("SELECT .* " + where + " ORDER BY id DESC LIMIT \\$3 OFFSET \\$4").
+	mock.ExpectQuery("SELECT .* "+where+" ORDER BY id DESC LIMIT \\$3 OFFSET \\$4").
 		WithArgs(int64(42), "glm-5.3", 20, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
@@ -56,7 +56,7 @@ func TestGatexUsageStatsWithAnyNameModelFilter(t *testing.T) {
 	repo := &usageLogRepository{sql: db}
 
 	filters := usagestats.UsageLogFilters{UserID: 42, Model: "GLM-5.3", ModelFilterSource: usagestats.ModelSourceGatexAnyName}
-	mock.ExpectQuery("(?s)FROM usage_logs\\s+WHERE user_id = \\$1 AND " + gatexAnyName("2") + ".*GROUP BY GROUPING SETS").
+	mock.ExpectQuery("(?s)FROM usage_logs\\s+WHERE user_id = \\$1 AND "+gatexAnyName("2")+".*GROUP BY GROUPING SETS").
 		WithArgs(int64(42), "GLM-5.3").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"inbound_grouped", "upstream_grouped", "inbound_endpoint", "upstream_endpoint", "requests", "input_tokens", "output_tokens",
@@ -76,7 +76,7 @@ func TestGatexUsageTrendWithAnyNameModelFilter(t *testing.T) {
 	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(24 * time.Hour)
 	filters := usagestats.UsageLogFilters{Model: "glm-5.3", ModelFilterSource: usagestats.ModelSourceGatexAnyName}
-	mock.ExpectQuery("AND " + gatexAnyName("3")).
+	mock.ExpectQuery("AND "+gatexAnyName("3")).
 		WithArgs(start, end, "glm-5.3").
 		WillReturnRows(sqlmock.NewRows([]string{"date", "requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "total_tokens", "cost", "actual_cost"}))
 

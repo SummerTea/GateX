@@ -116,7 +116,8 @@ func TestOwnModelAliasesAndPlazaShowOnlyWhatTheCallerMayCall(t *testing.T) {
 		require.Equal(t, map[string][]string{"public": {"pub-legacy", "pub-model"}, "elsewhere": {"secret-y"}}, g.plaza(native),
 			"the granted codes and aliases are off the public group; other groups are upstream's")
 	}
-	require.Equal(t, map[string][]string{"elsewhere": {"secret-y"}}, g.plaza(0), "anonymous: no public group")
+	require.Equal(t, map[string][]string{"public": {"pub-legacy", "pub-model"}, "elsewhere": {"secret-y"}}, g.plaza(0),
+		"anonymous: the names open to everybody")
 
 	// Revoking takes the held model's aliases away again.
 	require.Equal(t, 200, g.revoke(g.adm, g.x, g.bob.MemberID).Status)

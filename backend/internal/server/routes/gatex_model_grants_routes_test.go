@@ -46,6 +46,8 @@ func (s *routesGrantSource) Allowlist(userID int64) ([]string, bool) {
 	return s.users[userID], true
 }
 
+func (s *routesGrantSource) PublicNames() ([]string, bool) { return s.Allowlist(0) }
+
 type grantsModelsUpstream struct{ service.HTTPUpstream }
 
 func (u *grantsModelsUpstream) Do(*http.Request, string, int64, int) (*http.Response, error) {

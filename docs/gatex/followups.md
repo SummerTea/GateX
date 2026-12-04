@@ -475,7 +475,7 @@ gatex:
 - 模块注册路由时若数据源没装（`!GatexModelGrantSourceInstalled()`），`RegisterRoutes` 返回 `ErrGrantSourceNotInstalled`，进程不启动（与 `ErrGuardNotInstalled` 同法）。
 - 发布也为 access=granted 的模型写路由、定价和账号绑定，但**分组白名单只列 access=all 的编码**（失败即关闭）：钩子缺席或被绕过（直接读分组白名单的上游列表）时授权模型不在白名单里。SetAccess 因此仍要对账（白名单随 access 变）：先提交、立刻重载快照，再对账；对账失败时 502 `GATEX_MODEL_PUBLISH_FAILED` 带回模型，其 access 已生效，前端提示「可用范围已生效，兜底白名单待重新对账」。
 - 变体冲突（`-thinking`、推理强度后缀等互为变体且 access 不同的编码）三层防守：Publish 和 SetAccess 在检查前先 `SELECT … FOR UPDATE` 公共网关行（消除写偏斜）；有发布进行中（pending_action=publish）的模型不能改编码；对账时对整个目标集合做两两检查，冲突的授权一方被剔出目标并记 `last_publish_error`。
-- `/antigravity/models` 读的是请求上下文里的原分组白名单（现在只含 access=all 的编码），不列授权编码。模型广场（`/model-plaza`，默认关）的代码不读分组白名单，读渠道定价；真实网关证明里开启广场后它的返回是空的（没有为它配置广场分组），所以授权编码是否会在配好的广场里露出名字和价格**没有验证**（见已知缺口）。
+- `/antigravity/models` 读的是请求上下文里的原分组白名单（现在只含 access=all 的编码），不列授权编码。模型广场（`/model-plaza`）见已知缺口下的「已修复」一条。
 - 授权按成员行：`gatex_model_grants(model_id, member_id, granted_by_member_id, created_at)`，(model_id, member_id) 唯一（迁移 `gatex_0012_model_grants.sql`）。成员被移除（status=removed 或 deleted_at）时触发器删掉其授权。
 - 谁能授权 / 撤销：平台管理员对任何成员；团队管理员只对本团队及下级团队成员，且只能转授自己持有的模型（转授），不能对自己或上游管理员行操作（`GATEX_ROOT_RESERVED`）。撤销范围相同，重复撤销返回 `removed:false`。
 - 「没持有」和「不存在」对团队管理员一律 404 `GATEX_GRANT_MODEL_NOT_FOUND`（不再有 `GATEX_GRANT_NOT_HELD`）；持有人列表里范围外的授权人显示为「上级管理员」。
@@ -492,7 +492,7 @@ gatex:
 
 - 异步任务（任务提交时只在准入检查一次，之后异步完成）和 WebSocket 首帧之后的会话：只在准入或每轮检查时按当时的快照判断，撤销不会中断已经受理的异步任务（评审安全 L6，本切片不修）。
 - 快照重载没有合并和去抖：密集变更时每次变更各重载一次（评审 I2，本切片不修）。
-- 「模型广场」：授权模型有渠道定价，而广场代码不看分组白名单，配好广场分组后它可能向所有能看到公共分组的登录用户露出授权模型的名字和价格；本切片没有配出这种广场来验证。广场默认关，GateX 控制台不用它；要用需先给它加成员过滤（上游代码，另议）。
+- ~~「模型广场」：授权模型有渠道定价，而广场代码不看分组白名单，配好广场分组后它可能向所有能看到公共分组的登录用户露出授权模型的名字和价格。~~ **已修复**（映射切片，安全评审中2）：缺口确实存在，开广场后公共分组会把授权模型的编码和映射名连同价格列给所有人，`require_auth` 关闭时匿名访客也能看到。修法：`ModelPlazaHandler.Get` 加一行 GATEX-HOOK，调用 `middleware.GatexPlazaGroups`。公共分组只保留调用者能调的名字，按名字精确比较：登录用户按自己的投影（access=all 的已发布编码、自己持有的授权编码，以及它们的映射名）；匿名访客只保留 access=all 的已发布编码和指向它们的映射名。快照未加载、公共分组 id 未读到、没有数据源时，整个公共分组不列（失败即关闭）。其他分组不变。测试见 `server/middleware/gatex_plaza_groups_test.go` 和 `gatex/model_aliases_visibility_integration_test.go`。
 - 触发器写在上游 `users` 表上（仅 `UPDATE OF status, deleted_at` 与 DELETE，语句级）：上游升级若重建该表需重跑迁移。
 - 直接改库且不碰上述列的变化（例如手工改 `gatex_members.role`）不会进变更日志，只能等 30 秒无条件重载；快照不读这些列，所以不影响授权结果。
 

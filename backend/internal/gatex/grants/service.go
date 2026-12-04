@@ -115,6 +115,16 @@ func (s *Service) Allowlist(userID int64) ([]string, bool) {
 	return snap.allowlist(userID), true
 }
 
+// PublicNames implements middleware.GatexModelGrantSource: the published codes
+// open to everybody, then their aliases.
+func (s *Service) PublicNames() ([]string, bool) {
+	snap := s.snap.Load()
+	if snap == nil {
+		return nil, false
+	}
+	return snap.public, true
+}
+
 // CanonicalModel returns the code an alias (映射) is served as, or name itself
 // when it is not an alias (or no snapshot is loaded): the mapping the last
 // reconciliation applied, which is what the alias's route rewrites a call to.

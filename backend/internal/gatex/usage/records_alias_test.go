@@ -25,7 +25,9 @@ import (
 // standard code finds the calls through its aliases; an alias finds only the
 // calls made with that name. On other groups the stored model is the
 // channel-mapped one and never matches.
-func TestRecordModelFilterFindsAliasCalls(t *testing.T) { bothForms(t, recordModelFilterFindsAliasCalls) }
+func TestRecordModelFilterFindsAliasCalls(t *testing.T) {
+	bothForms(t, recordModelFilterFindsAliasCalls)
+}
 
 func recordModelFilterFindsAliasCalls(t *testing.T) {
 	e := newEnv(t)

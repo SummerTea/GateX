@@ -41,7 +41,8 @@ func TestGatexPlazaGroupsShowsOnlyTheCallersProjection(t *testing.T) {
 		}
 	}
 	src := &fakeGrantSource{group: 7, known: true, ready: true, users: map[int64][]string{}}
-	src.set(1, "glm-5.3", "glm5-legacy")                                // a member without the grant
+	src.set(0, "glm-5.3", "glm5-legacy")                               // open to everybody (PublicNames)
+	src.set(1, "glm-5.3", "glm5-legacy")                               // a member without the grant
 	src.set(2, "glm-5.3", "glm5-legacy", "secret-qwen", "Glm5.3-Chat") // the holder
 	installGrantSource(t, src)
 
@@ -54,10 +55,12 @@ func TestGatexPlazaGroupsShowsOnlyTheCallersProjection(t *testing.T) {
 	got = GatexPlazaGroups(groups(), 2)
 	require.Equal(t, []string{"Glm5.3-Chat", "glm-5.3", "glm5-legacy", "secret-qwen"}, plazaNames(got)["renamed-public"], "the holder sees them")
 
-	// Nothing of the public group: anonymous, a user with nothing, an
-	// unknown group id, a snapshot not loaded, no source. Recognised by name
-	// as well as by id.
-	require.NotContains(t, plazaNames(GatexPlazaGroups(groups(), 0)), "renamed-public")
+	// An anonymous visitor: the names open to everybody.
+	require.Equal(t, []string{"glm-5.3", "glm5-legacy"}, plazaNames(GatexPlazaGroups(groups(), 0))["renamed-public"])
+
+	// Nothing of the public group: a user with nothing, an unknown group id,
+	// a snapshot not loaded (anonymous too), no source. Recognised by name as
+	// well as by id.
 	require.NotContains(t, plazaNames(GatexPlazaGroups(groups(), 99)), "renamed-public", "nothing left: the group is dropped")
 	src.mu.Lock()
 	src.known = false
@@ -68,6 +71,7 @@ func TestGatexPlazaGroupsShowsOnlyTheCallersProjection(t *testing.T) {
 	src.known, src.ready = true, false
 	src.mu.Unlock()
 	require.NotContains(t, plazaNames(GatexPlazaGroups(groups(), 2)), "renamed-public")
+	require.NotContains(t, plazaNames(GatexPlazaGroups(groups(), 0)), "renamed-public")
 	SetGatexModelGrantSource(nil)
 	require.Equal(t, map[string][]string{"other": {"x"}}, plazaNames(GatexPlazaGroups(named, 2)))
 	require.Equal(t, map[string][]string{"renamed-public": {"Glm5.3-Chat", "glm-5.3", "glm5-legacy", "secret-qwen"}, "other": {"secret-qwen", "x"}},

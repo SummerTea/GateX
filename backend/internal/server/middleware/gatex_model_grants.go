@@ -39,6 +39,11 @@ type GatexModelGrantSource interface {
 	// public group. ready=false while the snapshot is not loaded. The slice
 	// is shared: callers must not modify it.
 	Allowlist(userID int64) (codes []string, ready bool)
+	// PublicNames returns the names open to everybody: the published codes
+	// whose access is all and their aliases (what the model plaza shows an
+	// anonymous visitor). ready=false while the snapshot is not loaded. The
+	// slice is shared: callers must not modify it.
+	PublicNames() (names []string, ready bool)
 }
 
 var gatexModelGrantSource atomic.Pointer[GatexModelGrantSource]
@@ -201,14 +206,16 @@ func GatexRefuseRoute(c *gin.Context, apiKey *service.APIKey, model string, d se
 
 // GatexPlazaGroups narrows the model plaza (GET /model-plaza; the one marked
 // line in handler/model_plaza_handler.go) to what the caller may call. Upstream
-// lists every priced name of a group's channels, so on the public group a
-// member would see the codes granted to others and their aliases (映射). The
-// public group keeps only the names of the caller's projection, exactly as
-// written: the published codes open to everybody and the codes the member
-// holds, each with its aliases. It is dropped for an anonymous caller (userID
-// 0), without a source, while the public group id or the snapshot is not
-// loaded, and when nothing is left (fail closed). Other groups are returned as
-// they are. groups is not modified.
+// lists every priced name of a group's channels, so on the public group
+// anybody who can see the group (an anonymous visitor too while the plaza does
+// not require a login) would see the codes granted to some members only and
+// their aliases (映射), with prices. The public group keeps only the names the
+// caller may call, exactly as written: for a signed-in caller its projection
+// (the published codes open to everybody and the codes the member holds, each
+// with its aliases), for an anonymous one (userID 0) the names open to
+// everybody. It is dropped without a source, while the public group id or the
+// snapshot is not loaded, and when nothing is left (fail closed). Other groups
+// are returned as they are. groups is not modified.
 func GatexPlazaGroups(groups []service.PlazaGroup, userID int64) []service.PlazaGroup {
 	src := loadGatexModelGrantSource()
 	out := make([]service.PlazaGroup, 0, len(groups))
@@ -217,13 +224,19 @@ func GatexPlazaGroups(groups []service.PlazaGroup, userID int64) []service.Plaza
 			out = append(out, g)
 			continue
 		}
-		if src == nil || userID <= 0 {
+		if src == nil {
 			continue
 		}
 		if _, _, known := src.PublicGroup(); !known {
 			continue
 		}
-		names, ready := src.Allowlist(userID)
+		var names []string
+		var ready bool
+		if userID > 0 {
+			names, ready = src.Allowlist(userID)
+		} else {
+			names, ready = src.PublicNames()
+		}
 		if !ready {
 			continue
 		}

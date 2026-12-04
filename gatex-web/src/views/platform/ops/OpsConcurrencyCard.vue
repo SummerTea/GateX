@@ -54,7 +54,7 @@
                   <span :class="m.queued ? 'font-medium text-warning-700' : 'text-fg-muted'">{{ t('ops.conc.waiting', { n: orDash(m.queued) }) }}</span>
                 </span>
                 <span data-test="ops-conc-providers">{{ m.availability }}</span>
-                <GxTag v-if="m.pending === 'delist'" tone="warning" :title="t('ops.conc.delistingHint')" data-test="ops-conc-pending">{{ t('ops.conc.delisting') }}</GxTag>
+                <GxTag v-if="m.pendingTag" :tone="m.pendingTag.tone" :title="m.pendingTag.title" data-test="ops-conc-pending">{{ m.pendingTag.text }}</GxTag>
               </div>
               <ul v-if="isOpen(m.code)" :id="`ops-conc-providers-${m.id}`" class="ml-2 mt-2 space-y-2 border-l border-border pl-3" data-test="ops-conc-provider-list">
                 <li v-for="p in m.providers" :key="p.accountId" :class="p.kind === 'off' && !p.inflight && 'opacity-60'" data-test="ops-conc-provider">
@@ -481,7 +481,8 @@ interface ModelRow {
   id: number
   code: string
   title: string
-  pending: '' | 'publish' | 'delist'
+  /** A publication or a delist not applied yet. */
+  pendingTag: Tag | null
   /** Null: the in-flight read is missing (a model without requests is 0). */
   inflight: number | null
   queued: number | null
@@ -503,6 +504,8 @@ interface ProviderIn {
   vendor: string
   upstream: string
   kind: ProviderRow['kind']
+  /** An extra account that is a source of the model's queued version (a publication in progress). */
+  next?: boolean
   /** A source the last reconciliation dropped (not routed to by the catalog), with why when known. */
   unapplied?: { reason: ServingSource['unapplied_reason']; error: string }
 }
@@ -522,6 +525,7 @@ function providerRow(a: ProviderIn, l: LiveModel | undefined): ProviderRow {
   const name = a.name || `#${a.id}`
   let tag: Tag | null = null
   if (a.kind === 'off') tag = { tone: 'neutral', text: t('ops.conc.sourceOff'), title: t('ops.conc.sourceOffHint') }
+  else if (a.kind === 'extra' && a.next) tag = { tone: 'neutral', text: t('ops.conc.nextSource'), title: t('ops.conc.nextSourceHint') }
   else if (a.kind === 'extra') tag = { tone: 'neutral', text: t('ops.conc.extraSource'), title: t('ops.conc.extraSourceHint') }
   else if (!a.name) tag = { tone: 'danger', text: t('ops.conc.accountGone') }
   else if (a.unapplied) tag = { tone: 'warning', text: t('ops.conc.notApplied'), title: unappliedHint(a) }
@@ -544,6 +548,18 @@ function providerRow(a: ProviderIn, l: LiveModel | undefined): ProviderRow {
   }
 }
 
+/** A publication (its new version queued) or a delist not applied yet, with the last error when there is one. */
+function pendingTag(m: ServingModel): Tag | null {
+  if (!m.pending_action) return null
+  const publish = m.pending_action === 'publish'
+  const hint = t(publish ? 'ops.conc.publishingHint' : 'ops.conc.delistingHint')
+  return {
+    tone: publish && !m.last_publish_error ? 'neutral' : 'warning',
+    text: t(publish ? 'ops.conc.publishing' : 'ops.conc.delisting'),
+    title: m.last_publish_error ? t('ops.conc.pendingError', { hint, error: m.last_publish_error }) : hint
+  }
+}
+
 const sourceOf = (x: ServingSource, m: ServingModel): ProviderIn => ({
   id: x.account_id,
   name: x.account_name,
@@ -563,8 +579,10 @@ const models = computed<ModelRow[]>(() => {
     // The model's requests on an account that is not one of its sources (requests not yet on an account are 排队), if
     // upstream lists that account in this group.
     const inGroup = (id: number) => !!conc.value?.account?.[String(id)] || !!avail.value?.account?.[String(id)]
+    // A publication in progress: the queued version's new sources may take requests before it is applied; say so.
+    const next = new Set(m.pending_action === 'publish' ? m.pending_account_ids : [])
     const extra = liveOnlyAccounts(live.value, m.code, m.sources.map((x) => x.account_id)).filter((acc) => inGroup(acc.account_id)).map((acc) =>
-      providerRow({ id: acc.account_id, name: conc.value?.account?.[String(acc.account_id)]?.account_name || acc.name, vendor: '', upstream: '', kind: 'extra' }, l)
+      providerRow({ id: acc.account_id, name: conc.value?.account?.[String(acc.account_id)]?.account_name || acc.name, vendor: '', upstream: '', kind: 'extra', next: next.has(acc.account_id) }, l)
     )
     // The catalog's order (the order the sources were added), then the extra accounts, the disabled sources last.
     const providers = [...sources.filter((p) => p.kind === 'source'), ...extra, ...sources.filter((p) => p.kind === 'off')]
@@ -574,7 +592,7 @@ const models = computed<ModelRow[]>(() => {
       code: m.code,
       platform: m.platform,
       title: m.display_name && m.display_name !== m.code ? `${m.code} · ${m.display_name}` : m.code,
-      pending: m.pending_action,
+      pendingTag: pendingTag(m),
       inflight: live.value ? num(l?.counts.in_flight) : null,
       queued: live.value ? num(l?.counts.queued) : null,
       availability: avail.value ? t('ops.conc.providers', { a: on.filter((p) => p.available).length, n: on.length }) : t('ops.conc.providerCount', { n: on.length }),

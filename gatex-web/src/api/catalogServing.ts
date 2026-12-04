@@ -40,6 +40,8 @@ export interface ServingModel {
   /** Why the pending intent has not converged yet (empty: none). */
   last_publish_error: string
   sources: ServingSource[]
+  /** `publish` pending: the accounts of the queued version's enabled sources (what will serve once it is applied). */
+  pending_account_ids: number[]
 }
 
 export interface CatalogServing {
@@ -55,7 +57,8 @@ export async function getCatalogServing(signal?: AbortSignal): Promise<CatalogSe
     models: (data.models ?? []).map((m) => ({
       ...m,
       last_publish_error: m.last_publish_error ?? '',
-      sources: (m.sources ?? []).map((x) => ({ ...x, unapplied_reason: x.unapplied_reason ?? '' }))
+      sources: (m.sources ?? []).map((x) => ({ ...x, unapplied_reason: x.unapplied_reason ?? '' })),
+      pending_account_ids: m.pending_account_ids ?? []
     }))
   }
 }

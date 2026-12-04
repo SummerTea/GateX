@@ -50,6 +50,10 @@ type ServingModel struct {
 	// LastPublishError is why the pending intent did not converge yet ("" none).
 	LastPublishError string
 	Sources          []ServingSource
+	// PendingAccountIDs are the accounts of the queued version's enabled
+	// sources (PendingAction publish), in the order they were added: what the
+	// model will be served by once the publication is applied.
+	PendingAccountIDs []int64
 }
 
 // Reasons a source is not applied, as the source and its account read now
@@ -101,24 +105,32 @@ func (s *Service) Serving(ctx context.Context) (*Serving, error) {
 		}
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.code, m.platform, m.status, COALESCE(m.pending_action, ''), COALESCE(m.last_publish_error, ''), v.id, v.display_name
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.code, m.platform, m.status, COALESCE(m.pending_action, ''), COALESCE(m.last_publish_error, ''),
+  CASE WHEN m.pending_action = 'publish' THEN m.pending_version_id END, v.id, v.display_name
 FROM gatex_models m JOIN gatex_model_versions v ON v.id = m.published_version_id
 WHERE m.status = 'published' ORDER BY m.code`)
 	if err != nil {
 		return nil, fmt.Errorf("gatex catalog: serving: models: %w", err)
 	}
-	byVersion := map[int64]int{}
+	// The published versions (the sources that serve) and the queued ones (only
+	// their accounts), each to its model.
+	byVersion, byPending := map[int64]int{}, map[int64]int{}
 	var vids []int64
 	for rows.Next() {
 		var m ServingModel
 		var vid int64
-		if err := rows.Scan(&m.ID, &m.Code, &m.Platform, &m.Status, &m.PendingAction, &m.LastPublishError, &vid, &m.DisplayName); err != nil {
+		var pending sql.NullInt64
+		if err := rows.Scan(&m.ID, &m.Code, &m.Platform, &m.Status, &m.PendingAction, &m.LastPublishError, &pending, &vid, &m.DisplayName); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("gatex catalog: serving: models: %w", err)
 		}
-		m.Sources = []ServingSource{}
+		m.Sources, m.PendingAccountIDs = []ServingSource{}, []int64{}
 		byVersion[vid] = len(out.Models)
 		vids = append(vids, vid)
+		if pending.Valid {
+			byPending[pending.Int64] = len(out.Models)
+			vids = append(vids, pending.Int64)
+		}
 		out.Models = append(out.Models, m)
 	}
 	if err := firstErr(rows.Err(), rows.Close()); err != nil {
@@ -142,6 +154,12 @@ WHERE s.version_id = ANY($1) ORDER BY s.version_id, s.id`, pq.Array(vids))
 		if err := rows.Scan(&vid, &src.AccountID, &src.UpstreamModel, &src.Enabled, &src.ProviderKind, &src.VendorName); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("gatex catalog: serving: sources: %w", err)
+		}
+		if i, ok := byPending[vid]; ok {
+			if src.Enabled {
+				out.Models[i].PendingAccountIDs = append(out.Models[i].PendingAccountIDs, src.AccountID)
+			}
+			continue
 		}
 		m := &out.Models[byVersion[vid]]
 		if up, ok := applied.Accounts[accountKey(src.AccountID)].Uses[m.Code]; ok && src.Enabled && up == src.UpstreamModel {

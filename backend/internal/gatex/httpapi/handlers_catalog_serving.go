@@ -46,6 +46,9 @@ type catalogServingModelDTO struct {
 	// LastPublishError: why the pending intent has not converged yet ("" none).
 	LastPublishError string                    `json:"last_publish_error"`
 	Sources          []catalogServingSourceDTO `json:"sources"`
+	// PendingAccountIDs: the accounts of the queued version's enabled sources
+	// (pending publish; empty otherwise).
+	PendingAccountIDs []int64 `json:"pending_account_ids"`
 }
 
 type catalogServingDTO struct {
@@ -58,7 +61,8 @@ func toCatalogServing(s *catalog.Serving) catalogServingDTO {
 	out := catalogServingDTO{GroupID: s.GroupID, Models: make([]catalogServingModelDTO, 0, len(s.Models))}
 	for _, m := range s.Models {
 		dto := catalogServingModelDTO{ID: m.ID, Code: m.Code, Platform: m.Platform, DisplayName: m.DisplayName, Status: m.Status,
-			PendingAction: m.PendingAction, LastPublishError: m.LastPublishError, Sources: make([]catalogServingSourceDTO, 0, len(m.Sources))}
+			PendingAction: m.PendingAction, LastPublishError: m.LastPublishError, Sources: make([]catalogServingSourceDTO, 0, len(m.Sources)),
+			PendingAccountIDs: append([]int64{}, m.PendingAccountIDs...)}
 		for _, x := range m.Sources {
 			dto.Sources = append(dto.Sources, catalogServingSourceDTO{AccountID: x.AccountID, AccountName: x.AccountName,
 				ProviderKind: x.ProviderKind, VendorName: x.VendorName, UpstreamModel: x.UpstreamModel, Enabled: x.Enabled,

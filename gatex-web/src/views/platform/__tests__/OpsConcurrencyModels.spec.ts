@@ -200,6 +200,34 @@ describe('运维监控 并发 / 排队: platform -> group -> the public group\'s
     expect(state('deepseek-v4.1-flash-1017', 0)).toBe('最近一次对账没有用上这个来源；账号现在看没有问题，下次对账后生效。最近一次发布的错误：upstream unavailable')
   })
 
+  it('a publication in progress is said on the model, and its new version\'s source carrying requests is told apart', async () => {
+    // gpt-5's queued version adds azure-openai; the version that serves has siliconflow-pool alone.
+    await mount('/platform/ops?platform=openai&group_id=41', () => {
+      const s = mockServingSeed()
+      const gpt = s.models.find((m) => m.code === 'gpt-5')!
+      gpt.sources.splice(1, 1)
+      Object.assign(gpt, { pending_action: 'publish', pending_account_ids: [5, 6] })
+      setMockServing(s)
+    })
+    await waitFor(() => level() === '按模型')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/1 | 发布进行中')
+    const tag = () => modelRow('gpt-5')!.querySelector('[data-test=ops-conc-pending]')!
+    expect(tag().getAttribute('title')).toBe('新版本已排队等待对账；生效前仍按当前版本的来源服务，下面列的是当前版本的来源')
+    click(toggle('gpt-5'))
+    await waitFor(() => providers('gpt-5').length === 2)
+    expect(providers('gpt-5')[1]).toBe('azure-openai 新版本来源 本模型在途 1 账号并发 1 / 10 · 排队 1')
+    expect(providerEls('gpt-5')[1].querySelector('[data-test=ops-conc-provider-state]')!.getAttribute('title')).toContain('此账号是排队中新版本的来源')
+
+    // Its reconciliation failed: the tag says why.
+    const s = mockServingSeed()
+    const gpt = s.models.find((m) => m.code === 'gpt-5')!
+    Object.assign(gpt, { pending_action: 'publish', pending_account_ids: [5, 6], last_publish_error: 'upstream unavailable' })
+    setMockServing(s)
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => (tag().getAttribute('title') ?? '').includes('upstream unavailable'))
+    expect(tag().getAttribute('title')).toBe('新版本已排队等待对账；生效前仍按当前版本的来源服务，下面列的是当前版本的来源。最近一次的错误：upstream unavailable')
+  })
+
   it('a disabled source that still carries the model\'s requests is shown with them, not dimmed', async () => {
     await mount('/platform/ops?platform=openai&group_id=41', () => {
       const s = mockServingSeed()
@@ -392,7 +420,7 @@ describe('GET /gatex/admin/catalog/serving: the mock answers what the handler do
     const keys = (o: object) => Object.keys(o).sort()
     expect(keys(s)).toEqual(['group_id', 'models'])
     for (const m of s.models) {
-      expect(keys(m)).toEqual(['code', 'display_name', 'id', 'last_publish_error', 'pending_action', 'platform', 'sources', 'status'])
+      expect(keys(m)).toEqual(['code', 'display_name', 'id', 'last_publish_error', 'pending_account_ids', 'pending_action', 'platform', 'sources', 'status'])
       for (const x of m.sources) expect(keys(x)).toEqual(['account_id', 'account_name', 'applied', 'enabled', 'provider_kind', 'unapplied_reason', 'upstream_model', 'vendor_name'])
     }
     // By code, as the handler orders them.

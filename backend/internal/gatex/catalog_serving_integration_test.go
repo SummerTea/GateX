@@ -13,7 +13,7 @@ import (
 // written against these keys.
 var (
 	servingKeys       = []string{"group_id", "models"}
-	servingModelKeys  = []string{"code", "display_name", "id", "last_publish_error", "pending_action", "platform", "sources", "status"}
+	servingModelKeys  = []string{"code", "display_name", "id", "last_publish_error", "pending_account_ids", "pending_action", "platform", "sources", "status"}
 	servingSourceKeys = []string{"account_id", "account_name", "applied", "enabled", "provider_kind", "unapplied_reason", "upstream_model", "vendor_name"}
 )
 
@@ -37,6 +37,8 @@ type servingModel struct {
 	PendingAction    string          `json:"pending_action"`
 	LastPublishError string          `json:"last_publish_error"`
 	Sources          []servingSource `json:"sources"`
+	// Empty, never null: the struct compares against []int64{} below.
+	PendingAccountIDs []int64 `json:"pending_account_ids"`
 }
 
 type servingAnswer struct {
@@ -169,7 +171,7 @@ VALUES ($1,'openai','apikey',$2,'active',true) RETURNING id`, name, `{"api_key":
 	require.Equal(t, servingModel{ID: dsID, Code: "deepseek-v4.1-flash-1017", Platform: "openai", DisplayName: "DeepSeek V4.1 Flash", Status: "published", Sources: []servingSource{
 		{AccountID: deepseek, AccountName: "cs-deepseek", ProviderKind: "vendor", VendorName: "DeepSeek", UpstreamModel: "deepseek-chat", Enabled: true, Applied: true},
 		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "deepseek-ai/DeepSeek-V4.1-Flash", Enabled: true, Applied: true},
-	}}, ds)
+	}, PendingAccountIDs: []int64{}}, ds)
 	// The disabled source is there, marked, and not applied (the card counts only the enabled ones).
 	require.Equal(t, []servingSource{
 		{AccountID: glm, AccountName: "cs-glm", ProviderKind: "self_hosted", UpstreamModel: "glm-5.3", Enabled: true, Applied: true},
@@ -189,13 +191,32 @@ VALUES ($1,'openai','apikey',$2,'active',true) RETURNING id`, name, `{"api_key":
 	require.True(t, modelOf(t, got.Models, "deepseek-v4.1-flash-1017").Sources[1].Applied)
 
 	// A new draft of a published model is not what serves: the published version's sources stay until it is published.
+	// The draft keeps deepseek, drops the pool, adds the glm account (one source disabled).
 	r = k.call("PUT", fmt.Sprintf("/admin/catalog/models/%d", dsID), k.adm, map[string]any{"row_version": dsRV, "code": "deepseek-v4.1-flash-1017", "platform": "openai",
 		"display_name": "DeepSeek V4.1 Flash (new)", "billing_mode": "per_request", "prices": map[string]any{"per_request_price": 0.01},
-		"sources": []map[string]any{src(deepseek, "deepseek-chat", true)}})
+		"sources": []map[string]any{src(deepseek, "deepseek-chat", true), src(glm, "glm-ds", true), src(pool, "deepseek-ai/DeepSeek-V4.1-Flash", false)}})
 	require.Equal(t, 200, r.Status, r.raw)
 	ds = modelOf(t, k.serving().Models, "deepseek-v4.1-flash-1017")
 	require.Equal(t, "DeepSeek V4.1 Flash", ds.DisplayName)
 	require.Len(t, ds.Sources, 2)
+	require.Empty(t, ds.PendingAccountIDs)
+
+	// The draft frozen and queued (pending publish, as POST .../publish leaves it until a reconciliation applies it,
+	// and its last error): still the published version that serves, with its sources; the queued version's enabled
+	// accounts are said apart.
+	_, err = k.db.Exec(`UPDATE gatex_model_versions SET frozen_at = NOW() WHERE id = (SELECT draft_version_id FROM gatex_models WHERE id = $1)`, dsID)
+	require.NoError(t, err)
+	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'publish', pending_version_id = draft_version_id, last_publish_error = 'reconcile failed' WHERE id = $1`, dsID)
+	require.NoError(t, err)
+	ds = modelOf(t, k.serving().Models, "deepseek-v4.1-flash-1017")
+	require.Equal(t, "publish", ds.PendingAction)
+	require.Equal(t, "reconcile failed", ds.LastPublishError)
+	require.Equal(t, "DeepSeek V4.1 Flash", ds.DisplayName)
+	require.Equal(t, []servingSource{
+		{AccountID: deepseek, AccountName: "cs-deepseek", ProviderKind: "vendor", VendorName: "DeepSeek", UpstreamModel: "deepseek-chat", Enabled: true, Applied: true},
+		{AccountID: pool, AccountName: "cs-pool", ProviderKind: "vendor", VendorName: "硅基流动", UpstreamModel: "deepseek-ai/DeepSeek-V4.1-Flash", Enabled: true, Applied: true},
+	}, ds.Sources)
+	require.Equal(t, []int64{deepseek, glm}, ds.PendingAccountIDs)
 
 	// A delist not complete yet: listed, and says so, with why it has not converged.
 	_, err = k.db.Exec(`UPDATE gatex_models SET pending_action = 'delist', last_publish_error = 'upstream unavailable' WHERE id = $1`, glmID)

@@ -230,25 +230,9 @@ func GatexPlazaGroups(groups []service.PlazaGroup, userID int64) []service.Plaza
 			out = append(out, g)
 			continue
 		}
-		if src == nil {
+		allowed, ok := gatexCallerNames(src, userID)
+		if !ok {
 			continue
-		}
-		if _, _, known := src.PublicGroup(); !known {
-			continue
-		}
-		var names []string
-		var ready bool
-		if userID > 0 {
-			names, ready = src.Allowlist(userID)
-		} else {
-			names, ready = src.PublicNames()
-		}
-		if !ready {
-			continue
-		}
-		allowed := make(map[string]struct{}, len(names))
-		for _, n := range names {
-			allowed[n] = struct{}{}
 		}
 		models := make([]service.PlazaModel, 0, len(g.Models))
 		for _, m := range g.Models {
@@ -261,6 +245,77 @@ func GatexPlazaGroups(groups []service.PlazaGroup, userID int64) []service.Plaza
 		}
 		g.Models = models
 		out = append(out, g)
+	}
+	return out
+}
+
+// gatexCallerNames is the set of public-group names the caller may call,
+// exactly as written: a signed-in user's projection, or (userID 0) the names
+// open to everybody. ok=false without a source, while the public group id or
+// the snapshot is not loaded: the caller shows nothing of the public group.
+func gatexCallerNames(src GatexModelGrantSource, userID int64) (map[string]struct{}, bool) {
+	if src == nil {
+		return nil, false
+	}
+	if _, _, known := src.PublicGroup(); !known {
+		return nil, false
+	}
+	var names []string
+	var ready bool
+	if userID > 0 {
+		names, ready = src.Allowlist(userID)
+	} else {
+		names, ready = src.PublicNames()
+	}
+	if !ready {
+		return nil, false
+	}
+	allowed := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		allowed[n] = struct{}{}
+	}
+	return allowed, true
+}
+
+// GatexAvailableChannels narrows the 可用渠道 page (GET /api/v1/channels/
+// available; the one marked line in handler/available_channel_handler.go) as
+// GatexPlazaGroups narrows the plaza: upstream lists every priced name of a
+// channel with its price, so a channel bound to the public group would show
+// every signed-in user the codes granted to others and their aliases. Such a
+// channel keeps only the names of the caller's projection, exactly as written;
+// it is dropped without a source, while the public group id or the snapshot is
+// not loaded, and when nothing is left (fail closed). Other channels are
+// returned as they are. channels is not modified.
+func GatexAvailableChannels(channels []service.AvailableChannel, userID int64) []service.AvailableChannel {
+	src := loadGatexModelGrantSource()
+	out := make([]service.AvailableChannel, 0, len(channels))
+	for _, ch := range channels {
+		public := false
+		for _, g := range ch.Groups {
+			if gatexIsPublicGroup(src, &service.Group{ID: g.ID, Name: g.Name}) {
+				public = true
+				break
+			}
+		}
+		if !public {
+			out = append(out, ch)
+			continue
+		}
+		allowed, ok := gatexCallerNames(src, userID)
+		if !ok || userID <= 0 {
+			continue
+		}
+		models := make([]service.SupportedModel, 0, len(ch.SupportedModels))
+		for _, m := range ch.SupportedModels {
+			if _, ok := allowed[m.Name]; ok {
+				models = append(models, m)
+			}
+		}
+		if len(models) == 0 {
+			continue
+		}
+		ch.SupportedModels = models
+		out = append(out, ch)
 	}
 	return out
 }

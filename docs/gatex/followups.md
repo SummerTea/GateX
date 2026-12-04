@@ -493,6 +493,7 @@ gatex:
 - 异步任务（任务提交时只在准入检查一次，之后异步完成）和 WebSocket 首帧之后的会话：只在准入或每轮检查时按当时的快照判断，撤销不会中断已经受理的异步任务（评审安全 L6，本切片不修）。
 - 快照重载没有合并和去抖：密集变更时每次变更各重载一次（评审 I2，本切片不修）。
 - ~~「模型广场」：授权模型有渠道定价，而广场代码不看分组白名单，配好广场分组后它可能向所有能看到公共分组的登录用户露出授权模型的名字和价格。~~ **已修复**（映射切片，安全评审中2）：缺口确实存在，开广场后公共分组会把授权模型的编码和映射名连同价格列给所有人，`require_auth` 关闭时匿名访客也能看到。修法：`ModelPlazaHandler.Get` 加一行 GATEX-HOOK，调用 `middleware.GatexPlazaGroups`。公共分组只保留调用者能调的名字，按名字精确比较：登录用户按自己的投影（access=all 的已发布编码、自己持有的授权编码，以及它们的映射名）；匿名访客只保留 access=all 的已发布编码和指向它们的映射名。快照未加载、公共分组 id 未读到、没有数据源时，整个公共分组不列（失败即关闭）。其他分组不变。测试见 `server/middleware/gatex_plaza_groups_test.go` 和 `gatex/model_aliases_visibility_integration_test.go`。
+- **已修复**（映射切片，安全复核 S-a）：「可用渠道」页（`GET /api/v1/channels/available`，上游开关 `available_channels_enabled` 打开后）同样把公共分组渠道的全部定价名连同价格列给每个登录用户。修法同广场：`AvailableChannelHandler.List` 加一行 GATEX-HOOK，调用 `middleware.GatexAvailableChannels`。绑定公共分组的渠道只保留调用者投影里的名字（与广场共用 `gatexCallerNames`），没有数据源、快照未加载、id 未读到或过滤后为空时整条渠道不列。测试见 `server/middleware/gatex_available_channels_test.go` 和同一个集成测试。
 - 触发器写在上游 `users` 表上（仅 `UPDATE OF status, deleted_at` 与 DELETE，语句级）：上游升级若重建该表需重跑迁移。
 - 直接改库且不碰上述列的变化（例如手工改 `gatex_members.role`）不会进变更日志，只能等 30 秒无条件重载；快照不读这些列，所以不影响授权结果。
 

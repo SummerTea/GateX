@@ -69,6 +69,33 @@ func (g *grantsEnv) plaza(native int64) map[string][]string {
 	return out
 }
 
+// availableChannels is what the 可用渠道 page keeps of the public channel (its
+// priced names, bound to the public group) and of another channel, for native.
+func (g *grantsEnv) availableChannels(native int64) map[string][]string {
+	g.t.Helper()
+	gid, _, _ := g.module.Grants.PublicGroup()
+	var name string
+	require.NoError(g.t, g.db.QueryRow(`SELECT name FROM groups WHERE id = $1`, gid).Scan(&name))
+	models := []service.SupportedModel{}
+	for _, n := range g.pricedNames() {
+		models = append(models, service.SupportedModel{Name: n, Platform: "openai"})
+	}
+	in := []service.AvailableChannel{
+		{ID: 1, Name: "public", Groups: []service.AvailableGroupRef{{ID: gid, Name: name}}, SupportedModels: models},
+		{ID: 2, Name: "elsewhere", Groups: []service.AvailableGroupRef{{ID: gid + 1000, Name: "elsewhere"}}, SupportedModels: []service.SupportedModel{{Name: "secret-y"}}},
+	}
+	out := map[string][]string{}
+	for _, ch := range servermiddleware.GatexAvailableChannels(in, native) {
+		names := []string{}
+		for _, m := range ch.SupportedModels {
+			names = append(names, m.Name)
+		}
+		slices.Sort(names)
+		out[ch.Name] = names
+	}
+	return out
+}
+
 func TestOwnModelAliasesAndPlazaShowOnlyWhatTheCallerMayCall(t *testing.T) {
 	g := newGrantsEnv(t)
 	require.True(t, servermiddleware.GatexModelGrantSourceInstalled())
@@ -118,6 +145,12 @@ func TestOwnModelAliasesAndPlazaShowOnlyWhatTheCallerMayCall(t *testing.T) {
 	}
 	require.Equal(t, map[string][]string{"public": {"pub-legacy", "pub-model"}, "elsewhere": {"secret-y"}}, g.plaza(0),
 		"anonymous: the names open to everybody")
+	// The 可用渠道 page the same way (it needs a signed-in user).
+	require.Equal(t, map[string][]string{"public": {"X-Old", "pub-legacy", "pub-model", "secret-x"}, "elsewhere": {"secret-y"}}, g.availableChannels(g.bob.NativeUserID))
+	for _, native := range []int64{g.alice.NativeUserID, g.carol.NativeUserID, g.erin.NativeUserID} {
+		require.Equal(t, map[string][]string{"public": {"pub-legacy", "pub-model"}, "elsewhere": {"secret-y"}}, g.availableChannels(native))
+	}
+	require.Equal(t, map[string][]string{"elsewhere": {"secret-y"}}, g.availableChannels(0))
 
 	// Revoking takes the held model's aliases away again.
 	require.Equal(t, 200, g.revoke(g.adm, g.x, g.bob.MemberID).Status)

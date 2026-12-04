@@ -403,6 +403,12 @@ describe('backend error contract', () => {
     expect(errorMessage(err)).toBe('尝试次数过多，请稍后再试')
   })
 
+  it('409 GATEX_MODEL_ACCESS_CONFLICT names the code or alias and the other name', () => {
+    const named = { status: 409, reason: 'GATEX_MODEL_ACCESS_CONFLICT', data: { name: 'pub-model-thinking', conflict_code: 'pub-model' } }
+    expect(errorMessage(named)).toBe('编码或映射名「pub-model-thinking」与已发布的「pub-model」互为变体，白名单无法区分')
+    expect(errorMessage({ status: 409, reason: 'GATEX_MODEL_ACCESS_CONFLICT' })).toBe('这个模型的编码或映射名与另一个已发布模型的名称互为变体，白名单无法区分')
+  })
+
   it('429 from the login route limiter (rate_limiter.go abortRateLimit): no code, no reason, Retry-After', async () => {
     handlers['POST /gatex/auth/login'] = () => ({
       status: 429, headers: { 'retry-after': '42' }, data: { error: 'rate limit exceeded', message: 'Too many requests, please try again later' }

@@ -341,9 +341,11 @@ func catalogFail(c *gin.Context, err error) {
 	if errors.Is(err, catalog.ErrAccountNotProvider) {
 		data["field"], data["reason"] = "sources.account_id", "not a model provider account"
 	}
+	// A variant collision names both sides: data.name is this model's name
+	// (its code or one of its aliases), data.conflict_code the other model's.
 	var ac *catalog.AccessConflictError
 	if errors.As(err, &ac) {
-		data["conflict_code"] = ac.Other
+		data["name"], data["conflict_code"] = ac.Code, ac.Other
 	}
 	// A code that shares its price key with another code (claude-x.1, claude-x-1).
 	var ke *catalog.CodeKeyError

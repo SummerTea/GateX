@@ -10,6 +10,9 @@
  *   `pending_action` and `last_publish_error`, and 重新对账 (reconcileCatalog) completes it. Publishing a delisted
  *   model lists it again.
  * - Error data: `field` names an invalid field (`code` for a taken code), `account_id` the source an error is about.
+ *   409 GATEX_MODEL_ACCESS_CONFLICT (a variant collision) has `data.name` (this model's code or alias) and
+ *   `data.conflict_code` (the other model's name); 409 GATEX_MODEL_CODE_TAKEN by another code with one price key
+ *   (claude-x.1 / claude-x-1) has `data.conflict_code`.
  * - 映射 (aliases): an old gateway's name for a standard model (kept with its case, e.g. GLM-5.3). Calling it is
  *   calling the model (its sources, price and access); it is served only while the model is. The list mixes both
  *   kinds (`kind`). Alias errors: 409 GATEX_ALIAS_CONFLICT (`data.reason` taken | own_code | variant,

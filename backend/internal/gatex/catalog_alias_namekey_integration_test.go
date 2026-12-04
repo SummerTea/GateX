@@ -3,6 +3,7 @@
 package gatex_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,5 +68,24 @@ func TestAliasAndCodeNamesShareThePricingKey(t *testing.T) {
 	// The unique index holds the rule without the service.
 	_, err = g.db.Exec(`INSERT INTO gatex_model_aliases (alias, model_id) VALUES ('Claude-Y-2', $1)`, g.x)
 	require.ErrorContains(t, err, "gatex_model_aliases_name_key")
+	g.noDrift()
+}
+
+// A variant collision caused by an alias names the alias (data.name) and the
+// other model's name (data.conflict_code): the code alone would not tell the
+// administrator what to change. Correctness review S3.
+func TestAccessConflictNamesTheAlias(t *testing.T) {
+	g := newGrantsEnv(t)
+	// Two open models may share candidate forms.
+	b := g.publishPriced("other-open", "per_request", map[string]any{"per_request_price": 0.01})
+	r, _ := g.aliases(b, "pub-model-thinking")
+	require.Equal(t, 201, r.Status, r.raw)
+
+	d := g.catalogModel(b)
+	r = g.call("POST", fmt.Sprintf("/admin/catalog/models/%d/access", b), g.adm, map[string]any{"row_version": d["row_version"], "access": "granted"})
+	require.Equal(t, 409, r.Status, r.raw)
+	require.Equal(t, "GATEX_MODEL_ACCESS_CONFLICT", r.Reason)
+	require.JSONEq(t, `{"name":"pub-model-thinking","conflict_code":"pub-model"}`, string(r.Data))
+	require.Equal(t, "all", g.catalogModel(b)["access"])
 	g.noDrift()
 }

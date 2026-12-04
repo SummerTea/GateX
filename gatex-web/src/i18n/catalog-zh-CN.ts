@@ -19,7 +19,8 @@ export const catalogApiErrors = {
   GATEX_MODEL_NOT_PUBLISHABLE: '模型还不能发布：需要启用的来源和完整的价格',
   GATEX_MODEL_ACCOUNT_NOT_PROVIDER: '只有模型供应商的账号可以作为来源',
   GATEX_MODEL_SOURCE_NOT_IN_PROVIDER: '模型供应商的映射里没有这个编码：请先在模型供应商里添加该模型',
-  GATEX_MODEL_ACCESS_CONFLICT: '这个编码与一个已发布、可见范围不同的编码互为变体，白名单无法区分',
+  GATEX_MODEL_ACCESS_CONFLICT: '这个模型的编码或映射名与另一个已发布模型的名称互为变体，白名单无法区分',
+  GATEX_MODEL_ACCESS_CONFLICT_NAMED: '编码或映射名「{name}」与已发布的「{other}」互为变体，白名单无法区分',
   GATEX_PUBLIC_NAME_TAKEN: '上游已有同名的分组或渠道，且不是 AIStack 创建的，请先改名',
   // 映射
   GATEX_ALIAS_CONFLICT: '这个名称已被其他模型或映射使用',

@@ -464,9 +464,8 @@ export default {
       limited: '429/529',
       duration: '请求时长',
       ttft: '首 Token 延迟',
-      outputTps: '单次输出速度',
-      samples: '样本 {n}',
-      noSamples: '暂无样本'
+      output: '输出速度',
+      sampleCount: '样本'
     },
     chart: {
       throughput: '吞吐趋势',

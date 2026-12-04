@@ -254,11 +254,14 @@ describe('运维监控: the overview', () => {
     expect(text('[data-test=ops-upstream-rate]')).toBe('0.42%')
     expect(text('[data-test=ops-upstream-count]')).toBe('4')
     expect(text('[data-test=ops-limited-count]')).toBe('1')
-    expect(text('[data-test=ops-output-p50]')).toBe('61.3')
-    expect(text('[data-test=ops-output-samples]')).toBe('样本 840')
+    // 错误数 is the short label; what it leaves out is in its title
+    expect($('[data-test=ops-upstream-count]')!.previousElementSibling!.textContent).toBe('错误数')
+    expect($('[data-test=ops-upstream-count]')!.previousElementSibling!.getAttribute('title')).toBe('错误数（排除 429/529）')
+    expect(text('[data-test=ops-output-p50]')).toBe('61.3 tok/s')
+    expect(text('[data-test=ops-output-samples]')).toBe('840')
   })
 
-  it('the page reads like upstream\'s: one overview card (filters, health and rate, six figures, six system tiles), then the second and third rows', async () => {
+  it('the page reads like upstream\'s: one overview card (filters, health and rate, seven figures, six system tiles), then the second and third rows', async () => {
     await mount()
     await waitFor(() => !!$('[data-test=ops-concurrency]') && !!$('[data-test=ops-switch-trend]') && !!$('[data-test=ops-throughput-trend]'))
     const card = $('[data-test=ops-overview]')!
@@ -269,11 +272,16 @@ describe('运维监控: the overview', () => {
     expect(card.querySelector('[data-test=ops-health]')).not.toBeNull()
     expect(card.querySelector('[data-test=ops-throughput]')).not.toBeNull()
     expect(card.querySelector('[data-test=ops-spark]')).not.toBeNull()
-    // right: the six figures in upstream's order, the output speed a line of the first-token tile
-    expect([...card.querySelectorAll('[data-test=ops-cards] > section')].map((s) => s.getAttribute('data-test'))).toEqual([
-      'ops-card-requests', 'ops-card-sla', 'ops-card-errors', 'ops-card-duration', 'ops-card-ttft', 'ops-card-upstream'
+    // right: how much and what failed (four, a quarter of the row each from xl), then how fast (three, a third each);
+    // the output speed is a tile of its own, no longer a line of the first-token tile
+    const tiles = [...card.querySelectorAll('[data-test=ops-cards] > section')]
+    expect(tiles.map((s) => s.getAttribute('data-test'))).toEqual([
+      'ops-card-requests', 'ops-card-sla', 'ops-card-errors', 'ops-card-upstream', 'ops-card-duration', 'ops-card-ttft', 'ops-card-output'
     ])
-    expect($('[data-test=ops-card-ttft] [data-test=ops-card-output-tps]')).not.toBeNull()
+    expect($('[data-test=ops-cards]')!.className).toContain('xl:grid-cols-12')
+    expect(tiles.map((s) => s.className.match(/xl:col-span-\d+/)?.[0])).toEqual([...Array(4).fill('xl:col-span-3'), ...Array(3).fill('xl:col-span-4')])
+    expect($('[data-test=ops-card-ttft] [data-test^=ops-output]')).toBeNull()
+    expect($('[data-test=ops-card-ttft]')!.textContent).not.toContain('tok/s')
     // bottom: the six system tiles
     expect([...card.querySelectorAll('[data-test=ops-system] > section')].map((s) => s.getAttribute('data-test'))).toEqual(['ops-sys-cpu', 'ops-sys-memory', 'ops-sys-db', 'ops-sys-redis', 'ops-sys-goroutines', 'ops-sys-jobs'])
     // the diagnosis list is nowhere in the document until the info mark is opened

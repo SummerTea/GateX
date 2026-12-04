@@ -154,3 +154,50 @@ func GatexProjectGroup(g *service.Group, userID int64) *service.Group {
 	out, _ := gatexProjectGroup(src, g, userID)
 	return out
 }
+
+// GatexPlazaGroups narrows the model plaza (GET /model-plaza; the one marked
+// line in handler/model_plaza_handler.go) to what the caller may call. Upstream
+// lists every priced name of a group's channels, so on the public group a
+// member would see the codes granted to others and their aliases (映射). The
+// public group keeps only the names of the caller's projection, exactly as
+// written: the published codes open to everybody and the codes the member
+// holds, each with its aliases. It is dropped for an anonymous caller (userID
+// 0), without a source, while the public group id or the snapshot is not
+// loaded, and when nothing is left (fail closed). Other groups are returned as
+// they are. groups is not modified.
+func GatexPlazaGroups(groups []service.PlazaGroup, userID int64) []service.PlazaGroup {
+	src := loadGatexModelGrantSource()
+	out := make([]service.PlazaGroup, 0, len(groups))
+	for _, g := range groups {
+		if !gatexIsPublicGroup(src, &service.Group{ID: g.ID, Name: g.Name}) {
+			out = append(out, g)
+			continue
+		}
+		if src == nil || userID <= 0 {
+			continue
+		}
+		if _, _, known := src.PublicGroup(); !known {
+			continue
+		}
+		names, ready := src.Allowlist(userID)
+		if !ready {
+			continue
+		}
+		allowed := make(map[string]struct{}, len(names))
+		for _, n := range names {
+			allowed[n] = struct{}{}
+		}
+		models := make([]service.PlazaModel, 0, len(g.Models))
+		for _, m := range g.Models {
+			if _, ok := allowed[m.Name]; ok {
+				models = append(models, m)
+			}
+		}
+		if len(models) == 0 {
+			continue
+		}
+		g.Models = models
+		out = append(out, g)
+	}
+	return out
+}

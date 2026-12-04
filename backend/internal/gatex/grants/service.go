@@ -127,6 +127,31 @@ func (s *Service) CanonicalModel(name string) string {
 	return name
 }
 
+// AliasOf is an alias (映射) a user may call and the code of its standard model.
+type AliasOf struct {
+	Alias string `json:"alias"`
+	Model string `json:"model"`
+}
+
+// OwnAliases returns the aliases userID may call through the public group,
+// with their codes, in the order of the user's projection: exactly the aliases
+// of the published codes open to everybody and of the codes the member holds
+// (a granted model's aliases are nobody else's to see). ready=false while no
+// snapshot is loaded.
+func (s *Service) OwnAliases(userID int64) ([]AliasOf, bool) {
+	snap := s.snap.Load()
+	if snap == nil {
+		return nil, false
+	}
+	out := []AliasOf{}
+	for _, name := range snap.allowlist(userID) {
+		if code, ok := snap.aliases[name]; ok {
+			out = append(out, AliasOf{Alias: name, Model: code})
+		}
+	}
+	return out, true
+}
+
 // Ready reports whether a snapshot is loaded.
 func (s *Service) Ready() bool { return s.snap.Load() != nil }
 

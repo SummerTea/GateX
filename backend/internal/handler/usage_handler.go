@@ -209,7 +209,7 @@ func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) 
 			APIKeyID:           apiKeyID,
 			GroupID:            groupID,
 			Model:              strings.TrimSpace(c.Query("model")),
-			ModelFilterSource:  usagestats.ModelSourceRequested,
+			ModelFilterSource:  usagestats.ModelSourceGatexAnyName, // GATEX-HOOK: a standard model's filter also finds its alias calls
 			RequestType:        requestType,
 			Stream:             stream,
 			NativeCompactionV2: nativeCompactionV2,

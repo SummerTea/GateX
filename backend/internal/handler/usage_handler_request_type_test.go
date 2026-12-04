@@ -169,7 +169,8 @@ func TestUserUsageListAdvancedFilters(t *testing.T) {
 	require.Equal(t, int64(42), repo.listFilters.UserID)
 	require.Equal(t, int64(7), repo.listFilters.GroupID)
 	require.Equal(t, "gpt-5", repo.listFilters.Model)
-	require.Equal(t, usagestats.ModelSourceRequested, repo.listFilters.ModelFilterSource)
+	// GateX: the user's own filters match a standard model's alias calls too (hook in usage_handler.go).
+	require.Equal(t, usagestats.ModelSourceGatexAnyName, repo.listFilters.ModelFilterSource)
 	require.NotNil(t, repo.listFilters.BillingType)
 	require.Equal(t, int8(1), *repo.listFilters.BillingType)
 	require.Equal(t, "image", repo.listFilters.BillingMode)
@@ -283,7 +284,7 @@ func TestUserUsageStatsUsesScopedFilters(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, int64(42), repo.statsFilters.UserID)
 	require.Equal(t, int64(9), repo.statsFilters.GroupID)
-	require.Equal(t, usagestats.ModelSourceRequested, repo.statsFilters.ModelFilterSource)
+	require.Equal(t, usagestats.ModelSourceGatexAnyName, repo.statsFilters.ModelFilterSource) // GateX hook, as above
 	require.NotNil(t, repo.statsFilters.RequestType)
 	require.Equal(t, int16(service.RequestTypeSync), *repo.statsFilters.RequestType)
 	require.Equal(t, "token", repo.statsFilters.BillingMode)

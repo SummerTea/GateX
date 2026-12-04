@@ -463,6 +463,12 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/pkg/apicompat/types.go":                            1,
 		"internal/pkg/apicompat/chatcompletions_responses_bridge.go": 1,
 		"internal/pkg/apicompat/responses_to_chatcompletions.go":     1,
+		// Catalog aliases (映射): the user's own usage filter finds a standard model's alias calls
+		// (usagestats.ModelSourceGatexAnyName; predicate in repository/gatex_usage_model_filter.go),
+		// and the model plaza lists the public group's models through the member's grants projection.
+		"internal/handler/usage_handler.go":       1,
+		"internal/repository/usage_log_repo.go":   2,
+		"internal/handler/model_plaza_handler.go": 1,
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {

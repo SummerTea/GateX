@@ -158,11 +158,22 @@ const markerMessageChars = 300
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// markerSQL is the SQL expression of a row's marker (ops_error_logs e), its word
-// lists as parameters numbered from after args.
-func markerSQL(args []any) (string, []any) {
+// markerUnusedSQL holds for a row whose class has no reason (recovered) or a
+// fixed one (stream_blocked): classOf's first two status < 400 cases. Its
+// messages are not searched.
+const markerUnusedSQL = `COALESCE(e.status_code, 0) < 400 AND (
+    (COALESCE(e.error_owner, '') = 'provider' AND NOT e.is_business_limited AND ` + recoveredSQL + `)
+    OR (e.error_type = 'cyber_policy' AND NOT (COALESCE(e.error_owner, '') = 'provider' AND NOT e.is_business_limited)))`
+
+// markerSQL is the SQL of a row's marker (ops_error_logs e): a FROM item to
+// follow the table, and the marker's expression; the word lists are
+// parameters numbered from after args. The FROM item lower-cases the start of
+// the messages once a row (OFFSET 0 keeps the planner from copying that
+// expression into every WHEN), null for a row of markerUnusedSQL.
+func markerSQL(args []any) (from, expr string, _ []any) {
 	n := strconv.Itoa(markerMessageChars)
-	msg := `LOWER(LEFT(COALESCE(e.error_message, ''), ` + n + `) || ' ' || LEFT(COALESCE(e.upstream_error_message, ''), ` + n + `))`
+	from = `CROSS JOIN LATERAL (SELECT CASE WHEN ` + markerUnusedSQL + ` THEN NULL
+    ELSE LOWER(LEFT(COALESCE(e.error_message, ''), ` + n + `) || ' ' || LEFT(COALESCE(e.upstream_error_message, ''), ` + n + `)) END AS text OFFSET 0) mk`
 	var b strings.Builder
 	b.WriteString("CASE")
 	for _, m := range errorMarkers {
@@ -171,10 +182,10 @@ func markerSQL(args []any) (string, []any) {
 			patterns[i] = "%" + likeEscaper.Replace(w) + "%"
 		}
 		args = append(args, pq.Array(patterns))
-		b.WriteString(" WHEN " + msg + " LIKE ANY ($" + strconv.Itoa(len(args)) + "::text[]) THEN '" + m.key + "'")
+		b.WriteString(" WHEN mk.text LIKE ANY ($" + strconv.Itoa(len(args)) + "::text[]) THEN '" + m.key + "'")
 	}
 	b.WriteString(" ELSE '' END")
-	return b.String(), args
+	return from, b.String(), args
 }
 
 // errorSignature is what the summary query groups the rows by.

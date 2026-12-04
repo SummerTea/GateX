@@ -226,10 +226,46 @@ func TestMarkersOfRealMessages(t *testing.T) {
 	}
 }
 
+// markerUnused is markerUnusedSQL in Go.
+func markerUnused(s errorSignature) bool {
+	upstreamRow := s.Owner == "provider" && !s.Limited
+	return s.Status < 400 && ((upstreamRow && s.Recovered) || (s.Type == "cyber_policy" && !upstreamRow))
+}
+
+// The rows whose messages the query does not search are those of the classes
+// without a reason or with a fixed one: their words change nothing.
+func TestMarkerUnusedRows(t *testing.T) {
+	for _, status := range []int{0, 200, 400, 502} {
+		for _, owner := range []string{"", "client", "platform", "provider"} {
+			for _, limited := range []bool{false, true} {
+				for _, typ := range []string{"upstream_error", "cyber_policy", "rate_limit_error"} {
+					for _, recovered := range []bool{false, true} {
+						s := errorSignature{Status: status, Code: status, Phase: "upstream", Type: typ, Owner: owner, Limited: limited, Recovered: recovered}
+						class, reason := classify(s)
+						name := fmt.Sprintf("%+v", s)
+						require.Equal(t, class == classRecovered || class == ClassStreamBlocked, markerUnused(s), name)
+						if !markerUnused(s) {
+							continue
+						}
+						for _, m := range errorMarkers {
+							s.Marker = m.key
+							c, r := classify(s)
+							require.Equal(t, [2]string{class, reason}, [2]string{c, r}, name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestMarkerSQL(t *testing.T) {
-	expr, args := markerSQL([]any{"a", "b"})
+	from, expr, args := markerSQL([]any{"a", "b"})
 	require.Len(t, args, 2+len(errorMarkers))
-	require.True(t, strings.HasPrefix(expr, "CASE WHEN "))
+	require.True(t, strings.HasPrefix(from, "CROSS JOIN LATERAL ("))
+	require.Contains(t, from, "OFFSET 0) mk")
+	require.Contains(t, from, markerUnusedSQL)
+	require.True(t, strings.HasPrefix(expr, "CASE WHEN mk.text LIKE ANY "))
 	require.Contains(t, expr, "LIKE ANY ($3::text[]) THEN '"+errorMarkers[0].key+"'")
 	require.Contains(t, expr, " ELSE '' END")
 	// LIKE wildcards in a word are literal

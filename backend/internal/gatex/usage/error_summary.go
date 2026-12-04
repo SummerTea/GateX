@@ -197,7 +197,7 @@ func (s *Service) ErrorSummary(ctx context.Context, start, end time.Time, granul
 
 // errorSummaryQuery groups the window's rows by bucket and errorSignature.
 func errorSummaryQuery(format string, start, end time.Time, f ErrorSummaryFilter) (string, []any) {
-	marker, args := markerSQL([]any{start, end})
+	markerFrom, marker, args := markerSQL([]any{start, end})
 	var cond strings.Builder
 	add := func(expr string, v any) {
 		args = append(args, v)
@@ -218,6 +218,7 @@ func errorSummaryQuery(format string, start, end time.Time, f ErrorSummaryFilter
        ` + marker + `, ` + recoveredSQL + `, ` + noUpstreamCodeSQL + `,
        COUNT(*)
 FROM ops_error_logs e
+` + markerFrom + `
 WHERE e.created_at >= $1 AND e.created_at < $2 AND NOT e.is_count_tokens` + cond.String() + `
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`, args
 }

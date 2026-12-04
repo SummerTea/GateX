@@ -71,6 +71,12 @@ func GranularitiesForTest() []string {
 	return keys
 }
 
+// ErrorSummaryQueryForTest is the error summary's query of a granularity, with
+// its arguments, for plan checks.
+func ErrorSummaryQueryForTest(granularity string, start, end time.Time, f ErrorSummaryFilter) (string, []any) {
+	return errorSummaryQuery(bucketFormat[granularity], start, end, f)
+}
+
 // StreamFailedUpstreamForTest is the provider part of the summary's
 // stream_failed, for the comparison with upstream's overview.
 func StreamFailedUpstreamForTest(r *ErrorSummaryResult) RecoveredCounts {

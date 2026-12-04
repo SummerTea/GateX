@@ -201,17 +201,28 @@ func (c *guardCounters) add(v guardVerdict) {
 // sourceFile 是一个数据源里的一个词表文件。
 type sourceFile struct {
 	// Path 是相对数据源仓库根目录的路径，统一用 / 分隔。
-	Path      string
-	Category  string
-	DataLevel int16
-	Priority  int16
-	Action    string
-	Keep      keepMode
+	Path     string
+	Category string
+	Priority int16
+	Action   string
+	Keep     keepMode
 	// Column 非空表示按 CSV 解析，取该列的值作为词条。
 	Column string
 	// Embedded 非空表示词条内嵌在 Go 源码里（自建清单），不从磁盘读。
 	// 这类数据源没有上游仓库，因此 sourceSpec.Dir 为空、commit 记为 n/a。
 	Embedded []string
+}
+
+// DataLevel 返回该文件的密级，恒为 1。
+//
+// 内容合规词表不参与企业定密：密级是「本企业数据出网有多严重」的度量，辱骂词、
+// 普通人名、注入标记都不是企业数据。数据定密类（pii/secret/classified/infra/
+// general 及客户自定义业务分类）不走这条路径，各自密级由规则本身决定。
+//
+// 这里直接返回常量而不是从分类派生：全部 9 个内容合规分类都是 1，派生链只会
+// 多出一层可以写错的地方。
+func (f sourceFile) DataLevel() int16 {
+	return 1
 }
 
 // sourceSpec 是一个上游仓库。
@@ -301,48 +312,48 @@ var excludedSources = []manifestExcluded{
 // standardFiles 是 standard profile 的数据源文件。
 var standardFiles = map[string][]sourceFile{
 	"konsheng": {
-		{Path: "Vocabulary/政治类型.txt", Category: "content_politics", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/反动词库.txt", Category: "content_politics", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/暴恐词库.txt", Category: "content_violence", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/涉枪涉爆.txt", Category: "content_violence", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/色情词库.txt", Category: "content_porn", DataLevel: 4, Priority: 20, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/色情类型.txt", Category: "content_porn", DataLevel: 4, Priority: 20, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/非法网址.txt", Category: "content_illegal", DataLevel: 5, Priority: 10, Action: "block", Keep: keepDomain},
+		{Path: "Vocabulary/政治类型.txt", Category: "content_politics", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/反动词库.txt", Category: "content_politics", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/暴恐词库.txt", Category: "content_violence", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/涉枪涉爆.txt", Category: "content_violence", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/色情词库.txt", Category: "content_porn", Priority: 20, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/色情类型.txt", Category: "content_porn", Priority: 20, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/非法网址.txt", Category: "content_illegal", Priority: 10, Action: "block", Keep: keepDomain},
 	},
 	"ldnoobw": {
-		{Path: "data/en.txt", Category: "content_abuse_en", DataLevel: 3, Priority: 30, Action: "warn", Keep: keepASCIIMin5},
+		{Path: "data/en.txt", Category: "content_abuse_en", Priority: 30, Action: "warn", Keep: keepASCIIMin5},
 	},
 	"coffee": {
-		{Path: "data/en.txt", Category: "content_abuse_en", DataLevel: 3, Priority: 30, Action: "warn", Keep: keepASCIIMin5},
+		{Path: "data/en.txt", Category: "content_abuse_en", Priority: 30, Action: "warn", Keep: keepASCIIMin5},
 	},
 	"gatex-pi": {
-		{Path: "prompt_injection.go", Category: "prompt_injection", DataLevel: 5, Priority: 5, Action: "block", Keep: keepPhrase, Embedded: promptInjectionPhrases},
+		{Path: "prompt_injection.go", Category: "prompt_injection", Priority: 5, Action: "block", Keep: keepPhrase, Embedded: promptInjectionPhrases},
 	},
 }
 
 // strictExtraFiles 是 strict profile 在 standard 之上追加的数据源文件。
 var strictExtraFiles = map[string][]sourceFile{
 	"houbb": {
-		{Path: "src/main/resources/sensitive_word_dict.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "src/main/resources/sensitive_word_dict.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
 	},
 	"toolgood": {
-		{Path: "csharp/ToolGood.Words.Test/_Illegal/IllegalKeywords.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "csharp/ToolGood.Words.Test/_Illegal/IllegalKeywords.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
 	},
 	"ldnoobw": {
-		{Path: "data/zh.txt", Category: "content_abuse", DataLevel: 3, Priority: 30, Action: "warn", Keep: keepCJK},
+		{Path: "data/zh.txt", Category: "content_abuse", Priority: 30, Action: "warn", Keep: keepCJK},
 	},
 	"konsheng": {
-		{Path: "Vocabulary/广告类型.txt", Category: "content_ad", DataLevel: 3, Priority: 30, Action: "warn", Keep: keepCJK},
-		{Path: "Vocabulary/其他词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/民生词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/补充词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/COVID-19词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/贪腐词库.txt", Category: "content_politics", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/新思想启蒙.txt", Category: "content_politics", DataLevel: 5, Priority: 10, Action: "block", Keep: keepCJK},
-		{Path: "Vocabulary/网易前端过滤敏感词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/零时-Tencent.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/微信输入法/微信输入法内置词库26.11.7.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
-		{Path: "Vocabulary/GFW补充词库.txt", Category: "content_other", DataLevel: 3, Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/广告类型.txt", Category: "content_ad", Priority: 30, Action: "warn", Keep: keepCJK},
+		{Path: "Vocabulary/其他词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/民生词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/补充词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/COVID-19词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/贪腐词库.txt", Category: "content_politics", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/新思想启蒙.txt", Category: "content_politics", Priority: 10, Action: "block", Keep: keepCJK},
+		{Path: "Vocabulary/网易前端过滤敏感词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/零时-Tencent.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/微信输入法/微信输入法内置词库26.11.7.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
+		{Path: "Vocabulary/GFW补充词库.txt", Category: "content_other", Priority: 30, Action: "mask", Keep: keepCJK},
 	},
 }
 

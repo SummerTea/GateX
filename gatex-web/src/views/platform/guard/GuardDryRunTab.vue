@@ -177,7 +177,13 @@
               <GxTag :tone="actionTone(row.action)">{{ t(`guard.enums.action.${row.action}`) }}</GxTag>
             </template>
             <template #cell-level="{ row }">
-              <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+              <!-- 单条规则的密级：内容合规类不参与定密，显示 —；演练结论的密级照常显示 -->
+              <span
+                v-if="isContentModerationCategory(row.category)"
+                :title="t('guard.common.levelNotApplicable')"
+                data-test="guard-dry-run-hit-level"
+              >{{ t('guard.common.none') }}</span>
+              <span v-else :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)" data-test="guard-dry-run-hit-level">{{ t('guard.common.level', { level: row.data_level }) }}</span>
             </template>
             <template #cell-range="{ row }">
               <span class="tabular-nums">{{ row.offset }} + {{ row.length }}</span>
@@ -203,6 +209,7 @@ import {
   MAX_DRY_RUN_ATTACHMENTS,
   MAX_DRY_RUN_TEXT,
   dryRun,
+  isContentModerationCategory,
   type Action,
   type GuardAttachmentMeta,
   type GuardDryRunResult

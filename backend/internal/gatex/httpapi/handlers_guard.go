@@ -45,6 +45,9 @@ type GuardAdmin interface {
 	DeleteRule(ctx context.Context, id int64) error
 	BatchDeleteRules(ctx context.Context, ids []int64) (int64, error)
 	BatchImportRules(ctx context.Context, actorUserID int64, items []guard.RuleInput) (guard.BatchResult, error)
+	// SetCategoryEnabled flips the draft enabled flag of every rule in one
+	// category and reports how many rows moved.
+	SetCategoryEnabled(ctx context.Context, actorUserID int64, category string, enabled bool) (int64, error)
 	PublishSnapshot(ctx context.Context, actorUserID int64, note string) (guard.SnapshotRecord, error)
 	ListSnapshots(ctx context.Context, page guard.Page) ([]guard.SnapshotRecord, int, error)
 	ListKeyPolicies(ctx context.Context, page guard.Page) ([]guard.KeyPolicy, int, error)
@@ -471,6 +474,46 @@ func (a *API) deleteGuardRule(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{"deleted": true})
+}
+
+// guardRuleCategoryStatusReq is the body of PUT /guard/rules/category-status.
+// enabled is a pointer so a missing field is refused instead of read as false:
+// "no enabled" and "disable" must not be the same request.
+type guardRuleCategoryStatusReq struct {
+	Category string `json:"category"`
+	Enabled  *bool  `json:"enabled"`
+}
+
+// guardRuleCategoryStatusDTO is the answer: what moved, and how many rows.
+type guardRuleCategoryStatusDTO struct {
+	Category string `json:"category"`
+	Enabled  bool   `json:"enabled"`
+	Updated  int64  `json:"updated"`
+}
+
+// setGuardRuleCategoryStatus flips the draft enabled flag of a whole keyword
+// category in one statement. It publishes no snapshot: publication stays its own
+// explicit action, so a category switch never reaches production by itself.
+func (a *API) setGuardRuleCategoryStatus(c *gin.Context) {
+	var req guardRuleCategoryStatusReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	category := strings.TrimSpace(req.Category)
+	if category == "" {
+		failGuard(c, fmt.Errorf("%w: category is required", guard.ErrInvalidInput))
+		return
+	}
+	if req.Enabled == nil {
+		failGuard(c, fmt.Errorf("%w: enabled is required", guard.ErrInvalidInput))
+		return
+	}
+	n, err := a.d.Guard.SetCategoryEnabled(c.Request.Context(), guardActor(c), category, *req.Enabled)
+	if err != nil {
+		failGuard(c, err)
+		return
+	}
+	response.Success(c, guardRuleCategoryStatusDTO{Category: category, Enabled: *req.Enabled, Updated: n})
 }
 
 type guardBatchDeleteReq struct {
@@ -1637,9 +1680,10 @@ func (a *API) getGuardRuntime(c *gin.Context) {
 	response.Success(c, a.d.Guard.RuntimeStatus())
 }
 
-// registerGuard mounts the guard's admin surface. /guard/rules/summary and the
-// two batch routes are registered before /guard/rules/:id so gin does not read
-// "summary" or "batch-delete" as an id.
+// registerGuard mounts the guard's admin surface. /guard/rules/summary,
+// /guard/rules/category-status and the two batch routes are registered before
+// /guard/rules/:id so gin does not read "summary", "category-status" or
+// "batch-delete" as an id.
 func (a *API) registerGuard(ad *gin.RouterGroup) {
 	if a.d.Guard == nil {
 		return
@@ -1653,6 +1697,7 @@ func (a *API) registerGuard(ad *gin.RouterGroup) {
 	ad.POST("/guard/rules", a.createGuardRule)
 	ad.POST("/guard/rules/batch-delete", a.batchDeleteGuardRules)
 	ad.POST("/guard/rules/batch-import", a.batchImportGuardRules)
+	ad.PUT("/guard/rules/category-status", a.setGuardRuleCategoryStatus)
 	ad.GET("/guard/rules/:id", a.getGuardRule)
 	ad.PUT("/guard/rules/:id", a.updateGuardRule)
 	ad.DELETE("/guard/rules/:id", a.deleteGuardRule)

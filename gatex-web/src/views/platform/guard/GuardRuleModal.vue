@@ -145,6 +145,12 @@
           />
         </div>
 
+        <!-- 内容合规类不参与定密：密级下拉的位置换成一句说明，提交时 data_level 固定 1 -->
+        <div v-else-if="contentModeration && !whitelist" class="md:col-span-2" data-test="guard-rule-content-level-hint">
+          <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
+          <p class="gx-form-help">{{ t('guard.ruleForm.contentLevelHint') }}</p>
+        </div>
+
         <GxInput
           v-if="showPriority"
           v-model="form.priority"
@@ -192,6 +198,7 @@ import {
   MATCH_MODES,
   RULE_TYPES,
   createRule,
+  isContentModerationCategory,
   updateRule,
   type Action,
   type GuardRule,
@@ -261,8 +268,14 @@ const showMask = computed(() => form.action === 'mask')
 /** 内置识别器没有内容（pattern 恒为空），匹配方式也不参与它的判定。 */
 const showPattern = computed(() => !builtin.value)
 const showMatchMode = computed(() => !builtin.value)
+/**
+ * 内容合规类分类（`content_*` / `prompt_injection`）不参与 L1–L7 定密。
+ * 分类是自由文本输入 + 快捷按钮，所以这里必须是 computed：`form.category` 一变，
+ * `showLevel` 与提交时的固定值都跟着变，不需要额外的 watch。
+ */
+const contentModeration = computed(() => isContentModerationCategory(form.category.trim()))
 /** 白名单只表达「放行」，密级与优先级对它没有意义，提交时固定为 1 / 100。 */
-const showLevel = computed(() => !whitelist.value)
+const showLevel = computed(() => !whitelist.value && !contentModeration.value)
 const showPriority = computed(() => !whitelist.value)
 
 /** 新建时只能选可创建的类型；内置规则由迁移预置。 */
@@ -382,8 +395,9 @@ function buildInput(): GuardRuleInput {
     action: whitelist.value ? 'allow' : form.action,
     mask_style: form.mask_style,
     mask_replacement: form.mask_replacement,
-    // 白名单的密级与优先级在表单里是隐藏的，提交时钉死，避免沿用上一次编辑的残留值
-    data_level: whitelist.value ? 1 : toLevel(form.data_level),
+    // 白名单的密级与优先级在表单里是隐藏的，提交时钉死，避免沿用上一次编辑的残留值；
+    // 内容合规类同理：不参与定密，data_level 恒为 1，不读隐藏字段的残留值。
+    data_level: whitelist.value || contentModeration.value ? 1 : toLevel(form.data_level),
     priority: whitelist.value ? 100 : toPriority(form.priority),
     enabled: form.enabled,
     remark: form.remark

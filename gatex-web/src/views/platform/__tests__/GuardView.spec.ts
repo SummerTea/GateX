@@ -14,6 +14,8 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { useToast } from '@/components/base'
 import { $, $$, cleanup, mountReal } from '@/components/base/__tests__/real'
 import {
+  batchImportRules,
+  createRule,
   dryRun,
   getAccountCompliance,
   getEvent,
@@ -30,6 +32,7 @@ import {
   revealGuardEvent,
   updatePolicy,
   updateRule,
+  updateRuleCategoryStatus,
   type GuardAPIKeySummary,
   type GuardAuditHit,
   type GuardCallBody,
@@ -63,6 +66,7 @@ vi.mock('@/api/guard', async (importOriginal) => {
     deleteRule: vi.fn(),
     batchDeleteRules: vi.fn(),
     batchImportRules: vi.fn(),
+    updateRuleCategoryStatus: vi.fn(),
     listSnapshots: vi.fn(),
     listKeyPolicies: vi.fn(),
     upsertKeyPolicy: vi.fn(),
@@ -97,6 +101,9 @@ const updatePolicyMock = vi.mocked(updatePolicy)
 const listRulesMock = vi.mocked(listRules)
 const summaryMock = vi.mocked(getRulesSummary)
 const updateRuleMock = vi.mocked(updateRule)
+const createRuleMock = vi.mocked(createRule)
+const batchImportRulesMock = vi.mocked(batchImportRules)
+const updateRuleCategoryStatusMock = vi.mocked(updateRuleCategoryStatus)
 const listSnapshotsMock = vi.mocked(listSnapshots)
 const listKeyPoliciesMock = vi.mocked(listKeyPolicies)
 const listEventsMock = vi.mocked(listEvents)
@@ -272,7 +279,8 @@ const summary = {
   },
   keyword_categories: [
     { category: 'content_illegal', total: 14590, enabled: 14590 },
-    { category: 'content_abuse_en', total: 10006, enabled: 10006 }
+    { category: 'content_abuse_en', total: 10006, enabled: 10006 },
+    { category: 'content_politics', total: 320, enabled: 320 }
   ]
 }
 
@@ -331,6 +339,14 @@ async function clickOption(label: string): Promise<void> {
   await flushPromises()
 }
 
+/** 点确认弹窗页脚里指定文案的按钮（GxConfirmDialog 没有 data-test，按文案找）。 */
+async function clickDialogFooter(label: string): Promise<void> {
+  const btn = $$('.modal-content .modal-footer button').find((el) => el.textContent?.trim() === label)
+  if (!btn) throw new Error(`未找到弹窗页脚按钮：${label}`)
+  btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  await flushPromises()
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
@@ -341,6 +357,9 @@ beforeEach(() => {
   listRulesMock.mockResolvedValue(emptyPage)
   summaryMock.mockResolvedValue(summary)
   updateRuleMock.mockResolvedValue(ruleOf())
+  createRuleMock.mockResolvedValue(ruleOf())
+  batchImportRulesMock.mockResolvedValue({ inserted: 1, updated: 0, total: 1 })
+  updateRuleCategoryStatusMock.mockResolvedValue({ category: 'content_politics', enabled: false, updated: 320 })
   listSnapshotsMock.mockResolvedValue(emptyPage)
   listKeyPoliciesMock.mockResolvedValue(emptyPage)
   listEventsMock.mockResolvedValue(eventPage([]))
@@ -618,6 +637,189 @@ describe('GuardView: 规则页分段与计数', () => {
   })
 })
 
+describe('GuardView: 内容合规词表与密级解耦', () => {
+  it('内容合规分类的规则行密级列显示 —，pii 行仍显示 L5', async () => {
+    listRulesMock.mockResolvedValue(
+      onePage([
+        ruleOf({ id: 1, category: 'content_politics', data_level: 1, pattern: '某词' }),
+        ruleOf({ id: 2, category: 'pii', data_level: 5, pattern: '手机号' })
+      ])
+    )
+    const { w } = await mountGuard('/platform/guard?tab=rules')
+    await pickSegment(w, 'keyword')
+    await waitFor(() => $$('[data-test=guard-rules-level]').length === 2)
+
+    const cells = $$('[data-test=guard-rules-level]')
+    expect(cells.map((el) => el.textContent?.trim())).toEqual(['—', 'L5'])
+    expect(cells[0].getAttribute('title')).toBe('内容合规规则不参与数据密级评定')
+    // 数据定密类的 title 仍是密级的中文说明
+    expect(cells[1].getAttribute('title')).toContain('L5 · 高敏')
+  })
+
+  it('选中「涉政敏感」分类卡后出现「停用本分类」，确认后调 updateRuleCategoryStatus 并提示需发布', async () => {
+    const { w } = await mountGuard('/platform/guard?tab=rules')
+    await pickSegment(w, 'keyword')
+    await waitFor(() => w.find('[data-test=guard-rules-category-content_politics]').exists())
+    await w.find('[data-test=guard-rules-category-content_politics]').trigger('click')
+
+    // 该分类 320 条全部启用 → 按钮是「停用本分类」
+    await waitFor(() => w.find('[data-test=guard-rules-category-toggle]').exists())
+    const toggle = w.find('[data-test=guard-rules-category-toggle]')
+    expect(toggle.text()).toBe('停用本分类')
+
+    await toggle.trigger('click')
+    await waitFor(() => !!$('.modal-content'))
+    const dialogText = $('.modal-content')!.textContent ?? ''
+    expect(dialogText).toContain('只影响草稿')
+    expect(dialogText).toContain('发布生效')
+
+    await clickDialogFooter('停用本分类')
+    await waitFor(() => updateRuleCategoryStatusMock.mock.calls.length === 1)
+    expect(updateRuleCategoryStatusMock).toHaveBeenCalledWith('content_politics', false)
+
+    await waitFor(() => useToast().toasts.value.some((item) => item.message.includes('已停用')))
+    const messages = useToast().toasts.value.map((item) => item.message).join(' ')
+    expect(messages).toContain('320')
+    expect(messages).toContain('发布生效')
+    // 列表与统计卡都重读
+    await waitFor(() => summaryMock.mock.calls.length >= 2)
+  })
+
+  it('规则弹窗选内容合规分类时密级下拉消失、出现提示，提交的 data_level 为 1', async () => {
+    const { w } = await mountGuard('/platform/guard?tab=rules')
+    await waitFor(() => w.find('[data-test=guard-rules-create]').exists())
+    await w.find('[data-test=guard-rules-create]').trigger('click')
+    await waitFor(() => !!$('[data-test=guard-rule-modal]'))
+
+    // 默认分类 general：密级下拉在，提示不在
+    expect($('[data-test=guard-rule-data-level]')).not.toBeNull()
+    expect($('[data-test=guard-rule-content-level-hint]')).toBeNull()
+
+    await clickEl('[data-test=guard-rule-category-content_politics]')
+    await waitFor(() => $('[data-test=guard-rule-data-level]') === null)
+    expect($('[data-test=guard-rule-content-level-hint]')!.textContent).toContain('不参与 L1–L7 数据密级评定')
+
+    await typeInto('[data-test=guard-rule-name]', '涉政敏感词')
+    await typeInto('[data-test=guard-rule-pattern] textarea', '某词')
+    await clickEl('[data-test=guard-rule-save]')
+
+    await waitFor(() => createRuleMock.mock.calls.length === 1)
+    expect(createRuleMock.mock.calls[0][0].category).toBe('content_politics')
+    expect(createRuleMock.mock.calls[0][0].data_level).toBe(1)
+  })
+
+  it('批量导入词表模式选内容合规分类时密级下拉消失，提交的每条 data_level 为 1', async () => {
+    const { w } = await mountGuard('/platform/guard?tab=rules')
+    await waitFor(() => w.find('[data-test=guard-rules-import]').exists())
+    await w.find('[data-test=guard-rules-import]').trigger('click')
+    await waitFor(() => !!$('[data-test=guard-import-modal]'))
+
+    await typeInto('[data-test=guard-import-lines] textarea', '词一\n词二')
+    expect($('[data-test=guard-import-data-level]')).not.toBeNull()
+
+    await clickEl('[data-test=guard-import-category-content_politics]')
+    await waitFor(() => $('[data-test=guard-import-data-level]') === null)
+    expect($('[data-test=guard-import-content-level-hint]')!.textContent).toContain('不参与 L1–L7 数据密级评定')
+
+    await clickEl('[data-test=guard-import-submit]')
+    await waitFor(() => batchImportRulesMock.mock.calls.length === 1)
+    const items = batchImportRulesMock.mock.calls[0][0]
+    expect(items).toHaveLength(2)
+    expect(items.map((item) => item.data_level)).toEqual([1, 1])
+    expect(items.every((item) => item.category === 'content_politics')).toBe(true)
+  })
+
+  it('审计命中明细里内容合规分类的密级列显示 —，数据定密类仍是 L5', async () => {
+    const hitOf = (over: Partial<GuardAuditHit> = {}): GuardAuditHit => ({
+      rule_id: 7,
+      rule_type: 'keyword',
+      category: 'pii',
+      action: 'warn',
+      mask_style: 'replace',
+      data_level: 5,
+      offset: 0,
+      length: 2,
+      preview: '**',
+      rule_name: '手机号',
+      field_path: 'messages.0.content',
+      role: 'user',
+      ...over
+    })
+    const event = eventOf({
+      id: 7,
+      hit_count: 2,
+      hits: [hitOf({ rule_id: 1, category: 'content_politics', data_level: 1, rule_name: '涉政词' }), hitOf()]
+    })
+    listEventsMock.mockResolvedValue(eventPage([event], 1))
+    getEventMock.mockResolvedValue(event)
+    const { w } = await mountGuard('/platform/guard?tab=events')
+
+    await waitFor(() => w.find('[data-test=guard-events-detail]').exists())
+    await w.find('[data-test=guard-events-detail]').trigger('click')
+    await waitFor(() => $$('[data-test=guard-events-drawer-hit-level]').length === 2)
+
+    const cells = $$('[data-test=guard-events-drawer-hit-level]')
+    expect(cells.map((el) => el.textContent?.trim())).toEqual(['—', 'L5'])
+    expect(cells[0].getAttribute('title')).toBe('内容合规规则不参与数据密级评定')
+  })
+
+  it('演练命中明细里内容合规分类的密级列显示 —，数据定密类仍是 L5', async () => {
+    dryRunMock.mockResolvedValue({
+      final_action: 'warn',
+      data_level: 5,
+      sensitive_content: true,
+      attachment_hit: false,
+      masked: false,
+      hit_count: 2,
+      hits: [
+        {
+          rule_id: 1,
+          rule_type: 'keyword',
+          rule_name: '涉政词',
+          category: 'content_politics',
+          action: 'warn',
+          mask_style: 'replace',
+          data_level: 1,
+          priority: 10,
+          offset: 0,
+          length: 2,
+          preview: '**'
+        },
+        {
+          rule_id: 2,
+          rule_type: 'keyword',
+          rule_name: '手机号',
+          category: 'pii',
+          action: 'warn',
+          mask_style: 'replace',
+          data_level: 5,
+          priority: 10,
+          offset: 3,
+          length: 2,
+          preview: '**'
+        }
+      ],
+      snapshot_version: 7,
+      policy_version: 4,
+      latency_us: 120,
+      ignore_enabled: false,
+      policy_enabled: true
+    })
+    const { w } = await mountGuard()
+    await waitFor(() => w.find('[data-test=guard-runtime-state]').text() === '运行中')
+
+    await clickEl('[data-test=guard-dry-run-open]')
+    await waitFor(() => !!$('[data-test=guard-dry-run-form]'))
+    await typeInto('[data-test=guard-dry-run-text] textarea', '某词 13812345678')
+    $('[data-test=guard-dry-run-form]')!.dispatchEvent(new Event('submit'))
+    await waitFor(() => $$('[data-test=guard-dry-run-hit-level]').length === 2)
+
+    const cells = $$('[data-test=guard-dry-run-hit-level]')
+    expect(cells.map((el) => el.textContent?.trim())).toEqual(['—', 'L5'])
+    expect(cells[0].getAttribute('title')).toBe('内容合规规则不参与数据密级评定')
+  })
+})
+
 describe('GuardView: 策略页', () => {
   it('快速上手引导条可关闭，关闭状态记在 localStorage', async () => {
     const { w } = await mountGuard()
@@ -688,7 +890,7 @@ describe('GuardView: 策略页', () => {
     expect(trigger).not.toBeNull()
     expect($('[data-test=guard-policy-threshold] input')).toBeNull()
 
-    await pickLevel('[data-test=guard-policy-threshold]', 'L5 · 高敏（身份证、银行卡、多模态输入、高危敏感词）')
+    await pickLevel('[data-test=guard-policy-threshold]', 'L5 · 高敏（身份证、银行卡、多模态输入）')
     expect($('[data-test=guard-policy-threshold]')!.textContent).toContain('L5 · 高敏')
 
     await w.find('[data-test=guard-policy-form]').trigger('submit')

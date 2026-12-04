@@ -784,3 +784,14 @@ func NormalizePattern(t RuleType, pattern string) string {
 	}
 	return p
 }
+
+// IsContentModerationCategory reports whether category names a content-moderation
+// word list rather than a business data classification.
+//
+// Content rules decide what to do with a request (block, mask, warn, shadow);
+// they do not say how sensitive the data is. A slur or a political phrase is not
+// a trade secret, and giving it a business level made a warn-only rule raise the
+// request's level past the compliance-routing threshold.
+func IsContentModerationCategory(category string) bool {
+	return strings.HasPrefix(category, "content_") || category == "prompt_injection"
+}

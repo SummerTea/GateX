@@ -111,23 +111,33 @@
       </template>
     </QueryFilter>
 
-    <!-- 工具栏：选中后出现批量删除 -->
-    <div v-if="selectedKeys.length > 0" class="flex flex-wrap items-center gap-2">
-      <span class="text-caption text-fg-muted" data-test="guard-rules-selected">
-        {{ t('guard.rules.selected', { n: selectedKeys.length }) }}
-      </span>
-      <GxButton
-        danger
-        :disabled="!canBatchDelete"
-        :title="batchDeleteBlockedReason || undefined"
-        data-test="guard-rules-batch-delete"
-        @click="openBatchDelete"
-      >
-        {{ t('guard.rules.batchDelete') }}
-      </GxButton>
-      <span v-if="batchDeleteBlockedReason" class="text-caption text-danger-600" data-test="guard-rules-batch-delete-hint">
-        {{ batchDeleteBlockedReason }}
-      </span>
+    <!-- 工具栏：选中后出现批量删除；词表分段选中分类后出现按分类启停 -->
+    <div v-if="selectedKeys.length > 0 || showCategoryToggle" class="flex flex-wrap items-center gap-2">
+      <template v-if="selectedKeys.length > 0">
+        <span class="text-caption text-fg-muted" data-test="guard-rules-selected">
+          {{ t('guard.rules.selected', { n: selectedKeys.length }) }}
+        </span>
+        <GxButton
+          danger
+          :disabled="!canBatchDelete"
+          :title="batchDeleteBlockedReason || undefined"
+          data-test="guard-rules-batch-delete"
+          @click="openBatchDelete"
+        >
+          {{ t('guard.rules.batchDelete') }}
+        </GxButton>
+        <span v-if="batchDeleteBlockedReason" class="text-caption text-danger-600" data-test="guard-rules-batch-delete-hint">
+          {{ batchDeleteBlockedReason }}
+        </span>
+      </template>
+      <template v-if="showCategoryToggle">
+        <span class="text-caption text-fg-muted" data-test="guard-rules-category-toggle-label">
+          {{ t('guard.rules.categoryToggle.label', { category: categoryLabel(filters.category) }) }}
+        </span>
+        <GxButton :loading="categoryToggling" data-test="guard-rules-category-toggle" @click="askCategoryToggle">
+          {{ categoryAllEnabled ? t('guard.rules.categoryToggle.disable') : t('guard.rules.categoryToggle.enable') }}
+        </GxButton>
+      </template>
     </div>
 
     <div class="overflow-hidden rounded-lg border border-border bg-surface" data-test="guard-rules-table">
@@ -159,7 +169,13 @@
         </template>
         <template #cell-action="{ row }">{{ t(`guard.enums.action.${row.action}`) }}</template>
         <template #cell-data_level="{ row }">
-          <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+          <!-- 内容合规类规则不参与定密：显示 — 并说明原因，不显示一个恒为 1 的假密级 -->
+          <span
+            v-if="isContentModerationCategory(row.category)"
+            :title="t('guard.common.levelNotApplicable')"
+            data-test="guard-rules-level"
+          >{{ t('guard.common.none') }}</span>
+          <span v-else :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)" data-test="guard-rules-level">{{ t('guard.common.level', { level: row.data_level }) }}</span>
         </template>
         <template #cell-priority="{ row }"><span class="tabular-nums">{{ row.priority }}</span></template>
         <template #cell-remark="{ row }">{{ row.remark || t('guard.common.none') }}</template>
@@ -237,6 +253,17 @@
       @cancel="deleteTarget = null"
     />
 
+    <!-- 按分类启停：只改草稿，正文必须说清「还要点发布生效」 -->
+    <GxConfirmDialog
+      :show="categoryConfirmOpen"
+      :title="categoryAllEnabled ? t('guard.rules.categoryToggle.confirmTitleDisable') : t('guard.rules.categoryToggle.confirmTitleEnable')"
+      :message="categoryConfirmMessage"
+      :confirm-text="categoryAllEnabled ? t('guard.rules.categoryToggle.disable') : t('guard.rules.categoryToggle.enable')"
+      :cancel-text="t('guard.common.cancel')"
+      @confirm="confirmCategoryToggle"
+      @cancel="categoryConfirmOpen = false"
+    />
+
     <!-- 批量删除：正文按是否排除了内置规则切换 -->
     <GxConfirmDialog
       :show="batchConfirmOpen"
@@ -264,8 +291,10 @@ import {
   batchDeleteRules,
   deleteRule,
   getRulesSummary,
+  isContentModerationCategory,
   listRules,
   updateRule,
+  updateRuleCategoryStatus,
   type Action,
   type GuardRule,
   type GuardRuleInput,
@@ -332,6 +361,9 @@ const prefill = ref<Partial<GuardRuleInput> | null>(null)
 const importOpen = ref(false)
 const deleteTarget = ref<GuardRule | null>(null)
 const batchConfirmOpen = ref(false)
+const categoryConfirmOpen = ref(false)
+/** 正在按分类启停：防重复点击。 */
+const categoryToggling = ref(false)
 
 const segmentOptions = computed(() => [
   { value: 'builtin' as RuleType, label: t('guard.rules.segments.builtin'), count: summary.value?.by_type.builtin.total },
@@ -426,6 +458,27 @@ const batchMessage = computed(() => {
     ? t('guard.rules.batchDeleteExcluded', { n: excluded, m: deletable.value.length })
     : t('guard.rules.batchDeleteBody', { n: deletable.value.length })
 })
+
+/**
+ * 词表分类卡选中后出现的按分类启停按钮：只在词表分段、且选中了某个分类时出现。
+ * 状态取自 summary.keyword_categories —— 该分类下全部启用时按钮是「停用本分类」，
+ * 否则（含计数读不到）是「启用本分类」。
+ */
+const showCategoryToggle = computed(() => segment.value === 'keyword' && !!filters.category)
+const categorySummary = computed(
+  () => summary.value?.keyword_categories.find((item) => item.category === filters.category) ?? null
+)
+const categoryAllEnabled = computed(
+  () =>
+    !!categorySummary.value &&
+    categorySummary.value.total > 0 &&
+    categorySummary.value.enabled >= categorySummary.value.total
+)
+const categoryConfirmMessage = computed(() =>
+  categoryAllEnabled.value
+    ? t('guard.rules.categoryToggle.confirmBodyDisable', { category: categoryLabel(filters.category) })
+    : t('guard.rules.categoryToggle.confirmBodyEnable', { category: categoryLabel(filters.category) })
+)
 
 /** 有筛选条件时空态说「没有符合条件的」，而不是「还没有规则」。 */
 const filtered = computed(
@@ -666,10 +719,42 @@ async function confirmBatchDelete(): Promise<void> {
   await afterWrite()
 }
 
+/**
+ * 按分类一键启停：只改草稿里该分类词表的 enabled，后端不自动发布，
+ * 所以成功提示必须带「请点击右上角『发布生效』」，并刷新列表与统计卡。
+ */
+function askCategoryToggle(): void {
+  if (!filters.category) return
+  categoryConfirmOpen.value = true
+}
+
+async function confirmCategoryToggle(): Promise<void> {
+  const category = filters.category
+  const enabled = !categoryAllEnabled.value
+  categoryConfirmOpen.value = false
+  if (!category || categoryToggling.value) return
+  categoryToggling.value = true
+  try {
+    const res = await updateRuleCategoryStatus(category, enabled)
+    toast.success(
+      enabled
+        ? t('guard.rules.categoryToggle.doneEnabled', { category: categoryLabel(category), n: res.updated })
+        : t('guard.rules.categoryToggle.doneDisabled', { category: categoryLabel(category), n: res.updated })
+    )
+    await afterWrite()
+  } catch (e) {
+    // 失败不静默：给出服务端原因，也不刷新（列表还是旧状态，刷新会掩盖失败）
+    toast.error(t('guard.rules.categoryToggle.failed', { message: errorMessage(e) }))
+  } finally {
+    categoryToggling.value = false
+  }
+}
+
 onMounted(() => {
   void load()
   void loadSummary()
 })
+
 onBeforeUnmount(() => {
   controller?.abort()
   controller = null

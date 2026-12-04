@@ -479,7 +479,13 @@
                   <GxTag :tone="actionTone(row.action)">{{ t(`guard.enums.action.${row.action}`) }}</GxTag>
                 </template>
                 <template #cell-level="{ row }">
-                  <span :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)">{{ t('guard.common.level', { level: row.data_level }) }}</span>
+                  <!-- 单条规则的密级：内容合规类不参与定密，显示 —；事件级密级（整条请求）照常显示 -->
+                  <span
+                    v-if="isContentModerationCategory(row.category)"
+                    :title="t('guard.common.levelNotApplicable')"
+                    data-test="guard-events-drawer-hit-level"
+                  >{{ t('guard.common.none') }}</span>
+                  <span v-else :title="t(`guard.enums.dataLevelOptions.${row.data_level}`)" data-test="guard-events-drawer-hit-level">{{ t('guard.common.level', { level: row.data_level }) }}</span>
                 </template>
                 <template #cell-location="{ row }">
                   <code class="font-mono text-caption text-fg" data-test="guard-events-drawer-hit-location">{{ locationLabel(row) }}</code>
@@ -541,6 +547,7 @@ import {
   MAX_GROUPED_RANGE_DAYS,
   getEvent,
   getGuardEventBody,
+  isContentModerationCategory,
   listEvents,
   revealGuardEvent,
   type Action,
@@ -1129,13 +1136,25 @@ function markClass(fi: number, si: number): string {
     : `${MARK_BASE} bg-warning-100`
 }
 
-/** <mark> 的悬浮提示：规则名 · 密级 · 动作。动作未知时原样显示，不渲染裸 i18n key。 */
+/**
+ * <mark> 的悬浮提示：规则名 · 密级 · 动作。动作未知时原样显示，不渲染裸 i18n key。
+ *
+ * 内容合规类规则没有企业密级，这里也不能拿 L1 冒充——那会让读者以为这条命中
+ * 真的被评成了「公开」。
+ */
 function markTitle(hit: GuardRevealHit): string {
   const key = `guard.enums.action.${hit.action}`
+  const action = te(key) ? t(key) : hit.action
+  if (isContentModerationCategory(hit.category)) {
+    return t('guard.events.drawer.fields.markTitleNoLevel', {
+      rule: hit.rule_name || `#${hit.rule_id}`,
+      action
+    })
+  }
   return t('guard.events.drawer.fields.markTitle', {
     rule: hit.rule_name || `#${hit.rule_id}`,
     level: hit.data_level,
-    action: te(key) ? t(key) : hit.action
+    action
   })
 }
 

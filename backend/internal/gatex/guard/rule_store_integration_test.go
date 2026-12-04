@@ -310,3 +310,198 @@ func TestRuleStoreCountEnabledUnanchoredRegex(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "a nil exclusion list excludes nothing")
 }
+
+// ---------------------------------------------------------------------------
+// Content-moderation level normalisation
+// ---------------------------------------------------------------------------
+
+// TestRuleStoreContentModerationLevelNormalisation: a content-moderation rule is
+// a disposition, not a classification, so every write path forces its level to
+// 1. The archived lexicon still ships level 5, and a warn-only rule at level 5
+// raised the request's level past the compliance-routing threshold.
+//
+// The three write paths are checked separately because they reach normalizeRule
+// through three different callers; a fix applied in one of them would leave the
+// other two shipping level 5.
+func TestRuleStoreContentModerationLevelNormalisation(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newGuardStore(t)
+
+	// CreateRule.
+	created := mustCreateRule(t, st, guard.Rule{
+		RuleType:  guard.RuleTypeKeyword,
+		Category:  "content_politics",
+		Pattern:   "lexicon-entry",
+		Action:    guard.ActionWarn,
+		DataLevel: 5,
+		Enabled:   true,
+	})
+	require.EqualValues(t, 1, created.DataLevel, "a content rule lands at level 1")
+
+	// A business classification keeps the level the caller asked for.
+	pii := mustCreateRule(t, st, guard.Rule{
+		RuleType:  guard.RuleTypeKeyword,
+		Category:  "pii",
+		Pattern:   "employee-id",
+		Action:    guard.ActionMask,
+		DataLevel: 5,
+		Enabled:   true,
+	})
+	require.EqualValues(t, 5, pii.DataLevel, "a business classification keeps its level")
+
+	// UpdateRule: moving a pii rule into a content category drops it to 1.
+	edit := pii
+	edit.Category = "content_politics"
+	upd, err := st.UpdateRule(ctx, edit)
+	require.NoError(t, err)
+	require.Equal(t, "content_politics", upd.Category)
+	require.EqualValues(t, 1, upd.DataLevel, "the level follows the new category")
+
+	// BatchUpsertRules: an import of level-5 content entries lands at 1.
+	batch := make([]guard.Rule, 0, 3)
+	for _, pattern := range []string{"imp-a", "imp-b", "imp-c"} {
+		batch = append(batch, guard.Rule{
+			RuleType:  guard.RuleTypeKeyword,
+			Category:  "content_abuse_en",
+			Pattern:   pattern,
+			Action:    guard.ActionWarn,
+			DataLevel: 5,
+			Enabled:   true,
+		})
+	}
+	res, err := st.BatchUpsertRules(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, 3, res.Inserted)
+
+	imported, _, err := st.ListRules(ctx, guard.RuleFilter{Category: "content_abuse_en"}, guard.Page{})
+	require.NoError(t, err)
+	require.Len(t, imported, 3)
+	for _, r := range imported {
+		require.EqualValues(t, 1, r.DataLevel, "imported content rule %q", r.Pattern)
+	}
+
+	// An illegal level is still rejected rather than silently rewritten to 1:
+	// the range check runs before the normalisation.
+	_, err = st.CreateRule(ctx, guard.Rule{
+		RuleType:  guard.RuleTypeKeyword,
+		Category:  "content_politics",
+		Pattern:   "bad-level",
+		Action:    guard.ActionWarn,
+		DataLevel: 0,
+	})
+	require.ErrorIs(t, err, guard.ErrInvalidInput)
+}
+
+// ---------------------------------------------------------------------------
+// SetCategoryEnabled
+// ---------------------------------------------------------------------------
+
+// TestRuleStoreSetCategoryEnabled: the console's per-category switch is
+// one statement over the word list.
+//
+// The predicate is the category alone, with no rule_type filter, so it matches
+// exactly the rows normalizeRule pins to data_level = 1 and exactly the rows
+// gatex_0022 rewrites. A regex rule that matches a political phrase is content
+// compliance just as much as a keyword rule that matches the same phrase, so it
+// belongs to the same switch; a whitelist exemption in the category moves with
+// it, and its data_level is never read by the engine.
+//
+// The flip is an edit, so it stamps updated_by: "who disabled the whole
+// political word list" has to be answerable from the table.
+func TestRuleStoreSetCategoryEnabled(t *testing.T) {
+	ctx := context.Background()
+	st, db := newGuardStore(t)
+
+	const (
+		category = "content_politics"
+		actor    = int64(42)
+	)
+
+	// Two enabled keyword rows and one already disabled, all in the category.
+	enabledA := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeKeyword, Category: category, Pattern: "cat-a",
+		Action: guard.ActionWarn, DataLevel: 1, Enabled: true,
+	})
+	enabledB := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeKeyword, Category: category, Pattern: "cat-b",
+		Action: guard.ActionWarn, DataLevel: 1, Enabled: true,
+	})
+	disabled := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeKeyword, Category: category, Pattern: "cat-c",
+		Action: guard.ActionWarn, DataLevel: 1, Enabled: false,
+	})
+	// A row of another category must not move.
+	other := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeKeyword, Category: "pii", Pattern: "other-cat",
+		Action: guard.ActionMask, DataLevel: 5, Enabled: true,
+	})
+	// A whitelist and a regex row that share the category name: both are content
+	// compliance of this category, so both move.
+	whitelist := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeWhitelist, Category: category, Pattern: "cat-whitelist",
+		Action: guard.ActionAllow, DataLevel: 1, Enabled: true,
+	})
+	regex := mustCreateRule(t, st, guard.Rule{
+		RuleType: guard.RuleTypeRegex, Category: category, Pattern: `CAT-\d{4}`,
+		Action: guard.ActionMask, DataLevel: 1, Enabled: true,
+	})
+	// A builtin row cannot be created through the DAO, so a seeded one is moved
+	// into the category to prove the statement has no rule_type filter.
+	_, err := db.Exec(`UPDATE gatex_guard_rules SET category = $1 WHERE rule_type = 'builtin' AND detector_code = 'phone_cn'`, category)
+	require.NoError(t, err)
+
+	// Disable the category: every row of the category moves, the already-disabled
+	// one included (it is already off, so only its version and audit change).
+	rows, err := st.SetCategoryEnabled(ctx, actor, category, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 6, rows, "every row of the category moves, whatever its rule_type")
+
+	for _, id := range []int64{enabledA.ID, enabledB.ID, disabled.ID, whitelist.ID, regex.ID} {
+		got, err := st.GetRule(ctx, id)
+		require.NoError(t, err)
+		require.False(t, got.Enabled, "rule %d is off", id)
+		require.EqualValues(t, 2, got.Version, "the flip bumps the optimistic lock")
+		require.NotNil(t, got.UpdatedBy, "the flip is an edit and records its actor")
+		require.EqualValues(t, actor, *got.UpdatedBy)
+	}
+
+	// The row outside the category keeps its flag, its version and its audit.
+	got, err := st.GetRule(ctx, other.ID)
+	require.NoError(t, err)
+	require.True(t, got.Enabled, "rule %d is not in the category", other.ID)
+	require.EqualValues(t, 1, got.Version, "rule %d must not be touched", other.ID)
+	require.Nil(t, got.UpdatedBy)
+
+	var builtinEnabled bool
+	var builtinVersion int64
+	var builtinUpdatedBy *int64
+	require.NoError(t, db.QueryRow(
+		`SELECT enabled, version, updated_by FROM gatex_guard_rules WHERE rule_type = 'builtin' AND detector_code = 'phone_cn'`).
+		Scan(&builtinEnabled, &builtinVersion, &builtinUpdatedBy))
+	require.False(t, builtinEnabled, "a builtin row in the category moves with it")
+	require.EqualValues(t, 2, builtinVersion)
+	require.NotNil(t, builtinUpdatedBy)
+	require.EqualValues(t, actor, *builtinUpdatedBy)
+
+	// Re-enabling moves the same six rows back.
+	rows, err = st.SetCategoryEnabled(ctx, actor, category, true)
+	require.NoError(t, err)
+	require.EqualValues(t, 6, rows)
+	for _, id := range []int64{enabledA.ID, enabledB.ID, disabled.ID, whitelist.ID, regex.ID} {
+		got, err := st.GetRule(ctx, id)
+		require.NoError(t, err)
+		require.True(t, got.Enabled)
+		require.EqualValues(t, 3, got.Version)
+	}
+
+	// An empty category would flip every rule in the store, so it is refused
+	// before the statement is built.
+	_, err = st.SetCategoryEnabled(ctx, actor, "", false)
+	require.ErrorIs(t, err, guard.ErrInvalidInput)
+
+	// A category with no row is not an error: the console may toggle a card whose
+	// rows were deleted in another tab.
+	rows, err = st.SetCategoryEnabled(ctx, actor, "no-such-category", false)
+	require.NoError(t, err)
+	require.Zero(t, rows)
+}

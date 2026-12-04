@@ -284,3 +284,35 @@ func TestConstantsMatchTheSQLContract(t *testing.T) {
 	require.Equal(t, 50, guard.DefaultPageSize)
 	require.Equal(t, 500, guard.MaxPageSize)
 }
+
+// TestIsContentModerationCategory pins the two shapes the guard treats as a
+// content-moderation word list. The predicate decides whether a rule's
+// data_level is forced to 1, so a false positive would silently drop a real
+// business classification and a false negative would put a slur back on L5.
+func TestIsContentModerationCategory(t *testing.T) {
+	for _, category := range []string{
+		"content_illegal",
+		"content_porn",
+		"content_abuse_en",
+		"content_other",
+		"prompt_injection",
+	} {
+		require.True(t, guard.IsContentModerationCategory(category), "category %q", category)
+	}
+
+	for _, category := range []string{
+		"pii",
+		"secret",
+		"classified",
+		"infra",
+		"general",
+		// No underscore: the prefix is "content_", not "content".
+		"content",
+		// The prefix is matched verbatim, so a capitalised category is a
+		// different category. Categories are stored as the caller wrote them.
+		"Content_Politics",
+		"",
+	} {
+		require.False(t, guard.IsContentModerationCategory(category), "category %q", category)
+	}
+}

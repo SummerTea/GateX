@@ -120,6 +120,20 @@ export const RULE_CATEGORIES = [
 /** The categories the rule list can be filtered by: the ones an operator picks by hand. */
 export const RULE_FILTER_CATEGORIES = ['pii', 'secret', 'classified', 'infra', 'general'] as const
 
+/**
+ * 内容合规类分类：`content_*` 系列（涉政 / 色情 / 暴恐 / 违禁 / 辱骂 / 广告 / 其他）与提示词注入。
+ *
+ * 这些规则**不参与 L1–L7 数据密级评定**，`data_level` 恒为 1，只按 `action` 处置。原因有两层：
+ * 一是概念错位——普通人名、辱骂词不是企业的商业秘密，给它挂一个密级只会让密级表失去意义；
+ * 二是行为错位——动作调成 `warn` 时事件密级仍 ≥ L4，会误触发 `hard_filter` 的内网合规路由。
+ * 数据定密类（pii / secret / classified / infra / general）完全不受影响。
+ *
+ * 判定与后端 `guard.IsContentModerationCategory` 保持一致：前缀 `content_` 或精确 `prompt_injection`。
+ */
+export function isContentModerationCategory(category: string): boolean {
+  return category.startsWith('content_') || category === 'prompt_injection'
+}
+
 export interface AttachmentConfig {
   mime_prefixes: string[]
   extensions: string[]
@@ -633,6 +647,24 @@ export async function batchDeleteRules(ids: number[], signal?: AbortSignal): Pro
 /** POST /guard/rules/batch-import — the server validates every row before it writes any. */
 export async function batchImportRules(items: GuardRuleInput[], signal?: AbortSignal): Promise<GuardBatchResult> {
   return (await http.post<GuardBatchResult>(`${A}/rules/batch-import`, { items }, { signal })).data
+}
+
+/**
+ * PUT /guard/rules/category-status — 按分类一键启停词表规则。
+ *
+ * 只改 `rule_type = 'keyword'` 且 `category` 匹配的**草稿** `enabled`，返回影响行数；
+ * 不自动发布，管理员仍需点「发布生效」才对网关生效。
+ */
+export async function updateRuleCategoryStatus(
+  category: string,
+  enabled: boolean
+): Promise<{ category: string; enabled: boolean; updated: number }> {
+  return (
+    await http.put<{ category: string; enabled: boolean; updated: number }>(`${A}/rules/category-status`, {
+      category,
+      enabled
+    })
+  ).data
 }
 
 /** POST /guard/snapshots/publish */

@@ -43,6 +43,7 @@ type fakeGuard struct {
 	deleteRule              func(context.Context, int64) error
 	batchDeleteRules        func(context.Context, []int64) (int64, error)
 	batchImportRules        func(context.Context, int64, []guard.RuleInput) (guard.BatchResult, error)
+	setCategoryEnabled      func(context.Context, int64, string, bool) (int64, error)
 	publishSnapshot         func(context.Context, int64, string) (guard.SnapshotRecord, error)
 	listSnapshots           func(context.Context, guard.Page) ([]guard.SnapshotRecord, int, error)
 	listKeyPolicies         func(context.Context, guard.Page) ([]guard.KeyPolicy, int, error)
@@ -141,6 +142,13 @@ func (f *fakeGuard) BatchImportRules(ctx context.Context, actor int64, items []g
 		return f.batchImportRules(ctx, actor, items)
 	}
 	return guard.BatchResult{}, nil
+}
+
+func (f *fakeGuard) SetCategoryEnabled(ctx context.Context, actor int64, category string, enabled bool) (int64, error) {
+	if f.setCategoryEnabled != nil {
+		return f.setCategoryEnabled(ctx, actor, category, enabled)
+	}
+	return 0, nil
 }
 
 func (f *fakeGuard) PublishSnapshot(ctx context.Context, actor int64, note string) (guard.SnapshotRecord, error) {
@@ -346,6 +354,7 @@ var guardRoutes = []string{
 	"DELETE " + Prefix + "/admin/guard/rules/:id",
 	"POST " + Prefix + "/admin/guard/rules/batch-delete",
 	"POST " + Prefix + "/admin/guard/rules/batch-import",
+	"PUT " + Prefix + "/admin/guard/rules/category-status",
 	"POST " + Prefix + "/admin/guard/snapshots/publish",
 	"GET " + Prefix + "/admin/guard/snapshots",
 	"GET " + Prefix + "/admin/guard/key-policies",
@@ -366,7 +375,7 @@ func TestGuardRoutesAreMounted(t *testing.T) {
 	for _, rt := range r.Routes() {
 		got[rt.Method+" "+rt.Path] = true
 	}
-	require.Len(t, guardRoutes, 24)
+	require.Len(t, guardRoutes, 25)
 	for _, want := range guardRoutes {
 		require.True(t, got[want], "missing route %s", want)
 	}
@@ -473,6 +482,133 @@ func TestGuardBatchDeleteRejectsBuiltin(t *testing.T) {
 	w := doJSON(r, http.MethodPost, Prefix+"/admin/guard/rules/batch-delete", `{"ids":[1,2,3]}`)
 	require.Equal(t, http.StatusConflict, w.Code)
 	require.Contains(t, w.Body.String(), "GATEX_GUARD_BUILTIN_PROTECTED")
+}
+
+// --- the per-category keyword switch
+
+// TestGuardRuleCategoryStatusToggles: the console's category switch reaches the
+// service with the trimmed category, the explicit flag and the caller's id, and
+// the answer reports how many rows moved.
+func TestGuardRuleCategoryStatusToggles(t *testing.T) {
+	var gotCategory string
+	var gotEnabled bool
+	var gotActor int64
+	calls := 0
+	g := &fakeGuard{setCategoryEnabled: func(_ context.Context, actor int64, category string, enabled bool) (int64, error) {
+		calls++
+		gotActor, gotCategory, gotEnabled = actor, category, enabled
+		return 7, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status",
+		`{"category":" content_politics ","enabled":false}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var body struct {
+		Data guardRuleCategoryStatusDTO `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), w.Body.String())
+	require.Equal(t, "content_politics", body.Data.Category)
+	require.False(t, body.Data.Enabled)
+	require.EqualValues(t, 7, body.Data.Updated)
+
+	require.Equal(t, 1, calls)
+	require.Equal(t, "content_politics", gotCategory, "the category is trimmed before it reaches the service")
+	require.False(t, gotEnabled, "an explicit false must survive as false")
+	require.NotZero(t, gotActor, "the caller's upstream user id reaches the service")
+}
+
+// TestGuardRuleCategoryStatusRequiresEnabled: a body without "enabled" is a
+// client error, not a disable. The service must not be called.
+func TestGuardRuleCategoryStatusRequiresEnabled(t *testing.T) {
+	called := false
+	g := &fakeGuard{setCategoryEnabled: func(context.Context, int64, string, bool) (int64, error) {
+		called = true
+		return 0, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status", `{"category":"content_politics"}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "GATEX_GUARD_INVALID_INPUT")
+	require.Contains(t, w.Body.String(), "enabled")
+	require.False(t, called, "a missing enabled must not reach the service")
+}
+
+// TestGuardRuleCategoryStatusRejectsBlankCategory: whitespace is not a category,
+// and the service's own guard must not be the only thing refusing it.
+func TestGuardRuleCategoryStatusRejectsBlankCategory(t *testing.T) {
+	called := false
+	g := &fakeGuard{setCategoryEnabled: func(context.Context, int64, string, bool) (int64, error) {
+		called = true
+		return 0, nil
+	}}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status", `{"category":"  ","enabled":true}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "GATEX_GUARD_INVALID_INPUT")
+	require.False(t, called, "a blank category must not reach the service")
+}
+
+func TestGuardRuleCategoryStatusRejectsInvalidJSON(t *testing.T) {
+	r := guardTestAPI(t, &fakeGuard{}, fakePlatform{genuine: true}, "jwt")
+	w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status", `{"category":`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), ReasonInvalidRequest)
+}
+
+// TestGuardRuleCategoryStatusIsNotReadAsARuleID: "category-status" must not be
+// parsed as the :id of PUT /guard/rules/:id. updateGuardRule would answer 400 for
+// the missing version, so the assertion is that it never ran at all.
+func TestGuardRuleCategoryStatusIsNotReadAsARuleID(t *testing.T) {
+	updateCalls, categoryCalls := 0, 0
+	g := &fakeGuard{
+		updateRule: func(context.Context, int64, int64, guard.RuleInput) (guard.Rule, error) {
+			updateCalls++
+			return guard.Rule{}, nil
+		},
+		setCategoryEnabled: func(context.Context, int64, string, bool) (int64, error) {
+			categoryCalls++
+			return 2, nil
+		},
+	}
+	r := guardTestAPI(t, g, fakePlatform{genuine: true}, "jwt")
+
+	w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status",
+		`{"category":"content_politics","enabled":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, 1, categoryCalls)
+	require.Zero(t, updateCalls, "PUT /guard/rules/category-status must not reach updateGuardRule")
+}
+
+// The category switch sits behind the same /admin chain as the rest of the guard.
+func TestGuardRuleCategoryStatusRefusesNonPlatformAdmins(t *testing.T) {
+	cases := []struct {
+		name       string
+		platform   fakePlatform
+		authMethod string
+		reason     string
+	}{
+		{"upstream admin that is not a platform row", fakePlatform{genuine: false}, "jwt", ReasonForbidden},
+		{"admin api key", fakePlatform{genuine: true}, "admin_api_key", ReasonJWTRequired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			g := &fakeGuard{setCategoryEnabled: func(context.Context, int64, string, bool) (int64, error) {
+				called = true
+				return 0, nil
+			}}
+			r := guardTestAPI(t, g, tc.platform, tc.authMethod)
+			w := doJSON(r, http.MethodPut, Prefix+"/admin/guard/rules/category-status",
+				`{"category":"content_politics","enabled":false}`)
+			require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), tc.reason)
+			require.False(t, called, "the handler must not run")
+		})
+	}
 }
 
 // guardImportBody builds a valid batch-import body of at least minBytes.

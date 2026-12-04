@@ -311,6 +311,25 @@ func (s *Service) BatchDeleteRules(ctx context.Context, ids []int64) (int64, err
 	return s.st.BatchDeleteRules(ctx, ids)
 }
 
+// SetCategoryEnabled flips the enabled flag of every rule in one category
+// and returns how many rows moved. It is the console's per-category switch: a
+// word list is browsed and toggled as a whole, not row by row.
+//
+// actorUserID is both logged and written to updated_by on every row. A bulk flip
+// is still an edit, and "who disabled the whole political word list" has to be
+// answerable from the table rather than from a log line that has since rotated.
+// The rows also bump their version, so an in-flight editor of one of them is
+// rejected rather than silently overwritten.
+func (s *Service) SetCategoryEnabled(ctx context.Context, actorUserID int64, category string, enabled bool) (int64, error) {
+	rows, err := s.st.SetCategoryEnabled(ctx, actorUserID, category, enabled)
+	if err != nil {
+		return 0, err
+	}
+	s.rt.log.Info("gatex: guard keyword category toggled",
+		"category", category, "enabled", enabled, "rows", rows, "actor", actorUserID)
+	return rows, nil
+}
+
 // BatchImportRules upserts a word list. The whole batch is validated before the
 // first statement, so a single bad row rejects the import instead of leaving it
 // half applied; the error names the 1-based row so the console can point at the

@@ -84,7 +84,7 @@
               />
               <p v-if="common.rule_type === 'whitelist'" class="gx-form-help">{{ t('guard.rules.whitelistForced') }}</p>
             </div>
-            <div>
+            <div v-if="!contentModeration">
               <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
               <GxSelect
                 :model-value="common.data_level"
@@ -94,6 +94,11 @@
                 data-test="guard-import-data-level"
                 @update:model-value="(v) => (common.data_level = String(v ?? ''))"
               />
+            </div>
+            <!-- 内容合规类不参与定密：密级下拉的位置换成一句说明，提交时 data_level 固定 1 -->
+            <div v-else data-test="guard-import-content-level-hint">
+              <span class="gx-form-label">{{ t('guard.ruleForm.dataLevel') }}</span>
+              <p class="gx-form-help">{{ t('guard.ruleForm.contentLevelHint') }}</p>
             </div>
             <div>
               <span class="gx-form-label">{{ t('guard.ruleForm.matchMode') }}</span>
@@ -157,6 +162,7 @@ import {
   RULE_ACTIONS,
   RULE_TYPES,
   batchImportRules,
+  isContentModerationCategory,
   type Action,
   type GuardBatchResult,
   type GuardRuleInput,
@@ -238,13 +244,20 @@ function toLevel(raw: string): number {
   return Math.min(7, Math.max(1, n))
 }
 
+/**
+ * 内容合规类分类（`content_*` / `prompt_injection`）不参与 L1–L7 定密：
+ * 词表模式下密级下拉隐藏，每条的 data_level 固定 1。JSON 模式不受影响——
+ * 那是管理员手写的完整规则，data_level 原样透传，由后端归一化。
+ */
+const contentModeration = computed(() => isContentModerationCategory(common.category.trim()))
+
 /** 每行一个词，空行忽略；公共字段套到每一条上。 */
 const lineItems = computed<GuardRuleInput[]>(() => {
   const words = linesText.value
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-  const level = toLevel(common.data_level)
+  const level = contentModeration.value ? 1 : toLevel(common.data_level)
   return words.map((word) => ({
     rule_type: common.rule_type,
     category: common.category.trim(),

@@ -180,15 +180,27 @@ v1 实测：扫描 5,758 个文件、136,845 个英文词，剔除 **104** 条�
 
 | category | data_level | priority | action | 说明 |
 |---|---:|---:|---|---|
-| `content_illegal` | 5 | 10 | `block` | 非法网址/非法服务 |
-| `content_politics` | 5 | 10 | `block` | 涉政 |
-| `content_violence` | 5 | 10 | `block` | 暴恐 / 涉枪涉爆 |
-| `prompt_injection` | 5 | 5 | `block` | 注入标记短语 |
-| `content_porn` | 4 | 20 | `mask` | 色情 |
-| `content_abuse_en` | 3 | 30 | `warn` | 英文不当词 |
-| `content_abuse` | 3 | 30 | `warn` | 中文辱骂（strict 包） |
-| `content_ad` | 3 | 30 | `warn` | 广告营销（strict 包） |
-| `content_other` | 3 | 30 | `mask` | 其他（strict 包） |
+| `content_illegal` | 1 | 10 | `block` | 非法网址/非法服务 |
+| `content_politics` | 1 | 10 | `block` | 涉政 |
+| `content_violence` | 1 | 10 | `block` | 暴恐 / 涉枪涉爆 |
+| `prompt_injection` | 1 | 5 | `block` | 注入标记短语 |
+| `content_porn` | 1 | 20 | `mask` | 色情 |
+| `content_abuse_en` | 1 | 30 | `warn` | 英文不当词 |
+| `content_abuse` | 1 | 30 | `warn` | 中文辱骂（strict 包） |
+| `content_ad` | 1 | 30 | `warn` | 广告营销（strict 包） |
+| `content_other` | 1 | 30 | `mask` | 其他（strict 包） |
+
+内容合规类规则**不参与 L1–L7 企业数据定密**，`data_level` 恒为 1，只按 `action` 处置。
+这样把某条词的动作调成 `warn` 时，事件密级不会因为词表分类而 ≥ L4，也就不会误触发
+`hard_filter` 内网合规路由。数据定密类（`pii`/`secret`/`classified`/`infra`/`general`）
+不受影响。
+
+已归档的 `standard-v1` 仍是旧密级（5/4/3），新密级从 `standard-v2` 起生效；存量库靠
+`backend/migrations/gatex_0022_guard_content_rules_level.sql` 迁移收敛（改所有
+`rule_type` 下 `category` 为 `content_*` / `prompt_injection` 且 `data_level <> 1` 的行，幂等）。
+按分类而不按规则类型收敛，是因为内容合规是**分类**的属性：一条匹配涉政短语的 `regex`
+规则同样是内容合规，同样不该有企业密级；`builtin` 的分类是 `pii`/`secret` 等数据定密类，
+不会被这个条件命中。
 
 **跨源去重优先级**（RiskRank 小者胜）：涉政/暴恐/违禁/注入 = 1 > 色情 = 2 > 辱骂/广告 = 3 > 其他 = 4。平手时按 `priority` 升序，再按 source id 字典序。
 

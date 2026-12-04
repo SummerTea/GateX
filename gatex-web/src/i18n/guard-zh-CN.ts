@@ -187,6 +187,22 @@ export default {
       categoryFilter: '分类',
       categoryCards: '词表分类',
       categoryCardsHint: '点击分类只看该类词条，再次点击取消筛选。',
+      /**
+       * 按分类一键启停：只改草稿的 enabled，不自动发布。按钮文案随该分类当前状态切换
+       * （全部启用 → 停用，否则 → 启用）。
+       */
+      categoryToggle: {
+        label: '分类：{category}',
+        enable: '启用本分类',
+        disable: '停用本分类',
+        confirmTitleEnable: '启用本分类',
+        confirmTitleDisable: '停用本分类',
+        confirmBodyEnable: '将启用「{category}」分类下的全部词条。只影响草稿，需点右上角「发布生效」才对网关生效。',
+        confirmBodyDisable: '将停用「{category}」分类下的全部词条。只影响草稿，需点右上角「发布生效」才对网关生效。',
+        doneEnabled: '已启用「{category}」{n} 条草稿规则，请点击右上角「发布生效」',
+        doneDisabled: '已停用「{category}」{n} 条草稿规则，请点击右上角「发布生效」',
+        failed: '按分类启停失败：{message}'
+      },
       detectorColumn: '识别器',
       wordlistEmpty: '这个词表分类下还没有词条',
       create: '新增规则',
@@ -252,6 +268,8 @@ export default {
       maskReplacement: '替换文本',
       maskReplacementHint: '仅「替换」样式生效，留空默认 ***。',
       dataLevel: '密级',
+      /** 内容合规类规则没有密级：表单里用这行说明替代密级下拉。 */
+      contentLevelHint: '内容合规类规则按动作处置，不参与 L1–L7 数据密级评定。',
       priority: '优先级',
       priorityHint:
         '数值越小优先级越高；仅在多条「遮挡」规则命中重叠文本时决定采用哪条样式，不影响「阻断优先」的仲裁原则。',
@@ -615,6 +633,8 @@ export default {
           position: '{index}/{total}',
           /** <mark> 的悬浮提示：规则名 · 密级 · 动作。 */
           markTitle: '{rule} · 密级 L{level} · {action}',
+          /** 内容合规类规则没有企业密级，提示里不出现 L1。 */
+          markTitleNoLevel: '{rule} · 密级不适用 · {action}',
           /** 角色标签；未知角色回退显示原值。 */
           roles: {
             user: '用户',
@@ -676,7 +696,7 @@ export default {
         2: 'L2 · 内部一般（一般内部沟通资料）',
         3: 'L3 · 内部受限（邮箱、车牌、统一社会信用代码）',
         4: 'L4 · 敏感（手机号、内网 IP，默认触发兜底阈值）',
-        5: 'L5 · 高敏（身份证、银行卡、多模态输入、高危敏感词）',
+        5: 'L5 · 高敏（身份证、银行卡、多模态输入）',
         6: 'L6 · 机密（JWT、数据库连接串、云 AK、机密公文）',
         7: 'L7 · 绝密（PEM 私钥、核心云凭证、绝密公文）'
       },
@@ -775,6 +795,11 @@ export default {
       loading: '加载中…',
       retry: '重试',
       level: 'L{level}',
+      /**
+       * 内容合规类规则没有密级：表格里显示 `—`（复用 none），title 用这句解释为什么不是数字。
+       * 事件级密级（整条请求的评级）照常显示 L1–L7，不要套这句。
+       */
+      levelNotApplicable: '内容合规规则不参与数据密级评定',
       none: '—'
     }
   }

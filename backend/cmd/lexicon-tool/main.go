@@ -168,6 +168,12 @@ type CleanedRule struct {
 
 // categorySpec 是一个分类的导入参数。RiskRank 越小风险越高，跨文件去重时
 // 保留 RiskRank 最小的那条（涉政/暴恐/违禁 1 > 色情/赌博 2 > 广告/辱骂/其他 3）。
+//
+// DataLevel 恒为 1：内容合规类规则不参与 L1–L7 企业数据定密，只按 action 处置。
+// 密级是「本企业数据出网有多严重」的度量，辱骂词、普通人名、注入标记都不是企业数据；
+// 而事件密级是从规则复制的，一旦规则是 L5，把动作调成 warn 也仍会 ≥ L4，
+// 从而误触发 hard_filter 内网合规路由。数据定密类（pii/secret/classified/infra/general
+// 及客户自定义业务分类）不经过本工具，保持各自密级。
 type categorySpec struct {
 	Category  string
 	DataLevel int16
@@ -176,13 +182,12 @@ type categorySpec struct {
 }
 
 var (
-	specPolitics = categorySpec{Category: "content_politics", DataLevel: 5, Priority: 10, RiskRank: 1}
-	specViolence = categorySpec{Category: "content_violence", DataLevel: 5, Priority: 10, RiskRank: 1}
-	specIllegal  = categorySpec{Category: "content_illegal", DataLevel: 5, Priority: 10, RiskRank: 1}
-	specPorn     = categorySpec{Category: "content_porn", DataLevel: 4, Priority: 20, RiskRank: 2}
-	specAbuse    = categorySpec{Category: "content_abuse", DataLevel: 3, Priority: 30, RiskRank: 3}
-	specAd       = categorySpec{Category: "content_ad", DataLevel: 3, Priority: 30, RiskRank: 3}
-	specOther    = categorySpec{Category: "content_other", DataLevel: 3, Priority: 30, RiskRank: 3}
+	specPolitics = categorySpec{Category: "content_politics", DataLevel: 1, Priority: 10, RiskRank: 1}
+	specViolence = categorySpec{Category: "content_violence", DataLevel: 1, Priority: 10, RiskRank: 1}
+	specIllegal  = categorySpec{Category: "content_illegal", DataLevel: 1, Priority: 10, RiskRank: 1}
+	specPorn     = categorySpec{Category: "content_porn", DataLevel: 1, Priority: 20, RiskRank: 2}
+	specAd       = categorySpec{Category: "content_ad", DataLevel: 1, Priority: 30, RiskRank: 3}
+	specOther    = categorySpec{Category: "content_other", DataLevel: 1, Priority: 30, RiskRank: 3}
 )
 
 // fileCategories 按词库文件名（不含目录）映射分类。

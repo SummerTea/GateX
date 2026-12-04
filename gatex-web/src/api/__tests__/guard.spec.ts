@@ -30,6 +30,7 @@ import {
   getPolicy,
   getRule,
   getRuntime,
+  isContentModerationCategory,
   listEvents,
   listKeyPolicies,
   listRules,
@@ -39,6 +40,7 @@ import {
   updateAccountCompliance,
   updatePolicy,
   updateRule,
+  updateRuleCategoryStatus,
   upsertKeyPolicy,
   type GuardPolicy,
   type GuardPolicyInput,
@@ -257,6 +259,34 @@ describe('guard 规则库', () => {
     post.mockResolvedValueOnce(ok(result))
     await expect(batchImportRules([ruleInput, ruleInput])).resolves.toEqual(result)
     expect(post).toHaveBeenCalledWith(`${A}/rules/batch-import`, { items: [ruleInput, ruleInput] }, { signal: undefined })
+  })
+
+  it('updateRuleCategoryStatus: PUT /guard/rules/category-status，body {category, enabled}，返回 updated', async () => {
+    const result = { category: 'content_politics', enabled: false, updated: 320 }
+    put.mockResolvedValueOnce(ok(result))
+    await expect(updateRuleCategoryStatus('content_politics', false)).resolves.toEqual(result)
+    expect(put).toHaveBeenCalledWith(`${A}/rules/category-status`, { category: 'content_politics', enabled: false })
+  })
+})
+
+describe('guard 内容合规分类判定', () => {
+  it('content_* 系列与 prompt_injection 是内容合规类', () => {
+    for (const category of [
+      'content_illegal',
+      'content_politics',
+      'content_violence',
+      'content_porn',
+      'content_abuse_en',
+      'prompt_injection'
+    ]) {
+      expect(isContentModerationCategory(category)).toBe(true)
+    }
+  })
+
+  it('数据定密类与空串不是内容合规类', () => {
+    for (const category of ['pii', 'secret', 'classified', 'infra', 'general', '', 'content', 'contentx']) {
+      expect(isContentModerationCategory(category)).toBe(false)
+    }
   })
 })
 

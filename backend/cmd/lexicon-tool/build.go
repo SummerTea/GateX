@@ -302,7 +302,7 @@ func assemble(profile, root string) (*buildAssembly, error) {
 				Pattern:    c.Norm,
 				MatchMode:  "auto",
 				Action:     c.File.Action,
-				DataLevel:  c.File.DataLevel,
+				DataLevel:  c.File.DataLevel(),
 				Priority:   c.File.Priority,
 				Enabled:    true,
 				Remark:     fmt.Sprintf("%s %s", c.SourceID, c.SourceFile),

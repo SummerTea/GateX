@@ -101,6 +101,12 @@ func normalizeRule(r Rule) (Rule, error) {
 	if r.DataLevel < 1 || r.DataLevel > 7 {
 		return Rule{}, fmt.Errorf("%w: data_level %d is not in 1..7", ErrInvalidInput, r.DataLevel)
 	}
+	// A content-moderation rule carries no business level: it is a disposition, not
+	// a classification. Forcing 1 here rather than in each caller means an import of
+	// the archived lexicon, which still ships level 5, lands at 1 as well.
+	if IsContentModerationCategory(r.Category) {
+		r.DataLevel = 1
+	}
 	// Lower wins, so an unset priority must not become 0 and outrank the seeded
 	// critical rules (private_key is 1).
 	if r.Priority == 0 {
@@ -406,6 +412,37 @@ func (s *Store) BatchDeleteRules(ctx context.Context, ids []int64) (int64, error
 		return 0, err
 	}
 	return deleted, nil
+}
+
+// SetCategoryEnabled flips the draft enabled flag of every rule in one
+// category and reports how many rows moved.
+//
+// The predicate is the category alone, with no rule_type filter, so it matches
+// exactly the rows normalizeRule pins to data_level = 1 and exactly the rows
+// gatex_0022 rewrites: one category, one answer on all three paths.
+//
+// actorUserID is written to updated_by on every row. A bulk flip is still an
+// edit, and "who disabled the whole political word list" has to be answerable
+// from the table rather than from a log line that has since rotated.
+//
+// version is bumped the way UpdateRule bumps it, so an editor holding a row read
+// before the flip gets ErrVersionConflict instead of overwriting it. No snapshot
+// is published here: publication is its own explicit action.
+func (s *Store) SetCategoryEnabled(ctx context.Context, actorUserID int64, category string, enabled bool) (int64, error) {
+	if category == "" {
+		return 0, fmt.Errorf("%w: category is required", ErrInvalidInput)
+	}
+	res, err := s.ex(ctx).ExecContext(ctx, `UPDATE gatex_guard_rules
+SET enabled = $2, updated_by = $3, updated_at = NOW(), version = version + 1
+WHERE category = $1`, category, enabled, nullableInt64(actorPtr(actorUserID)))
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return n, nil
 }
 
 // CountEnabledUnanchoredRegex counts the enabled regex rules that carry no

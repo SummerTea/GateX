@@ -455,7 +455,7 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     ctx.fail(status, reason, message, { field: 'aliases', reason: why, alias, ...(withName ? { conflict_with: withName } : {}) })
   const aliasInvalid = (alias: string, why: string): never => aliasFail(400, 'GATEX_ALIAS_INVALID', 'invalid alias', alias, why)
   const aliasConflict = (alias: string, why: string, withName: string): never =>
-    aliasFail(409, 'GATEX_ALIAS_CONFLICT', 'the alias is already a name of another model, or a variant of one with other access', alias, why, withName)
+    aliasFail(409, 'GATEX_ALIAS_CONFLICT', 'the alias is already a name of another model, or a variant of one and the two models are not both open', alias, why, withName)
 
   /** catalog.validAlias + checkAliasName. */
   function checkAlias(name: string, m: StoredModel, self = 0): void {

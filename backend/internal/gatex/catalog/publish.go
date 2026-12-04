@@ -57,10 +57,11 @@ var (
 	ErrReconcileFailed = errors.New("gatex catalog: the public gateway could not be updated")
 	// ErrNoUpstream: publication is not wired (no upstream services).
 	ErrNoUpstream = errors.New("gatex catalog: publication is not available")
-	// ErrAccessConflict: the code is an allowlist candidate form of another
-	// served code (or the reverse) whose access differs, so the group
-	// allowlist could not tell them apart (AccessConflictError names it).
-	ErrAccessConflict = errors.New("gatex catalog: the code is a variant of a served code with other access")
+	// ErrAccessConflict: a name of the model (its code or an alias) is an
+	// allowlist candidate form of another served model's name (or the
+	// reverse), and the two models are not both open, so the allowlist could
+	// not tell them apart (AccessConflictError names both).
+	ErrAccessConflict = errors.New("gatex catalog: a name of the model is a variant of another served model's name, and the two are not both open")
 	// ErrForeignPublicObject: upstream has a group or channel under GateX's
 	// public name that GateX did not make; rename it, GateX will not take it.
 	ErrForeignPublicObject = errors.New("gatex catalog: an upstream group or channel already uses GateX's public name and was not made by GateX")
@@ -74,7 +75,7 @@ type AccessConflictError struct {
 }
 
 func (e *AccessConflictError) Error() string {
-	return fmt.Sprintf("gatex catalog: %s and %s are variants of one model name with different access", e.Code, e.Other)
+	return fmt.Sprintf("gatex catalog: %s and %s are variants of one model name, and their models are not both open", e.Code, e.Other)
 }
 
 func (e *AccessConflictError) Unwrap() error { return ErrAccessConflict }

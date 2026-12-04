@@ -87,7 +87,7 @@ export default {
       taken: '「{alias}」已被「{with}」使用',
       takenSame: '「{alias}」已被其他模型或映射使用',
       own_code: '「{alias}」与标准模型编码完全相同，无需映射',
-      variant: '「{alias}」与「{with}」可用范围不同且互为变体，白名单无法区分',
+      variant: '「{alias}」与「{with}」互为变体，且两者不都对所有人开放，白名单无法区分',
       format: '「{alias}」只能用字母、数字和 . _ / -，以字母或数字开头，最多 128 个字符',
       gemini_slash: 'Gemini 平台的映射名称不能含 /：「{alias}」',
       duplicate: '「{alias}」重复填写了（不区分大小写）',

@@ -741,8 +741,8 @@ func (s *Service) Update(ctx context.Context, actorMemberID, id int64, in Update
 // SetAccess sets who may use the model. It is the model's, not a version's:
 // it applies at once and creates no draft. Setting the current value writes
 // nothing. The member grants snapshot follows at once (the change hook), and a
-// change that would make the code a variant of a served code with other
-// access is refused (ErrAccessConflict).
+// change that would leave a name of the model a variant of another served
+// model's name, the two not both open, is refused (ErrAccessConflict).
 func (s *Service) SetAccess(ctx context.Context, actorMemberID, id, rowVersion int64, access string) (*Detail, error) {
 	if err := validAccess(access); err != nil {
 		return nil, err

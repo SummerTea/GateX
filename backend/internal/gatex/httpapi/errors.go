@@ -185,7 +185,7 @@ var errTable = []errEntry{
 	{err: catalog.ErrNoUpstream, status: http.StatusServiceUnavailable, reason: "GATEX_MODEL_PUBLISH_UNAVAILABLE", msg: "publication is not available on this server"},
 	{err: catalog.ErrNotPublishable, status: http.StatusBadRequest, reason: "GATEX_MODEL_NOT_PUBLISHABLE", msg: "the model cannot be published yet", kind: kindWithData},
 	{err: catalog.ErrNotInProviderMapping, status: http.StatusBadRequest, reason: "GATEX_MODEL_SOURCE_NOT_IN_PROVIDER", msg: "the provider account does not serve this code with the source's upstream model; add the model to the provider first", kind: kindWithData},
-	{err: catalog.ErrAccessConflict, status: http.StatusConflict, reason: "GATEX_MODEL_ACCESS_CONFLICT", msg: "the code is a variant of a served code with different access; the group allowlist could not tell them apart", kind: kindWithData},
+	{err: catalog.ErrAccessConflict, status: http.StatusConflict, reason: "GATEX_MODEL_ACCESS_CONFLICT", msg: "a code or alias of the model is a variant of another served model's name and the two are not both open; the group allowlist could not tell them apart", kind: kindWithData},
 	// A reconciliation cause: it reaches a handler wrapped in ErrReconcileFailed
 	// (matched first, 502); listed for completeness.
 	{err: catalog.ErrForeignPublicObject, status: http.StatusConflict, reason: "GATEX_PUBLIC_NAME_TAKEN", msg: "an upstream group or channel already uses GateX's public name; rename it"},
@@ -195,7 +195,7 @@ var errTable = []errEntry{
 	// Aliases (映射): data.field "aliases" (or "model_id"), data.alias, data.reason
 	// and, for a conflict, data.conflict_with. After ErrCodeTaken: a code taken
 	// by an alias is a code error.
-	{err: catalog.ErrAliasConflict, status: http.StatusConflict, reason: "GATEX_ALIAS_CONFLICT", msg: "the alias is already a name of another model, or a variant of one with other access", kind: kindWithData},
+	{err: catalog.ErrAliasConflict, status: http.StatusConflict, reason: "GATEX_ALIAS_CONFLICT", msg: "the alias is already a name of another model, or a variant of one and the two models are not both open", kind: kindWithData},
 	{err: catalog.ErrAliasInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_INVALID", msg: "invalid alias", kind: kindWithData},
 	{err: catalog.ErrAliasTargetInvalid, status: http.StatusBadRequest, reason: "GATEX_ALIAS_TARGET_INVALID", msg: "an alias must point to an existing standard model", kind: kindWithData},
 	{err: catalog.ErrAliasNotFound, status: http.StatusNotFound, reason: "GATEX_ALIAS_NOT_FOUND", msg: "alias not found"},

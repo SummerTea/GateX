@@ -433,23 +433,5 @@ export function shiftRange(r: DashRange, dir: -1 | 1, now = new Date()): DashRan
   return pickedRange(new Date(e), new Date(end), now, end === nowMinute)
 }
 
-/** The window of two picked days (`YYYY-MM-DD`, the end day included): from the first midnight to the next one after the last day, or to now when that day is today. Null for a text that is not a day. */
-export function dayRange(from: string, to: string, now = new Date()): DashRange | null {
-  const parse = (text: string): { y: number; mo: number; d: number } | null => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
-    return m ? { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) } : null
-  }
-  const a = parse(from)
-  const b = parse(to)
-  if (!a || !b) return null
-  const start = wallToMs(a.y, a.mo, a.d, 0, 0, getZone())
-  const nextMidnight = wallToMs(b.y, b.mo, b.d + 1, 0, 0, getZone())
-  // The last day being today (or later): up to now, as the presets are (an open window; in the first minute of the day, that minute).
-  // A start in the future is no window (the end is its start: 'order').
-  if (start > now.getTime()) return pickedRange(new Date(start), new Date(start), now)
-  const open = nextMidnight > now.getTime()
-  return pickedRange(new Date(start), new Date(open ? Math.max(minuteOf(now).getTime(), start + MINUTE) : nextMidnight), now, open)
-}
-
 /** The window as text: `2026-11-20 14:30 ~ 2026-11-21 14:30`. */
 export const rangeText = (r: Pick<DashRange, 'start' | 'end'>): string => `${localInput(r.start).replace('T', ' ')} ~ ${localInput(r.end).replace('T', ' ')}`

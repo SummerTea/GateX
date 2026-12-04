@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setServerZone } from '@/utils/serverZone'
 import { wallToMs } from '@/utils/zoned'
-import { bucketKeys, dayRange, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
+import { bucketKeys, fieldRange, gatexWindow, hourlyAllowed, localInput, pickedRange, presetRange, rangeFromQuery, rangeIssue, rangeQuery, rollingRange, upstreamDays, windowTrend } from '../dashboardRange'
 import { latencyRows, rateOfTpot, rateRow, rateText, sumModels, tokensPerSecond, tpotShown, tpotText, trendRows } from '../dashboardMetrics'
 
 // The dashboards work in the server's zone whatever the browser's is: every case runs in several, whole-hour and
@@ -114,7 +114,8 @@ describe.each(ZONES)('in the zone %s', (zone) => {
       const r = presetRange('today', midnight)
       expect(r.end.getTime() - r.start.getTime()).toBe(60_000)
       expect(rangeIssue(r)).toBe('')
-      const picked = dayRange('2026-11-23', '2026-11-23', midnight)!
+      // the two fields from that midnight to the next one
+      const picked = fieldRange(midnight, at(2026, 11, 24), midnight)
       expect(picked.end.getTime() - picked.start.getTime()).toBe(60_000)
       expect(rangeIssue(picked)).toBe('')
       // at half past: up to now

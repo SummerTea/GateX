@@ -6,7 +6,7 @@
  */
 import type { Announcement, AnnouncementBody, AnnouncementReadRow, UserAnnouncement } from '../announcements'
 import type { AuditLog } from '../audit'
-import type { ModelPlaza } from '../modelPlaza'
+import type { ModelPlaza, OwnModelAliases } from '../modelPlaza'
 import type { OpsAlertEvent, OpsAlertRuleDetail, OpsEmailAlertConfig, OpsErrorDetail, OpsRequestError, OpsRequestRow } from '../ops'
 import type { PaginatedResponse } from '../types'
 import { mockFlags } from './adminData'
@@ -97,6 +97,14 @@ const defaultPlaza = (): ModelPlaza => ({
           platform: 'openai',
           pricing: { billing_mode: 'per_request', input_price: null, output_price: null, cache_write_price: null, cache_read_price: null, per_request_price: 0.04 },
           official_pricing: null
+        },
+        // An alias of gpt-5 (group 2 stands for the GateX public group): the public channel prices it like its
+        // model, so upstream's plaza lists it as a model of its own.
+        {
+          name: 'gpt5-legacy',
+          platform: 'openai',
+          pricing: { billing_mode: 'token', input_price: 1.25e-6, output_price: 10e-6, cache_write_price: null, cache_read_price: 0.125e-6, per_request_price: null },
+          official_pricing: null
         }
       ]
     }
@@ -107,6 +115,21 @@ let plaza = defaultPlaza()
 /** Replace what GET /model-plaza answers (e.g. no groups at all). */
 export function setMockPlaza(next: ModelPlaza): void {
   plaza = next
+}
+
+/** GateX's GET /gatex/team/me/model-aliases: gpt-5's aliases on group 2, one differing only in case (not in the plaza). */
+const defaultModelAliases = (): OwnModelAliases => ({
+  group_id: 2,
+  items: [
+    { alias: 'GPT-5', model: 'gpt-5' },
+    { alias: 'gpt5-legacy', model: 'gpt-5' }
+  ]
+})
+let modelAliases = defaultModelAliases()
+
+/** Replace what GET /gatex/team/me/model-aliases answers. */
+export function setMockModelAliases(next: OwnModelAliases): void {
+  modelAliases = next
 }
 
 /* ---------------------------------------------------------------- announcements */
@@ -434,6 +457,7 @@ export function resetPlatformData(): void {
   nextRuleId = 100
   emailAlert = defaultEmailAlert()
   plaza = defaultPlaza()
+  modelAliases = defaultModelAliases()
   announcements = seedAnnouncements()
   nextAnnouncementId = 100
   audit = seedAudit()
@@ -586,6 +610,10 @@ export function platformRoutes(ctx: PlatformCtx): Record<string, Handler> {
       ctx.nativeId(c)
       if (!mockFlags().model_plaza_enabled) ctx.fail(404, '', 'Model plaza is not enabled')
       return plaza
+    },
+    'GET /gatex/team/me/model-aliases': (c) => {
+      ctx.nativeId(c)
+      return modelAliases
     },
 
     /* ---- dashboard ---- */

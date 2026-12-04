@@ -3,8 +3,9 @@
     <div class="space-y-3" data-test="ops-errors-drawer">
       <Segmented :model-value="kind" :options="kindOptions" :label="t('ops.errors.title')" data-test="ops-errors-kind" @update:model-value="(k) => emit('update:kind', k)" />
 
-      <!-- AIStack QueryFilter (as every list page): the fields in one row, 阶段 / 归属 under 更多, then 重置 / 搜索. -->
-      <QueryFilter data-test="ops-errors-filters" @search="reload(1)" @reset="reset">
+      <!-- AIStack QueryFilter (as every list page): the fields in one row, 阶段 / 归属 under 更多, then 重置 / 搜索.
+           The owner a reason opens the list at is a preset: counted on the filter button, the panel stays closed. -->
+      <QueryFilter :auto-open="false" data-test="ops-errors-filters" @search="reload(1)" @reset="reset">
         <QueryField v-slot="{ id }" :label="t('ops.errors.search')" :active="search.trim() !== ''">
           <GxSearchInput :id="id" v-model="search" :placeholder="t('ops.errors.search')" data-test="ops-errors-search" @search="reload(1)" />
         </QueryField>

@@ -3,7 +3,7 @@ import type { OpsAlertEvent, OpsErrorDetail } from '@/api/ops'
 import { lifeSeconds, sameSource, severityKey, severityText, severityTone } from '../ops/alerts'
 import { ERROR_CLASSES, type ErrorClassCounts } from '@/api/dashboardAdmin'
 import { bucketLabel as dashBucketLabel } from '@/views/dashboard/dashboardRange'
-import { CLASS_BG, classRows, columnsOf, isSla, listOf, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
+import { CLASS_BG, classRows, columnsOf, isSla, listOf, mergeColumns, SLA_CLASSES, summaryQuery, totalsOf } from '../ops/errorCategories'
 import { displayModel, hasModelMapping, meaningful, payloadSections, pretty, rootCause, upstreamPreview } from '../ops/errorDetail'
 import { bucketLabel, defaultFilters, isCustom, queryOf, rangeMinutes, realtimeWindowsFor, switchQuery } from '../ops/opsFilters'
 import { latencyLabel } from '../ops/latency'
@@ -73,6 +73,29 @@ describe('error summary helpers (the classes and reasons of the window)', () => 
       { key: '2026-11-21 00:00', label: dashBucketLabel('2026-11-21 00:00'), total: 0, parts: [] }
     ])
     expect(columnsOf([{ start: '2026-11-20', total: 0, classes: counts(), recovered: 0 }])[0].label).toBe(dashBucketLabel('2026-11-20'))
+    // minutes carry their day only when the window spans several days
+    const minutes = (...keys: string[]) => columnsOf(keys.map((start) => ({ start, total: 0, classes: counts(), recovered: 0 })), 'minute').map((c) => c.label)
+    expect(minutes('2026-11-20 09:00', '2026-11-20 09:01')).toEqual(['09:00', '09:01'])
+    expect(minutes('2026-11-20 23:59', '2026-11-21 00:00')).toEqual(['11-20 23:59', '11-21 00:00'])
+  })
+
+  it('past as many columns as the chart has room for, several buckets in a row are one: summed by class, from the first to the last', () => {
+    const cols = columnsOf(
+      Array.from({ length: 1440 }, (_, i) => {
+        const key = `2026-11-20 ${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`
+        return { start: key, total: i % 2 ? 1 : 2, classes: counts(i % 2 ? { upstream: 1 } : { client: 1, business_limited: 1 }), recovered: 0 }
+      }),
+      'minute'
+    )
+    const merged = mergeColumns(cols, 180)
+    expect(merged).toHaveLength(180)
+    expect(merged[0]).toEqual({ key: '2026-11-20 00:00', end: '2026-11-20 00:07', label: '00:00', total: 12, parts: [{ cls: 'upstream', count: 4 }, { cls: 'client', count: 4 }, { cls: 'business_limited', count: 4 }] })
+    expect(merged.at(-1)).toMatchObject({ key: '2026-11-20 23:52', end: '2026-11-20 23:59' })
+    expect(merged.reduce((s, c) => s + c.total, 0)).toBe(1440 * 1.5)
+    // within the room each bucket is its own column; merged again, a column keeps its own end
+    const hour = cols.slice(0, 60)
+    expect(mergeColumns(hour, 180)).toBe(hour)
+    expect(mergeColumns(merged, 90)[0]).toMatchObject({ key: '2026-11-20 00:00', end: '2026-11-20 00:15', total: 24 })
   })
 
   it('the totals are null while the log cannot be trusted (never zeros)', () => {

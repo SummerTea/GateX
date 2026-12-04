@@ -1,7 +1,7 @@
 import { ERROR_CLASSES, type DashboardWindow, type ErrorClass, type ErrorClassCounts, type ErrorReasonStat, type ErrorSummary, type ErrorSummaryBucket } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
 import { SERIES_CLASSES } from '@/components/charts/scale'
-import { bucketLabel, type Granularity } from '@/views/dashboard/dashboardRange'
+import { bucketLabel, spansDays, type Granularity } from '@/views/dashboard/dashboardRange'
 import { isCustom, rangeMinutes, type OpsFilters } from './opsFilters'
 
 /**
@@ -68,20 +68,52 @@ export function listOf(r: Pick<ErrorReasonStat, 'codes' | 'count' | 'sla' | 'cla
 
 export interface Column {
   key: string
+  /** The key of the last bucket of a column of several (`mergeColumns`). */
+  end?: string
   label: string
   total: number
   /** The classes of the bucket that have errors, in their fixed order. */
   parts: Array<{ cls: ErrorClass; count: number }>
 }
 
-/** A column a bucket (of the dashboard's granularity, on the server's wall clock), split by class; labelled like every trend's axis (bucketLabel). */
-export function columnsOf(trend: ErrorSummaryBucket[]): Column[] {
+/**
+ * A column a bucket (of the summary's granularity, on the server's wall clock), split by class; labelled like every
+ * trend's axis (bucketLabel: minutes carry their day only when the window spans several days).
+ */
+export function columnsOf(trend: ErrorSummaryBucket[], granularity?: Granularity): Column[] {
+  const multiDay = spansDays(trend.map((b) => b.start))
   return trend.map((b) => ({
     key: b.start,
-    label: bucketLabel(b.start),
+    label: bucketLabel(b.start, granularity, multiDay),
     total: num(b.total),
     parts: ERROR_CLASSES.filter((c) => num(b.classes?.[c]) > 0).map((cls) => ({ cls, count: num(b.classes[cls]) }))
   }))
+}
+
+/**
+ * At most `max` columns: up to `max` each bucket is its own; past it (a day by the minute) a column is the same number
+ * of buckets in a row, their errors summed by class, keyed and labelled by its first and ending at its last, as the
+ * time bar merges its cells (southMetrics.mergeBuckets).
+ */
+export function mergeColumns(cols: Column[], max: number): Column[] {
+  if (cols.length <= max) return cols
+  const size = Math.ceil(cols.length / max)
+  const out: Column[] = []
+  for (let i = 0; i < cols.length; i += size) {
+    const group = cols.slice(i, i + size)
+    const counts = new Map<ErrorClass, number>()
+    for (const c of group) for (const p of c.parts) counts.set(p.cls, (counts.get(p.cls) ?? 0) + p.count)
+    const last = group[group.length - 1]
+    const end = last.end ?? (group.length > 1 ? last.key : undefined)
+    out.push({
+      key: group[0].key,
+      ...(end ? { end } : {}),
+      label: group[0].label,
+      total: group.reduce((s, c) => s + c.total, 0),
+      parts: ERROR_CLASSES.filter((c) => counts.has(c)).map((cls) => ({ cls, count: counts.get(cls)! }))
+    })
+  }
+  return out
 }
 
 /**

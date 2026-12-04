@@ -50,9 +50,9 @@
               <span>{{ t('ops.errorSummary.chart') }}</span>
               <span class="tabular-nums">{{ formatNumber(peak) }}</span>
             </div>
-            <div class="flex h-[160px] items-end gap-px border-b border-border" role="img" :aria-label="chartText" data-test="ops-error-chart">
+            <div ref="chart" class="flex h-[160px] items-end border-b border-border" :class="dense ? 'gap-0' : 'gap-px'" role="img" :aria-label="chartText" data-test="ops-error-chart">
               <div v-for="col in columns" :key="col.key" class="flex h-full min-w-0 flex-1 flex-col-reverse" :title="titleOf(col)" data-test="ops-error-bucket">
-                <div class="flex flex-col-reverse overflow-hidden rounded-t-sm" :style="{ height: `${(col.total / peak) * 100}%` }">
+                <div class="flex flex-col-reverse overflow-hidden" :class="dense ? '' : 'rounded-t-sm'" :style="{ height: `${(col.total / peak) * 100}%` }">
                   <span v-for="p in col.parts" :key="p.cls" :class="CLASS_BG[p.cls]" :style="{ height: `${(p.count / col.total) * 100}%` }" />
                 </div>
               </div>
@@ -102,7 +102,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { ERROR_CLASSES, type ErrorClass, type ErrorReasonStat, type ErrorSummary } from '@/api/dashboardAdmin'
 import type { OpsErrorView } from '@/api/ops'
@@ -112,7 +113,7 @@ import { DASH } from '@/views/dashboard/dashboardMetrics'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import type { PanelView } from '@/views/dashboard/panel'
 import { errorsReasonKey } from '@/views/dashboard/southMetrics'
-import { CLASS_BG, classRows, columnsOf, isSla, listOf, SLA_CLASSES, totalsOf, type Column, type OpsErrorOwner } from './errorCategories'
+import { CLASS_BG, classRows, columnsOf, isSla, listOf, mergeColumns, SLA_CLASSES, totalsOf, type Column, type OpsErrorOwner } from './errorCategories'
 
 /**
  * 错误分布 of a window (GET /gatex/admin/dashboard/error-summary), on the 全平台 dashboard and the ops page: how many
@@ -157,7 +158,22 @@ const groups = computed(() => {
 const split = computed(() => classRows(counts.value))
 const splitText = computed(() => split.value.map((c) => `${t(`ops.errorClass.${c.cls}`)} ${pct(c.share)}`).join(', '))
 
-const columns = computed<Column[]>(() => columnsOf(data.value?.trend ?? []))
+/**
+ * The columns fit the chart's width, as the time bar's cells (TimeBar.vue): at least MIN_COLUMN_PX each and at most
+ * MAX_COLUMNS, past that several buckets in a row are one column (a day by the minute: 1440 buckets); past
+ * DENSE_AFTER columns, or below 4 pixels each, they lose their gaps.
+ */
+const DENSE_AFTER = 72
+const MAX_COLUMNS = 180
+const MIN_COLUMN_PX = 2
+const chart = ref<HTMLElement | null>(null)
+const width = ref(0)
+useResizeObserver(chart, (entries) => {
+  width.value = entries[0]?.contentRect.width ?? 0
+})
+const maxColumns = computed(() => (width.value > 0 ? Math.min(MAX_COLUMNS, Math.max(1, Math.floor(width.value / MIN_COLUMN_PX))) : MAX_COLUMNS))
+const columns = computed<Column[]>(() => mergeColumns(columnsOf(data.value?.trend ?? [], data.value?.granularity), maxColumns.value))
+const dense = computed(() => columns.value.length > DENSE_AFTER || (width.value > 0 && width.value / Math.max(1, columns.value.length) < 4))
 const peak = computed(() => Math.max(1, ...columns.value.map((c) => c.total)))
 /** At most six labels under the columns (four of `MM-DD HH:00`), centred on theirs; one at an edge of the chart is held inside it. */
 const marks = computed(() => {
@@ -171,7 +187,7 @@ const marks = computed(() => {
     return [{ key: c.key, label: c.label, at, edge }]
   })
 })
-const linesOf = (col: Column): string[] => [`${col.key}: ${formatNumber(col.total)}`, ...col.parts.map((p) => `${t(`ops.errorClass.${p.cls}`)}: ${formatNumber(p.count)}`)]
+const linesOf = (col: Column): string[] => [`${col.end ? `${col.key} ~ ${col.end}` : col.key}: ${formatNumber(col.total)}`, ...col.parts.map((p) => `${t(`ops.errorClass.${p.cls}`)}: ${formatNumber(p.count)}`)]
 const titleOf = (col: Column): string => linesOf(col).join('\n')
 /** What the columns say, for a reader that does not see them: each bucket with errors and its classes. */
 const chartText = computed(() => [t('ops.errorSummary.chart'), ...columns.value.filter((c) => c.total > 0).map((c) => linesOf(c).join(' '))].join('; '))

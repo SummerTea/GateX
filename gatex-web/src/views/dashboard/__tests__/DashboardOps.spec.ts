@@ -210,6 +210,26 @@ describe('仪表盘 · 运维面板', () => {
     expect(ops('dashboard/snapshot-v2')).toHaveLength(1)
   })
 
+  it('a day by the minute fits the chart: 1440 buckets in at most 180 columns of 8 minutes, without gaps; an hour keeps its 60 with gaps', async () => {
+    await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-21T00:00&granularity=minute')
+    expect(ops('error-summary')[0].params).toMatchObject({ granularity: 'minute' })
+    expect(bucketTitles()).toHaveLength(180)
+    expect(bucketTitles()[0]).toMatch(/^2026-11-20 00:00 ~ 2026-11-20 00:07: \d/)
+    expect(bucketTitles()[179]).toMatch(/^2026-11-20 23:52 ~ 2026-11-20 23:59: \d/)
+    const chart = $('[data-test=ops-error-chart]')!
+    expect(chart.classList.contains('gap-0')).toBe(true)
+    // the columns add up to the total
+    const sum = buckets().reduce((s, c) => s + Number(c.getAttribute('title')!.split('\n')[0].split(': ')[1].replace(/,/g, '')), 0)
+    expect(formatNumber(sum)).toBe(text('[data-test=ops-error-total]'))
+
+    cap.stop()
+    cleanup()
+    await mount('/platform/dashboard?start=2026-11-20T09:00&end=2026-11-20T10:00&granularity=minute')
+    expect(bucketTitles()).toHaveLength(60)
+    expect($('[data-test=ops-error-chart]')!.classList.contains('gap-px')).toBe(true)
+    expect(text('[data-test=ops-error-axis]')).toContain('09:00')
+  })
+
   it('the model of the dashboard narrows the errors: read again with it, and named beside the title', async () => {
     await mount('/platform/dashboard?start=2026-11-20T00:00&end=2026-11-23T00:00&granularity=day&model=gpt-5')
     expect(ops('error-summary')[0].params).toMatchObject({ model: 'gpt-5' })

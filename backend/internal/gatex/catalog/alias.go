@@ -454,7 +454,10 @@ func (s *Service) DeleteAlias(ctx context.Context, id, rowVersion int64) error {
 }
 
 // afterAliasWrite tells the member grants snapshot and, when a served model's
-// names changed, reconciles. Another model's failure is not this write's.
+// names changed, reconciles. Another model's failure is not this write's, nor
+// a model's own failure while it is still served: a queued version that could
+// not be applied falls back to the published one, which carries the model's
+// aliases, so the write is in effect (the failure shows on the model).
 // The snapshot hears of the write first, on every instance, as with SetAccess:
 // an alias that moved is withheld from everybody at once (its applied route
 // still names the old model) instead of after the slower, fallible
@@ -468,13 +471,33 @@ func (s *Service) afterAliasWrite(ctx context.Context, live bool, models ...int6
 	var mf *ModelFailures
 	if errors.As(rerr, &mf) {
 		for _, id := range models {
-			if e, ok := mf.Errs[id]; ok {
+			e, ok := mf.Errs[id]
+			if !ok {
+				continue
+			}
+			served, err := s.appliedServes(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !served {
 				return fmt.Errorf("%w: %w", ErrReconcileFailed, e)
 			}
 		}
 		return nil
 	}
 	return rerr
+}
+
+// appliedServes reports whether the last reconciliation applied a route for
+// the model's code (it is served, maybe on its published version).
+func (s *Service) appliedServes(ctx context.Context, modelID int64) (bool, error) {
+	var served bool
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_exists(g.applied_summary->'routes', m.code), false)
+FROM gatex_models m, gatex_public_gateway g WHERE m.id = $1 AND g.id = 1`, modelID).Scan(&served)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return served, err
 }
 
 // lockTargets locks the models (FOR SHARE, by id) an alias write reads: they

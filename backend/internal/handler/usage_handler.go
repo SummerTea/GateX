@@ -209,7 +209,7 @@ func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) 
 			APIKeyID:           apiKeyID,
 			GroupID:            groupID,
 			Model:              strings.TrimSpace(c.Query("model")),
-			ModelFilterSource:  usagestats.ModelSourceGatexAnyName, // GATEX-HOOK: a standard model's filter also finds its alias calls
+			ModelFilterSource:  usagestats.ModelSourceRequested,
 			RequestType:        requestType,
 			Stream:             stream,
 			NativeCompactionV2: nativeCompactionV2,
@@ -238,6 +238,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	parsed.Filters.ModelFilterSource = usagestats.ModelSourceGatexAnyName // GATEX-HOOK: 调用明细: a standard model's filter also finds its alias calls
 
 	params := pagination.PaginationParams{
 		Page:      page,

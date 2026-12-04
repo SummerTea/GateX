@@ -449,6 +449,10 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
     // catalog.codeAliasClash: another model's alias (without case), or exactly one of its own.
     const a = aliases.find((x) => x.alias.toLowerCase() === code && (x.model_id !== except || x.alias === code))
     if (a) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code', { field: 'code', conflict_alias: a.alias })
+    // catalog.CodeKeyError: another spelling of a code under upstream's pricing key (claude-*: '.' is '-').
+    const key = (n: string) => (n.startsWith('claude-') ? n.replace(/\./g, '-') : n)
+    const same = models.find((x) => x.id !== except && x.code !== code && key(x.code) === key(code))
+    if (same) ctx.fail(409, 'GATEX_MODEL_CODE_TAKEN', 'another model already uses this code', { field: 'code', conflict_code: same.code })
   }
 
   const aliasFail = (status: number, reason: string, message: string, alias: string, why: string, withName = ''): never =>

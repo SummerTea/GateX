@@ -226,9 +226,12 @@ function onPlatform(p: string): void {
   void loadCandidates()
 }
 
+/** The existing code a GATEX_MODEL_CODE_TAKEN names (data.conflict_code), for `codeTakenKey`. */
+const takenBy = ref('')
+
 const msg = (field: string): string | undefined => {
   const key = errors.value[field]
-  return key ? t(`catalogAdmin.error.${key}`) : undefined
+  return key ? t(`catalogAdmin.error.${key}`, { code: takenBy.value }) : undefined
 }
 
 function reset(next: CatalogForm): void {
@@ -301,8 +304,12 @@ const SOURCE_ERRORS: Record<string, string> = {
 
 function fieldError(e: unknown): FormErrors | null {
   const reason = errorKey(e)
-  const data = (e as { data?: { field?: string; account_id?: number } }).data ?? {}
-  if (reason === 'GATEX_MODEL_CODE_TAKEN') return { code: 'codeTaken' }
+  const data = (e as { data?: { field?: string; account_id?: number; conflict_code?: string } }).data ?? {}
+  if (reason === 'GATEX_MODEL_CODE_TAKEN') {
+    // Another spelling of an existing code (claude-*: '.' and '-' are one name upstream).
+    takenBy.value = data.conflict_code ?? ''
+    return { code: data.conflict_code ? 'codeTakenKey' : 'codeTaken' }
+  }
   if (data.account_id && reason && SOURCE_ERRORS[reason]) {
     const i = form.sources.findIndex((s) => s.account_id === data.account_id)
     if (i >= 0) return { [`source.${i}`]: SOURCE_ERRORS[reason] }

@@ -169,6 +169,7 @@ export default {
     codeInvalid: '只能用小写字母、数字和 . _ / -，以字母或数字开头，最多 128 个字符',
     codeSlashGemini: 'Gemini 平台的模型编码不能含 /',
     codeTaken: '这个模型编码已被使用',
+    codeTakenKey: '与已有编码「{code}」视为同一名称（Claude 名中的点和横线等价）',
     accountNotFound: '账号不存在',
     accountUnsupported: '只有 API Key 账号可以作为来源',
     platformMismatch: '账号的平台与模型不一致',

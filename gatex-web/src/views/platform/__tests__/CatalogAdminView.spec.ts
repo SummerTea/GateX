@@ -689,12 +689,17 @@ describe('the drawer: create', () => {
     const codeField = () => $('#cf-code')!.closest('div')!.parentElement!.textContent!
     await waitFor(() => codeField().includes('这个模型编码已被使用'))
     expect(toasts()).toEqual([])
+    // Another spelling of an existing claude-* code: the field names that code.
+    setInput($('#cf-code') as HTMLInputElement, 'claude-sonnet-5.5')
+    save()
+    await waitFor(() => codeField().includes('与已有编码「claude-sonnet-5-5」视为同一名称（Claude 名中的点和横线等价）'))
+    expect(toasts()).toEqual([])
     setInput($('#cf-code') as HTMLInputElement, 'gpt-4o-mini')
     save()
     await drawerGone()
     const posts = cap.where('POST', '/catalog/models').filter((c) => /\/models$/.test(c.url))
-    expect(posts).toHaveLength(2)
-    expect(posts[1].body).toEqual({
+    expect(posts).toHaveLength(3)
+    expect(posts[2].body).toEqual({
       code: 'gpt-4o-mini',
       platform: 'openai',
       display_name: 'GPT-4o mini',

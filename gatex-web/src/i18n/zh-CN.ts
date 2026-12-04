@@ -498,7 +498,8 @@ export default {
       inflight: '在途 {n}',
       waiting: '排队 {n}',
       liveHint:
-        '在途：此刻经本分组请求该模型的全部请求（GateX 实时在途，全部实例合计；走映射名的请求算在标准模型上）。排队：其中还没分到上游账号的请求，即在等用户自己的并发名额或还在选号；已选中账号、在等账号空位的请求不算在这里，算在 Provider 的本模型在途和账号排队里',
+        '在途：此刻经本分组请求该模型的全部请求（GateX 实时在途，{scope}；走映射名的请求算在标准模型上）。排队：其中还没分到上游账号的请求，即在等用户自己的并发名额或还在选号；已选中账号、在等账号空位的请求不算在这里，算在 Provider 的本模型在途和账号排队里',
+      liveScope: { cluster: '全部实例合计', local: '仅本实例' },
       providers: 'Provider 可用 {a}/{n}',
       providerCount: 'Provider {n} 个',
       delisting: '下架未完成',
@@ -520,6 +521,7 @@ export default {
       note: {
         upstream: '上游并发读取失败：账号的并发、排队和状态暂缺。',
         live: '实时在途读取失败：在途和排队暂缺。',
+        liveLocal: '读不到其他实例的在途：在途和排队仅本实例。',
         catalog: '模型目录读取失败，暂按账号列出。',
         staleLive: '实时在途更新失败，显示的是 {time} 的数据',
         staleCatalog: '模型目录更新失败，显示的是 {time} 的数据'

@@ -48,7 +48,7 @@
                 <span class="truncate">{{ m.code }}</span>
               </button>
               <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-5 text-caption text-fg-muted">
-                <span class="tabular-nums text-body" :title="t('ops.conc.liveHint')" data-test="ops-conc-model-live">
+                <span class="tabular-nums text-body" :title="liveHint" data-test="ops-conc-model-live">
                   <span :class="m.inflight ? 'text-fg' : 'text-fg-muted'">{{ t('ops.conc.inflight', { n: orDash(m.inflight) }) }}</span>
                   <span class="text-fg-muted"> · </span>
                   <span :class="m.queued ? 'font-medium text-warning-700' : 'text-fg-muted'">{{ t('ops.conc.waiting', { n: orDash(m.queued) }) }}</span>
@@ -332,6 +332,8 @@ const notes = computed(() => {
     if (error.value && !upstreamHas.value) out.push({ key: 'upstream', text: t('ops.conc.note.upstream') })
     if (side.servingError) out.push({ key: 'catalog', text: t('ops.conc.note.staleCatalog', { time: side.servingAt }) })
     if (side.liveError) out.push({ key: 'live', text: live.value ? t('ops.conc.note.staleLive', { time: side.liveAt }) : t('ops.conc.note.live') })
+    // The answering instance could not read the others' (Redis): its own requests only.
+    else if (live.value?.warning) out.push({ key: 'liveLocal', text: t('ops.conc.note.liveLocal') })
   } else if (side.servingError && !serving.value) {
     out.push({ key: 'catalog', text: t('ops.conc.note.catalog') })
   }
@@ -567,6 +569,9 @@ const models = computed<ModelRow[]>(() => {
     .filter((m) => !props.platform || m.platform === props.platform)
     .sort((x, y) => num(y.queued) - num(x.queued) || num(y.inflight) - num(x.inflight) || x.code.localeCompare(y.code))
 })
+
+/** What a model's 在途 and 排队 count; the instances they cover as the in-flight answer says (local: this one only). */
+const liveHint = computed(() => t('ops.conc.liveHint', { scope: t(`ops.conc.liveScope.${live.value?.scope === 'local' ? 'local' : 'cluster'}`) }))
 
 const isOpen = (code: string): boolean => open.value.has(code)
 function toggle(code: string): void {

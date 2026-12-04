@@ -319,6 +319,23 @@ describe('运维监控 并发 / 排队: one read failing does not take the card 
     expect(providerEls('gpt-5')[0].querySelector('[data-test=ops-conc-provider-state]')).toBeNull()
   })
 
+  it('the in-flight answer of one instance only (Redis unreachable): said, and the hint does not claim every instance', async () => {
+    await mount('/platform/ops?platform=openai&group_id=41')
+    await waitFor(() => level() === '按模型' && model('gpt-5').includes('在途 7'))
+    const hint = () => modelRow('gpt-5')!.querySelector('[data-test=ops-conc-model-live]')!.getAttribute('title')!
+    expect(hint()).toContain('全部实例合计')
+    expect($('[data-test=ops-conc-note-liveLocal]')).toBeNull()
+
+    const local = { ...liveDashboard('', 1, Date.now(), 41), scope: 'local', instances: 1, warning: 'other instances unavailable: dial tcp: connection refused' }
+    setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/live', body: { code: 0, message: 'success', data: local } })
+    click($('[data-test=ops-refresh]'))
+    await waitFor(() => !!$('[data-test=ops-conc-note-liveLocal]'))
+    expect(text('[data-test=ops-conc-note-liveLocal]')).toBe('读不到其他实例的在途：在途和排队仅本实例。')
+    expect(hint()).toContain('仅本实例')
+    expect(hint()).not.toContain('全部实例合计')
+    expect(model('gpt-5')).toBe('gpt-5 | 在途 7 · 排队 0 | Provider 可用 1/2')
+  })
+
   it('a refresh that fails keeps the figures, and says from when they are', async () => {
     await mount('/platform/ops?platform=openai&group_id=41')
     await waitFor(() => level() === '按模型' && model('gpt-5').includes('在途 7'))

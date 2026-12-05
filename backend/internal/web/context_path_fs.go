@@ -1,3 +1,5 @@
+//go:build embed || unit
+
 package web
 
 import (
@@ -7,6 +9,14 @@ import (
 	"path"
 	"strings"
 )
+
+// contextBase is the context path with a trailing slash ("/" or "/gatex/").
+func contextBase(cp string) string {
+	if cp == "/" {
+		return "/"
+	}
+	return cp + "/"
+}
 
 // contextFileExts are the app files that can carry the build-time base.
 var contextFileExts = map[string]bool{

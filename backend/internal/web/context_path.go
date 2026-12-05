@@ -77,14 +77,6 @@ func ContextPath() string {
 	return contextPath
 }
 
-// contextBase is the context path with a trailing slash ("/" or "/gatex/").
-func contextBase(cp string) string {
-	if cp == "/" {
-		return "/"
-	}
-	return cp + "/"
-}
-
 // WithContextPathAPI lets the app's API calls also arrive under the context path:
 // "<context path>/api/..." is handled as "/api/...", so a reverse proxy can forward only the
 // context path (and /v1 for the LLM API). "/api/..." keeps working.

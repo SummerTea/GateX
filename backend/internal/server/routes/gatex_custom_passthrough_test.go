@@ -46,12 +46,37 @@ func TestGatexFixedPassthroughConfigValidation(t *testing.T) {
 
 	v := viper.New()
 	v.Set(gatexFixedPassthroughKey+".enabled", true)
-	v.Set(gatexFixedPassthroughKey+".fallback_api_key", " sk-book ")
 	v.Set(gatexFixedPassthroughKey+".routes", []map[string]any{{"path": " /gc_tele/asr ", "model": " Whisper-ASR "}})
 	cfg, err := loadGatexFixedPassthroughConfig(v)
 	require.NoError(t, err)
-	require.Equal(t, "sk-book", cfg.FallbackAPIKey)
-	require.Equal(t, []gatexFixedPassthroughRoute{{Path: "/gc_tele/asr", Model: "whisper-asr"}}, cfg.Routes)
+	require.Equal(t, []gatexFixedPassthroughRoute{{Path: "/gc_tele/asr", Model: "whisper-asr"}}, cfg.Routes, "a routes list replaces the built-in one")
+}
+
+// Without a routes list the built-in 16 paths are used, switched off unless
+// the switch says otherwise (the configuration file or the environment).
+func TestGatexFixedPassthroughDefaults(t *testing.T) {
+	cfg, err := loadGatexFixedPassthroughConfig(viper.New())
+	require.NoError(t, err)
+	require.False(t, cfg.Enabled, "off by default")
+	require.Len(t, cfg.Routes, 16)
+	require.Contains(t, cfg.Routes, gatexFixedPassthroughRoute{Path: "/gc_tele/asr", Model: "whisper-asr"})
+
+	v := viper.New()
+	v.SetConfigFile("../../../../deploy/config.example.yaml")
+	require.NoError(t, v.ReadInConfig())
+	cfg, err = loadGatexFixedPassthroughConfig(v)
+	require.NoError(t, err)
+	require.False(t, cfg.Enabled, "the example ships switched off")
+	require.Equal(t, gatexFixedPassthroughDefaultRoutes, cfg.Routes, "the example lists no routes of its own")
+
+	t.Setenv("GATEX_FIXED_PASSTHROUGH_ENABLED", "true")
+	v = viper.New()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.AutomaticEnv()
+	cfg, err = loadGatexFixedPassthroughConfig(v)
+	require.NoError(t, err)
+	require.True(t, cfg.Enabled, "the environment switches it on")
+	require.Len(t, cfg.Routes, 16)
 }
 
 // The configured paths are served as they are: the model comes from the
@@ -92,24 +117,16 @@ func TestGatexFixedPassthroughRoutes(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, send(http.MethodPost, "/gc_tele/asr/extra", `{}`).Code, "only the configured paths")
 }
 
-// The 16 paths of deploy/config.example.yaml (the customer's small models) load
-// and register next to every gateway route without a collision.
-func TestGatexFixedPassthroughExampleConfigRegisters(t *testing.T) {
-	v := viper.New()
-	v.SetConfigFile("../../../../deploy/config.example.yaml")
-	require.NoError(t, v.ReadInConfig())
-	cfg, err := loadGatexFixedPassthroughConfig(v)
-	require.NoError(t, err)
-	require.False(t, cfg.Enabled, "the example ships switched off")
-	require.Len(t, cfg.Routes, 16)
-
-	routes := make([]map[string]any, 0, len(cfg.Routes))
-	for _, r := range cfg.Routes {
+// The built-in 16 paths (the customer's small models) register next to every
+// gateway route without a collision.
+func TestGatexFixedPassthroughDefaultsRegister(t *testing.T) {
+	routes := make([]map[string]any, 0, len(gatexFixedPassthroughDefaultRoutes))
+	for _, r := range gatexFixedPassthroughDefaultRoutes {
 		routes = append(routes, map[string]any{"path": r.Path, "model": r.Model})
 	}
 	setFixedPassthroughConfig(t, true, routes)
 	newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformOpenAI, false))
-	for _, r := range cfg.Routes {
+	for _, r := range gatexFixedPassthroughDefaultRoutes {
 		require.True(t, middleware.IsGatexFixedPassthroughPath(r.Path), r.Path)
 	}
 }

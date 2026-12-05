@@ -3,6 +3,7 @@ package routes
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler"
@@ -20,16 +21,16 @@ import (
 // full service address, its key) is that model's provider account
 // (openai_protocol passthrough), set in the console.
 //
+// The customer's paths are built in (gatexFixedPassthroughDefaultRoutes); a
+// deployment only switches them on:
+//
 //	gatex:
 //	  fixed_passthrough:
-//	    enabled: true
-//	    fallback_api_key: sk-...        # calls without a GateX key are recorded on it
-//	    routes:
-//	      - { path: /gc_tele/asr, model: whisper-asr }
+//	    enabled: true            # or GATEX_FIXED_PASSTHROUGH_ENABLED=true
+//	    # routes: [...]          # optional: replaces the built-in list
 type gatexFixedPassthroughConfig struct {
-	Enabled        bool
-	FallbackAPIKey string
-	Routes         []gatexFixedPassthroughRoute
+	Enabled bool
+	Routes  []gatexFixedPassthroughRoute
 }
 
 type gatexFixedPassthroughRoute struct {
@@ -39,19 +40,42 @@ type gatexFixedPassthroughRoute struct {
 
 const gatexFixedPassthroughKey = "gatex.fixed_passthrough"
 
-// loadGatexFixedPassthroughConfig reads gatex.fixed_passthrough. enabled and
-// fallback_api_key also come from GATEX_FIXED_PASSTHROUGH_ENABLED and
-// GATEX_FIXED_PASSTHROUGH_FALLBACK_API_KEY; the route list only from the
-// configuration file.
+// gatexFixedPassthroughDefaultRoutes are the customer's private small models
+// (飞书表格「小模型汇总」, 16 models, read 2026-12-05): each served at its own
+// upstream path under its catalog code.
+var gatexFixedPassthroughDefaultRoutes = []gatexFixedPassthroughRoute{
+	{Path: "/v1/asr", Model: "funasr-audio"},
+	{Path: "/tuling/asr/v21/ist/async/process", Model: "asr-async-process"},
+	{Path: "/tuling/asrc/v3/process", Model: "asr-process"},
+	{Path: "/gc_tele/asr", Model: "whisper-asr"},
+	{Path: "/gc_telegpt/imageOCR", Model: "pic-imageocr"},
+	{Path: "/gc_telegpt/sn_mac", Model: "sn-mac"},
+	{Path: "/gc_telecv/fiberDetailDet", Model: "pic-fiberdetaildet"},
+	{Path: "/gc_telecv/port_status_detect", Model: "pic-portstatusdetect"},
+	{Path: "/gc_telecv/opticalBoxDet", Model: "pic-opticalboxdet"},
+	{Path: "/gc_telecv/fttrImgQuality", Model: "pic-fttrimgquality"},
+	{Path: "/gc_telecv/fiberFullDet", Model: "pic-fiberfulldet"},
+	{Path: "/gc_telecv/fiberBoxDet", Model: "pic-fiberboxdet"},
+	{Path: "/apiaccess/textembedding/embeddings", Model: "pangu-s-text-embedding"},
+	{Path: "/image_feature", Model: "pg-image-feature"},
+	{Path: "/qwen3/v1/embeddings", Model: "qwen3-embedding-0.6b"},
+	{Path: "/qwen3/v1/rerank", Model: "qwen3-reranker-0.6b"},
+}
+
+// loadGatexFixedPassthroughConfig reads gatex.fixed_passthrough (enabled also
+// from GATEX_FIXED_PASSTHROUGH_ENABLED). Without a routes list in the
+// configuration file the built-in list is used.
 func loadGatexFixedPassthroughConfig(v *viper.Viper) (gatexFixedPassthroughConfig, error) {
-	var c gatexFixedPassthroughConfig
+	c := gatexFixedPassthroughConfig{Routes: slices.Clone(gatexFixedPassthroughDefaultRoutes)}
 	if v == nil {
-		return c, nil
+		return c, c.validate()
 	}
 	c.Enabled = v.GetBool(gatexFixedPassthroughKey + ".enabled")
-	c.FallbackAPIKey = strings.TrimSpace(v.GetString(gatexFixedPassthroughKey + ".fallback_api_key"))
-	if err := v.UnmarshalKey(gatexFixedPassthroughKey+".routes", &c.Routes); err != nil {
-		return c, fmt.Errorf("%s.routes: %w", gatexFixedPassthroughKey, err)
+	if v.IsSet(gatexFixedPassthroughKey + ".routes") {
+		c.Routes = nil
+		if err := v.UnmarshalKey(gatexFixedPassthroughKey+".routes", &c.Routes); err != nil {
+			return c, fmt.Errorf("%s.routes: %w", gatexFixedPassthroughKey, err)
+		}
 	}
 	return c, c.validate()
 }
@@ -107,10 +131,12 @@ func registerGatexFixedPassthroughRoutes(r *gin.Engine, h *handler.Handlers, cfg
 		middleware.SetGatexFixedPassthroughPaths(nil)
 		return
 	}
-	if cfg.FallbackAPIKey == "" {
-		logger.L().Warn("gatex.fixed_passthrough: no fallback_api_key, calls without a GateX key are refused")
+	var keys middleware.GatexKeyStore
+	if apiKeyService != nil {
+		keys = apiKeyService
 	}
-	caller := middleware.GatexFixedPassthroughCaller(apiKeyService, cfg.FallbackAPIKey)
+	caller := middleware.GatexFixedPassthroughCaller(keys)
+	grants := middleware.GatexSkipForFallback(groupModelAllowlist)
 	composite := compositePassthroughTargetMiddleware(compositeResolver)
 	paths := make([]string, 0, len(cfg.Routes))
 	for _, route := range cfg.Routes {
@@ -122,12 +148,12 @@ func registerGatexFixedPassthroughRoutes(r *gin.Engine, h *handler.Handlers, cfg
 			}()
 			r.Any(route.Path, bodyLimit, clientRequestID, opsErrorLogger, endpointNorm,
 				handler.GatexFixedPassthroughRoute(route.Path, route.Model), caller, apiKeyAuth,
-				groupModelAllowlist, composite, requireGroup, h.OpenAIGateway.CustomPassthrough)
+				grants, composite, requireGroup, h.OpenAIGateway.CustomPassthrough)
 		}()
 		paths = append(paths, route.Path)
 	}
 	middleware.SetGatexFixedPassthroughPaths(paths)
-	logger.L().Info("gatex.fixed_passthrough: enabled", zap.Int("routes", len(paths)), zap.Bool("fallback_key", cfg.FallbackAPIKey != ""))
+	logger.L().Info("gatex.fixed_passthrough: enabled", zap.Int("routes", len(paths)))
 }
 
 // compositePassthroughTargetMiddleware resolves the composite route of a
@@ -135,7 +161,9 @@ func registerGatexFixedPassthroughRoutes(r *gin.Engine, h *handler.Handlers, cfg
 // carries no model the gateway reads). Without a matching route the handler
 // refuses the call: passthrough models are never guessed by name. The public
 // group serves explicit routes to the caller's own codes only (GatexRefuseRoute,
-// as in the two upstream composite middlewares).
+// as in the two upstream composite middlewares); a call let through on the
+// system key has no member grants and is served through the explicit route of
+// the configured code, i.e. a published model (GatexRefuseFallbackRoute).
 func compositePassthroughTargetMiddleware(resolver *service.CompositeRouteResolver) gin.HandlerFunc {
 	if resolver == nil {
 		resolver = service.NewCompositeRouteResolver(nil)
@@ -150,7 +178,11 @@ func compositePassthroughTargetMiddleware(resolver *service.CompositeRouteResolv
 					c.Abort()
 					return
 				}
-				if middleware.GatexRefuseRoute(c, apiKey, model, decision) {
+				if middleware.IsGatexFixedPassthroughFallback(c) {
+					if middleware.GatexRefuseFallbackRoute(c, model, decision) {
+						return
+					}
+				} else if middleware.GatexRefuseRoute(c, apiKey, model, decision) {
 					return
 				}
 				if decision.Matched {

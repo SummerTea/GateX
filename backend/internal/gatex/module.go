@@ -448,6 +448,7 @@ func New(ctx context.Context, d ModuleDeps, o Options) (*Module, error) {
 	}
 	m.startRateLimits(ctx)
 	m.startGrants(ctx)
+	m.startFixedPassthrough()
 	m.startPauseProbe()
 
 	if m.unavailable.Load() != nil {

@@ -4,11 +4,14 @@ package middleware
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -67,43 +70,118 @@ func TestAPIKeyAuthPassthroughIgnoresBalance(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, send("/gc_tele/asr", "pt-expired").Code, "other key checks still apply")
 }
 
+// fakeKeyStore is an in-memory GatexKeyStore.
+type fakeKeyStore struct {
+	keys    map[string]*service.APIKey
+	users   map[int64]*service.User
+	created int
+	nextID  int64
+}
+
+func (f *fakeKeyStore) GetByKey(_ context.Context, key string) (*service.APIKey, error) {
+	k, ok := f.keys[key]
+	if !ok {
+		return nil, service.ErrAPIKeyNotFound
+	}
+	cp := *k
+	cp.User = f.users[k.UserID]
+	return &cp, nil
+}
+
+func (f *fakeKeyStore) List(_ context.Context, userID int64, _ pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error) {
+	var out []service.APIKey
+	for _, k := range f.keys {
+		if k.UserID == userID && (filters.Status == "" || k.Status == filters.Status) &&
+			(filters.GroupID == nil || (k.GroupID != nil && *k.GroupID == *filters.GroupID)) {
+			out = append(out, *k)
+		}
+	}
+	return out, &pagination.PaginationResult{Total: int64(len(out))}, nil
+}
+
+func (f *fakeKeyStore) Create(_ context.Context, userID int64, req service.CreateAPIKeyRequest) (*service.APIKey, error) {
+	f.created++
+	f.nextID++
+	k := &service.APIKey{ID: 900 + f.nextID, UserID: userID, Key: fmt.Sprintf("sk-system-%d", f.nextID), Name: req.Name, GroupID: req.GroupID, Status: service.StatusAPIKeyActive}
+	f.keys[k.Key] = k
+	return k, nil
+}
+
+type fakeFixedAccount struct {
+	userID, groupID int64
+	err             error
+	calls           int
+}
+
+func (a *fakeFixedAccount) Ensure(context.Context) (int64, int64, error) {
+	a.calls++
+	return a.userID, a.groupID, a.err
+}
+
 // A GateX key is kept (and judged as usual); no key, or one GateX does not
-// know, is replaced by the bookkeeping key; without one, nothing changes.
+// know, is replaced by the system account's key, created on first need and
+// replaced when it stops being usable; the call is marked as let through.
 func TestGatexFixedPassthroughCaller(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	user := &service.User{ID: 13, Role: service.RoleUser, Status: service.StatusActive, Balance: 1}
-	svc := passthroughKeyService(user, map[string]*service.APIKey{
-		"sk-gatex-member":  {ID: 130, UserID: user.ID, Key: "sk-gatex-member", Status: service.StatusActive},
-		"sk-gatex-expired": {ID: 131, UserID: user.ID, Key: "sk-gatex-expired", Status: service.StatusAPIKeyExpired},
-	})
+	const sysUser, publicGroup = int64(77), int64(5)
+	store := &fakeKeyStore{
+		keys: map[string]*service.APIKey{
+			"sk-gatex-member":  {ID: 130, UserID: 13, Key: "sk-gatex-member", Status: service.StatusActive},
+			"sk-gatex-expired": {ID: 131, UserID: 13, Key: "sk-gatex-expired", Status: service.StatusAPIKeyExpired},
+		},
+		users: map[int64]*service.User{sysUser: {ID: sysUser, AllowedGroups: []int64{publicGroup}}},
+	}
+	account := &fakeFixedAccount{userID: sysUser, groupID: publicGroup}
+	SetGatexFixedPassthroughAccount(account)
+	t.Cleanup(func() { SetGatexFixedPassthroughAccount(nil) })
 
-	seen := func(fallback string, headers map[string]string) http.Header {
-		var got http.Header
-		r := gin.New()
-		r.POST("/gc_tele/asr", GatexFixedPassthroughCaller(svc, fallback), func(c *gin.Context) {
-			got = c.Request.Header.Clone()
-			c.Status(http.StatusNoContent)
-		})
+	r := gin.New()
+	var got http.Header
+	var fallback bool
+	r.POST("/gc_tele/asr", GatexFixedPassthroughCaller(store), func(c *gin.Context) {
+		got = c.Request.Header.Clone()
+		fallback = IsGatexFixedPassthroughFallback(c)
+		c.Status(http.StatusNoContent)
+	})
+	send := func(headers map[string]string) *httptest.ResponseRecorder {
+		got, fallback = nil, false
 		req := httptest.NewRequest(http.MethodPost, "/gc_tele/asr", nil)
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
-		r.ServeHTTP(httptest.NewRecorder(), req)
-		return got
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
 	}
 
-	h := seen("sk-bookkeeping", map[string]string{"Authorization": "Bearer sk-gatex-member"})
-	require.Equal(t, "Bearer sk-gatex-member", h.Get("Authorization"), "a GateX key is the caller")
-	h = seen("sk-bookkeeping", map[string]string{"x-api-key": "sk-gatex-expired"})
-	require.Equal(t, "sk-gatex-expired", h.Get("x-api-key"), "a GateX key is judged as usual, never swapped")
-	require.Empty(t, h.Get("Authorization"))
+	send(map[string]string{"Authorization": "Bearer sk-gatex-member"})
+	require.Equal(t, "Bearer sk-gatex-member", got.Get("Authorization"), "a GateX key is the caller")
+	require.False(t, fallback)
+	send(map[string]string{"x-api-key": "sk-gatex-expired"})
+	require.Equal(t, "sk-gatex-expired", got.Get("x-api-key"), "a GateX key is judged as usual, never swapped")
+	require.Empty(t, got.Get("Authorization"))
+	require.Zero(t, account.calls, "a GateX caller never touches the system account")
 
-	h = seen("sk-bookkeeping", nil)
-	require.Equal(t, "Bearer sk-bookkeeping", h.Get("Authorization"), "no key: the bookkeeping key")
-	h = seen("sk-bookkeeping", map[string]string{"Authorization": "Bearer sk-m-20260430whisperasr", "x-api-key": "apikey"})
-	require.Equal(t, "Bearer sk-bookkeeping", h.Get("Authorization"), "an old gateway key: the bookkeeping key")
-	require.Empty(t, h.Get("x-api-key"), "the caller's credential is dropped")
+	send(nil)
+	require.Equal(t, "Bearer sk-system-1", got.Get("Authorization"), "no key: the system key, created on first need")
+	require.True(t, fallback)
+	send(map[string]string{"Authorization": "Bearer sk-m-20260430whisperasr", "x-api-key": "apikey"})
+	require.Equal(t, "Bearer sk-system-1", got.Get("Authorization"), "an old gateway key: the same system key")
+	require.Empty(t, got.Get("x-api-key"), "the caller's credential is dropped")
+	require.Equal(t, 1, store.created)
+	require.Equal(t, 1, account.calls, "a usable cached key does not ensure the account again")
 
-	h = seen("", map[string]string{"Authorization": "Bearer sk-m-old"})
-	require.Equal(t, "Bearer sk-m-old", h.Get("Authorization"), "no bookkeeping key: left to the API key middleware")
+	store.keys["sk-system-1"].Status = service.StatusAPIKeyDisabled
+	send(nil)
+	require.Equal(t, "Bearer sk-system-2", got.Get("Authorization"), "a disabled system key is replaced")
+	delete(store.keys, "sk-system-2")
+	send(nil)
+	require.Equal(t, "Bearer sk-system-3", got.Get("Authorization"), "a deleted system key is replaced")
+	require.Equal(t, 3, store.created)
+
+	account.err = errors.New("the public group does not exist yet")
+	delete(store.keys, "sk-system-3")
+	w := send(nil)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, "no system account yet: 503, never let through without a key")
+	require.Nil(t, got)
 }

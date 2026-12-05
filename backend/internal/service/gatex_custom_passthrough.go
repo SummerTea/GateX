@@ -14,8 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GateX private-protocol passthrough: ANY /x/{model}[/{upstream path}] (route
-// in server/routes/gatex_custom_passthrough.go, handler in
+// GateX private-protocol passthrough: fixed upstream paths listed in
+// gatex.fixed_passthrough (routes in server/routes/gatex_custom_passthrough.go, handler in
 // handler/gatex_custom_passthrough.go). Upstream hooks: the capability check in
 // account.go, the RecordOnly cost in openai_gateway_usage.go.
 

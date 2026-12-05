@@ -1355,3 +1355,36 @@ image_storage:
   presign_expiry_hours: 24
   # 当上游返回的是图片 url 时，下载该图片再转存的字节上限（默认 32MB）
   max_download_bytes: 33554432
+
+# =============================================================================
+# GateX 私有协议小模型固定入口（docs/gatex/custom-passthrough.md）
+# =============================================================================
+# 调用方按上游原路径调用（如 POST /gc_tele/asr），请求原样转发到该模型编码在
+# 「模型供应商」里配置的账号（协议选「私有协议透传」，Base URL 填完整服务地址），
+# 每次调用记一条零费用记录。带有效 GateX Key 的调用记在该 Key 名下；不带 Key 或
+# 带的不是 GateX Key 时放行，记在 fallback_api_key 名下。
+# 开关与记账 Key 也可用环境变量 GATEX_FIXED_PASSTHROUGH_ENABLED、
+# GATEX_FIXED_PASSTHROUGH_FALLBACK_API_KEY；路径列表只能写在配置文件里。
+# 路径不能与网关已有路由重复，重复时进程启动失败并指出是哪条。
+gatex:
+  fixed_passthrough:
+    enabled: false
+    # 记账用 GateX Key（建一个专用成员和 Key，授权下面这些模型）。留空则没带 GateX Key 的调用被拒（401）。
+    fallback_api_key: ""
+    routes:
+      - { path: /v1/asr, model: funasr-audio }
+      - { path: /tuling/asr/v21/ist/async/process, model: asr-async-process }
+      - { path: /tuling/asrc/v3/process, model: asr-process }
+      - { path: /gc_tele/asr, model: whisper-asr }
+      - { path: /gc_telegpt/imageOCR, model: pic-imageocr }
+      - { path: /gc_telegpt/sn_mac, model: sn-mac }
+      - { path: /gc_telecv/fiberDetailDet, model: pic-fiberdetaildet }
+      - { path: /gc_telecv/port_status_detect, model: pic-portstatusdetect }
+      - { path: /gc_telecv/opticalBoxDet, model: pic-opticalboxdet }
+      - { path: /gc_telecv/fttrImgQuality, model: pic-fttrimgquality }
+      - { path: /gc_telecv/fiberFullDet, model: pic-fiberfulldet }
+      - { path: /gc_telecv/fiberBoxDet, model: pic-fiberboxdet }
+      - { path: /apiaccess/textembedding/embeddings, model: pangu-s-text-embedding }
+      - { path: /image_feature, model: pg-image-feature }
+      - { path: /qwen3/v1/embeddings, model: qwen3-embedding-0.6b }
+      - { path: /qwen3/v1/rerank, model: qwen3-reranker-0.6b }

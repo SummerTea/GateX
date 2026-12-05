@@ -16,23 +16,26 @@ import (
 	"go.uber.org/zap"
 )
 
-// EndpointCustomPassthroughPrefix is the private-protocol passthrough entry
-// (/x/{model}/...); its inbound endpoint is recorded as /x/{model}.
-const EndpointCustomPassthroughPrefix = "/x/"
-
-// customPassthroughInboundEndpoint records /x/{model}/{upstream path} as
-// /x/{model}: the upstream path is private and may contain a standard
-// endpoint's segment (/qwen3/v1/embeddings), which NormalizeInboundEndpoint's
-// substring matches would otherwise take for that endpoint.
-func customPassthroughInboundEndpoint(path string) string {
-	model, _, _ := strings.Cut(strings.TrimPrefix(path, EndpointCustomPassthroughPrefix), "/")
-	return EndpointCustomPassthroughPrefix + model
+// GatexFixedPassthroughRoute starts a fixed-path passthrough call (a path from
+// gatex.fixed_passthrough.routes): the configured model becomes the route's
+// "model" parameter, which the group allowlist (member model grants), the
+// composite route and CustomPassthrough read, and the inbound endpoint is the
+// path itself. It runs after InboundEndpointMiddleware, whose substring rules
+// would take a private path such as /qwen3/v1/embeddings for a standard entry.
+func GatexFixedPassthroughRoute(path, model string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Params = append(c.Params, gin.Param{Key: "model", Value: model})
+		c.Set(ctxKeyInboundEndpoint, path)
+		c.Next()
+	}
 }
 
-// CustomPassthrough serves private-protocol models: ANY /x/:model[/*path].
+// CustomPassthrough serves a private-protocol model at its fixed path
+// (GatexFixedPassthroughRoute sets the model; the body goes to the account's
+// base URL, the full service address).
 //
-// The platform API key and the model grants are checked as for every gateway
-// entry; then the request goes to an account of the group that holds the
+// The API key and the model grants are checked as for every gateway entry
+// (GatexFixedPassthroughCaller chose the key); then the request goes to an account of the group that holds the
 // model and has the passthrough capability, unchanged, and the upstream answer
 // comes back unchanged. Each forwarded call leaves one usage row at zero cost:
 // no price applies, no balance is checked, no content audit runs, and the
@@ -53,7 +56,7 @@ func (h *OpenAIGatewayHandler) CustomPassthrough(c *gin.Context) {
 	}
 	model := strings.TrimSpace(c.Param("model"))
 	if model == "" {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required in the path: /x/{model}/...")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return
 	}
 	subpath := c.Param("path")

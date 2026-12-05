@@ -459,14 +459,13 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/openai_stream_read_error.go":            1,
 		// Gateway chains: the request-log tap and the member model grants around the group allowlist,
 		// the public group's route check in the two composite route middlewares, and the
-		// private-protocol passthrough entry /x/{model} (routes/gatex_custom_passthrough.go).
+		// fixed-path passthrough routes of gatex.fixed_passthrough (routes/gatex_custom_passthrough.go).
 		"internal/server/routes/gateway.go": 5,
 		// Passthrough (service/gatex_custom_passthrough.go): the passthrough capability, the
-		// zero-cost RecordOnly usage row (field and cost), the /x/{model} inbound endpoint, and no
-		// balance gate on the key for a call that is never charged.
+		// zero-cost RecordOnly usage row (field and cost), and no balance gate on the key for a
+		// call that is never charged.
 		"internal/service/account.go":                1,
 		"internal/service/openai_gateway_usage.go":   2,
-		"internal/handler/endpoint.go":               1,
 		"internal/server/middleware/api_key_auth.go": 1,
 		// Chat <-> Responses usage conversion keeps image/audio input counts.
 		"internal/pkg/apicompat/types.go":                            1,

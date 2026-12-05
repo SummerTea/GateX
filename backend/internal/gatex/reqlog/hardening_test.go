@@ -272,7 +272,9 @@ func TestBatchReleasesOversizedBuffer(t *testing.T) {
 // credentials; the private-protocol passthrough carries base64 images and audio
 // that are only forwarded. Their bodies are never stored.
 func TestBodyDeniedRoutes(t *testing.T) {
-	denied := []string{"/v1/live", "/backend-api/codex/realtime/calls", "/x/:model", "/x/:model/*path"}
+	servermiddleware.SetGatexFixedPassthroughPaths([]string{"/gc_tele/asr", "/qwen3/v1/embeddings"})
+	t.Cleanup(func() { servermiddleware.SetGatexFixedPassthroughPaths(nil) })
+	denied := []string{"/v1/live", "/backend-api/codex/realtime/calls", "/gc_tele/asr", "/qwen3/v1/embeddings"}
 	for _, route := range denied {
 		require.True(t, bodyDeniedRoute(route), route)
 	}

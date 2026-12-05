@@ -45,7 +45,7 @@ type OpenAIRecordUsageInput struct {
 	// the request payload and does not replace the transport request type.
 	NativeCompactionV2 bool
 	// RecordOnly writes the usage row at zero cost without looking up any price
-	// (GATEX-HOOK: the passthrough entry /x/..., gatex_custom_passthrough.go).
+	// (GATEX-HOOK: the fixed-path passthrough, gatex_custom_passthrough.go).
 	RecordOnly bool
 	ChannelUsageFields
 }

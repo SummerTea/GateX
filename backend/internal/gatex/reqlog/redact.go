@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 )
 
 // Header allowlists. Only these names are ever written; everything else,
@@ -41,19 +43,18 @@ const (
 // bodyDeniedRoutes are the route templates whose bodies are never stored,
 // whatever their type: only metadata, with body_omitted_reason=route. The Live
 // (WebRTC) call setup exchanges SDP, and SDP carries ICE credentials. The
-// private-protocol passthrough (/x/...) carries base64 images and audio that
-// are only forwarded, never read: its calls are recorded, their bodies are not.
+// fixed-path passthrough routes (gatex.fixed_passthrough) carry base64 images
+// and audio that are only forwarded, never read: their calls are recorded,
+// their bodies are not.
 var bodyDeniedRoutes = map[string]struct{}{
 	"/v1/live":                          {},
 	"/live":                             {},
 	"/backend-api/codex/realtime/calls": {},
-	"/x/:model":                         {},
-	"/x/:model/*path":                   {},
 }
 
 func bodyDeniedRoute(fullPath string) bool {
 	_, ok := bodyDeniedRoutes[fullPath]
-	return ok
+	return ok || servermiddleware.IsGatexFixedPassthroughPath(fullPath)
 }
 
 // cutText bounds s to n bytes without splitting a rune.

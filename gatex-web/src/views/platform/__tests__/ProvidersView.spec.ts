@@ -492,13 +492,32 @@ describe('私有化部署', () => {
     expect($('[data-test=ct-recovery]')).toBeNull()
   })
 
-  it('the protocol select has the two OpenAI protocols, Anthropic and Gemini; there is no proxy', async () => {
+  it('a private-protocol model (passthrough) needs no API key, gets the passthrough capability and no connection test', async () => {
+    await mount()
+    await fill('')
+    click($('#sh-platform'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    click($$('[role=option]').find((o) => o.textContent!.trim() === '私有协议透传'))
+    await flushPromises()
+    expect($('[data-test=sh-save]')!.textContent!.trim()).toBe('保存')
+    click($('[data-test=sh-save]'))
+    await waitFor(() => cap.where('POST', '/gatex/admin/providers').length > 0)
+    await flushPromises()
+    const body = cap.where('POST', '/gatex/admin/providers')[0].body!
+    expect(body).toMatchObject({ platform: 'openai', openai_protocol: 'passthrough', api_key: '' })
+    const a = accountNamed('Qwen3 内部')
+    expect(a.credentials).toMatchObject({ openai_capabilities: ['passthrough'] })
+    expect(a.credentials).not.toHaveProperty('api_key')
+    expect($('[data-test=connection-test]')).toBeNull()
+  })
+
+  it('the protocol select has the three OpenAI protocols, Anthropic and Gemini; there is no proxy', async () => {
     await mount()
     await fill()
     expect($('#sh-proxy')).toBeNull()
     click($('#sh-platform'))
     await waitFor(() => $$('[role=option]').length > 0)
-    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['OpenAI Chat Completions', 'OpenAI Responses', 'Anthropic', 'Gemini'])
+    expect($$('[role=option]').map((o) => o.textContent!.trim())).toEqual(['OpenAI Chat Completions', 'OpenAI Responses', '私有协议透传', 'Anthropic', 'Gemini'])
     click($$('[role=option]').find((o) => o.textContent!.trim() === 'OpenAI Responses'))
     await flushPromises()
     click($('[data-test=sh-save]'))

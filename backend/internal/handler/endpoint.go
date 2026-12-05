@@ -85,6 +85,8 @@ const (
 func NormalizeInboundEndpoint(path string) string {
 	path = strings.TrimSpace(path)
 	switch {
+	case strings.HasPrefix(path, EndpointCustomPassthroughPrefix): // GATEX-HOOK: before the substring matches (gatex_custom_passthrough.go)
+		return customPassthroughInboundEndpoint(path)
 	case strings.Contains(path, "/contents/generations/tasks"):
 		return EndpointSeedanceTasks
 	case strings.Contains(path, EndpointResponsesInputTokens) || isResponsesInputTokensAliasPath(path):

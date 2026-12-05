@@ -508,6 +508,8 @@ func RegisterGatewayRoutes(
 		h.Gateway.XSearch(c)
 	})
 
+	registerGatexCustomPassthrough(r, h, bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, requireGroupAnthropic, compositeResolver) // GATEX-HOOK: /x/{model} passthrough (gatex_custom_passthrough.go)
+
 	// Antigravity 模型列表
 	r.GET("/antigravity/models", gin.HandlerFunc(apiKeyAuth), requireGroupAnthropic, h.Gateway.AntigravityModels)
 

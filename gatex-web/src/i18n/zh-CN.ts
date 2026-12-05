@@ -1346,7 +1346,7 @@ export default {
         upstream: '上游模型 ID',
         code: '对外编码',
         protocol: '协议',
-        protocolName: { chat_completions: 'OpenAI Chat Completions', responses: 'OpenAI Responses', anthropic: 'Anthropic', gemini: 'Gemini' },
+        protocolName: { chat_completions: 'OpenAI Chat Completions', responses: 'OpenAI Responses', passthrough: '私有协议透传', anthropic: 'Anthropic', gemini: 'Gemini' },
         locked: '已发布到模型目录：不能移除或更换上游模型',
         liveTitle: '凭据将立即生效',
         liveMessage: '该账号在 {n} 个分组中，保存后新凭据立即用于线上请求。',

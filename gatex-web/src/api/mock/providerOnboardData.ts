@@ -171,12 +171,19 @@ const future = (v: string | null | undefined): boolean => !!v && Date.parse(v) >
 const disabled = (a: MockStoredAccount): boolean => (a.status as string) === 'inactive' || (a.status as string) === 'disabled'
 
 /** The protocol an openai account is on: Chat Completions when forced so, else Responses. */
-const protocolOf = (a: MockStoredAccount): string => (a.platform !== 'openai' ? '' : a.extra.openai_responses_mode === 'force_chat_completions' ? 'chat_completions' : 'responses')
+const isPassthrough = (a: MockStoredAccount): boolean => Array.isArray(a.credentials.openai_capabilities) && (a.credentials.openai_capabilities as unknown[]).includes('passthrough')
+const protocolOf = (a: MockStoredAccount): string =>
+  a.platform !== 'openai' ? '' : isPassthrough(a) ? 'passthrough' : a.extra.openai_responses_mode === 'force_chat_completions' ? 'chat_completions' : 'responses'
+/** providers.withProtocolCreds: passthrough sets the capability, leaving it removes it. */
+function withProtocolCreds(credentials: Record<string, unknown>, protocol: string): void {
+  if (protocol === 'passthrough') credentials.openai_capabilities = ['passthrough']
+  else if (Array.isArray(credentials.openai_capabilities) && (credentials.openai_capabilities as unknown[]).includes('passthrough')) delete credentials.openai_capabilities
+}
 
 /** providers.openAIExtra: Chat Completions is forced; Responses on the official API gets the WebSocket switch. */
 function openAIExtra(extra: Record<string, unknown>, base: string, protocol: string): Record<string, unknown> {
   const out = { ...extra }
-  if (protocol === 'chat_completions') {
+  if (protocol === 'chat_completions' || protocol === 'passthrough') {
     out.openai_responses_mode = 'force_chat_completions'
     delete out.openai_apikey_responses_websockets_v2_enabled
   } else if (official(base)) {
@@ -280,7 +287,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
     if (kind === 'vendor' && !VENDOR_RE.test(vendor)) invalid('vendor', 'required: lower-case letters, digits and - only')
     const baseUrl = url('base_url', b.base_url, true)
     const apiKey = str(b.api_key)
-    if (!apiKey && keyRequired) invalid('api_key', 'required')
+    if (!apiKey && keyRequired && str(b.openai_protocol) !== 'passthrough') invalid('api_key', 'required')
     if (/\s/.test(apiKey) || apiKey.length > PROVIDER_LIMITS.apiKey) invalid('api_key', 'no spaces, at most 2000 characters')
     const metricsUrl = url('metrics_url', b.metrics_url, false)
     let mode = str(b.account_mode)
@@ -292,7 +299,8 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       if (mode === 'coding' && platform === 'deepseek') invalid('account_mode', 'deepseek has pay-as-you-go only')
     }
     const protocol = str(b.openai_protocol)
-    if (protocol && (platform !== 'openai' || !(OPENAI_PROTOCOLS as readonly string[]).includes(protocol))) invalid('openai_protocol', 'chat_completions or responses, openai only')
+    if (protocol && (platform !== 'openai' || !([...OPENAI_PROTOCOLS, 'passthrough'] as readonly string[]).includes(protocol)))
+      invalid('openai_protocol', 'chat_completions, responses or passthrough, openai only')
     const sched = schedule(b)
     const raw = Array.isArray(b.models) ? b.models : []
     if (raw.length === 0) invalid('models', 'at least one model')
@@ -366,9 +374,11 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       const kind = str(b.kind)
       const platform = str(b.platform)
       const n = normalize(b, kind, platform, true)
-      const credentials: Record<string, unknown> = { base_url: n.baseUrl, api_key: n.apiKey, model_mapping: Object.fromEntries(n.models.map((m) => [m.code, m.upstream])) }
+      const credentials: Record<string, unknown> = { base_url: n.baseUrl, model_mapping: Object.fromEntries(n.models.map((m) => [m.code, m.upstream])) }
+      if (n.apiKey) credentials.api_key = n.apiKey
       if (n.mode) credentials.account_mode = n.mode
       const protocol = n.protocol || (official(n.baseUrl) ? 'responses' : 'chat_completions')
+      if (platform === 'openai') withProtocolCreds(credentials, protocol)
       const a = mockAccountStore.create({
         name: n.name,
         platform,
@@ -465,6 +475,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       if (a.platform === 'openai') {
         const protocol = n.protocol || protocolOf(a)
         if (protocol !== protocolOf(a) || official(str(a.credentials.base_url)) !== official(n.baseUrl)) a.extra = openAIExtra(a.extra, n.baseUrl, protocol)
+        withProtocolCreds(credentials, protocol)
       }
       a.credentials = credentials
       a.name = n.name

@@ -33,9 +33,13 @@ export const VENDOR_PLATFORMS = [...SELF_HOSTED_PLATFORMS, 'kimi', 'zhipu', 'dee
 export const PROVIDER_PLATFORMS = VENDOR_PLATFORMS
 export type ProviderPlatform = (typeof PROVIDER_PLATFORMS)[number]
 
-/** How an openai-platform account is spoken to. */
+/** How an openai-platform account is spoken to (the choices a vendor account has). */
 export const OPENAI_PROTOCOLS = ['chat_completions', 'responses'] as const
-export type OpenAIProtocol = (typeof OPENAI_PROTOCOLS)[number]
+/**
+ * `passthrough` (private deployments only): a private-protocol small model served at /x/{code}/..., requests
+ * forwarded unchanged and recorded at zero cost; never a standard endpoint, and its API key is optional.
+ */
+export type OpenAIProtocol = (typeof OPENAI_PROTOCOLS)[number] | 'passthrough'
 
 /** providers.go limits. */
 export const PROVIDER_LIMITS = { name: 100, url: 500, apiKey: 2000, models: 100, concurrency: 10000, loadFactor: 10000, priority: 10000, upstream: 200, contextWindow: 100_000_000 } as const

@@ -206,7 +206,7 @@ export function validateSelfHosted(f: SelfHostedForm, editing: boolean): FormErr
   checkName(e, f.name)
   checkModel(e, 'models.0', f.model, f.platform, new Set())
   checkUrl(e, 'base_url', f.base_url, true)
-  checkKey(e, f.api_key, !editing)
+  checkKey(e, f.api_key, !editing && f.openai_protocol !== 'passthrough')
   checkUrl(e, 'metrics_url', f.metrics_url, false)
   checkSchedule(e, f)
   return e

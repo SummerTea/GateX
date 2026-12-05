@@ -40,11 +40,15 @@ const (
 
 // bodyDeniedRoutes are the route templates whose bodies are never stored,
 // whatever their type: only metadata, with body_omitted_reason=route. The Live
-// (WebRTC) call setup exchanges SDP, and SDP carries ICE credentials.
+// (WebRTC) call setup exchanges SDP, and SDP carries ICE credentials. The
+// private-protocol passthrough (/x/...) carries base64 images and audio that
+// are only forwarded, never read: its calls are recorded, their bodies are not.
 var bodyDeniedRoutes = map[string]struct{}{
 	"/v1/live":                          {},
 	"/live":                             {},
 	"/backend-api/codex/realtime/calls": {},
+	"/x/:model":                         {},
+	"/x/:model/*path":                   {},
 }
 
 func bodyDeniedRoute(fullPath string) bool {

@@ -112,7 +112,50 @@ func (e *PublishedError) Unwrap() error { return ErrCodePublished }
 const (
 	ProtocolChat      = "chat_completions"
 	ProtocolResponses = "responses"
+	// ProtocolPassthrough is a private-protocol small model: the account
+	// serves only the passthrough entry /x/{code}/... (requests forwarded
+	// unchanged, recorded at zero cost) and never a standard endpoint. It is
+	// stored as the account's openai_capabilities, not in its extra, and its
+	// upstream key is optional (most private deployments take none).
+	ProtocolPassthrough = "passthrough"
 )
+
+// capabilitiesKey is upstream's credentials key of an OpenAI account's
+// endpoint capabilities (service.Account.openAIEndpointCapabilitySet).
+const capabilitiesKey = "openai_capabilities"
+
+// isPassthroughCreds reports whether credentials mark a passthrough account.
+func isPassthroughCreds(creds map[string]any) bool {
+	switch caps := creds[capabilitiesKey].(type) {
+	case []any:
+		for _, c := range caps {
+			if s, ok := c.(string); ok && strings.EqualFold(strings.TrimSpace(s), ProtocolPassthrough) {
+				return true
+			}
+		}
+	case []string:
+		for _, s := range caps {
+			if strings.EqualFold(strings.TrimSpace(s), ProtocolPassthrough) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// withProtocolCreds writes the capabilities the protocol implies into creds:
+// passthrough only for ProtocolPassthrough. Leaving passthrough removes the key
+// (upstream then allows the standard text endpoints, its default); any other
+// capabilities an account was given elsewhere are left as they are.
+func withProtocolCreds(creds map[string]any, protocol string) {
+	if protocol == ProtocolPassthrough {
+		creds[capabilitiesKey] = []string{ProtocolPassthrough}
+		return
+	}
+	if isPassthroughCreds(creds) {
+		delete(creds, capabilitiesKey)
+	}
+}
 
 // InputError names the invalid field; it wraps ErrInvalidInput.
 type InputError struct {
@@ -352,8 +395,8 @@ func validProtocol(platform, p string) error {
 		return nil
 	case platform != domain.PlatformOpenAI:
 		return invalid("openai_protocol", "only for openai")
-	case p != ProtocolChat && p != ProtocolResponses:
-		return invalid("openai_protocol", "chat_completions or responses")
+	case p != ProtocolChat && p != ProtocolResponses && p != ProtocolPassthrough:
+		return invalid("openai_protocol", "chat_completions, responses or passthrough")
 	}
 	return nil
 }
@@ -428,7 +471,7 @@ func (in *CreateInput) normalize() (string, error) {
 		return "", err
 	}
 	if err := firstErr(validProtocol(in.Platform, in.OpenAIProtocol), validName(in.Name), validVendor(in.Kind, in.Vendor, in.VendorName),
-		validURL("base_url", in.BaseURL, true), validAPIKey(in.APIKey, true), validURL("metrics_url", in.MetricsURL, false),
+		validURL("base_url", in.BaseURL, true), validAPIKey(in.APIKey, in.OpenAIProtocol != ProtocolPassthrough), validURL("metrics_url", in.MetricsURL, false),
 		validSchedule(in.Schedule)); err != nil {
 		return "", err
 	}
@@ -556,11 +599,15 @@ func defaultProtocol(baseURL string) string {
 	return ProtocolChat
 }
 
-// protocolOf reads an account's OpenAI protocol back from its extra the way
-// upstream routes it (the mode, else the probe's verdict; "" off openai).
-func protocolOf(platform string, extra map[string]any) string {
+// protocolOf reads an account's OpenAI protocol back: passthrough from its
+// capabilities, otherwise from its extra the way upstream routes it (the mode,
+// else the probe's verdict; "" off openai).
+func protocolOf(platform string, creds, extra map[string]any) string {
 	if platform != domain.PlatformOpenAI {
 		return ""
+	}
+	if isPassthroughCreds(creds) {
+		return ProtocolPassthrough
 	}
 	if !openai_compat.ShouldUseResponsesAPI(extra) {
 		return ProtocolChat
@@ -586,7 +633,7 @@ func openAIExtra(extra map[string]any, protocol, baseURL string) map[string]any 
 		out[k] = v
 	}
 	out[extraResponsesMode] = modeResponses
-	if protocol == ProtocolChat {
+	if protocol == ProtocolChat || protocol == ProtocolPassthrough {
 		out[extraResponsesMode] = modeChatOnly
 	}
 	if protocol == ProtocolResponses && isOfficialOpenAI(baseURL) {

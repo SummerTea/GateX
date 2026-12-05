@@ -47,6 +47,8 @@ data:
   LOG_OUTPUT_TO_FILE: "false"
   # First start on an empty database: pods wait for each other's migrations.
   SETUP_MIGRATION_TIMEOUT_SECONDS: "600"
+  # Web console path: http://<node>:30080/gatex/ ("/" = site root). The LLM API stays at /v1.
+  GATEX_CONTEXT_PATH: /gatex
 
   # 请求体日志（ES）不在这里改：装好后在 upgrade.env 写 ES_URL=...，执行 ./upgrade.sh（UPGRADE.md 第 3 节）。
   # 现场日志镜像在后台「系统设置 → 现场日志镜像」里配置。

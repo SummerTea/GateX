@@ -58,8 +58,9 @@ sed "s|image: $REG/|image: |" "$START/gatex-k8s.yaml" \
 
 admins=$("${K[@]}" exec gatex-postgres-0 -c postgres -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM users WHERE role = '"'"'admin'"'"'"')
 [ "$admins" = 1 ] || fail "expected exactly 1 admin after 3 pods started at once, found $admins"
+# Final status after redirects: since the context path (default /gatex), "/" answers 302 to /gatex/.
 for path in / /api/v1/gatex/auth/login-options; do
-  code=$("${K[@]}" exec deploy/gatex -c gatex -- wget -S -q -T 5 -O /dev/null "http://127.0.0.1:8080$path" 2>&1 | grep -oE 'HTTP/[0-9.]+ [0-9]{3}' | head -1 | sed 's/.* //')
+  code=$("${K[@]}" exec deploy/gatex -c gatex -- wget -S -q -T 5 -O /dev/null "http://127.0.0.1:8080$path" 2>&1 | grep -oE 'HTTP/[0-9.]+ [0-9]{3}' | tail -1 | sed 's/.* //')
   echo "$path -> $code"; [ "$code" = 200 ] || fail "$path answered $code"
 done
 logs=$("${K[@]}" logs -l app=gatex -c gatex --tail=-1 --prefix)

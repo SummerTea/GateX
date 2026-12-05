@@ -30,9 +30,19 @@
     return false;
   }
 
+  // The GateX app's base ("/gatex/" by default, see gatex.context_path): this file is one of its
+  // files, so it is the directory this script was loaded from.
+  var BASE = '/';
+  try {
+    var self = typeof document !== 'undefined' && document.currentScript;
+    if (self && self.src) BASE = new URL('.', self.src).pathname;
+  } catch (e) {
+    /* keep "/" */
+  }
+
   function toLogin() {
     location.replace(
-      '/login?redirect=' + encodeURIComponent(location.pathname + location.search + location.hash)
+      BASE + 'login?redirect=' + encodeURIComponent(location.pathname + location.search + location.hash)
     );
   }
 
@@ -46,7 +56,7 @@
       if (!token || !raw) return toLogin();
       var user = JSON.parse(raw);
       if (!user || typeof user !== 'object') return toLogin();
-      if (user.role !== 'admin') location.replace('/403?from=console');
+      if (user.role !== 'admin') location.replace(BASE + '403?from=console');
     } catch (e) {
       try {
         toLogin();

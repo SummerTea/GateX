@@ -54,6 +54,14 @@ KUBE_CONTEXT=prod ./upgrade.sh        # 指定集群
 - ES 连不上或账号不对：在任何改动之前就停下
 - `upgrade.env` 里写了数据库、Redis、JWT、TOTP、管理员相关的键：拒绝执行，避免把正在运行的系统改坏
 
+**管理页面的访问路径**：默认 `http://<地址>/gatex/`，旧地址（`/`、`/login` 等）会自动跳过去；大模型 API 仍是 `/v1/...`，客户端不用改。要换路径，在 `upgrade.env` 写一行再执行 `./upgrade.sh`：
+
+```sh
+GATEX_CONTEXT_PATH=/ai-gateway    # 换成别的路径；写 / 则回到根路径
+```
+
+前面有反向代理/Ingress 按路径转发时，转发 `/gatex/`（页面和页面用的接口都在这下面）和 `/v1/`（大模型 API）即可。
+
 ## 3. 打开 ES 日志
 
 这里说的是请求体日志：把每次调用的请求和响应原文写进 ES，在「调用明细」里点开查看。可以和升级一起开，也可以以后单独开。
@@ -117,6 +125,6 @@ kubectl -n gatex scale deployment/gatex --replicas=3
 ./deploy.sh
 ```
 
-脚本会建命名空间，生成密钥文件 `gatex-secrets-<context>.env`（0600，**妥善保存**），部署 3 副本 + PostgreSQL + Redis，然后等所有 Pod 就绪。完成后访问 `http://<任一节点IP>:30080/`，用密钥文件里的 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 登录。容量和节点规格见 `CAPACITY.md`。
+脚本会建命名空间，生成密钥文件 `gatex-secrets-<context>.env`（0600，**妥善保存**），部署 3 副本 + PostgreSQL + Redis，然后等所有 Pod 就绪。完成后访问 `http://<任一节点IP>:30080/gatex/`，用密钥文件里的 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 登录。容量和节点规格见 `CAPACITY.md`。
 
 集群里已经有 GateX 时 `deploy.sh` 会拒绝执行，请用 `upgrade.sh`。

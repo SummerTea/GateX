@@ -85,7 +85,7 @@ echo
 
 # ---------------------------------------------------------------- 5. done
 step "Done. Open any node on port 30080:"
-"${K[@]}" get nodes -o jsonpath='{range .items[*]}  http://{.status.addresses[?(@.type=="InternalIP")].address}:30080/{"\n"}{end}'
+"${K[@]}" get nodes -o jsonpath='{range .items[*]}  http://{.status.addresses[?(@.type=="InternalIP")].address}:30080/gatex/{"\n"}{end}'
 if [ -f "$SECRET_FILE" ]; then
   echo "Admin login: $(grep '^ADMIN_EMAIL=' "$SECRET_FILE" | cut -d= -f2-) / password in $SECRET_FILE"
 fi

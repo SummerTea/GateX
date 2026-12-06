@@ -37,6 +37,7 @@ func RegisterGatewayRoutes(
 		"/v1/systemone":                   true,
 		"/v1/alpha/search":                true,
 		"/v1/embeddings":                  true,
+		"/v1/rerank":                      true, // GATEX-HOOK
 		"/backend-api/codex/alpha/search": true,
 	}
 	groupBodyLimit := func(c *gin.Context) {
@@ -269,6 +270,20 @@ func RegisterGatewayRoutes(
 				return
 			}
 			h.OpenAIGateway.Embeddings(c)
+		})
+		// GATEX-HOOK: rerank, served like embeddings (OpenAI-compatible groups).
+		gateway.POST("/rerank", func(c *gin.Context) {
+			if !isOpenAIOnlyEndpointGatewayPlatform(c) {
+				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+				c.JSON(http.StatusNotFound, gin.H{
+					"error": gin.H{
+						"type":    "not_found_error",
+						"message": "Rerank API is not supported for this platform",
+					},
+				})
+				return
+			}
+			h.OpenAIGateway.Rerank(c)
 		})
 		gateway.POST("/images/generations", imagesHandler)
 		gateway.POST("/images/edits", imagesHandler)
@@ -707,7 +722,7 @@ func compositeRouteEndpointForPath(path string) string {
 		return service.CompositeRouteEndpointResponses
 	case strings.Contains(path, "/chat/completions"):
 		return service.CompositeRouteEndpointChatCompletions
-	case strings.Contains(path, "/embeddings"):
+	case strings.Contains(path, "/embeddings"), strings.HasSuffix(path, "/v1/rerank"): // GATEX-HOOK: rerank
 		return service.CompositeRouteEndpointEmbeddings
 	case strings.Contains(path, "/images/"):
 		return service.CompositeRouteEndpointImages

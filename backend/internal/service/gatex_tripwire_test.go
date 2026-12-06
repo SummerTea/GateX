@@ -458,8 +458,10 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/openai_gateway_chat_completions_raw.go": 3,
 		"internal/service/openai_stream_read_error.go":            1,
 		// Gateway chains: the request-log tap and the member model grants around the group allowlist,
-		// and the public group's route check in the two composite route middlewares.
-		"internal/server/routes/gateway.go": 4,
+		// the public group's route check in the two composite route middlewares, and the OpenAI-only
+		// endpoints' platform gate, which lets a composite call without a readable model reach the
+		// handler's 400 (middleware.GatexCompositeModelUnreadable).
+		"internal/server/routes/gateway.go": 5,
 		// Chat <-> Responses usage conversion keeps image/audio input counts.
 		"internal/pkg/apicompat/types.go":                            1,
 		"internal/pkg/apicompat/chatcompletions_responses_bridge.go": 1,

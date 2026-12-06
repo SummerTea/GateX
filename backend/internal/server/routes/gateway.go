@@ -90,7 +90,8 @@ func RegisterGatewayRoutes(
 		h.Gateway.Models(c)
 	}
 	isOpenAIOnlyEndpointGatewayPlatform := func(c *gin.Context) bool {
-		return getGroupPlatform(c) == service.PlatformOpenAI
+		return getGroupPlatform(c) == service.PlatformOpenAI ||
+			middleware.GatexCompositeModelUnreadable(c) // GATEX-HOOK: a composite call without a readable model resolves no platform; its handler answers 400, not this gate 404
 	}
 	imagesHandler := func(c *gin.Context) {
 		switch getGroupPlatform(c) {

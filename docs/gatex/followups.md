@@ -605,3 +605,18 @@ gatex:
 - 兜底 429 靠 Redis 里的记录认出来；记录丢了（Redis 清空）就当成上游窗口不探测，失败即安全。
 - 探测状态存在 Redis `gatex:pauseprobe:status:{id}`（24 小时），Provider 列表和详情接口带 `probe` 字段（`last_at`、`last_ok`、`last_reason`、`last_model`、`next_at`）；下一次时间已过期太久（超过一次探测加两次扫描）或暂停已结束时不返回 `next_at`。
 - 没有开关，也没有按平台或按账号排除探测的设置。需要时加一个系统设置。
+
+## 2026-12-06 composite 分组上 OpenAI 专属入口缺 model 时回 400
+
+预览实例 e2e（F3、F5、G3）：Key 绑在公共分组（composite）上时，`/v1/embeddings`、`/v1/rerank` 的请求体里没有 model 或者不是 JSON，返回的是 404「… API is not supported for this platform」，不是 handler 的 400。原因是 composite 分组要靠请求体里的 model 解析目标平台；取不到 model 就解析不出平台，入口的平台闸门（`isOpenAIOnlyEndpointGatewayPlatform`）只认 openai，于是直接回 404，请求到不了 handler 的校验。
+
+### 对上游的改动（带 `GATEX-HOOK`，已登记在 `gatex_tripwire_test.go`）
+
+- `routes/gateway.go`：`isOpenAIOnlyEndpointGatewayPlatform` 多一个条件 `middleware.GatexCompositeModelUnreadable(c)`（GateX 自有文件 `server/middleware/gatex_composite_model.go`）。
+
+### 语义
+
+- 只有同时满足下面三条的请求才放给 handler：分组是 composite；平台没有解析出来；请求体已经由合成路由中间件缓存。请求体还必须是这三种之一：空、不是 JSON、没有非空的字符串 `model`。handler 对这三种请求体分别回 400：`Request body is empty`、`Failed to parse request body`、`model is required`。这一步发生在调度、计费和转发之前。
+- 其他情况保持原样：composite 分组解析到别的平台（比如 gemini）仍回 404；非 composite、非 openai 的分组仍回 404；成员没有权限的 model 仍由白名单准入回 404 `model_not_found`。
+- 判断条件照抄 `OpenAIGatewayHandler.Embeddings` 开头的校验。挂在这道闸门后面的入口（以后加的 rerank 也一样），它的 handler 必须在做任何别的事之前，对这三种请求体回 400；否则就要改判断条件，不能直接复用。
+- 测试：`server/routes/gatex_composite_model_test.go`（走真实的 `RegisterGatewayRoutes`，覆盖公共分组加成员授权的情况）和 `server/middleware/gatex_composite_model_test.go`。

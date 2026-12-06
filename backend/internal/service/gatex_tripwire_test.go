@@ -458,10 +458,24 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		"internal/service/openai_gateway_chat_completions_raw.go": 3,
 		"internal/service/openai_stream_read_error.go":            1,
 		// Gateway chains: the request-log tap and the member model grants around the group allowlist,
-		// the public group's route check in the two composite route middlewares, and the OpenAI-only
-		// endpoints' platform gate, which lets a composite call without a readable model reach the
-		// handler's 400 (middleware.GatexCompositeModelUnreadable).
-		"internal/server/routes/gateway.go": 5,
+		// the public group's route check in the two composite route middlewares, the
+		// fixed-path passthrough routes of gatex.fixed_passthrough (routes/gatex_custom_passthrough.go),
+		// /v1/rerank (its text body limit, its route, and its composite route endpoint: embeddings),
+		// and the OpenAI-only endpoints' platform gate, which lets a composite call without a readable
+		// model reach the handler's 400 (middleware.GatexCompositeModelUnreadable).
+		"internal/server/routes/gateway.go": 9,
+		// Passthrough (service/gatex_custom_passthrough.go): the passthrough capability, the
+		// zero-cost RecordOnly usage row (field and cost), and no balance gate on the key for a
+		// call that is never charged.
+		"internal/service/account.go":                1,
+		"internal/service/openai_gateway_usage.go":   2,
+		"internal/server/middleware/api_key_auth.go": 1,
+		// Rerank (/v1/rerank, served like embeddings): its inbound endpoint name, the handler that
+		// shares the embeddings path, and in the service the endpoint switch and the token count read
+		// from meta.tokens / meta.billed_units.
+		"internal/handler/endpoint.go":          1,
+		"internal/handler/openai_embeddings.go": 1,
+		"internal/service/openai_embeddings.go": 2,
 		// Chat <-> Responses usage conversion keeps image/audio input counts.
 		"internal/pkg/apicompat/types.go":                            1,
 		"internal/pkg/apicompat/chatcompletions_responses_bridge.go": 1,

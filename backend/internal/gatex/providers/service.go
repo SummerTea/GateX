@@ -160,7 +160,7 @@ func needsRecovery(a *service.Account, now time.Time) bool {
 }
 
 func providerOf(a *service.Account, row *Row, published map[string]string) *Provider {
-	p := &Provider{Account: a, Row: row, Kind: row.Kind, Published: published, Protocol: protocolOf(a.Platform, a.Extra)}
+	p := &Provider{Account: a, Row: row, Kind: row.Kind, Published: published, Protocol: protocolOf(a.Platform, a.Credentials, a.Extra)}
 	if p.Published == nil {
 		p.Published = map[string]string{}
 	}
@@ -394,7 +394,10 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 	if err != nil {
 		return nil, nil, err
 	}
-	creds := map[string]any{"base_url": in.BaseURL, "api_key": in.APIKey, "model_mapping": mergeMapping(nil, nil, in.Models)}
+	creds := map[string]any{"base_url": in.BaseURL, "model_mapping": mergeMapping(nil, nil, in.Models)}
+	if in.APIKey != "" {
+		creds["api_key"] = in.APIKey
+	}
 	if mode != "" {
 		creds["account_mode"] = mode
 	}
@@ -404,6 +407,7 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 		if proto == "" {
 			proto = defaultProtocol(in.BaseURL)
 		}
+		withProtocolCreds(creds, proto)
 		extra = openAIExtra(nil, proto, in.BaseURL)
 	}
 	input := &service.CreateAccountInput{Name: in.Name, Platform: in.Platform, Type: service.AccountTypeAPIKey,
@@ -677,8 +681,9 @@ func (s *Service) edit(ctx context.Context, q catalog.Querier, acc *service.Acco
 	if acc.Platform == service.PlatformOpenAI {
 		proto := ci.OpenAIProtocol
 		if proto == "" {
-			proto = protocolOf(acc.Platform, acc.Extra)
+			proto = protocolOf(acc.Platform, acc.Credentials, acc.Extra)
 		}
+		withProtocolCreds(creds, proto)
 		if next := openAIExtra(acc.Extra, proto, ci.BaseURL); !reflect.DeepEqual(next, acc.Extra) {
 			upd.Extra = next
 		}

@@ -24,10 +24,11 @@ import (
 // ("Request body is empty", "Failed to parse request body", "model is
 // required").
 //
-// The conditions are the handler's own first checks
-// (OpenAIGatewayHandler.Embeddings), so a call let through here is rejected
-// before anything is scheduled, billed or forwarded. A handler put behind the
-// same gate must reject these bodies the same way, before anything else.
+// The conditions are the handler's own first checks (OpenAIGatewayHandler.
+// embeddingsLike, which serves Embeddings and Rerank), so a call let through
+// here is rejected before anything is scheduled, billed or forwarded. A
+// handler put behind the same gate must reject these bodies the same way,
+// before anything else.
 //
 // It is false for any other group, for a call whose platform was resolved
 // (a resolved call keeps the gate's answer), and when the body was not
@@ -51,8 +52,8 @@ func GatexCompositeModelUnreadable(c *gin.Context) bool {
 	return gatexModelUnreadable(pre.Bytes())
 }
 
-// gatexModelUnreadable mirrors the body checks OpenAIGatewayHandler.Embeddings
-// makes before it reads the model.
+// gatexModelUnreadable mirrors the body checks OpenAIGatewayHandler.
+// embeddingsLike makes before it reads the model.
 func gatexModelUnreadable(body []byte) bool {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return true

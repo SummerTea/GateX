@@ -618,5 +618,8 @@ gatex:
 
 - 只有同时满足下面三条的请求才放给 handler：分组是 composite；平台没有解析出来；请求体已经由合成路由中间件缓存。请求体还必须是这三种之一：空、不是 JSON、没有非空的字符串 `model`。handler 对这三种请求体分别回 400：`Request body is empty`、`Failed to parse request body`、`model is required`。这一步发生在调度、计费和转发之前。
 - 其他情况保持原样：composite 分组解析到别的平台（比如 gemini）仍回 404；非 composite、非 openai 的分组仍回 404；成员没有权限的 model 仍由白名单准入回 404 `model_not_found`。
-- 判断条件照抄 `OpenAIGatewayHandler.Embeddings` 开头的校验。挂在这道闸门后面的入口（以后加的 rerank 也一样），它的 handler 必须在做任何别的事之前，对这三种请求体回 400；否则就要改判断条件，不能直接复用。
-- 测试：`server/routes/gatex_composite_model_test.go`（走真实的 `RegisterGatewayRoutes`，覆盖公共分组加成员授权的情况）和 `server/middleware/gatex_composite_model_test.go`。
+- 判断条件照抄 `OpenAIGatewayHandler.embeddingsLike` 开头的校验；Embeddings 和 Rerank 都走这个函数，所以 `/v1/embeddings`、`/embeddings`、`/v1/rerank` 一起修好。以后再挂到这道闸门后面的入口，它的 handler 必须在做任何别的事之前，对这三种请求体回 400；否则就要改判断条件，不能直接复用。
+- 测试：`server/routes/gatex_composite_model_test.go`（走真实的 `RegisterGatewayRoutes`，覆盖 embeddings、rerank 两个入口，以及公共分组加成员授权的情况）和 `server/middleware/gatex_composite_model_test.go`。
+- 同一次合并顺带补登了 rerank（f5f1415）加的 GATEX-HOOK 标记。那次提交没有登记，`TestGatexTripwire_HookMarkerTable` 因此失败，`make test-unit` 过不了：
+  - `routes/gateway.go` 新增 3 处（文本请求体上限、`/v1/rerank` 路由、合成路由入口归类）。表里写的是 5，实际是 8，加上这次的 1 处，现在登记为 9。
+  - `handler/endpoint.go` 1 处、`handler/openai_embeddings.go` 1 处、`service/openai_embeddings.go` 2 处，都是新登记的。

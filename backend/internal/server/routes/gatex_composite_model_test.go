@@ -1,9 +1,9 @@
 package routes
 
 // GateX: on a composite group (the public group gatex-public is one) an
-// OpenAI-only endpoint answers a call without a readable model with the
-// handler's 400, not the platform gate's 404 "… is not supported for this
-// platform" (the marked line of isOpenAIOnlyEndpointGatewayPlatform;
+// OpenAI-only endpoint (embeddings, rerank) answers a call without a readable
+// model with the handler's 400, not the platform gate's 404 "… is not supported
+// for this platform" (the marked line of isOpenAIOnlyEndpointGatewayPlatform;
 // middleware.GatexCompositeModelUnreadable).
 
 import (
@@ -75,13 +75,13 @@ func gatexEmbeddingsCall(r *gin.Engine, path, body string) (int, string) {
 
 func TestGatexCompositeEmbeddingsWithoutReadableModelAnswer400(t *testing.T) {
 	r := gatexEmbeddingsRouter(t, service.PlatformComposite)
-	for _, path := range []string{"/v1/embeddings", "/embeddings"} {
+	for _, path := range []string{"/v1/embeddings", "/embeddings", "/v1/rerank"} {
 		for _, tc := range []struct {
 			name, body, message string
 		}{
-			{"no model", `{"input":"你好"}`, "model is required"},
-			{"blank model", `{"model":"  ","input":"你好"}`, "model is required"},
-			{"model not a string", `{"model":123,"input":"你好"}`, "model is required"},
+			{"no model", `{"input":"你好","query":"q","documents":["a"]}`, "model is required"},
+			{"blank model", `{"model":"  ","input":"你好","query":"q","documents":["a"]}`, "model is required"},
+			{"model not a string", `{"model":123,"input":"你好","query":"q","documents":["a"]}`, "model is required"},
 			{"not JSON", `this is not json{`, "Failed to parse request body"},
 			{"empty body", ``, "Request body is empty"},
 		} {
@@ -100,11 +100,17 @@ func TestGatexCompositeEmbeddingsGateUnchangedOtherwise(t *testing.T) {
 	code, msg := gatexEmbeddingsCall(composite, "/v1/embeddings", `{"model":"gemini-2.5-pro","input":"hello"}`)
 	require.Equal(t, http.StatusNotFound, code)
 	require.Equal(t, "Embeddings API is not supported for this platform", msg)
+	code, msg = gatexEmbeddingsCall(composite, "/v1/rerank", `{"model":"gemini-2.5-pro","query":"q","documents":["a"]}`)
+	require.Equal(t, http.StatusNotFound, code)
+	require.Equal(t, "Rerank API is not supported for this platform", msg)
 
 	anthropic := gatexEmbeddingsRouter(t, service.PlatformAnthropic)
 	code, msg = gatexEmbeddingsCall(anthropic, "/v1/embeddings", `{"input":"hello"}`)
 	require.Equal(t, http.StatusNotFound, code)
 	require.Equal(t, "Embeddings API is not supported for this platform", msg)
+	code, msg = gatexEmbeddingsCall(anthropic, "/v1/rerank", `{"query":"q","documents":["a"]}`)
+	require.Equal(t, http.StatusNotFound, code)
+	require.Equal(t, "Rerank API is not supported for this platform", msg)
 
 	openai := gatexEmbeddingsRouter(t, service.PlatformOpenAI)
 	code, msg = gatexEmbeddingsCall(openai, "/v1/embeddings", `{"input":"hello"}`)
@@ -112,7 +118,7 @@ func TestGatexCompositeEmbeddingsGateUnchangedOtherwise(t *testing.T) {
 	require.Equal(t, "model is required", msg)
 }
 
-// The case the preview instance showed (e2e F3/F5): a member's key on the
+// The cases the preview instance showed (e2e F3/F5, G3): a member's key on the
 // public group, which is composite, behind the member model grants.
 func TestGatexPublicGroupEmbeddingsWithoutModelAnswer400(t *testing.T) {
 	installRoutesGrants(t, &routesGrantSource{group: grantsPublicGroupID, ready: true, users: map[int64][]string{10: {"pub-emb"}}})
@@ -125,6 +131,9 @@ func TestGatexPublicGroupEmbeddingsWithoutModelAnswer400(t *testing.T) {
 	code, msg = gatexEmbeddingsCall(r, "/v1/embeddings", `this is not json{`)
 	require.Equal(t, http.StatusBadRequest, code)
 	require.Equal(t, "Failed to parse request body", msg)
+	code, msg = gatexEmbeddingsCall(r, "/v1/rerank", `{"query":"苹果是什么颜色","documents":["a","b"]}`)
+	require.Equal(t, http.StatusBadRequest, code)
+	require.Equal(t, "model is required", msg)
 
 	// A model the member may not call is still refused by admission, as before.
 	code, _ = gatexEmbeddingsCall(r, "/v1/embeddings", `{"model":"e2e1206-nope","input":"你好"}`)

@@ -72,6 +72,7 @@ func ProvideModule(
 	accountTest *service.AccountTestService,
 	rateLimit *service.RateLimitService,
 	accountRepo service.AccountRepository,
+	apiKeyService *service.APIKeyService,
 ) (*Module, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleStartTimeout)
 	defer cancel()
@@ -100,7 +101,7 @@ func ProvideModule(
 	}
 	return New(ctx, ModuleDeps{
 		Config: cfg, DB: db, Redis: rdb,
-		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys,
+		Users: users, Admin: admin, Auth: authService, Settings: settings, APIKeys: apiKeys, KeyImporter: apiKeyService,
 		AuthCache: authCache, BillingCache: billingCache, Totp: totp, RefreshTokens: refreshTokens,
 		Dashboard: dashboard, RedeemCodes: redeemCodes, Quotas: quotas, QuotaCache: quotaCache,
 		Accounts:        admin,

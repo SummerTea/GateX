@@ -111,7 +111,17 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Len(t, rk.Items, 2)
 	require.EqualValues(t, 2, rk.Total)
 	require.EqualValues(t, k.bob.NativeUserID, rk.Items[0]["native_user_id"], "by requests: bob has two")
+	// The field names the page reads (gatex-web/src/api/usageRanking.ts).
+	require.Equal(t, []string{"cache_creation_tokens", "cache_hit_rate", "cache_read_tokens", "cost", "display_name", "email",
+		"gatex_user_id", "input_tokens", "known", "last_used_at", "latency", "member_id", "member_purged", "member_status",
+		"native_user_id", "output_tokens", "rank", "requests", "team_code", "team_deleted", "team_id", "team_name", "total_tokens"}, jsonKeys(rk.Items[0]))
 	require.Equal(t, []string{"tpot_p50_ms", "tpot_p90_ms", "tpot_samples", "ttft_p50_ms", "ttft_p90_ms", "ttft_samples"}, jsonKeys(rk.Items[0]["latency"].(map[string]any)))
+	var whole map[string]any
+	k.call("GET", paths[2], k.adm, nil).into(t, &whole)
+	require.Equal(t, []string{"active", "all", "dim", "items", "page", "page_size", "sort_by", "sort_order", "total", "totals", "unlisted"}, jsonKeys(whole))
+	totalKeys := []string{"cache_creation_tokens", "cache_read_tokens", "cost", "input_tokens", "output_tokens", "requests", "total_tokens"}
+	require.Equal(t, totalKeys, jsonKeys(whole["totals"].(map[string]any)))
+	require.Equal(t, totalKeys, jsonKeys(whole["unlisted"].(map[string]any)))
 	// A page further on: the same order, the total unchanged.
 	var page rankPage
 	k.call("GET", paths[2]+"&page=2&page_size=1", k.adm, nil).into(t, &page)
@@ -156,6 +166,8 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Equal(t, 200, keyRank.Status, keyRank.raw)
 	keyRank.into(t, &rank)
 	require.EqualValues(t, 2, rank.Total)
+	// A key row adds the key fields (the empty ones are left out).
+	require.Subset(t, jsonKeys(rank.Items[0]), []string{"key_id", "key_name", "masked_key", "key_status", "key_created_at", "native_user_id", "known"})
 	// Only masked keys: no key value of the listed rows is in the body.
 	for _, id := range []int64{k.bobKey, k.erinKey} {
 		var value string

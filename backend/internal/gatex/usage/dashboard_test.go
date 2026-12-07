@@ -253,9 +253,11 @@ func TestLatencyTrendBucketsMatchUpstreamTrend(t *testing.T) {
 }
 
 // rankActive is the platform ranking of the users with usage in the dashboard
-// window (the dashboard users are upstream accounts without a member row).
+// window (the dashboard users are upstream accounts without a member row);
+// q.Usage must be left empty.
 func (e *dashEnv) rankActive(t *testing.T, f usage.DashboardFilter, q usage.RankingQuery) *usage.Ranking {
 	t.Helper()
+	require.Empty(t, q.Usage, "rankActive sets the usage filter itself")
 	q.Usage = usage.RankUsageActive
 	r, err := e.svc.PlatformRanking(context.Background(), dashStart, dashEnd, f, q)
 	require.NoError(t, err)
@@ -280,6 +282,9 @@ func TestPlatformRankingOnDashboardRows(t *testing.T) {
 	require.Equal(t, []int64{e.u1, e.u3, e.u2}, rankIDs(e.rankActive(t, none, usage.RankingQuery{SortBy: "requests"})))
 	r := e.rankActive(t, none, usage.RankingQuery{})
 	require.Equal(t, []int64{e.u3, e.u1, e.u2}, rankIDs(r))
+	require.EqualValues(t, 3, r.Total)
+	// A user or key in the filter means nothing for the platform ranking: ignored.
+	require.Equal(t, rankIDs(r), rankIDs(e.rankActive(t, usage.DashboardFilter{UserID: e.u3, APIKeyID: e.k1}, usage.RankingQuery{})))
 	// ttft: the slowest first token first; users without a sample last (by tokens).
 	require.Equal(t, []int64{e.u1, e.u3, e.u2}, rankIDs(e.rankActive(t, none, usage.RankingQuery{SortBy: "ttft"})))
 
@@ -306,6 +311,9 @@ func TestPlatformRankingOnDashboardRows(t *testing.T) {
 	require.Empty(t, e.rankActive(t, usage.DashboardFilter{Model: "nope"}, usage.RankingQuery{}).Items)
 	// The group filter: only u2's row.
 	require.Equal(t, []int64{e.u2}, rankIDs(e.rankActive(t, usage.DashboardFilter{GroupID: e.g}, usage.RankingQuery{})))
+	// Filters combine.
+	require.Equal(t, []int64{e.u2}, rankIDs(e.rankActive(t, usage.DashboardFilter{Model: "m-b", GroupID: e.g}, usage.RankingQuery{})))
+	require.Empty(t, e.rankActive(t, usage.DashboardFilter{Model: "m-a", GroupID: e.g}, usage.RankingQuery{}).Items)
 
 	// An empty window: no row.
 	empty, err := e.svc.PlatformRanking(context.Background(), dashEnd, dashEnd.Add(time.Hour), none, usage.RankingQuery{Usage: usage.RankUsageActive})

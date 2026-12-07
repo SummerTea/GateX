@@ -2,6 +2,8 @@
 
 镜像 `__GATEX_IMAGE__`，命名空间 `gatex`。本次改动和新增的数据库迁移见 `RELEASE-NOTES.md`。
 
+**从上一版升级到这一版的具体步骤**（这一版要现场额外做的事、行为变化、回退注意）见同一个 GitHub Release 上的 `UPGRADE.md`，升级前先看它。本文是每一版都一样的通用说明。
+
 | 文件 | 用途 |
 |---|---|
 | `upgrade.sh`、`upgrade.env.example` | **已安装的集群**：升级、打开/关闭请求体日志 |

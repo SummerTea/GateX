@@ -79,7 +79,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getProviderDetail, type Dist, type ErrorsInfo, type PercentileKey, type ProviderDetail, type ProviderStat } from '@/api/dashboardAdmin'
 import { GxDrawer, GxSkeleton, GxStatCard } from '@/components/base'
-import { LineChart } from '@/components/charts'
+import { LineChart, METRIC_COLOURS as C } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { formatCompact, formatNumber } from '@/components/house'
 import { loaded } from '@/views/platform/ops/loaded'
@@ -182,14 +182,15 @@ const charts = computed(() => {
   )
   const line = (key: string, name: string, pick: (p: (typeof trend)[number]) => number | null, extra: Partial<ChartSeries> = {}): ChartSeries => ({ key, label: name, points: trend.map((p, i) => ({ label: labels[i], value: pick(p) as number })), ...extra })
   const out: Array<{ key: string; title: string; series: ChartSeries[]; format: (n: number) => string; tick?: (n: number) => string }> = [
-    { key: 'ttft', title: 'TTFT', series: [line('p50', 'P50', (p) => p.ttft_p50), line('p90', 'P90', (p) => p.ttft_p90, { colour: 2 })], format: msText },
-    { key: 'rate', title: t('dash.south.rate'), series: [line('p50', 'P50', (p) => p.output_rate_p50), line('p90', 'P90', (p) => p.output_rate_p90, { colour: 2 })], format: rateText },
-    { key: 'duration', title: t('dash.south.duration'), series: [line('avg', t('dash.south.avg'), (p) => p.duration_avg)], format: msText },
+    // Each metric in its own colour (metricColours.ts), as on the dashboard's charts; P90 is its P50 dashed.
+    { key: 'ttft', title: 'TTFT', series: [line('p50', 'P50', (p) => p.ttft_p50, { colour: C.ttft }), line('p90', 'P90', (p) => p.ttft_p90, { colour: C.ttft, dashed: true })], format: msText },
+    { key: 'rate', title: t('dash.south.rate'), series: [line('p50', 'P50', (p) => p.output_rate_p50, { colour: C.output }), line('p90', 'P90', (p) => p.output_rate_p90, { colour: C.output, dashed: true })], format: rateText },
+    { key: 'duration', title: t('dash.south.duration'), series: [line('avg', t('dash.south.avg'), (p) => p.duration_avg, { colour: C.duration })], format: msText },
     {
       key: 'errors',
       title: t('dash.south.requestsErrors'),
       // Errors are null while they are unavailable: no line then (never a flat zero that would read as "no errors").
-      series: [line('requests', t('dash.south.requests'), (p) => p.requests), ...(trend.some((p) => p.errors !== null) ? [line('errors', t('dash.south.errors'), (p) => p.errors, { colour: 3 })] : [])],
+      series: [line('requests', t('dash.south.requests'), (p) => p.requests, { colour: C.requests }), ...(trend.some((p) => p.errors !== null) ? [line('errors', t('dash.south.errors'), (p) => p.errors, { colour: C.errors })] : [])],
       format: formatNumber,
       tick: String
     }

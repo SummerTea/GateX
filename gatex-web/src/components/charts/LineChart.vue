@@ -111,15 +111,15 @@
       :aria-label="ariaLabel || t('chart.line')"
     >
       <line v-for="g in grid" :key="g" x1="0" :x2="W" :y1="g" :y2="g" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
-      <path v-if="area && cs.length > 1" :d="shape.area" class="fill-brand-500 opacity-10" data-test="chart-area" />
-      <path v-if="cs.length > 1" :d="shape.line" fill="none" class="stroke-brand-500" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" data-test="chart-line-path" />
+      <path v-if="area && cs.length > 1" :d="shape.area" :class="[one.fill, 'opacity-10']" data-test="chart-area" />
+      <path v-if="cs.length > 1" :d="shape.line" fill="none" :class="one.stroke" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" data-test="chart-line-path" />
     </svg>
     <!-- Dots are HTML so they stay round while the SVG stretches; shown on hover (recharts activeDot). -->
     <div class="pointer-events-none relative -mt-[var(--h)]" :style="{ '--h': `${height}px`, height: `${height}px` }" aria-hidden="true">
       <span
         v-for="(c, i) in cs"
         :key="i"
-        :class="['pointer-events-auto absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface bg-brand-500 transition-opacity', cs.length > 1 ? 'opacity-0 hover:opacity-100' : '']"
+        :class="['pointer-events-auto absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface transition-opacity', one.bg, cs.length > 1 ? 'opacity-0 hover:opacity-100' : '']"
         :style="{ left: `${(c.x / W) * 100}%`, top: `${c.y}px` }"
         :title="`${c.label} · ${format(c.value)}`"
         data-test="chart-point"
@@ -137,7 +137,7 @@ import GxEmpty from '../base/GxEmpty.vue'
 import { computed, ref } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { coords, dataMax, niceTicks, SERIES_CLASSES, smoothPaths, type ChartPoint, type ChartSeries } from './scale'
+import { coords, dataMax, niceTicks, seriesClasses, smoothPaths, type ChartPoint, type ChartSeries, type SeriesClasses } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -147,6 +147,8 @@ const props = withDefaults(
     series?: ChartSeries[]
     /** Fill under the line (the first series of a multi-series chart). */
     area?: boolean
+    /** The colour of the one-series chart (a metric's, metricColours.ts); the brand's when absent. */
+    tone?: SeriesClasses
     height?: number
     ariaLabel?: string
     /** Formats a value of the left axis and of a series without its own formatter. */
@@ -154,7 +156,7 @@ const props = withDefaults(
     /** Formats the ticks of the left axis where the values are written otherwise (a count rounds, a tick 0.25 must not). */
     formatTick?: (n: number) => string
   }>(),
-  { points: () => [], series: undefined, area: false, height: 160, ariaLabel: undefined, formatValue: undefined, formatTick: undefined }
+  { points: () => [], series: undefined, area: false, tone: undefined, height: 160, ariaLabel: undefined, formatValue: undefined, formatTick: undefined }
 )
 
 const { t } = useI18n()
@@ -163,6 +165,7 @@ const multi = computed(() => (props.series?.length ?? 0) > 0)
 const empty = computed(() => (multi.value ? (props.series ?? []).every((s) => s.points.length === 0) : props.points.length === 0))
 
 /* ---- one series ---- */
+const one = computed(() => props.tone ?? seriesClasses(undefined, 0))
 const cs = computed(() => coords(props.points, W, props.height))
 const shape = computed(() => smoothPaths(cs.value, props.height))
 const grid = computed(() => [6, props.height / 2, props.height - 6])
@@ -200,7 +203,7 @@ const drawn = computed(() =>
     return { ...s, cs: list, shape: smoothPaths(list, props.height) }
   })
 )
-const colour = (s: ChartSeries, i: number) => SERIES_CLASSES[(s.colour ?? i) % SERIES_CLASSES.length]
+const colour = (s: ChartSeries, i: number) => seriesClasses(s.colour, i)
 const valueOf = (s: ChartSeries, i: number): string => {
   const v = s.points[i]?.value
   if (v === undefined || !Number.isFinite(v)) return '-'

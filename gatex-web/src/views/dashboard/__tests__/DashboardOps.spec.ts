@@ -88,6 +88,37 @@ describe('仪表盘 · 运维面板', () => {
     expect($('[data-test=ops-error-reason-open]')).toBeNull()
   })
 
+  it('one colour per metric on every chart of the page (metricColours.ts), whatever its place in the chart', async () => {
+    await mount()
+    const line = (chart: string, key: string) => {
+      const p = $(`[data-test=${chart}] [data-test=chart-path-${key}]`)
+      expect(p, `${chart} ${key}`).not.toBeNull()
+      return { stroke: [...p!.classList].find((c) => c.startsWith('stroke-')), dashed: p!.getAttribute('stroke-dasharray') !== null }
+    }
+    const solid = (stroke: string) => ({ stroke, dashed: false })
+    const dashed = (stroke: string) => ({ stroke, dashed: true })
+    // tokens are blue wherever a token count is drawn: 输入, 总 Token, Prefill 输入, TPS
+    for (const [chart, key] of [['dash-token-trend', 'input'], ['dash-token-ttft-trend', 'tokens'], ['dash-ttft-trend', 'prefill'], ['ops-throughput-trend', 'tps']]) expect(line(chart, key), `${chart} ${key}`).toEqual(solid('stroke-brand-500'))
+    // the requests navy beside them; the cache light blue (a part of the input); output green; the hit rate grey, dashed
+    expect(line('ops-throughput-trend', 'qps')).toEqual(solid('stroke-brand-700'))
+    expect(line('dash-token-trend', 'cacheRead')).toEqual(solid('stroke-brand-300'))
+    expect(line('dash-token-trend', 'output')).toEqual(solid('stroke-success-500'))
+    expect(line('dash-token-trend', 'hitRate')).toEqual(dashed('stroke-ink-400'))
+    // TTFT is one dark orange on both first-token charts (it was amber on one, the brand's blue on the other); P90 is it, dashed
+    expect(line('dash-token-ttft-trend', 'ttft')).toEqual(solid('stroke-warning-600'))
+    expect(line('dash-ttft-trend', 'p50')).toEqual(solid('stroke-warning-600'))
+    expect(line('dash-ttft-trend', 'p90')).toEqual(dashed('stroke-warning-600'))
+    // red is errors and nothing else; 业务限制 the grey of 错误分布
+    expect(line('ops-error-trend', 'sla')).toEqual(solid('stroke-danger-700'))
+    expect(line('ops-error-trend', 'upstream')).toEqual(dashed('stroke-danger-500'))
+    expect(line('ops-error-trend', 'limited')).toEqual(solid('stroke-ink-400'))
+    // the requests by duration: the request duration's light orange
+    expect($('[data-test=ops-latency] [data-test=chart-bar-item]')!.classList).toContain('bg-warning-400')
+    // nothing else on the page wears red
+    const reds = $$('[data-test=chart-multi] [data-test^=chart-path-]').filter((p) => [...p.classList].some((c) => c.startsWith('stroke-danger-')))
+    expect(reds.map((p) => p.getAttribute('data-test'))).toEqual(['chart-path-sla', 'chart-path-upstream'])
+  })
+
   it('the alert table: time, level and state, the rule, title and description, how long', async () => {
     await mount()
     const rows = $$('[data-test=dash-alert]')

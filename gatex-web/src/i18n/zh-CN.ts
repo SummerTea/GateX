@@ -189,7 +189,7 @@ export default {
       activeUsersHelp: '今日有请求的成员数（团队成员账号，不是登录数）。',
       activeExtra: '昨日 {yesterday} · 本月 {month}',
       duration: '平均响应耗时',
-      durationHelp: '请求从发起到完成的平均耗时，不是 TTFT。RPM、TPM 为近 5 分钟的每分钟请求数和 Token 数，不随所选时间范围变化。'
+      durationHelp: '请求从发起到完成的平均耗时，不是 TTFT。RPM、TPM 为近 5 分钟的每分钟请求数和 Token 数，不随所选时间范围变化；TPM 的 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致。'
     },
     range: {
       requestsTokens: '区间 Token / 请求',
@@ -213,14 +213,16 @@ export default {
     trend: {
       ttft: '首 Token 延迟与 Prefill 输入',
       ttftSubtitle: 'TTFT P50 / P90 与同一批请求的平均 Prefill 输入',
+      prefillBadge: '不含缓存命中',
+      prefillBadgeHelp: '仪表盘上唯一不含缓存命中的 Token 数。其他所有「输入」都含缓存命中与缓存写入；Prefill 输入只算模型在首 Token 前要处理的部分（未缓存输入 + 缓存写入）。',
       ttftHelp:
-        'TTFT 统计该时间点内结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入，只统计有首 Token 的请求；缓存命中不再计算，不计入。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
+        '注意：Prefill 输入是仪表盘上唯一不含缓存命中的 Token 数（其他所有「输入」都含缓存命中与缓存写入）。Prefill 输入 = 未缓存输入 + 缓存写入，即模型在吐出首 Token 前要处理的输入，只统计有首 Token 的请求；缓存命中不再计算，不计入。TTFT 统计该时间点内结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。两者一起涨，多半是输入变长；Prefill 输入不变而 TTFT 变慢，多半是排队或上游变慢。',
       tokenTtft: '总 Token 与 TTFT 趋势',
       tokenTtftSubtitle: 'Token 用量与首 Token 延迟',
       tokenTtftHelp: '总 Token = 输入 + 输出，输入含缓存命中与缓存写入，与区间卡一致；TTFT 为该时间点内结束的流式请求的平均值，始终没有首 Token 的流按其总耗时计入（下界），不会被排除。',
       ttftP50: 'TTFT P50',
       ttftP90: 'TTFT P90',
-      prefill: '平均 Prefill 输入',
+      prefill: '平均 Prefill 输入（不含缓存命中）',
       tokensSubtitle: '输入（含缓存）、输出与缓存用量',
       tokens: 'Token 使用趋势',
       totalTokens: '总 Token',

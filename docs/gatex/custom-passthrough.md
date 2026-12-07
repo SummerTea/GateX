@@ -7,7 +7,7 @@
 - 入口：下表 16 条路径已内置在代码里（如 `POST /gc_tele/asr`），接受任意方法，每条路径对应一个模型编码。全局开关 `gatex.fixed_passthrough.enabled` 默认关闭，关闭时这些路径不注册，访问返回 404。
 - 谁调的：
   - 带了有效的 GateX Key（`Authorization: Bearer`、`x-api-key` 或 `x-goog-api-key`），这条调用就算这个 Key 的。GateX Key 照常校验：已禁用或已过期就拒绝，不会被替换成系统 Key 放行。
-  - 没带 Key，或者带的不是 GateX Key（Higress 的旧 Key、上游自己的 `apikey`），就放行，记在系统账号「小模型固定入口」名下，同时记下客户端 IP。
+  - 没带 Key，或者带的不是 GateX Key（Higress 的旧 Key、上游自己的 Key），就放行，记在系统账号「小模型固定入口」名下，同时记下客户端 IP。
 - 系统账号：GateX 在第一次遇到这类调用时自动创建，现场不用建任何东西。
   - 它是一个上游用户（`_gatex-fixed-passthrough@system.invalid`），不能登录，不属于任何团队，只持有公共分组，用户并发不限（每个上游账号仍有自己的并发）。它在公共分组上有一个 Key，名字是「小模型固定入口」。
   - 这个 Key 被删除、禁用或换了分组，或者账号的公共分组被移除，下一次调用会自动补回来。
@@ -40,28 +40,28 @@ gatex:
 
 ## 管理员接入一个模型
 
-1. 模型供应商 → 新增 → 私有化部署。协议选「私有协议透传」，Base URL 填下表的完整服务地址，模型编码和上游模型都填下表的编码。只有上游需要 Key 时才填 API Key。这类账号不做连接测试，因为测试会发聊天请求，私有协议上游答不了。
+1. 模型供应商 → 新增 → 私有化部署。协议选「私有协议透传」，Base URL 填完整服务地址，即 `http://<IP:端口>` 加下表的路径（每个模型的 IP 和端口见客户的《小模型汇总》表，不写进公开仓库），模型编码和上游模型都填下表的编码。只有上游需要 Key 时才填 API Key。这类账号不做连接测试，因为测试会发聊天请求，私有协议上游答不了。
 2. 模型目录 → 该编码 → 来源选刚建的账号，计费方式选「按次」，单价 0，发布。发布后要等几秒才能调通：调度器的账号快照会滞后，实测刚发布 6 秒时调用返回过 503。
 3. 可用范围设为 `all` 时所有成员可用；设为 `granted` 时带 GateX Key 的调用按成员授权，不带 Key 的调用不受影响。
 
-| 路径 | 模型编码 | 类型 | Base URL（服务地址） | 上游 Key |
-|---|---|---|---|---|
-| /v1/asr | funasr-audio | audio | http://10.30.159.7:9081/v1/asr | — |
-| /tuling/asr/v21/ist/async/process | asr-async-process | audio | http://10.30.159.12:33720/tuling/asr/v21/ist/async/process | — |
-| /tuling/asrc/v3/process | asr-process | audio | http://10.30.159.12:33720/tuling/asrc/v3/process | — |
-| /gc_tele/asr | whisper-asr | audio | http://10.30.159.35:8001/gc_tele/asr | — |
-| /gc_telegpt/imageOCR | pic-imageocr | image | http://10.30.159.35:8008/gc_telegpt/imageOCR | — |
-| /gc_telegpt/sn_mac | sn-mac | image | http://10.30.159.35:5004/gc_telegpt/sn_mac | — |
-| /gc_telecv/fiberDetailDet | pic-fiberdetaildet | image | http://10.30.159.35:8004/gc_telecv/fiberDetailDet | — |
-| /gc_telecv/port_status_detect | pic-portstatusdetect | image | http://10.30.159.35:8007/gc_telecv/port_status_detect | — |
-| /gc_telecv/opticalBoxDet | pic-opticalboxdet | image | http://10.30.159.35:8003/gc_telecv/opticalBoxDet | — |
-| /gc_telecv/fttrImgQuality | pic-fttrimgquality | image | http://10.30.159.35:8006/gc_telecv/fttrImgQuality | — |
-| /gc_telecv/fiberFullDet | pic-fiberfulldet | image | http://10.30.159.35:8005/gc_telecv/fiberFullDet | — |
-| /gc_telecv/fiberBoxDet | pic-fiberboxdet | image | http://10.30.159.35:8002/gc_telecv/fiberBoxDet | — |
-| /apiaccess/textembedding/embeddings | pangu-s-text-embedding | embedding | http://10.30.159.36:7802/apiaccess/textembedding/embeddings | — |
-| /image_feature | pg-image-feature | embedding | http://10.30.159.36:7802/image_feature | — |
-| /qwen3/v1/embeddings | qwen3-embedding-0.6b | embedding | http://10.30.159.7:8910/qwen3/v1/embeddings | `apikey` |
-| /qwen3/v1/rerank | qwen3-reranker-0.6b | rerank | http://10.30.159.7:8911/qwen3/v1/rerank | `apikey` |
+| 路径 | 模型编码 | 类型 | 上游 Key |
+|---|---|---|---|
+| /v1/asr | funasr-audio | audio | — |
+| /tuling/asr/v21/ist/async/process | asr-async-process | audio | — |
+| /tuling/asrc/v3/process | asr-process | audio | — |
+| /gc_tele/asr | whisper-asr | audio | — |
+| /gc_telegpt/imageOCR | pic-imageocr | image | — |
+| /gc_telegpt/sn_mac | sn-mac | image | — |
+| /gc_telecv/fiberDetailDet | pic-fiberdetaildet | image | — |
+| /gc_telecv/port_status_detect | pic-portstatusdetect | image | — |
+| /gc_telecv/opticalBoxDet | pic-opticalboxdet | image | — |
+| /gc_telecv/fttrImgQuality | pic-fttrimgquality | image | — |
+| /gc_telecv/fiberFullDet | pic-fiberfulldet | image | — |
+| /gc_telecv/fiberBoxDet | pic-fiberboxdet | image | — |
+| /apiaccess/textembedding/embeddings | pangu-s-text-embedding | embedding | — |
+| /image_feature | pg-image-feature | embedding | — |
+| /qwen3/v1/embeddings | qwen3-embedding-0.6b | embedding | 需要 |
+| /qwen3/v1/rerank | qwen3-reranker-0.6b | rerank | 需要 |
 
 向量和重排也走这条路：请求体里的 `model`（如 `qwen3-embedding-0.6B`）原样发给上游，不需要和编码一致。
 
@@ -70,7 +70,7 @@ gatex:
 什么都不用改，只把地址从旧网关换成 GateX：
 
 ```
-旧：POST http://10.25.104.245:31284/gc_tele/asr   (Host: whisper.route.cn, Authorization: Bearer sk-m-...)
+旧：POST http://<旧网关地址>/gc_tele/asr   (Host: <旧网关上的 Host>, Authorization: Bearer <旧网关 Key>)
 新：POST http://<GateX 地址>/gc_tele/asr          (原来的头可以照样带，也可以不带)
 ```
 
@@ -81,7 +81,7 @@ gatex:
 - **sn-mac**：直连样例的请求体字段是 `imageBase64`，走网关的样例是 `image`。透传不改字段，以上游实际接受的为准。
 - **asr-async-process**：上游按请求里的 `callback` 地址直接回调调用方，回调不经过网关，也不会被记录。
 - **讯飞两个模型**：样例带 `Cookie: JSESSIONID=…`，现在原样带上调用方的 Cookie。如果这个 Cookie 应该由平台统一持有，需要另加账号级的 Cookie 注入（目前请求头覆写禁止设置 Cookie）。
-- **pic-imageocr**：两条样例都指向旧网关，没有直连地址，按服务地址一栏的 `10.30.159.35:8008` 配置。表里没写类型，按图像识别处理。
+- **pic-imageocr**：两条样例都指向旧网关，没有直连地址，按表中「服务地址」一栏配置。表里没写类型，按图像识别处理。
 
 ## 部署注意
 
@@ -117,7 +117,7 @@ GateX 自有文件：
   - providers 协议的读写。
 - 真实实例端到端（全新库，假上游回显请求，4 条路径，模型单价都设为 0.5）：
   - 带 GateX Key 的调用记在该 Key 名下；
-  - 不带 Key、带 Higress 旧 Key、带 `Bearer apikey` 的调用都放行，记在系统账号名下；
+  - 不带 Key、带 Higress 旧 Key、带上游自己的 Key 的调用都放行，记在系统账号名下；
   - 上游收到的是账号的 Key，Cookie 原样带上，请求体逐字节一致，上游 422 原样返回；
   - `/x/...` 已不存在，聊天入口选不到透传账号，控制台接口不受影响；
   - 8 条记录费用全为 0，入站和上游端点都是原路径；

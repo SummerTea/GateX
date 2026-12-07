@@ -189,47 +189,106 @@ func (s *Service) LatencySummary(ctx context.Context, start, end time.Time, f Da
 // UserLatency is one user's first-token and per-output-token times over the
 // rows of a range, with LatencySummary's sample rules: TTFT over censoredTTFT
 // (a stream that never got a first token counts with its duration, a lower
-// bound), TPOT over latencySample rows. A percentile is null while there is no
-// sample. Milliseconds.
+// bound), TPOT over latencySample rows. The percentiles are those of the
+// provider distribution (P50, P75, P90, P95, P99); one is null while there is
+// no sample. Milliseconds. The last three fields are the population behind
+// them, as in LatencySummary: the streamed requests (the TPOT coverage is
+// TPOTSamples / StreamRequests), the streams that never got a first token and
+// the streams that ended without usage.
 type UserLatency struct {
 	TTFTSamples int64    `json:"ttft_samples"`
 	TTFTP50     *float64 `json:"ttft_p50_ms"`
+	TTFTP75     *float64 `json:"ttft_p75_ms"`
 	TTFTP90     *float64 `json:"ttft_p90_ms"`
+	TTFTP95     *float64 `json:"ttft_p95_ms"`
+	TTFTP99     *float64 `json:"ttft_p99_ms"`
 	TPOTSamples int64    `json:"tpot_samples"`
 	TPOTP50     *float64 `json:"tpot_p50_ms"`
+	TPOTP75     *float64 `json:"tpot_p75_ms"`
 	TPOTP90     *float64 `json:"tpot_p90_ms"`
+	TPOTP95     *float64 `json:"tpot_p95_ms"`
+	TPOTP99     *float64 `json:"tpot_p99_ms"`
+
+	StreamRequests int64 `json:"stream_requests"`
+	TTFTCensored   int64 `json:"ttft_censored"`
+	Incomplete     int64 `json:"incomplete"`
 }
 
 // tpotExpr is the per-output-token time of a latencySample row.
 const tpotExpr = "(ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens"
 
-// userLatencyExprs are UserLatency's aggregates over rows aliased ul, in field
-// order (scan with dest).
-var userLatencyExprs = []string{
-	"COUNT(*) FILTER (WHERE " + ttftSample + ")",
-	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
-	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + censoredTTFT + ") FILTER (WHERE " + ttftSample + ")",
-	"COUNT(*) FILTER (WHERE " + latencySample + ")",
-	"percentile_cont(0.5) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
-	"percentile_cont(0.9) WITHIN GROUP (ORDER BY " + tpotExpr + ") FILTER (WHERE " + latencySample + ")",
+// latencyPercentiles are the percentiles of UserLatency, as named in its columns.
+var latencyPercentiles = []string{"p50", "p75", "p90", "p95", "p99"}
+
+// percentileAt is the i-th (0-based) percentile of percentileList of expr over
+// the rows that meet cond. Every call of one expr and cond is the same
+// aggregate, which PostgreSQL computes once: one sort for all five.
+func percentileAt(expr, cond string, i int) string {
+	return fmt.Sprintf("(percentile_cont(%s) WITHIN GROUP (ORDER BY %s) FILTER (WHERE %s))[%d]", percentileList, expr, cond, i+1)
 }
 
-// userLatencyCols are the aggregates as a select list; userLatencyColsNamed
-// names them for the ranking's CTE.
-var (
-	userLatencyCols      = strings.Join(userLatencyExprs, ", ")
-	userLatencyColsNamed = func() string {
-		names := []string{"ttft_samples", "ttft_p50", "ttft_p90", "tpot_samples", "tpot_p50", "tpot_p90"}
-		cols := make([]string, len(userLatencyExprs))
-		for i, e := range userLatencyExprs {
-			cols[i] = e + " AS " + names[i]
+// userLatencyCol is one UserLatency column: its name in the ranking and its
+// aggregate over rows aliased ul. count: never null (0 without rows).
+type userLatencyCol struct {
+	name, expr string
+	count      bool
+}
+
+// userLatencyColumns are UserLatency's columns, in field order (scan with dest).
+var userLatencyColumns = func() []userLatencyCol {
+	metric := func(prefix, expr, cond string) []userLatencyCol {
+		out := []userLatencyCol{{name: prefix + "_samples", expr: "COUNT(*) FILTER (WHERE " + cond + ")", count: true}}
+		for i, p := range latencyPercentiles {
+			out = append(out, userLatencyCol{name: prefix + "_" + p, expr: percentileAt(expr, cond, i)})
 		}
-		return strings.Join(cols, ",\n         ")
-	}()
+		return out
+	}
+	cols := append(metric("ttft", censoredTTFT, ttftSample), metric("tpot", tpotExpr, latencySample)...)
+	return append(cols,
+		userLatencyCol{name: "stream_requests", expr: "COUNT(*) FILTER (WHERE ul.stream)", count: true},
+		userLatencyCol{name: "ttft_censored", expr: "COUNT(*) FILTER (WHERE " + ttftCensoredRow + ")", count: true},
+		userLatencyCol{name: "incomplete", expr: "COUNT(*) FILTER (WHERE " + incompleteStream + ")", count: true})
+}()
+
+// userLatencyCols are the aggregates as a select list; userLatencyColsNamed
+// names them for the ranking's CTE; userLatencyColsOf reads the named columns
+// of relation rel (the counts 0 where rel has no row).
+var (
+	userLatencyCols      = joinLatency(func(c userLatencyCol) string { return c.expr }, ", ")
+	userLatencyColsNamed = joinLatency(func(c userLatencyCol) string { return c.expr + " AS " + c.name }, ",\n         ")
 )
 
+func userLatencyColsOf(rel string) string {
+	return joinLatency(func(c userLatencyCol) string {
+		if c.count {
+			return "COALESCE(" + rel + "." + c.name + ", 0)"
+		}
+		return rel + "." + c.name
+	}, ", ")
+}
+
+// userLatencyColsOfNamed is userLatencyColsOf keeping the column names.
+func userLatencyColsOfNamed(rel string) string {
+	return joinLatency(func(c userLatencyCol) string {
+		if c.count {
+			return "COALESCE(" + rel + "." + c.name + ", 0) AS " + c.name
+		}
+		return rel + "." + c.name
+	}, ",\n         ")
+}
+
+func joinLatency(f func(userLatencyCol) string, sep string) string {
+	parts := make([]string, len(userLatencyColumns))
+	for i, c := range userLatencyColumns {
+		parts[i] = f(c)
+	}
+	return strings.Join(parts, sep)
+}
+
 func (l *UserLatency) dest() []any {
-	return []any{&l.TTFTSamples, &l.TTFTP50, &l.TTFTP90, &l.TPOTSamples, &l.TPOTP50, &l.TPOTP90}
+	return []any{&l.TTFTSamples, &l.TTFTP50, &l.TTFTP75, &l.TTFTP90, &l.TTFTP95, &l.TTFTP99,
+		&l.TPOTSamples, &l.TPOTP50, &l.TPOTP75, &l.TPOTP90, &l.TPOTP95, &l.TPOTP99,
+		&l.StreamRequests, &l.TTFTCensored, &l.Incomplete}
 }
 
 // LatencyBucket is one trend bucket. Date is upstream's bucket key.

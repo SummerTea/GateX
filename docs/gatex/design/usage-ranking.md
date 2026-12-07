@@ -56,13 +56,14 @@
 
 用户表：
 
-- 默认显示：#、成员、团队（只在全平台视角或勾选「含下级」时出现）、请求数、输入 Token、输出 Token、总 Token、费用、最近使用、TTFT P90。
-- 默认隐藏：缓存命中率、TTFT P50、TPOT P50。
+- 默认显示：#、成员、团队（只在全平台视角或勾选「含下级」时出现）、请求数、输入 Token、输出 Token、总 Token、费用、最近使用、首 Token、TPOT。
+- 默认隐藏：缓存命中率、ISL、Prefill ISL、OSL。
+- 首 Token 和 TPOT 显示卡片上「延迟分位」开关选中的分位（P50–P99，默认 P90），见 [user-performance.md](user-performance.md)。
 
 Key 表：
 
 - 默认显示：#、Key（名称加掩码值）、所属成员、团队、分组、状态、请求数、输入 Token、输出 Token、总 Token、费用、最近使用。
-- 默认隐藏：TTFT P50、TTFT P90、创建时间。
+- 默认隐藏：首 Token、TPOT、ISL、Prefill ISL、OSL、创建时间。按其中一列排序时，该列会显示出来。
 - 已删除的 Key 只要窗口内有用量就照常列出，并加「已删除」标签。
 
 ## API
@@ -125,7 +126,7 @@ Key 表：
 - 缓存命中率 = 缓存读 ÷（输入 + 缓存写 + 缓存读），没有输入时为空。
 - 每行带 `rank`，即在整个排序结果里的名次（从 1 开始），前端「#」列直接用。
 - `sort_by` 白名单：
-  - 两种维度共用：`requests`、`input_tokens`、`output_tokens`、`cache_creation_tokens`、`cache_read_tokens`、`total_tokens`、`cost`、`cache_hit_rate`、`last_used_at`、`ttft_p50`、`ttft_p90`、`tpot_p50`、`tpot_p90`、`member`、`team`。
+  - 两种维度共用：`requests`、`input_tokens`、`output_tokens`、`cache_creation_tokens`、`cache_read_tokens`、`total_tokens`、`cost`、`cache_hit_rate`、`last_used_at`、`ttft_p50`、`ttft_p75`、`ttft_p90`、`ttft_p95`、`ttft_p99`、`tpot_p50`、`tpot_p75`、`tpot_p90`、`tpot_p95`、`tpot_p99`、`isl`、`prefill_isl`、`osl`、`member`、`team`。其中 P75、P95、P99 与 ISL 三项是 12-07 补上的，见 [user-performance.md](user-performance.md)。
   - 只有 Key 维度：`key`、`group`、`key_status`、`key_created_at`。
   - 旧名 `tokens`、`ttft`、`actual_cost` 分别映射到 `total_tokens`、`ttft_p90`、`cost`。
   - 可为空的列在两个方向上都排在最后。并列时依次按总 Token 降序、请求数降序、id 升序。

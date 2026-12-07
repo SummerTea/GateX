@@ -9,7 +9,7 @@
  *    both with a `failed[]` report.
  */
 import { GROUPS, keysOf, lockedKeys } from './userData'
-import { maskKey, rankAnswer, rankQuery, type MockRankDirectory, type MockRankRow } from './rankingData'
+import { maskKey, NO_LATENCY, rankAnswer, rankQuery, rankShape, type MockRankDirectory, type MockRankRow } from './rankingData'
 // Circular with rateData.ts (which reads members from here); both only call each other inside route handlers.
 import { mockRatePolicyOf } from './rateData'
 import { people, teams as seedTeams } from './seed'
@@ -33,7 +33,8 @@ import type {
   TeamNode,
   TeamUsageResult,
   TransferRow,
-  UsageMetrics
+  UsageMetrics,
+  UserLatency
 } from '../types'
 
 export class MockReply {
@@ -1026,12 +1027,30 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
           const mt = team(m.team_id)!
           const p = person(m.gatex_user_id)
           // The member's TTFT / TPOT (usage.go Latency): none without a request in the range; member 4 never streamed.
-          const latency =
+          const ttft = (p: number): number => Math.round((300 + (m.id % 5) * 120) * p)
+          const tpot = (p: number): number => Math.round((20 + (m.id % 3) * 7) * p)
+          const latency: UserLatency | undefined =
             x.requests === 0
               ? undefined
               : m.id === 4
-                ? { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
-                : { ttft_samples: x.requests, ttft_p50_ms: 300 + (m.id % 5) * 120, ttft_p90_ms: 900 + (m.id % 5) * 300, tpot_samples: x.requests, tpot_p50_ms: 20 + (m.id % 3) * 7, tpot_p90_ms: 40 + (m.id % 3) * 9 }
+                ? NO_LATENCY
+                : {
+                    ttft_samples: x.requests,
+                    ttft_p50_ms: ttft(1),
+                    ttft_p75_ms: ttft(2),
+                    ttft_p90_ms: ttft(3),
+                    ttft_p95_ms: ttft(4),
+                    ttft_p99_ms: ttft(6),
+                    tpot_samples: x.requests,
+                    tpot_p50_ms: tpot(1),
+                    tpot_p75_ms: tpot(1.5),
+                    tpot_p90_ms: tpot(2),
+                    tpot_p95_ms: tpot(2.5),
+                    tpot_p99_ms: tpot(4),
+                    stream_requests: x.requests,
+                    ttft_censored: 0,
+                    incomplete: 0
+                  }
           return { member_id: m.id, native_user_id: m.native_user_id, gatex_user_id: m.gatex_user_id, email: p.email, display_name: p.display_name, team_id: mt.id, team_code: mt.code, member_status: m.status, today_cost: +(x.cost / 30).toFixed(4), ...x, ...(latency ? { latency } : {}) }
         })
       const purged = listed.filter((m) => m.purged).map((m) => scale(metricsOf(m.id)))
@@ -1070,7 +1089,6 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       // (the scope and the range first, as the server: a team admin's bad query is a 403 / 404 before a 400)
       const usage = routes['GET /gatex/team/teams/:id/usage'](c, undefined) as TeamUsageResult
       const qy = rankQuery(q(c), fail)
-      const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
       const none = { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0 }
       const rows: MockRankRow[] = []
       for (const r of usage.by_member) {
@@ -1092,11 +1110,13 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
         const used = { requests: r.requests, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cache_creation_tokens: r.cache_creation_tokens, cache_read_tokens: r.cache_read_tokens, total_tokens: r.total_tokens, cost: r.cost }
         const prompt = r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
         const hit = prompt > 0 ? r.cache_read_tokens / prompt : null
-        const latency = r.latency ?? noLatency
+        const latency = r.latency ?? NO_LATENCY
+        // Every request of the mock reports its usage.
+        const shape = rankShape(r, r.requests)
         const ks = keysOf(r.member_id)
         if (qy.dim === 'user') {
           const lastUsed = ks.map((k) => k.last_used_at).filter((v): v is string => !!v).sort().pop() ?? null
-          rows.push({ id: r.native_user_id, ...who, ...used, cache_hit_rate: hit, last_used_at: lastUsed, latency })
+          rows.push({ id: r.native_user_id, ...who, ...used, cache_hit_rate: hit, last_used_at: lastUsed, latency, ...shape })
           continue
         }
         ks.forEach((k, i) =>
@@ -1114,7 +1134,8 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
             ...(i === 0 ? used : none),
             cache_hit_rate: i === 0 ? hit : null,
             last_used_at: k.last_used_at,
-            latency: i === 0 ? latency : noLatency
+            latency: i === 0 ? latency : NO_LATENCY,
+            ...(i === 0 ? shape : rankShape(none, 0))
           })
         )
       }

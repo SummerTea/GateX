@@ -919,9 +919,9 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(cap.where('GET', '/gatex/admin/native-users/resolve')).toHaveLength(0)
   })
 
-  it('the columns: the default set, the rest behind 列设置; the cost and the TTFT are always there', async () => {
+  it('the columns: the default set, the rest behind 列设置; the cost, the TTFT and the TPOT are always there', async () => {
     await mount()
-    expect(rankHeads()).toEqual(['#', '成员', '团队', '请求数', '输入 Token', '输出 Token', '总 Token', '费用', '最近使用', '首 Token P90'])
+    expect(rankHeads()).toEqual(['#', '成员', '团队', '请求数', '输入 Token', '输出 Token', '总 Token', '费用', '最近使用', '首 Token P90', 'TPOT P90'])
     const res = await getPlatformRanking({ ...WIN })
     const top = res.items[0]
     // 输入 is the whole input, cache included, as on every dashboard; the header says so
@@ -932,12 +932,52 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(rankCol('输出 Token')[0]).toBe(compact(top.output_tokens))
     expect(rankCol('费用')[0]).toMatch(/^\$\d/)
     expect(rankCol('首 Token P90')[0]).toBe(msText(top.latency.ttft_p90_ms))
+    expect(rankCol('TPOT P90')[0]).toBe(tpotText(top.latency.tpot_p90_ms))
+    // the samples behind a latency are in its title
+    expect($('[data-test=ranking-tpot]')!.getAttribute('title')).toBe(`样本 ${top.latency.tpot_samples} / 流式请求 ${top.latency.stream_requests}`)
     click($('[data-test=usage-ranking] [data-test=column-settings] button, [data-test=usage-ranking] [data-test=column-settings]'))
     await waitFor(() => $$('[role=dialog] input[type=checkbox], .gx-column-settings input[type=checkbox]').length > 0)
-    const box = $$('label').find((l) => l.textContent!.trim() === 'TPOT P50')!.querySelector('input')!
-    expect(box.checked).toBe(false)
-    click(box)
-    await waitFor(() => rankHeads().includes('TPOT P50'))
+    // the request shape is behind 列设置: ISL, Prefill ISL (no cache hits) and OSL
+    for (const name of ['ISL', 'Prefill ISL', 'OSL']) expect($$('label').find((l) => l.textContent!.trim() === name)!.querySelector('input')!.checked).toBe(false)
+    click($$('label').find((l) => l.textContent!.trim() === 'Prefill ISL')!.querySelector('input'))
+    await waitFor(() => rankHeads().includes('Prefill ISL'))
+    expect(rankCol('Prefill ISL')[0]).toBe(formatCompact(top.prefill_isl!))
+    expect(top.prefill_isl!).toBeLessThan(top.isl!)
+    expect($('[data-test=ranking-prefill-isl]')!.getAttribute('title')).toBe(`按 ${top.usage_requests} 个有用量的请求平均`)
+  })
+
+  it('the percentile: P90 to begin with; another one changes both latency columns from the answer in hand, and an order by one of them is read again at it', async () => {
+    const { router } = await mount()
+    const res = await getPlatformRanking({ ...WIN })
+    const top = res.items[0]
+    // (the read above is one too)
+    const asked = gx('ranking').length
+    await pickSegment('ranking-percentile', 'P99')
+    await waitFor(() => rankHeads().includes('首 Token P99'))
+    expect(rankHeads()).toContain('TPOT P99')
+    expect(rankCol('首 Token P99')[0]).toBe(msText(top.latency.ttft_p99_ms))
+    expect(rankCol('TPOT P99')[0]).toBe(tpotText(top.latency.tpot_p99_ms))
+    expect(gx('ranking')).toHaveLength(asked)
+    // sorted by it: at the percentile on show, in the address
+    sortHead('TPOT P99')
+    await waitFor(() => gx('ranking').length === asked + 1)
+    await ready()
+    expect(gx('ranking')[asked].params).toMatchObject({ sort_by: 'tpot_p99', sort_order: 'desc', page: 1 })
+    await waitFor(() => router.currentRoute.value.query.sort_by === 'tpot_p99')
+    await pickSegment('ranking-percentile', 'P75')
+    await waitFor(() => gx('ranking').length === asked + 2)
+    await ready()
+    expect(gx('ranking')[asked + 1].params).toMatchObject({ sort_by: 'tpot_p75', sort_order: 'desc', page: 1 })
+    await waitFor(() => router.currentRoute.value.query.sort_by === 'tpot_p75')
+    expect(rankHeads()).toContain('TPOT P75')
+  })
+
+  it('an address that sorts by a latency percentile sets the switch', async () => {
+    await mount(`${DAY}&sort_by=ttft_p95&sort_order=asc`)
+    await waitFor(() => rankRows().length > 0)
+    expect(gx('ranking')[0].params).toMatchObject({ sort_by: 'ttft_p95', sort_order: 'asc' })
+    expect(rankHeads()).toContain('首 Token P95')
+    expect(rankHeads()).toContain('TPOT P95')
   })
 
   it('a header sorts on the server, both ways, from page 1 (a number largest first, a name A to Z); the order is in the address and nothing else is read', async () => {
@@ -1062,21 +1102,27 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount(`${DAY}&rank=keys&sort_by=ttft_p90`)
     await waitFor(() => rankRows().length > 0)
     expect(rankHeads()).toContain('首 Token P90')
-    expect(rankHeads()).not.toContain('首 Token P50')
+    expect(rankHeads()).not.toContain('TPOT P90')
+    cleanup()
+    cap.stop()
+    await mount(`${DAY}&sort_by=osl`)
+    await waitFor(() => rankRows().length > 0)
+    expect(rankHeads()).toContain('OSL')
+    expect(rankHeads()).not.toContain('ISL')
     cleanup()
     cap.stop()
     await mount()
     click($('[data-test=usage-ranking] [data-test=column-settings] button, [data-test=usage-ranking] [data-test=column-settings]'))
-    await waitFor(() => $$('label').some((l) => l.textContent!.trim() === 'TPOT P50'))
-    click($$('label').find((l) => l.textContent!.trim() === 'TPOT P50')!.querySelector('input'))
-    await waitFor(() => rankHeads().includes('TPOT P50'))
+    await waitFor(() => $$('label').some((l) => l.textContent!.trim() === 'OSL'))
+    click($$('label').find((l) => l.textContent!.trim() === 'OSL')!.querySelector('input'))
+    await waitFor(() => rankHeads().includes('OSL'))
     await pickSegment('ranking-dim', '按 API Key')
     await waitFor(() => gx('ranking').length === 2)
     await ready()
     await pickSegment('ranking-dim', '按用户')
     await waitFor(() => gx('ranking').length === 3)
     await ready()
-    expect(rankHeads()).toContain('TPOT P50')
+    expect(rankHeads()).toContain('OSL')
   })
 
   it('a member row that is removed or disabled (still listed) carries its status', async () => {

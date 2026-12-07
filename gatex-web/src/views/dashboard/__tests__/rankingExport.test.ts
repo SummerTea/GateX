@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RANK_EXPORT_ROWS, type RankingItem, type RankingQuery, type UsageRanking } from '@/api/usageRanking'
+import { NO_LATENCY } from '@/api/mock/rankingData'
 import { csvText, RATE_LIMIT_MAX_HITS } from '@/utils/exportFile'
 import { exportCut, exportFileName, rankingRows, readRankingExport, safeFileName } from '../parts/rankingExport'
 
@@ -25,7 +26,11 @@ function item(over: Partial<RankingItem> = {}): RankingItem {
     team_deleted: false,
     cache_hit_rate: null,
     last_used_at: null,
-    latency: { ttft_p50_ms: null, ttft_p90_ms: null, tpot_p50_ms: null } as RankingItem['latency'],
+    latency: NO_LATENCY,
+    usage_requests: 0,
+    isl: null,
+    prefill_isl: null,
+    osl: null,
     ...over
   }
 }
@@ -117,7 +122,21 @@ describe('rankingRows', () => {
     const rows = rankingRows(
       'user',
       ranking([
-        item({ requests: 1234567, input_tokens: 100, cache_creation_tokens: 20, cache_read_tokens: 30, output_tokens: 5, total_tokens: 155, cost: 0.123456, cache_hit_rate: 0.19354, latency: { ttft_p50_ms: 812.4, ttft_p90_ms: 1500, tpot_p50_ms: 33.3 } as RankingItem['latency'] }),
+        item({
+          requests: 1234567,
+          input_tokens: 100,
+          cache_creation_tokens: 20,
+          cache_read_tokens: 30,
+          output_tokens: 5,
+          total_tokens: 155,
+          cost: 0.123456,
+          cache_hit_rate: 0.19354,
+          latency: { ...NO_LATENCY, ttft_samples: 9, ttft_p50_ms: 812.4, ttft_p75_ms: 1000, ttft_p90_ms: 1500, ttft_p95_ms: 2000.6, ttft_p99_ms: 4000, tpot_samples: 7, tpot_p50_ms: 33.33, tpot_p99_ms: 61.06, stream_requests: 8 },
+          usage_requests: 1234560,
+          isl: 1500.04,
+          prefill_isl: 120.55,
+          osl: 3.33
+        }),
         item({ rank: 2, known: false, member_id: 0, display_name: '', email: 'up@x.test', member_status: '', team_code: '', team_name: '' }),
         item({ rank: 3, known: false, member_purged: true, member_status: 'removed' }),
         item({ rank: 4, known: false, team_deleted: true }),
@@ -126,8 +145,16 @@ describe('rankingRows', () => {
       true,
       ZONE
     )
-    expect(rows[0]).toEqual(['排名', '成员', '邮箱', '成员状态', '团队', '团队编码', '请求数', '总输入 Token', '未缓存输入 Token', '缓存写入 Token', '缓存命中 Token', '输出 Token', '总 Token', '费用', '缓存命中率(%)', '最近使用(UTC+8)', '首 Token P50(ms)', '首 Token P90(ms)', 'TPOT P50(ms)'])
-    expect(rows[1]).toEqual([1, 'Alice', 'alice@gatex.dev', '正常', '研发中心', 'rd', 1234567, 150, 100, 20, 30, 5, 155, 0.123456, 19.35, '', 812, 1500, 33])
+    expect(rows[0]).toEqual([
+      '排名', '成员', '邮箱', '成员状态', '团队', '团队编码', '请求数', '总输入 Token', '未缓存输入 Token', '缓存写入 Token', '缓存命中 Token', '输出 Token', '总 Token', '费用', '缓存命中率(%)', '最近使用(UTC+8)',
+      '首 Token P50(ms)', '首 Token P75(ms)', '首 Token P90(ms)', '首 Token P95(ms)', '首 Token P99(ms)', '首 Token 样本数',
+      'TPOT P50(ms)', 'TPOT P75(ms)', 'TPOT P90(ms)', 'TPOT P95(ms)', 'TPOT P99(ms)', 'TPOT 样本数', '流式请求数',
+      '有用量的请求数', 'ISL(Token)', 'Prefill ISL(Token)', 'OSL(Token)'
+    ])
+    // every percentile of both latencies (TPOT to a tenth of a millisecond), their samples, and the request shape
+    expect(rows[1]).toEqual([1, 'Alice', 'alice@gatex.dev', '正常', '研发中心', 'rd', 1234567, 150, 100, 20, 30, 5, 155, 0.123456, 19.35, '', 812, 1000, 1500, 2001, 4000, 9, 33.3, null, null, null, 61.1, 7, 8, 1234560, 1500, 120.6, 3.3])
+    // a row without a sample: blanks, not zeros
+    expect(rows[2].slice(16, 22)).toEqual([null, null, null, null, null, 0])
     // the time in the zone the header names, whatever the browser's
     expect(rows[5][15]).toBe('2026-12-01 07:30:00')
     expect(rows.slice(2).map((r) => r[3])).toEqual(['上游用户', '已移除', '团队已删除', '已停用'])

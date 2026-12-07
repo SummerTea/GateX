@@ -252,6 +252,72 @@ export async function getModelProviders(p: DashboardWindow & { model: string; gr
   return { ...data, buckets: data.buckets ?? [], providers: (data.providers ?? []).map((x) => ({ ...x, bar: x.bar ?? [] })) }
 }
 
+/**
+ * The experience of a set of one user's served requests (usage.PerfStat): the provider distribution's figures, and the
+ * request shape as means and distributions (tokens) over the requests that reported usage. Prefill = uncached input +
+ * cache writes: what the model processes before its first token (a cache hit is not prefilled again).
+ */
+export interface PerfStat {
+  requests: number
+  input_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  output_tokens: number
+  /** Input + cache creation + cache read. */
+  prompt_tokens: number
+  /** Input + cache creation. */
+  prefill_tokens: number
+  total_tokens: number
+  cache_hit_rate: number | null
+  actual_cost: number
+  isl: number | null
+  prefill_isl: number | null
+  osl: number | null
+  isl_dist: Dist
+  prefill_isl_dist: Dist
+  osl_dist: Dist
+  stream_requests: number
+  ttft_censored: number
+  incomplete: number
+  usage_requests: number
+  ttft: Dist
+  tpot: Dist
+  output_rate: Dist
+  duration: Dist
+}
+
+/** One route of a user's requests: a model and the upstream account that served it. */
+export interface UserPerfRoute extends PerfStat {
+  model: string
+  account_id: number
+  name: string
+  platform: string
+  deleted: boolean
+  upstream_model: string
+  other_upstream_models: number
+  /** Null while errors are unavailable. */
+  failed_attempts: number | null
+  success_rate: number | null
+}
+
+/** GET /gatex/admin/dashboard/users/:id/performance (usage/user_performance.go). */
+export interface UserPerformance {
+  user_id: number
+  start: string
+  end: string
+  errors: ErrorsInfo
+  availability: Availability
+  overall: PerfStat
+  /** Most tokens first; a route that only failed is there too. */
+  routes: UserPerfRoute[]
+}
+
+/** One upstream user's experience: at most 31 days (GATEX_PROVIDERS_RANGE_TOO_LARGE), narrowed to a key or a model. */
+export async function getUserPerformance(userId: number, p: DashboardWindow & { api_key_id?: number; model?: string }, signal?: AbortSignal): Promise<UserPerformance> {
+  const data = (await http.get<UserPerformance>(`${BASE}/users/${userId}/performance`, { params: withZone(p), signal })).data
+  return { ...data, routes: data.routes ?? [] }
+}
+
 export async function getProviderDetail(accountId: number, p: DashboardWindow & { model: string; granularity: TrendGranularity }, signal?: AbortSignal): Promise<ProviderDetail> {
   const data = (await http.get<ProviderDetail>(`${BASE}/model-providers/${accountId}`, { params: withZone(p), signal })).data
   return { ...data, mapping_chains: data.mapping_chains ?? [], trend: data.trend ?? [], provider: { ...data.provider, bar: data.provider?.bar ?? [] } }

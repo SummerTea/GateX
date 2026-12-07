@@ -44,6 +44,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/models?" + rng,
 		"/admin/dashboard/usage-trend?" + rng + "&granularity=minute",
 		"/admin/dashboard/ranking?" + rng + "&dim=key",
+		"/admin/dashboard/users/" + strconv.FormatInt(k.bob.NativeUserID, 10) + "/performance?" + rng,
 	}
 	for _, p := range paths {
 		require.Equal(t, 200, k.call("GET", p, k.adm, nil).Status, p)
@@ -113,9 +114,11 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.EqualValues(t, k.bob.NativeUserID, rk.Items[0]["native_user_id"], "by requests: bob has two")
 	// The field names the page reads (gatex-web/src/api/usageRanking.ts).
 	require.Equal(t, []string{"cache_creation_tokens", "cache_hit_rate", "cache_read_tokens", "cost", "display_name", "email",
-		"gatex_user_id", "input_tokens", "known", "last_used_at", "latency", "member_id", "member_purged", "member_status",
-		"native_user_id", "output_tokens", "rank", "requests", "team_code", "team_deleted", "team_id", "team_name", "total_tokens"}, jsonKeys(rk.Items[0]))
-	require.Equal(t, []string{"tpot_p50_ms", "tpot_p90_ms", "tpot_samples", "ttft_p50_ms", "ttft_p90_ms", "ttft_samples"}, jsonKeys(rk.Items[0]["latency"].(map[string]any)))
+		"gatex_user_id", "input_tokens", "isl", "known", "last_used_at", "latency", "member_id", "member_purged", "member_status",
+		"native_user_id", "osl", "output_tokens", "prefill_isl", "rank", "requests", "team_code", "team_deleted", "team_id", "team_name",
+		"total_tokens", "usage_requests"}, jsonKeys(rk.Items[0]))
+	require.Equal(t, []string{"incomplete", "stream_requests", "tpot_p50_ms", "tpot_p75_ms", "tpot_p90_ms", "tpot_p95_ms", "tpot_p99_ms", "tpot_samples",
+		"ttft_censored", "ttft_p50_ms", "ttft_p75_ms", "ttft_p90_ms", "ttft_p95_ms", "ttft_p99_ms", "ttft_samples"}, jsonKeys(rk.Items[0]["latency"].(map[string]any)))
 	var whole map[string]any
 	k.call("GET", paths[2], k.adm, nil).into(t, &whole)
 	require.Equal(t, []string{"active", "all", "dim", "items", "page", "page_size", "sort_by", "sort_order", "total", "totals", "unlisted"}, jsonKeys(whole))
@@ -128,6 +131,38 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Len(t, page.Items, 1)
 	require.EqualValues(t, 2, page.Total)
 	require.Equal(t, rk.Items[1]["native_user_id"], page.Items[0]["native_user_id"])
+	// One user's experience: the provider distribution's figures over bob's two requests.
+	var up map[string]any
+	k.call("GET", paths[6], k.adm, nil).into(t, &up)
+	require.Equal(t, []string{"availability", "end", "errors", "overall", "routes", "start", "user_id"}, jsonKeys(up))
+	require.EqualValues(t, k.bob.NativeUserID, up["user_id"])
+	routes := up["routes"].([]any)
+	require.Len(t, routes, 1)
+	route := routes[0].(map[string]any)
+	require.Equal(t, []any{"m-a", "dash", 2.0}, []any{route["model"], route["name"], route["requests"]})
+	// The field names the page reads (gatex-web/src/api/dashboardAdmin.ts).
+	perfKeys := []string{"actual_cost", "cache_creation_tokens", "cache_hit_rate", "cache_read_tokens", "duration", "incomplete",
+		"input_tokens", "isl", "isl_dist", "osl", "osl_dist", "output_rate", "output_tokens", "prefill_isl", "prefill_isl_dist",
+		"prefill_tokens", "prompt_tokens", "requests", "stream_requests", "total_tokens", "tpot", "ttft", "ttft_censored", "usage_requests"}
+	require.Equal(t, perfKeys, jsonKeys(up["overall"].(map[string]any)))
+	require.Equal(t, []string{"account_id", "actual_cost", "cache_creation_tokens", "cache_hit_rate", "cache_read_tokens", "deleted", "duration",
+		"failed_attempts", "incomplete", "input_tokens", "isl", "isl_dist", "model", "name", "osl", "osl_dist", "other_upstream_models", "output_rate",
+		"output_tokens", "platform", "prefill_isl", "prefill_isl_dist", "prefill_tokens", "prompt_tokens", "requests", "stream_requests", "success_rate",
+		"total_tokens", "tpot", "ttft", "ttft_censored", "upstream_model", "usage_requests"}, jsonKeys(route))
+	require.Equal(t, []string{"avg", "p50", "p75", "p90", "p95", "p99", "samples"}, jsonKeys(route["ttft"].(map[string]any)))
+	require.Equal(t, []string{"final_failed", "rate", "recovered", "requests"}, jsonKeys(up["availability"].(map[string]any)))
+	require.EqualValues(t, 2, route["ttft"].(map[string]any)["samples"])
+	// The key filter reaches the query: erin's key has none of bob's requests.
+	k.call("GET", paths[6]+"&api_key_id="+strconv.FormatInt(k.erinKey, 10), k.adm, nil).into(t, &up)
+	require.Empty(t, up["routes"])
+	// 31 days at most, like the provider distribution; a user id must be one.
+	long := k.call("GET", "/admin/dashboard/users/"+strconv.FormatInt(k.bob.NativeUserID, 10)+"/performance?start_time=2025-01-01T00:00:00Z&end_time=2025-03-11T00:00:00Z", k.adm, nil)
+	require.Equal(t, 400, long.Status)
+	require.Equal(t, "GATEX_PROVIDERS_RANGE_TOO_LARGE", long.Reason)
+	for _, id := range []string{"0", "-1", "abc"} {
+		require.Equal(t, 400, k.call("GET", "/admin/dashboard/users/"+id+"/performance?"+rng, k.adm, nil).Status, id)
+	}
+
 	// The older users-ranking is gone; /dashboard/ranking replaced it.
 	require.Equal(t, 404, k.call("GET", "/admin/dashboard/users-ranking?"+rng, k.adm, nil).Status)
 	var md struct {

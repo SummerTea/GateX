@@ -111,6 +111,16 @@ type RankingItem struct {
 	// of their keys'), not limited to the window.
 	LastUsedAt *time.Time  `json:"last_used_at"`
 	Latency    UserLatency `json:"latency"`
+	// UsageRequests are the requests that reported usage (a stream cut before
+	// its final chunk has none). ISL, PrefillISL and OSL are the mean input
+	// (cache included), prefill input (uncached input plus cache writes: what
+	// the model processes before its first token, a cache hit is not
+	// prefilled again) and output tokens per such request; null without one.
+	// ISL and OSL are the provider distribution's (ProviderStat).
+	UsageRequests int64    `json:"usage_requests"`
+	ISL           *float64 `json:"isl"`
+	PrefillISL    *float64 `json:"prefill_isl"`
+	OSL           *float64 `json:"osl"`
 }
 
 // Ranking is the answer of TeamRanking.
@@ -153,12 +163,20 @@ var rankColsCommon = map[string]rankCol{
 	"cost":                  {expr: "cost"},
 	"cache_hit_rate":        {expr: "cache_hit_rate", nullable: true},
 	"last_used_at":          {expr: "last_used_at", nullable: true},
-	"ttft_p50":              {expr: "ttft_p50", nullable: true},
-	"ttft_p90":              {expr: "ttft_p90", nullable: true},
-	"tpot_p50":              {expr: "tpot_p50", nullable: true},
-	"tpot_p90":              {expr: "tpot_p90", nullable: true},
+	"isl":                   {expr: "isl", nullable: true},
+	"prefill_isl":           {expr: "prefill_isl", nullable: true},
+	"osl":                   {expr: "osl", nullable: true},
 	"member":                {expr: "lower(COALESCE(NULLIF(display_name, ''), email))"}, // what the cell shows
 	"team":                  {expr: "NULLIF(team_code, '')", nullable: true},
+}
+
+// The latency columns: ttft_p50 ... ttft_p99 and tpot_p50 ... tpot_p99.
+func init() {
+	for _, m := range []string{"ttft", "tpot"} {
+		for _, p := range latencyPercentiles {
+			rankColsCommon[m+"_"+p] = rankCol{expr: m + "_" + p, nullable: true}
+		}
+	}
 }
 
 var rankColsKey = map[string]rankCol{
@@ -232,10 +250,13 @@ var rankAgg = `COUNT(*) AS requests,
          COALESCE(SUM(ul.cache_creation_tokens), 0) AS cache_creation_tokens,
          COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_tokens,
          COALESCE(SUM(ul.actual_cost) FILTER (WHERE ul.actual_cost > 0), 0) AS cost,
+         COUNT(*) FILTER (WHERE ` + hasUsage + `) AS usage_requests,
          ` + userLatencyColsNamed
 
 // rankRowCols are the columns of the ranking rows r (base LEFT JOIN agg).
-const rankRowCols = `base.*,
+// The sums of agg cover its rows without usage too, whose tokens are all 0,
+// so over usage_requests they are the means of the rows with usage.
+var rankRowCols = `base.*,
          COALESCE(agg.requests, 0) AS requests,
          COALESCE(agg.input_tokens, 0) AS input_tokens,
          COALESCE(agg.output_tokens, 0) AS output_tokens,
@@ -245,13 +266,16 @@ const rankRowCols = `base.*,
          COALESCE(agg.cost, 0) AS cost,
          CASE WHEN agg.input_tokens + agg.cache_creation_tokens + agg.cache_read_tokens > 0
               THEN agg.cache_read_tokens::float8 / (agg.input_tokens + agg.cache_creation_tokens + agg.cache_read_tokens) END AS cache_hit_rate,
-         COALESCE(agg.ttft_samples, 0) AS ttft_samples, agg.ttft_p50, agg.ttft_p90,
-         COALESCE(agg.tpot_samples, 0) AS tpot_samples, agg.tpot_p50, agg.tpot_p90`
+         COALESCE(agg.usage_requests, 0) AS usage_requests,
+         CASE WHEN agg.usage_requests > 0 THEN (agg.input_tokens + agg.cache_creation_tokens + agg.cache_read_tokens)::float8 / agg.usage_requests END AS isl,
+         CASE WHEN agg.usage_requests > 0 THEN (agg.input_tokens + agg.cache_creation_tokens)::float8 / agg.usage_requests END AS prefill_isl,
+         CASE WHEN agg.usage_requests > 0 THEN agg.output_tokens::float8 / agg.usage_requests END AS osl,
+         ` + userLatencyColsOfNamed("agg")
 
 // rankPageCols are the page columns of the final select. The page is LEFT
 // JOINed to the totals so an empty page still returns the totals; the columns
 // that cannot be null in a page row are COALESCEd for the empty case.
-const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, false),
+var rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, false),
        COALESCE(p.member_id, 0), COALESCE(p.native_user_id, 0), COALESCE(p.gatex_user_id, 0),
        COALESCE(p.email, ''), COALESCE(p.display_name, ''), COALESCE(p.member_status, ''), COALESCE(p.member_purged, false),
        COALESCE(p.team_id, 0), COALESCE(p.team_code, ''), COALESCE(p.team_name, ''), COALESCE(p.team_deleted, false),
@@ -260,10 +284,11 @@ const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, f
        COALESCE(p.requests, 0), COALESCE(p.input_tokens, 0), COALESCE(p.output_tokens, 0),
        COALESCE(p.cache_creation_tokens, 0), COALESCE(p.cache_read_tokens, 0), COALESCE(p.total_tokens, 0),
        COALESCE(p.cost, 0), p.cache_hit_rate, p.last_used_at,
-       COALESCE(p.ttft_samples, 0), p.ttft_p50, p.ttft_p90, COALESCE(p.tpot_samples, 0), p.tpot_p50, p.tpot_p90`
+       ` + userLatencyColsOf("p") + `,
+       COALESCE(p.usage_requests, 0), p.isl, p.prefill_isl, p.osl`
 
 func (it *RankingItem) dest() []any {
-	return []any{&it.Rank, &it.Known,
+	return append([]any{&it.Rank, &it.Known,
 		&it.MemberID, &it.NativeUserID, &it.GatexUserID,
 		&it.Email, &it.DisplayName, &it.MemberStatus, &it.MemberPurged,
 		&it.TeamID, &it.TeamCode, &it.TeamName, &it.TeamDeleted,
@@ -271,9 +296,8 @@ func (it *RankingItem) dest() []any {
 		&it.KeyDeleted, &it.GroupID, &it.GroupName, &it.KeyCreatedAt,
 		&it.Requests, &it.InputTokens, &it.OutputTokens,
 		&it.CacheCreationTokens, &it.CacheReadTokens, &it.TotalTokens,
-		&it.Cost, &it.CacheHitRate, &it.LastUsedAt,
-		&it.Latency.TTFTSamples, &it.Latency.TTFTP50, &it.Latency.TTFTP90,
-		&it.Latency.TPOTSamples, &it.Latency.TPOTP50, &it.Latency.TPOTP90}
+		&it.Cost, &it.CacheHitRate, &it.LastUsedAt},
+		append(it.Latency.dest(), &it.UsageRequests, &it.ISL, &it.PrefillISL, &it.OSL)...)
 }
 
 // rankTotalCols count the ranking rows r (all, with usage, matching the usage

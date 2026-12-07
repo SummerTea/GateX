@@ -351,7 +351,7 @@ func (a *API) createProvider(c *gin.Context) {
 	}
 	p, drafts, err := a.d.Providers.Create(c.Request.Context(), actorMemberID(c), providers.CreateInput{Kind: req.Kind, Name: req.Name,
 		Platform: req.Platform, AccountMode: req.AccountMode, OpenAIProtocol: req.OpenAIProtocol, FillMissingUser: req.FillMissingUser, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
-		APIKey: req.APIKey, MetricsURL: req.MetricsURL, Models: modelInputs(req.Models), Schedule: req.providerScheduleReq.input(),
+		APIKey: req.APIKey, MetricsURL: req.MetricsURL, Models: modelInputs(req.Models), Schedule: req.input(),
 		CreateDrafts: req.CreateDrafts})
 	if err != nil {
 		providerFail(c, err)

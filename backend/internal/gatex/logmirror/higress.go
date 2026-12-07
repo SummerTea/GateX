@@ -238,7 +238,7 @@ func apiKeySearch(apiKey string) string {
 	var b strings.Builder
 	for _, r := range apiKey {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
+			_, _ = b.WriteRune(r)
 		}
 	}
 	return b.String()
@@ -412,7 +412,7 @@ func responseContext(body []byte, stream bool) string {
 	for _, event := range bytes.Split(normalized, []byte("\n\n")) {
 		if m := contentPattern.FindSubmatch(event); m != nil {
 			matched = true
-			raw.Write(m[1])
+			_, _ = raw.Write(m[1])
 		}
 	}
 	if matched {
@@ -432,10 +432,10 @@ func responseContext(body []byte, stream bool) string {
 		switch event.Get("type").String() {
 		case "content_block_delta":
 			if event.Get("delta.type").String() == "text_delta" {
-				b.WriteString(rawString(event.Get("delta.text")))
+				_, _ = b.WriteString(rawString(event.Get("delta.text")))
 			}
 		case "response.output_text.delta":
-			b.WriteString(rawString(event.Get("delta")))
+			_, _ = b.WriteString(rawString(event.Get("delta")))
 		}
 	}
 	return b.String()
@@ -468,7 +468,7 @@ func nonStreamContent(root gjson.Result) string {
 		output.ForEach(func(_, item gjson.Result) bool {
 			item.Get("content").ForEach(func(_, part gjson.Result) bool {
 				if part.Get("type").String() == "output_text" {
-					b.WriteString(rawString(part.Get("text")))
+					_, _ = b.WriteString(rawString(part.Get("text")))
 				}
 				return true
 			})
@@ -483,7 +483,7 @@ func joinTextParts(parts gjson.Result, textType string) string {
 	var b strings.Builder
 	parts.ForEach(func(_, part gjson.Result) bool {
 		if part.Get("type").String() == textType {
-			b.WriteString(rawString(part.Get("text")))
+			_, _ = b.WriteString(rawString(part.Get("text")))
 		}
 		return true
 	})

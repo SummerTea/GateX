@@ -63,7 +63,7 @@ func (f DashboardFilter) where(args []any, model string) (string, []any) {
 	var b strings.Builder
 	add := func(expr string, v any) {
 		args = append(args, v)
-		b.WriteString(" AND " + expr + " = $" + strconv.Itoa(len(args)))
+		_, _ = b.WriteString(" AND " + expr + " = $" + strconv.Itoa(len(args)))
 	}
 	if f.UserID > 0 {
 		add("ul.user_id", f.UserID)

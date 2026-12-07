@@ -215,7 +215,7 @@ var errTable = []errEntry{
 	{err: catalog.ErrAccountNotProvider, status: http.StatusBadRequest, reason: "GATEX_MODEL_ACCOUNT_NOT_PROVIDER", msg: "only model provider accounts can serve catalog models", kind: kindWithData},
 	{err: catalog.ErrInvalidInput, status: http.StatusBadRequest, reason: "GATEX_MODEL_INVALID", msg: "invalid model field", kind: kindWithData},
 	{err: catalog.ErrTooManySources, status: http.StatusBadRequest, reason: "GATEX_MODEL_TOO_MANY_SOURCES", msg: "a model has at most 50 sources"},
-	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published, with no publication in progress, can be deleted"},
+	{err: catalog.ErrNotDeletable, status: http.StatusConflict, reason: "GATEX_MODEL_NOT_DELETABLE", msg: "only a draft that was never published or a delisted model, with no publication or delist in progress, can be deleted"},
 	{err: catalog.ErrInvalidTransition, status: http.StatusConflict, reason: "GATEX_MODEL_INVALID_STATE", msg: "this status change is not allowed now"},
 
 	// --- usage audit

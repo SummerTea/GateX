@@ -164,11 +164,11 @@ describe('list (GET /gatex/admin/catalog/models)', () => {
 })
 
 describe('row actions', () => {
-  it('the publish action fits the row; access on every row; 下架 when published; 删除 for a never-published draft', async () => {
+  it('the publish action fits the row; access on every row; 下架 when published; 删除 for a never-published draft or a delisted model', async () => {
     await mount()
     expect(await menuLabels('gpt-5')).toEqual(['设为仅授权成员', '下架'])
     expect(await menuLabels('gpt-4o')).toEqual(['发布更新', '设为仅授权成员', '下架'])
-    expect(await menuLabels('claude-opus-5-5')).toEqual(['重新发布', '设为所有人可用', '授权成员'])
+    expect(await menuLabels('claude-opus-5-5')).toEqual(['重新发布', '设为所有人可用', '授权成员', '删除'])
     expect(await menuLabels('gemini-2.5-pro')).toEqual(['发布', '设为仅授权成员', '删除'])
     expect(await menuLabels('gpt-image-1')).toEqual(['重试发布', '设为仅授权成员', '取消发布'])
   })
@@ -358,6 +358,34 @@ describe('row actions', () => {
     await waitFor(() => !codes().includes('gemini-2.5-pro'))
     expect(cap.where('DELETE', '/catalog/models/5')[0].params).toEqual({ row_version: 1 })
     expect(mockCatalogModel(5)).toBeUndefined()
+  })
+
+  it('删除 of a delisted model says its versions, 映射 and kept grants go with it', async () => {
+    await mount()
+    click(await rowMenu('claude-opus-5-5', '删除'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('已下架的「claude-opus-5-5」将被永久删除，它的全部版本记录、1 个映射、3 条成员授权一并删除')
+    click($('[data-test=confirm-ok]'))
+    await waitFor(() => !codes().includes('claude-opus-5-5'))
+    await waitFor(() => !codes().includes('Opus-Old'))
+    expect(cap.where('DELETE', '/catalog/models/4')[0].params).toEqual({ row_version: 3 })
+    expect(mockCatalogModel(4)).toBeUndefined()
+    expect(mockModelGrants().filter((g) => g.model_id === 4)).toHaveLength(0)
+    expect(toasts()).toContain('已删除')
+  })
+
+  it('a model just delisted can be deleted; the confirmation leaves out what it does not have', async () => {
+    await mount()
+    await confirmed('gpt-5', '下架')
+    await waitFor(() => cell('gpt-5', 'row-status') === '已下架')
+    // gpt-5 has two 映射 (GPT-5, gpt5-legacy) and no grants.
+    click(await rowMenu('gpt-5', '删除'))
+    await waitFor(() => !!$('[data-test=confirm-ok]'))
+    expect($('.modal-content')!.textContent).toContain('已下架的「gpt-5」将被永久删除，它的全部版本记录、2 个映射一并删除')
+    expect($('.modal-content')!.textContent).not.toContain('授权')
+    click($('[data-test=confirm-cancel]'))
+    await waitFor(() => !$('[data-test=confirm-ok]'))
+    expect(cap.where('DELETE', '/catalog/models/')).toHaveLength(0)
   })
 
   it('删除 of a draft with 映射 says they go with it', async () => {

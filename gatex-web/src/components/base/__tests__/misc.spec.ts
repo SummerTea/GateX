@@ -130,6 +130,29 @@ describe('GxDataTable defaultHidden and rowClass', () => {
     })
     await flush()
     expect($$('tbody tr.gx-tr').map((r) => r.classList.contains('text-fg-muted'))).toEqual([false, true])
+    // the cells of a row with a class take the row's colour (any class, not only the muted one)
+    expect($$('tbody tr.gx-tr').map((r) => r.classList.contains('gx-tr-styled'))).toEqual([false, true])
+    w.unmount()
+  })
+
+  it('firstSort sets the order of the first click on a header; help is the header\'s tooltip', async () => {
+    const w = mountReal(GxDataTable, {
+      props: {
+        columns: [{ key: 'name', label: '名称', sortable: true }, { key: 'n', label: '数量', sortable: true, firstSort: 'desc', help: '说明' }],
+        data: [{ id: 1, name: 'a', n: 1 }],
+        rowKey: 'id',
+        serverSideSort: true
+      }
+    })
+    await flush()
+    const th = (label: string) => $$('thead th').find((h) => h.textContent!.trim() === label)!
+    expect(th('数量').querySelector('[title]')!.getAttribute('title')).toBe('说明')
+    expect(th('名称').querySelector('[title]')).toBeNull()
+    th('数量').click()
+    th('名称').click()
+    th('名称').click()
+    await flush()
+    expect(w.emitted('sort')).toEqual([['n', 'desc'], ['name', 'asc'], ['name', 'desc']])
     w.unmount()
   })
 })

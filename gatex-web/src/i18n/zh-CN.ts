@@ -391,25 +391,11 @@ export default {
       gone: '客户端已断开',
       phases: { queued: '排队', waiting: '等待首 Token', streaming: '输出中', stalled: '停滞', finishing: '收尾' }
     },
+    // Only the team dashboard's member table still reads these (it moves to the shared ranking in slice 3).
     users: {
-      title: '用户用量',
-      subtitle: '每个用户的调用、Token 与响应速度',
-      sort: '排序',
-      empty: '暂无用户调用数据',
-      rank: '排名',
-      user: '用户',
-      requests: '调用次数',
-      input: '输入 Token',
-      output: '输出 Token',
-      total: '合计 Token',
-      byRequests: '按调用次数',
-      byTokens: '按 Token 数',
-      byCost: '按费用',
-      byTtft: '按首 Token 延迟',
       ttftP50: '首 Token P50',
       ttftP90: '首 Token P90',
-      tpotP50: 'TPOT P50',
-      latencyHelp: '首 Token 延迟统计已结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除；TPOT 为（总耗时 − 首 Token 延迟）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求。没有这类请求时显示 -。'
+      tpotP50: 'TPOT P50'
     }
   },
   ranking: {
@@ -427,6 +413,8 @@ export default {
     summaryKey: '共 {total} 个 Key，其中 {active} 个有用量',
     empty: '没有符合条件的数据',
     deleted: '已删除',
+    removed: '已移除',
+    teamDeleted: '团队已删除',
     noGroup: '未分组',
     col: {
       rank: '#',
@@ -448,8 +436,10 @@ export default {
       tpotP50: 'TPOT P50',
       createdAt: '创建时间'
     },
-    totalHelp: '总 Token = 输入 + 输出 + 缓存写入 + 缓存命中，与统计卡和趋势图同一口径（不是 TPM 限流口径，后者只算输入和输出）。',
-    lastUsedHelp: '上游记录的最近一次使用，不受时间窗口限制；成员取其所有 Key 中最晚的一次。'
+    inputHelp: '输入 Token 含缓存写入和缓存命中，与统计卡同一口径。',
+    totalHelp: '总 Token = 输入 + 输出，输入含缓存写入和缓存命中，与统计卡和趋势图同一口径（不是 TPM 限流口径，后者只算未缓存的输入和输出）。',
+    lastUsedHelp: '上游记录的最近一次使用，不受时间窗口限制；成员取其所有 Key 中最晚的一次。',
+    latencyHelp: '首 Token 延迟统计已结束的流式请求，始终没有首 Token 的流按其总耗时计入（下界），不会被排除；TPOT 为（总耗时 − 首 Token 延迟）÷ 输出 Token，只统计输出不少于 10 个 Token 的流式请求。没有这类请求时显示 -。'
   },
   ops: {
     window: '时间窗口',

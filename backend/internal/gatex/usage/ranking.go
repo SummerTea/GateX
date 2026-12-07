@@ -70,8 +70,11 @@ type RankingItem struct {
 	// Rank is the row's 1-based position in the whole sorted result.
 	Rank int64 `json:"rank"`
 	// Known is false for an upstream user (or a key of one) with usage that no
-	// listed member row owns (platform ranking only): the member fields are
-	// empty, Email and DisplayName are the upstream user's address and name.
+	// listed member row owns (platform ranking only). When the user is a
+	// soft-deleted member row, or a member of a soft-deleted team, the member,
+	// person and team fields are still that row's (MemberPurged, TeamDeleted
+	// say which), like ResolveNativeUsers; otherwise MemberID is 0 and Email and
+	// DisplayName are the upstream user's address and name.
 	Known        bool   `json:"known"`
 	MemberID     int64  `json:"member_id"`
 	NativeUserID int64  `json:"native_user_id"`
@@ -79,9 +82,11 @@ type RankingItem struct {
 	Email        string `json:"email"`
 	DisplayName  string `json:"display_name"`
 	MemberStatus string `json:"member_status"`
+	MemberPurged bool   `json:"member_purged"`
 	TeamID       int64  `json:"team_id"`
 	TeamCode     string `json:"team_code"`
 	TeamName     string `json:"team_name"`
+	TeamDeleted  bool   `json:"team_deleted"`
 
 	KeyID        int64      `json:"key_id,omitempty"`
 	KeyName      string     `json:"key_name,omitempty"`
@@ -105,14 +110,18 @@ type RankingItem struct {
 
 // Ranking is the answer of TeamRanking.
 type Ranking struct {
-	Dim       string        `json:"dim"`
-	Items     []RankingItem `json:"items"`
-	Total     int64         `json:"total"`
-	Active    int64         `json:"active"`
-	Page      int           `json:"page"`
-	PageSize  int           `json:"page_size"`
-	SortBy    string        `json:"sort_by"`
-	SortOrder string        `json:"sort_order"`
+	Dim   string        `json:"dim"`
+	Items []RankingItem `json:"items"`
+	// Total counts the rows that match every filter (what the pages hold).
+	Total int64 `json:"total"`
+	// All and Active count the rows, and those with usage, that match the
+	// search; the usage filter does not apply to them.
+	All       int64  `json:"all"`
+	Active    int64  `json:"active"`
+	Page      int    `json:"page"`
+	PageSize  int    `json:"page_size"`
+	SortBy    string `json:"sort_by"`
+	SortOrder string `json:"sort_order"`
 	// Totals sum every row that matches the filters, not only the page.
 	Totals RankingTotals `json:"totals"`
 	// Unlisted is the usage of the scope's member rows that have no ranking
@@ -131,6 +140,7 @@ type rankCol struct {
 var rankColsCommon = map[string]rankCol{
 	"requests":              {expr: "requests"},
 	"input_tokens":          {expr: "input_tokens"},
+	"total_input_tokens":    {expr: "input_tokens + cache_creation_tokens + cache_read_tokens"},
 	"output_tokens":         {expr: "output_tokens"},
 	"cache_creation_tokens": {expr: "cache_creation_tokens"},
 	"cache_read_tokens":     {expr: "cache_read_tokens"},
@@ -142,7 +152,7 @@ var rankColsCommon = map[string]rankCol{
 	"ttft_p90":              {expr: "ttft_p90", nullable: true},
 	"tpot_p50":              {expr: "tpot_p50", nullable: true},
 	"tpot_p90":              {expr: "tpot_p90", nullable: true},
-	"member":                {expr: "lower(email)"},
+	"member":                {expr: "lower(COALESCE(NULLIF(display_name, ''), email))"}, // what the cell shows
 	"team":                  {expr: "NULLIF(team_code, '')", nullable: true},
 }
 
@@ -155,6 +165,13 @@ var rankColsKey = map[string]rankCol{
 
 // rankSortAlias keeps the old dashboard addresses (sort_by=tokens|ttft) valid.
 var rankSortAlias = map[string]string{"tokens": "total_tokens", "ttft": "ttft_p90", "actual_cost": "cost"}
+
+// Normalize fills the defaults in, resolves the sort aliases and checks every
+// field (ErrInvalidRanking). Normalizing twice changes nothing.
+func (q *RankingQuery) Normalize() error {
+	_, err := q.normalize()
+	return err
+}
 
 // normalize fills the defaults in and checks every field; it returns the
 // ORDER BY of the ranking rows.
@@ -231,8 +248,8 @@ const rankRowCols = `base.*,
 // that cannot be null in a page row are COALESCEd for the empty case.
 const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, false),
        COALESCE(p.member_id, 0), COALESCE(p.native_user_id, 0), COALESCE(p.gatex_user_id, 0),
-       COALESCE(p.email, ''), COALESCE(p.display_name, ''), COALESCE(p.member_status, ''),
-       COALESCE(p.team_id, 0), COALESCE(p.team_code, ''), COALESCE(p.team_name, ''),
+       COALESCE(p.email, ''), COALESCE(p.display_name, ''), COALESCE(p.member_status, ''), COALESCE(p.member_purged, false),
+       COALESCE(p.team_id, 0), COALESCE(p.team_code, ''), COALESCE(p.team_name, ''), COALESCE(p.team_deleted, false),
        COALESCE(p.key_id, 0), COALESCE(p.key_name, ''), COALESCE(p.masked_key, ''), COALESCE(p.key_status, ''),
        COALESCE(p.key_deleted, false), p.group_id, COALESCE(p.group_name, ''), p.key_created_at,
        COALESCE(p.requests, 0), COALESCE(p.input_tokens, 0), COALESCE(p.output_tokens, 0),
@@ -243,8 +260,8 @@ const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, f
 func (it *RankingItem) dest() []any {
 	return []any{&it.Rank, &it.Known,
 		&it.MemberID, &it.NativeUserID, &it.GatexUserID,
-		&it.Email, &it.DisplayName, &it.MemberStatus,
-		&it.TeamID, &it.TeamCode, &it.TeamName,
+		&it.Email, &it.DisplayName, &it.MemberStatus, &it.MemberPurged,
+		&it.TeamID, &it.TeamCode, &it.TeamName, &it.TeamDeleted,
 		&it.KeyID, &it.KeyName, &it.MaskedKey, &it.KeyStatus,
 		&it.KeyDeleted, &it.GroupID, &it.GroupName, &it.KeyCreatedAt,
 		&it.Requests, &it.InputTokens, &it.OutputTokens,
@@ -254,11 +271,14 @@ func (it *RankingItem) dest() []any {
 		&it.Latency.TPOTSamples, &it.Latency.TPOTP50, &it.Latency.TPOTP90}
 }
 
-// rankTotalCols sum the ranking rows r; rankTotalsDest scans them.
-const rankTotalCols = `COUNT(*), COUNT(*) FILTER (WHERE requests > 0),
-         COALESCE(SUM(requests), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-         COALESCE(SUM(cache_creation_tokens), 0), COALESCE(SUM(cache_read_tokens), 0),
-         COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost), 0)`
+// rankTotalCols count the ranking rows r (all, with usage, matching the usage
+// filter uf) and sum those matching uf. tot.* scans into Total, All, Active
+// and RankingTotals.dest.
+const rankTotalCols = `COUNT(*) FILTER (WHERE uf), COUNT(*), COUNT(*) FILTER (WHERE requests > 0),
+         COALESCE(SUM(requests) FILTER (WHERE uf), 0), COALESCE(SUM(input_tokens) FILTER (WHERE uf), 0),
+         COALESCE(SUM(output_tokens) FILTER (WHERE uf), 0), COALESCE(SUM(cache_creation_tokens) FILTER (WHERE uf), 0),
+         COALESCE(SUM(cache_read_tokens) FILTER (WHERE uf), 0), COALESCE(SUM(total_tokens) FILTER (WHERE uf), 0),
+         COALESCE(SUM(cost) FILTER (WHERE uf), 0)`
 
 func (t *RankingTotals) dest() []any {
 	return []any{&t.Requests, &t.InputTokens, &t.OutputTokens, &t.CacheCreationTokens, &t.CacheReadTokens, &t.TotalTokens, &t.Cost}
@@ -301,8 +321,18 @@ var rankKeyCols = `k.id AS key_id, k.name AS key_name,
          k.last_used_at`
 
 // rankUnknownCols are the member columns (mem's, in order) of a row no listed
-// member row owns: the upstream user's own address and name (us).
-const rankUnknownCols = `0::bigint, us.id, 0::bigint, ''::text, COALESCE(us.email, ''), COALESCE(us.username, ''), 0::bigint, ''::text, ''::text`
+// member row owns, the upstream user us: its soft-deleted member row fm, with
+// person fu and team ft, when it has one, else its own address and name.
+const rankUnknownCols = `COALESCE(fm.id, 0), us.id, COALESCE(fm.gatex_user_id, 0), COALESCE(fm.status, ''),
+         COALESCE(fm.deleted_at IS NOT NULL, false), COALESCE(fu.email, us.email, ''), COALESCE(fu.display_name, us.username, ''),
+         COALESCE(ft.id, 0), COALESCE(ft.code, ''), COALESCE(ft.name, ''), COALESCE(ft.deleted_at IS NOT NULL, false)`
+
+// rankUnknownJoins join the member row, person and team of the upstream user
+// us. native_user_id is unique in gatex_members: at most one row.
+const rankUnknownJoins = `
+  LEFT JOIN gatex_members fm ON fm.native_user_id = us.id
+  LEFT JOIN gatex_users fu ON fu.id = fm.gatex_user_id
+  LEFT JOIN gatex_teams ft ON ft.id = fm.team_id`
 
 // rankingSQL builds the ranking statement over the scope's live member rows
 // (all statuses, live teams), each member row or each of its keys one row,
@@ -318,8 +348,8 @@ func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time)
 	var filter string
 	filter, a.args = f.where(a.args, "ul.model")
 	mem := `mem AS (
-  SELECT m.id AS member_id, m.native_user_id, m.gatex_user_id, m.status AS member_status,
-         u.email, u.display_name, t.id AS team_id, t.code AS team_code, t.name AS team_name
+  SELECT m.id AS member_id, m.native_user_id, m.gatex_user_id, m.status AS member_status, false AS member_purged,
+         u.email, u.display_name, t.id AS team_id, t.code AS team_code, t.name AS team_name, false AS team_deleted
   FROM gatex_members m
   JOIN gatex_teams t ON t.id = m.team_id
   JOIN gatex_users u ON u.id = m.gatex_user_id
@@ -380,7 +410,7 @@ func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time)
   UNION ALL
   SELECT agg.gid, false, ` + rankUnknownCols + `, ` + rankNoKeyCols + `,
          ` + lastUsed("agg.gid") + `
-  FROM agg JOIN users us ON us.id = agg.gid` + where(notListed("agg.gid"), search("us.email", "us.username"))
+  FROM agg JOIN users us ON us.id = agg.gid` + rankUnknownJoins + where(notListed("agg.gid"), search("fu.email", "fu.display_name", "us.email", "us.username"))
 		}
 		base += `
 )`
@@ -404,8 +434,8 @@ func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time)
   SELECT k.id, false, ` + rankUnknownCols + `, ` + rankKeyCols + `
   FROM agg
   JOIN api_keys k ON k.id = agg.gid
-  JOIN users us ON us.id = k.user_id
-  LEFT JOIN groups g ON g.id = k.group_id` + where(notListed("k.user_id"), search("us.email", "us.username", "k.name"))
+  JOIN users us ON us.id = k.user_id` + rankUnknownJoins + `
+  LEFT JOIN groups g ON g.id = k.group_id` + where(notListed("k.user_id"), search("fu.email", "fu.display_name", "us.email", "us.username", "k.name"))
 		}
 		base += `
 )`
@@ -427,7 +457,8 @@ func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time)
 		ctes = agg + `,
 ` + base
 	}
-	var usage string
+	// uf: the row matches the usage filter. All and Active ignore it.
+	usage := `true`
 	switch q.Usage {
 	case RankUsageActive:
 		usage = `agg.gid IS NOT NULL`
@@ -439,14 +470,14 @@ func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time)
 	query := `WITH ` + mem + `,
 ` + ctes + `,
 r AS (
-  SELECT ` + rankRowCols + `
-  FROM base LEFT JOIN agg ON ` + join + where(keep, usage) + `
+  SELECT ` + rankRowCols + `, (` + usage + `) AS uf
+  FROM base LEFT JOIN agg ON ` + join + where(keep) + `
 ), tot AS (
   SELECT ` + rankTotalCols + ` FROM r
 )
 SELECT tot.*, ` + rankPageCols + `
 FROM tot LEFT JOIN LATERAL (
-  SELECT r.*, row_number() OVER (ORDER BY ` + order + `) AS ord FROM r ORDER BY ord LIMIT ` + limit + ` OFFSET ` + offset + `
+  SELECT r.*, row_number() OVER (ORDER BY ` + order + `) AS ord FROM r WHERE uf ORDER BY ord LIMIT ` + limit + ` OFFSET ` + offset + `
 ) p ON true
 ORDER BY p.ord`
 	return query, a.args
@@ -510,7 +541,8 @@ func everyMember(func(any) string) string { return "TRUE" }
 // PlatformRanking ranks every live member row (or every key of one) of the
 // platform by its usage in [start, end), upstream admins included, plus every
 // upstream user (or key) with usage in the window that no live member row owns
-// (Known false: soft-deleted members, accounts outside GateX). f narrows the
+// (Known false: soft-deleted members and members of soft-deleted teams, under
+// their own names, and accounts outside GateX). f narrows the
 // usage rows by model (the raw column, as UserRanking) and group; its UserID
 // and APIKeyID are ignored. Every usage row of the window is in some row, so
 // Unlisted stays zero.
@@ -545,7 +577,7 @@ func (s *Service) ranking(ctx context.Context, sp rankSpec, q RankingQuery, orde
 				it  RankingItem
 				has bool
 			)
-			dest := append([]any{&res.Total, &res.Active}, res.Totals.dest()...)
+			dest := append([]any{&res.Total, &res.All, &res.Active}, res.Totals.dest()...)
 			dest = append(dest, &has)
 			if err := rows.Scan(append(dest, it.dest()...)...); err != nil {
 				return err

@@ -138,7 +138,8 @@
                 :sort-key="sortKey"
                 :sort-order="sortOrder"
               >
-                <span>{{ column.label }}</span>
+                <span v-if="column.help" class="cursor-help underline decoration-dotted underline-offset-4" :title="column.help">{{ column.label }}</span>
+                <span v-else>{{ column.label }}</span>
               </slot>
               <span
                 v-if="column.sortable"
@@ -253,7 +254,7 @@
             :class="[{
               'cursor-pointer': clickableRows,
               'is-selected': selectable && isRowSelected(item.row, item.index)
-            }, rowClass?.(item.row)]"
+            }, rowClass?.(item.row), rowClass?.(item.row) && 'gx-tr-styled']"
             @click="clickableRows && emit('rowClick', item.row)"
           >
             <td v-if="selectable" :class="['h-tr px-3 text-center', selectStickyClass]"
@@ -840,7 +841,7 @@ watch(actionsExpanded, async () => {
 })
 
 const handleSort = (key: string) => {
-  let newOrder: 'asc' | 'desc' = 'asc'
+  let newOrder: 'asc' | 'desc' = props.columns.find((c) => c.key === key)?.firstSort ?? 'asc'
   if (sortKey.value === key) {
     newOrder = sortOrder.value === 'asc' ? 'desc' : 'asc'
   }
@@ -1215,8 +1216,8 @@ tbody .sticky-col {
   line-height: 20px;
   color: var(--color-text);
 }
-/* A row muted through `rowClass` mutes its cells too. */
-.gx-tr.text-fg-muted > .gx-td {
+/* A row coloured through `rowClass` colours its cells too. */
+.gx-tr.gx-tr-styled > .gx-td {
   color: inherit;
 }
 .gx-tr {

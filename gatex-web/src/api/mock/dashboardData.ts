@@ -60,7 +60,7 @@ export const MOCK_USERS: Record<number, { email: string; username: string }> = {
   9001: { email: 'legacy@upstream.invalid', username: '' }
 }
 /** Their API keys (name by id). */
-export const MOCK_KEYS: Record<number, { user: number; name: string; status: string }> = {
+export const MOCK_KEYS: Record<number, { user: number; name: string; status: string; deleted?: boolean }> = {
   // The statuses are upstream's (service/api_key.go: active, disabled, quota_exhausted, expired).
   11: { user: 1002, name: 'Alice 主密钥', status: 'active' },
   12: { user: 1002, name: 'Alice 脚本', status: 'disabled' },
@@ -68,7 +68,7 @@ export const MOCK_KEYS: Record<number, { user: number; name: string; status: str
   14: { user: 1002, name: 'Alice 旧版 &amp; 备份', status: 'expired' },
   21: { user: 1004, name: 'Bob 密钥', status: 'active' },
   1: { user: 1001, name: 'Admin 密钥', status: 'active' },
-  91: { user: 9001, name: '旧密钥', status: 'active' }
+  91: { user: 9001, name: '旧密钥', status: 'active', deleted: true }
 }
 
 export interface Row {
@@ -393,12 +393,15 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const used = rows(start, end, zone).filter((r) => matches(r, { model: filterOf(c).model }))
       const dir = ctx.directory?.() ?? { members: [], keys: [] }
       const byNative = new Map(dir.members.map((m) => [m.native_user_id, m]))
+      const formerOf = new Map((dir.former ?? []).map((m) => [m.native_user_id, m]))
       const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
       const who = (native: number) => {
         const m = byNative.get(native)
         if (m) return { known: true, ...m }
         const u = MOCK_USERS[native]
-        return { known: false, member_id: 0, native_user_id: native, gatex_user_id: 0, email: u?.email ?? '', display_name: u?.username ?? '', member_status: '', team_id: 0, team_code: '', team_name: '' }
+        const f = formerOf.get(native)
+        if (f) return { known: false, ...f, email: f.email || u?.email || '', display_name: f.email ? f.display_name : (u?.username ?? '') }
+        return { known: false, member_id: 0, native_user_id: native, gatex_user_id: 0, email: u?.email ?? '', display_name: u?.username ?? '', member_status: '', member_purged: false, team_id: 0, team_code: '', team_name: '', team_deleted: false }
       }
       const usage = (list: Row[]) => ({ ...rankMetrics(list), latency: list.length ? latencyOf(list) : noLatency })
       let out: MockRankRow[]
@@ -414,7 +417,9 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         for (const r of used) {
           if (keys.some((k) => k.key_id === r.key)) continue
           const mk = MOCK_KEYS[r.key]
-          keys.push({ key_id: r.key, user: r.user, key_name: mk?.name ?? `#${r.key}`, masked_key: maskKey(`sk-mock-${r.key}-abcdefghijklmnopqr`), key_status: mk?.status ?? 'active', key_deleted: false, group_name: '', key_created_at: undefined, last_used_at: null })
+          // A deleted key's value is upstream's tombstone: nothing to mask.
+          const gone = !!mk?.deleted
+          keys.push({ key_id: r.key, user: r.user, key_name: mk?.name ?? `#${r.key}`, masked_key: gone ? '' : maskKey(`sk-mock-${r.key}-abcdefghijklmnopqr`), key_status: mk?.status ?? 'active', key_deleted: gone, group_name: '', key_created_at: undefined, last_used_at: null })
         }
         out = keys
           .filter((k) => byNative.has(k.user) || used.some((r) => r.key === k.key_id))

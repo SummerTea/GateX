@@ -14,18 +14,21 @@
     <PanelError v-if="error && !data" :message="error" data-test="ranking-error" @retry="read" />
     <template v-else>
       <div :class="loading && data ? 'opacity-60' : ''" :aria-busy="loading">
+        <!-- One table per dimension, kept while the other shows: each keeps its own 列设置. -->
         <GxDataTable
-          :key="dim"
-          :columns="columns"
-          :data="data?.items ?? []"
-          :loading="loading && !data"
+          v-for="d in DIMS"
+          v-show="d === dim"
+          :key="d"
+          :columns="d === 'key' ? keyColumns : userColumns"
+          :data="d === dim ? (data?.items ?? []) : []"
+          :loading="d === dim && loading && !data"
           :row-key="rowKey"
           :row-class="rowClass"
           server-side-sort
           :default-sort-key="sortBy"
           :default-sort-order="sortOrder"
           dense
-          data-test="ranking-table"
+          :data-test="d === dim ? 'ranking-table' : undefined"
           @sort="onSort"
         >
           <template #empty>
@@ -35,7 +38,7 @@
           <template #cell-member="{ row }">
             <span class="flex min-w-0 items-center gap-2">
               <button type="button" class="min-w-0 max-w-[220px] truncate text-left gx-link" :class="dim === 'user' && 'font-medium'" :title="row.email" data-test="ranking-open-user" @click="emit('open', row, 'user')">{{ nameOf(row) }}</button>
-              <GxTag v-if="!row.known" tone="neutral" data-test="ranking-unknown">{{ t('usage.upstreamUser') }}</GxTag>
+              <GxTag v-if="!row.known" tone="neutral" data-test="ranking-unknown">{{ formerTag(row) }}</GxTag>
             </span>
           </template>
           <template #cell-key="{ row }">
@@ -47,9 +50,9 @@
           </template>
           <template #cell-team="{ row }"><code v-if="row.team_code" class="font-mono" :title="row.team_name">{{ row.team_code }}</code><span v-else class="text-fg-muted">{{ DASH }}</span></template>
           <template #cell-group="{ row }"><span v-if="row.group_name">{{ row.group_name }}</span><span v-else class="text-fg-muted">{{ t('ranking.noGroup') }}</span></template>
-          <template #cell-key_status="{ row }"><GxStatusBadge v-if="row.key_status" :status="badgeStatus(row.key_status)" :label="t(`keys.status.${row.key_status}`)" /></template>
+          <template #cell-key_status="{ row }"><span v-if="row.key_deleted" class="text-fg-muted">{{ DASH }}</span><GxStatusBadge v-else-if="row.key_status" :status="badgeStatus(row.key_status)" :label="t(`keys.status.${row.key_status}`)" /></template>
           <template #cell-requests="{ row }"><span class="tabular-nums">{{ formatNumber(row.requests) }}</span></template>
-          <template #cell-input_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.input_tokens)">{{ formatCompact(row.input_tokens) }}</span></template>
+          <template #cell-total_input_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(inputOf(row))" data-test="ranking-input">{{ formatCompact(inputOf(row)) }}</span></template>
           <template #cell-output_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.output_tokens)">{{ formatCompact(row.output_tokens) }}</span></template>
           <template #cell-total_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.total_tokens)" data-test="ranking-total">{{ formatCompact(row.total_tokens) }}</span></template>
           <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
@@ -96,8 +99,8 @@ import PanelError from '../PanelError.vue'
  * window and filters) reads page 1 again.
  */
 const props = withDefaults(defineProps<{ load: (q: RankingQuery, signal: AbortSignal) => Promise<UsageRanking>; reloadKey: string; showTeam?: boolean }>(), { showTeam: true })
-/** `open`: a member's name (`user`) or a key's name (`key`) was picked. */
-const emit = defineEmits<{ (e: 'open', row: RankingItem, target: 'user' | 'key'): void }>()
+/** `open`: a member's name (`user`) or a key's name (`key`) was picked; `busy`: a read starts or ends. */
+const emit = defineEmits<{ (e: 'open', row: RankingItem, target: 'user' | 'key'): void; (e: 'busy', busy: boolean): void }>()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -133,6 +136,7 @@ const data = ref<UsageRanking | null>(null)
 const loading = ref(false)
 const error = ref('')
 let controller: AbortController | null = null
+watch(loading, (b) => emit('busy', b))
 
 async function read(): Promise<void> {
   controller?.abort()
@@ -162,7 +166,6 @@ function restart(): void {
 }
 watch(() => props.reloadKey, restart, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
-defineExpose({ reload: read })
 
 function setDim(d: RankDim): void {
   if (d === dim.value) return
@@ -198,9 +201,10 @@ function setPageSize(s: number): void {
   restart()
 }
 
+// The population the search picks; the usage filter only chooses which part of it is listed.
 const summary = computed(() => {
   if (!data.value) return ''
-  const n = { total: formatNumber(data.value.total), active: formatNumber(data.value.active) }
+  const n = { total: formatNumber(data.value.all), active: formatNumber(data.value.active) }
   return dim.value === 'key' ? t('ranking.summaryKey', n) : t('ranking.summaryUser', n)
 })
 const dimOptions = computed<Array<{ value: RankDim; label: string }>>(() => [
@@ -213,47 +217,56 @@ const usageOptions = computed<Array<{ value: RankUsage; label: string }>>(() => 
   { value: 'idle', label: t('ranking.usageIdle') }
 ])
 
-const col = (key: string, label: string, more: Partial<Column> = {}): Column => ({ key, label, sortable: true, class: 'text-right', ...more })
-const columns = computed<Column[]>(() => {
-  const team = props.showTeam ? [col('team', t('ranking.col.team'), { class: '' })] : []
-  const usageCols = [
-    col('requests', t('ranking.col.requests')),
-    col('input_tokens', t('ranking.col.input')),
-    col('output_tokens', t('ranking.col.output')),
-    col('total_tokens', t('ranking.col.total')),
-    col('cost', t('ranking.col.cost')),
-    col('last_used_at', t('ranking.col.lastUsed'))
-  ]
-  if (dim.value === 'key') {
-    return [
-      { key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 },
-      col('key', t('ranking.col.key'), { class: '', hideable: false }),
-      col('member', t('ranking.col.owner'), { class: '' }),
-      ...team,
-      col('group', t('ranking.col.group'), { class: '' }),
-      col('key_status', t('ranking.col.status'), { class: '' }),
-      ...usageCols,
-      col('ttft_p50', t('ranking.col.ttftP50'), { defaultHidden: true }),
-      col('ttft_p90', t('ranking.col.ttftP90'), { defaultHidden: true }),
-      col('key_created_at', t('ranking.col.createdAt'), { defaultHidden: true })
-    ]
-  }
-  return [
-    { key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 },
-    col('member', t('ranking.col.member'), { class: '', hideable: false }),
-    ...team,
-    ...usageCols,
-    col('ttft_p90', t('ranking.col.ttftP90')),
-    col('cache_hit_rate', t('ranking.col.hitRate'), { defaultHidden: true }),
-    col('ttft_p50', t('ranking.col.ttftP50'), { defaultHidden: true }),
-    col('tpot_p50', t('ranking.col.tpotP50'), { defaultHidden: true })
-  ]
-})
+const DIMS: readonly RankDim[] = ['user', 'key']
+/** A number column: right-aligned, largest first on the first click. */
+const col = (key: string, label: string, more: Partial<Column> = {}): Column => ({ key, label, sortable: true, class: 'text-right', firstSort: 'desc', ...more })
+/** A text column: left-aligned, A to Z first. */
+const text = (key: string, label: string, more: Partial<Column> = {}): Column => col(key, label, { class: '', firstSort: 'asc', ...more })
+/** Hidden until shown, unless the address sorts by it (a hidden sort column would leave no arrow to read the order by). */
+const extra = (key: string, label: string, more: Partial<Column> = {}): Column => col(key, label, { defaultHidden: key !== sortBy.value, ...more })
+const rankCol = computed<Column>(() => ({ key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 }))
+const teamCols = computed<Column[]>(() => (props.showTeam ? [text('team', t('ranking.col.team'))] : []))
+const usageCols = computed<Column[]>(() => [
+  col('requests', t('ranking.col.requests')),
+  col('total_input_tokens', t('ranking.col.input'), { help: t('ranking.inputHelp') }),
+  col('output_tokens', t('ranking.col.output')),
+  col('total_tokens', t('ranking.col.total'), { help: t('ranking.totalHelp') }),
+  col('cost', t('ranking.col.cost')),
+  col('last_used_at', t('ranking.col.lastUsed'), { help: t('ranking.lastUsedHelp') })
+])
+const latency = (): Partial<Column> => ({ help: t('ranking.latencyHelp') })
+const userColumns = computed<Column[]>(() => [
+  rankCol.value,
+  text('member', t('ranking.col.member'), { hideable: false }),
+  ...teamCols.value,
+  ...usageCols.value,
+  col('ttft_p90', t('ranking.col.ttftP90'), latency()),
+  extra('cache_hit_rate', t('ranking.col.hitRate')),
+  extra('ttft_p50', t('ranking.col.ttftP50'), latency()),
+  extra('tpot_p50', t('ranking.col.tpotP50'), latency())
+])
+const keyColumns = computed<Column[]>(() => [
+  rankCol.value,
+  text('key', t('ranking.col.key'), { hideable: false }),
+  text('member', t('ranking.col.owner')),
+  ...teamCols.value,
+  text('group', t('ranking.col.group')),
+  text('key_status', t('ranking.col.status')),
+  ...usageCols.value,
+  extra('ttft_p50', t('ranking.col.ttftP50'), latency()),
+  extra('ttft_p90', t('ranking.col.ttftP90'), latency()),
+  extra('key_created_at', t('ranking.col.createdAt'))
+])
 
 /** In dim key the `member` column (the sort key the server knows) is the key's owner. */
 const rowKey = (r: RankingItem): string => (dim.value === 'key' ? `k${r.key_id}` : `u${r.native_user_id}`)
 const rowClass = (r: RankingItem): string | undefined => (r.requests === 0 ? 'text-fg-muted' : undefined)
 const nameOf = (r: RankingItem): string => r.display_name || r.email || `#${r.native_user_id}`
+/** 输入 is the whole input, cache included, as on every dashboard. */
+const inputOf = (r: RankingItem): number => r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
+/** A row no live member row owns: a removed member, a member of a deleted team, or an account outside GateX. */
+const formerTag = (r: RankingItem): string =>
+  !r.member_id ? t('usage.upstreamUser') : r.team_deleted ? t('ranking.teamDeleted') : t('ranking.removed')
 const BADGE: Record<string, string> = { active: 'active', inactive: 'inactive', quota_exhausted: 'warning', expired: 'error' }
 const badgeStatus = (s: string): string => BADGE[s] ?? 'inactive'
 </script>

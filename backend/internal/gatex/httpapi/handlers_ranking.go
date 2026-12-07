@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -66,7 +67,14 @@ func (a *API) dashboardRanking(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.dashboardServe(c, dashboardKey("rank", start, end, loc, f, q.Dim, q.Q, q.Usage, q.SortBy, q.SortOrder, q.Page, q.PageSize), func(ctx context.Context) (any, error) {
+	// Normalized first: an invalid query is not single-flighted with a valid
+	// one, and sort_by=tokens shares the entry of total_tokens.
+	if err := q.Normalize(); err != nil {
+		fail(c, err, nil)
+		return
+	}
+	rk := fmt.Sprintf("%q|%q|%q|%q|%q|%d|%d", q.Dim, q.Q, q.Usage, q.SortBy, q.SortOrder, q.Page, q.PageSize)
+	a.dashboardServe(c, dashboardKey("rank", start, end, loc, f, rk), func(ctx context.Context) (any, error) {
 		return a.d.Usage.PlatformRanking(ctx, start, end, f, q)
 	})
 }

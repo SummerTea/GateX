@@ -3,7 +3,8 @@
  * with its usage of a window, zero usage included, sorted on any column in both directions (nulls last) and paged by
  * the server. Two routes answer the same shape:
  *  - platform: GET /gatex/admin/dashboard/ranking (the dashboard's window, `model` and `group_id`, 30 s cache); it also
- *    lists the upstream users (or their keys) with usage that no live member row owns, `known: false`;
+ *    lists the upstream users (or their keys) with usage that no live member row owns, `known: false` (a removed member,
+ *    or a member of a deleted team, still under its own name and team, flagged);
  *  - team: GET /gatex/team/teams/:id/usage/ranking (`start`, `end`, `timezone`, `subtree`).
  * Tokens are the dashboard's: total = input + output + cache creation + cache read. A key is only ever masked.
  */
@@ -17,6 +18,8 @@ export type RankUsage = 'all' | 'active' | 'idle'
 export type RankSortBy =
   | 'requests'
   | 'input_tokens'
+  /** Input with the cache (what 输入 shows). */
+  | 'total_input_tokens'
   | 'output_tokens'
   | 'cache_creation_tokens'
   | 'cache_read_tokens'
@@ -38,7 +41,7 @@ export type RankSortBy =
 export type RankOrder = 'asc' | 'desc'
 
 export const RANK_SORT_KEYS: readonly RankSortBy[] = [
-  'requests', 'input_tokens', 'output_tokens', 'cache_creation_tokens', 'cache_read_tokens', 'total_tokens', 'cost',
+  'requests', 'input_tokens', 'total_input_tokens', 'output_tokens', 'cache_creation_tokens', 'cache_read_tokens', 'total_tokens', 'cost',
   'cache_hit_rate', 'last_used_at', 'ttft_p50', 'ttft_p90', 'tpot_p50', 'tpot_p90', 'member', 'team'
 ]
 export const RANK_KEY_SORT_KEYS: readonly RankSortBy[] = ['key', 'group', 'key_status', 'key_created_at']
@@ -71,7 +74,11 @@ export interface RankingTotals extends RankingMetrics {
 export interface RankingItem extends RankingTotals {
   /** The row's place in the whole sorted result, from 1. */
   rank: number
-  /** false: an upstream user (or a key of one) no live member row owns (platform only); email/display_name are upstream's. */
+  /**
+   * false: an upstream user (or a key of one) no live member row owns (platform only). A removed member row
+   * (`member_purged`) or a member of a deleted team (`team_deleted`) keeps its person and team; any other has
+   * `member_id` 0 and upstream's address and name.
+   */
   known: boolean
   member_id: number
   native_user_id: number
@@ -79,9 +86,11 @@ export interface RankingItem extends RankingTotals {
   email: string
   display_name: string
   member_status: string
+  member_purged: boolean
   team_id: number
   team_code: string
   team_name: string
+  team_deleted: boolean
   // dim key
   key_id?: number
   key_name?: string
@@ -103,7 +112,9 @@ export interface UsageRanking {
   items: RankingItem[]
   /** The rows matching every filter (the pages). */
   total: number
-  /** Of those, the rows with usage. */
+  /** The rows matching the search, whatever the usage filter. */
+  all: number
+  /** Of `all`, the rows with usage. */
   active: number
   page: number
   page_size: number

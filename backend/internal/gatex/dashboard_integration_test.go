@@ -175,9 +175,21 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Equal(t, 200, keyRank.Status, keyRank.raw)
 	keyRank.into(t, &rank)
 	require.EqualValues(t, 2, rank.Total)
+	// Only masked keys: no key value of the listed rows is in the body.
+	for _, id := range []int64{k.bobKey, k.erinKey} {
+		var value string
+		require.NoError(t, k.db.QueryRow(`SELECT key FROM api_keys WHERE id = $1`, id).Scan(&value))
+		require.NotContains(t, keyRank.raw, value)
+	}
+	noForbidden(t, keyRank.raw, "the platform key ranking")
 	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	// The key is built after normalizing: the defaults and the old sort names
+	// share an entry, and the values cannot run into each other.
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user&sort_by=tokens&sort_order=DESC", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob+x", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, 400, k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user+x&q=bob", k.adm, nil).Status)
 
 	bad := []string{
 		"/admin/dashboard/latency-summary",

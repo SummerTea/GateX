@@ -25,7 +25,7 @@
       </div>
     </OpsPanels>
 
-    <UsageRanking :load="loadRanking" :reload-key="rankKey" @open="openRanked" />
+    <UsageRanking :load="loadRanking" :reload-key="rankKey" @open="openRanked" @busy="(b: boolean) => !b && (rankRefreshing = false)" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>
@@ -98,8 +98,10 @@ const models = reactive(loaded<PlatformModelStat[]>())
 const opsToken = ref(0)
 /** Bumped by a refresh to make the ranking (which reads on its own) read again. */
 const rankToken = ref(0)
+/** A refresh is waiting for the ranking's read (its own searches and pages do not spin the refresh button). */
+const rankRefreshing = ref(false)
 const panels = (): Array<Loaded<unknown>> => [stats, active, trend, summary, latTrend, models]
-const busy = computed(() => panels().some((p) => p.loading))
+const busy = computed(() => rankRefreshing.value || panels().some((p) => p.loading))
 const failed = (): string => t('house.list.loadFailed')
 
 /** Trend answers kept until a refresh: a switch from hours to days and back asks nothing. */
@@ -184,6 +186,7 @@ function refresh(): void {
   void loadActive()
   // (a rolling window moved within the same minute keeps its key: the ranking is asked again either way)
   rankToken.value++
+  rankRefreshing.value = true
   const next = refreshedRange(range.value)
   // (through the path of any change of window: a window that grew past 7 days is read by day)
   if (next !== range.value) onRange(next)

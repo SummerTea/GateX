@@ -258,8 +258,23 @@ func TestRankingSortsBothWaysWithNullsLast(t *testing.T) {
 	lastAsc := f.rank(t, usage.RankingQuery{SortBy: "last_used_at", SortOrder: "asc"})
 	require.Equal(t, []string{"light@x.co", "heavy@x.co", "gone@x.co", "idle@x.co"}, emails(lastAsc))
 
+	// member sorts on what the cell shows: the name, else the address.
+	_, err := f.e.db.Exec(`UPDATE gatex_users SET display_name = 'Aaron' WHERE id = $1`, f.light.GatexUserID)
+	require.NoError(t, err)
+	_, err = f.e.db.Exec(`UPDATE gatex_users SET display_name = '' WHERE id = $1`, f.idle.GatexUserID)
+	require.NoError(t, err)
 	byName := f.rank(t, usage.RankingQuery{SortBy: "member", SortOrder: "asc"})
-	require.Equal(t, []string{"gone@x.co", "heavy@x.co", "idle@x.co", "light@x.co"}, emails(byName))
+	require.Equal(t, []string{"light@x.co", "gone@x.co", "heavy@x.co", "idle@x.co"}, emails(byName))
+
+	// 输入 Token is the whole input, cache included: gone's cache reads put
+	// it first, though its uncached input is the smallest.
+	var goneK int64
+	require.NoError(t, f.e.db.QueryRow(`SELECT id FROM api_keys WHERE user_id = $1`, f.gone.NativeUserID).Scan(&goneK))
+	f.e.use(f.gone.NativeUserID, goneK, [4]int{0, 0, 0, 5000}, 0.1, 0, t1)
+	in := f.rank(t, usage.RankingQuery{SortBy: "total_input_tokens"})
+	require.Equal(t, []string{"gone@x.co", "heavy@x.co", "light@x.co", "idle@x.co"}, emails(in))
+	raw := f.rank(t, usage.RankingQuery{SortBy: "input_tokens"})
+	require.Equal(t, []string{"heavy@x.co", "light@x.co", "gone@x.co", "idle@x.co"}, emails(raw))
 
 	// Old dashboard names still work.
 	old := f.rank(t, usage.RankingQuery{SortBy: "tokens"})
@@ -276,8 +291,16 @@ func TestRankingFiltersAndPages(t *testing.T) {
 	idle := f.rank(t, usage.RankingQuery{Usage: usage.RankUsageIdle})
 	require.Equal(t, []string{"idle@x.co"}, emails(idle))
 	require.EqualValues(t, 1, idle.Total)
-	require.Zero(t, idle.Active)
 	require.Zero(t, idle.Totals.Requests)
+	// All and Active describe the searched rows whatever the usage filter.
+	for _, r := range []*usage.Ranking{active, idle} {
+		require.EqualValues(t, 4, r.All)
+		require.EqualValues(t, 3, r.Active)
+	}
+	searched := f.rank(t, usage.RankingQuery{Q: "idle", Usage: usage.RankUsageActive})
+	require.Empty(t, searched.Items)
+	require.EqualValues(t, 1, searched.All)
+	require.Zero(t, searched.Active)
 
 	// Email or display name, case-insensitive; LIKE wildcards are literal.
 	require.Equal(t, []string{"heavy@x.co"}, emails(f.rank(t, usage.RankingQuery{Q: " hea VY "})))
@@ -473,24 +496,38 @@ func TestPlatformRanking(t *testing.T) {
 	svc := f.e.svc
 	_, err := f.e.db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, f.heavy.NativeUserID)
 	require.NoError(t, err)
-	var purgedEmail string
-	require.NoError(t, f.e.db.QueryRow(`SELECT email FROM users WHERE id = $1`, f.purged.NativeUserID).Scan(&purgedEmail))
+	const purgedEmail = "purged@x.co"
+	// An upstream account that was never a member row: its own address.
+	stray := f.e.native(ctx, "stray@native.test")
+	strayK := f.e.apiKey(stray, "stray-key", "sk-stray-abcdefghijklmnopqrstuvwxyz")
+	f.e.use(stray, strayK, [4]int{1, 1, 0, 0}, 0.01, 0, t1)
 
 	r, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{})
 	require.NoError(t, err)
-	require.Equal(t, []string{"other@x.co", "heavy@x.co", "light@x.co", "gone@x.co", purgedEmail, "idle@x.co"}, emails(r))
-	require.EqualValues(t, 6, r.Total)
-	require.EqualValues(t, 5, r.Active)
+	require.Equal(t, []string{"other@x.co", "heavy@x.co", "light@x.co", "gone@x.co", purgedEmail, "stray@native.test", "idle@x.co"}, emails(r))
+	require.EqualValues(t, 7, r.Total)
+	require.EqualValues(t, 7, r.All)
+	require.EqualValues(t, 6, r.Active)
+	// The soft-deleted member row keeps its person and team, flagged.
 	purged := r.Items[4]
 	require.False(t, purged.Known)
 	require.Equal(t, f.purged.NativeUserID, purged.NativeUserID)
-	require.Zero(t, purged.MemberID)
-	require.Empty(t, purged.TeamCode)
+	require.Equal(t, f.purged.ID, purged.MemberID)
+	require.Equal(t, "Purged", purged.DisplayName)
+	require.Equal(t, "alpha", purged.TeamCode)
+	require.True(t, purged.MemberPurged)
+	require.False(t, purged.TeamDeleted)
 	require.EqualValues(t, 7, purged.TotalTokens)
+	strayRow := r.Items[5]
+	require.False(t, strayRow.Known)
+	require.Zero(t, strayRow.MemberID)
+	require.Empty(t, strayRow.TeamCode)
+	require.False(t, strayRow.MemberPurged)
 	for _, it := range r.Items {
-		if it.Email != purgedEmail {
+		if it.Email != purgedEmail && it.Email != "stray@native.test" {
 			require.True(t, it.Known, it.Email)
 			require.NotZero(t, it.MemberID, it.Email)
+			require.False(t, it.MemberPurged || it.TeamDeleted, it.Email)
 		}
 	}
 	require.Equal(t, "beta", r.Items[0].TeamCode)
@@ -507,21 +544,28 @@ func TestPlatformRanking(t *testing.T) {
 
 	keys, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{Dim: usage.RankDimKey})
 	require.NoError(t, err)
-	require.Equal(t, []string{"elsewhere", "prod", "batch", "laptop", "old", "older", "unused"}, keyNames(keys))
+	require.Equal(t, []string{"elsewhere", "prod", "batch", "laptop", "old", "older", "stray-key", "unused"}, keyNames(keys))
 	require.False(t, keys.Items[5].Known)
 	require.Equal(t, purgedEmail, keys.Items[5].Email)
+	require.Equal(t, "alpha", keys.Items[5].TeamCode)
+	require.True(t, keys.Items[5].MemberPurged)
 	require.Equal(t, "sk-p****wxyz", keys.Items[5].MaskedKey)
+	require.Equal(t, "stray@native.test", keys.Items[6].Email)
 	require.Equal(t, r.Totals, keys.Totals)
 
-	// Search reaches the unknown rows by the upstream address.
+	// Search reaches the unknown rows by the upstream address and the removed
+	// member by their real name.
 	s, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{Q: "native.test"})
 	require.NoError(t, err)
+	require.Equal(t, []string{purgedEmail, "stray@native.test"}, emails(s))
+	s, err = svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{Q: "purg"})
+	require.NoError(t, err)
 	require.Equal(t, []string{purgedEmail}, emails(s))
-	// Team: the unknown rows last both ways.
+	// Team: the row without a team last both ways.
 	for _, dir := range []string{"asc", "desc"} {
 		byTeam, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{SortBy: "team", SortOrder: dir})
 		require.NoError(t, err)
-		require.Equal(t, purgedEmail, byTeam.Items[5].Email, dir)
+		require.Equal(t, "stray@native.test", byTeam.Items[6].Email, dir)
 	}
 
 	// The model filter narrows the usage: every member row stays (with zero),
@@ -537,6 +581,12 @@ func TestPlatformRanking(t *testing.T) {
 	require.EqualValues(t, 1, m.Active)
 	require.NotContains(t, emails(m), purgedEmail)
 	require.EqualValues(t, 15, m.Totals.TotalTokens)
+	// Search and the model filter together (their parameters are numbered
+	// apart).
+	mq, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{Model: "x"}, usage.RankingQuery{Q: "IDLE", Dim: usage.RankDimKey})
+	require.NoError(t, err)
+	require.Equal(t, []string{"unused"}, keyNames(mq))
+	require.EqualValues(t, 15, mq.Items[0].TotalTokens)
 
 	// Group filter.
 	var grp int64
@@ -546,6 +596,20 @@ func TestPlatformRanking(t *testing.T) {
 	g, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{GroupID: grp}, usage.RankingQuery{Usage: usage.RankUsageActive})
 	require.NoError(t, err)
 	require.Equal(t, []string{"light@x.co"}, emails(g))
+
+	// A member of a soft-deleted team: its person and team, flagged.
+	_, err = f.e.st.RemoveMember(ctx, f.other.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.e.st.SoftDeleteTeam(ctx, f.beta.ID))
+	d, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{PageSize: 1})
+	require.NoError(t, err)
+	o := d.Items[0]
+	require.Equal(t, "other@x.co", o.Email)
+	require.False(t, o.Known)
+	require.Equal(t, f.other.ID, o.MemberID)
+	require.Equal(t, "beta", o.TeamCode)
+	require.True(t, o.TeamDeleted)
+	require.False(t, o.MemberPurged)
 
 	_, err = svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{SortBy: "bogus"})
 	require.ErrorIs(t, err, usage.ErrInvalidRanking)
@@ -601,6 +665,12 @@ FROM (SELECT id FROM users ORDER BY id OFFSET 5000 LIMIT 5000) u JOIN api_keys k
 			require.NoError(t, err)
 			t.Logf("%2d days %-5s sort=%-12s q=%-4q page=%-3d: %s (total=%d requests=%d)", days, q.Dim, r.SortBy, q.Q, r.Page,
 				time.Since(t1).Round(time.Millisecond), r.Total, r.Totals.Requests)
+			// The platform (wide) mode reads every usage row of the window.
+			t1 = time.Now()
+			p, err := e.svc.PlatformRanking(ctx, start, end, usage.DashboardFilter{}, q)
+			require.NoError(t, err)
+			t.Logf("%2d days %-5s sort=%-12s q=%-4q page=%-3d: %s platform (total=%d requests=%d)", days, q.Dim, p.SortBy, q.Q, p.Page,
+				time.Since(t1).Round(time.Millisecond), p.Total, p.Totals.Requests)
 		}
 		t1 := time.Now()
 		_, err := e.svc.TeamUsage(ctx, root.Path, true, root.ID, true, start, end)

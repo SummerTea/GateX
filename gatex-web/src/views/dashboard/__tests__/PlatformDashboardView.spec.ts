@@ -52,13 +52,14 @@ const ready = async () => {
 /** The ranking has answered (or failed). */
 const rankReady = () => !!$('[data-test=usage-ranking]') && $('[data-test=usage-ranking]')!.getAttribute('data-state') !== 'loading'
 /** The ranking's rows, and the text of one column of them (by header). */
-const rankRows = () => $$('[data-test=usage-ranking] tbody tr.gx-tr')
-const rankHeads = () => $$('[data-test=usage-ranking] thead th').map((h) => h.textContent!.replace(/\s+/g, ' ').trim())
+/** (Both dimensions keep a table; the shown one is `ranking-table`.) */
+const rankRows = () => $$('[data-test=ranking-table] tbody tr.gx-tr')
+const rankHeads = () => $$('[data-test=ranking-table] thead th').map((h) => h.textContent!.replace(/\s+/g, ' ').trim())
 const rankCol = (head: string) => {
   const i = rankHeads().indexOf(head)
   return rankRows().map((r) => r.children[i]!.textContent!.replace(/\s+/g, ' ').trim())
 }
-const sortHead = (head: string) => click($$('[data-test=usage-ranking] thead th').find((h) => h.textContent!.trim() === head))
+const sortHead = (head: string) => click($$('[data-test=ranking-table] thead th').find((h) => h.textContent!.trim() === head))
 
 async function mount(url = DAY, setup?: () => void) {
   cap = captureRequests()
@@ -868,7 +869,8 @@ describe('PlatformDashboardView: what is shown', () => {
     await mount()
     const res = await getPlatformRanking({ ...WIN })
     expect(res.total).toBeGreaterThan(res.active)
-    expect(text('[data-test=usage-ranking]')).toContain(`共 ${res.total} 人，其中 ${res.active} 人有用量`)
+    expect(res.all).toBe(res.total)
+    expect(text('[data-test=usage-ranking]')).toContain(`共 ${res.all} 人，其中 ${res.active} 人有用量`)
     expect(rankRows()).toHaveLength(Math.min(10, res.total))
     expect(rankCol('成员').join('|')).toContain('Alice')
     const legacy = rankRows().find((r) => r.textContent!.includes('legacy@upstream.invalid') || r.textContent!.includes('上游用户'))!
@@ -891,7 +893,11 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(rankHeads()).toEqual(['#', '成员', '团队', '请求数', '输入 Token', '输出 Token', '总 Token', '费用', '最近使用', '首 Token P90'])
     const res = await getPlatformRanking({ ...WIN })
     const top = res.items[0]
-    expect(rankCol('输入 Token')[0]).toBe(compact(top.input_tokens))
+    // 输入 is the whole input, cache included, as on every dashboard; the header says so
+    expect(rankCol('输入 Token')[0]).toBe(compact(top.input_tokens + top.cache_creation_tokens + top.cache_read_tokens))
+    expect(top.cache_read_tokens + top.cache_creation_tokens).toBeGreaterThan(0)
+    const inputHead = $$('[data-test=ranking-table] thead th').find((h) => h.textContent!.trim() === '输入 Token')!
+    expect(inputHead.querySelector('[title]')!.getAttribute('title')).toContain('缓存')
     expect(rankCol('输出 Token')[0]).toBe(compact(top.output_tokens))
     expect(rankCol('费用')[0]).toMatch(/^\$\d/)
     expect(rankCol('首 Token P90')[0]).toBe(msText(top.latency.ttft_p90_ms))
@@ -903,24 +909,35 @@ describe('PlatformDashboardView: what is shown', () => {
     await waitFor(() => rankHeads().includes('TPOT P50'))
   })
 
-  it('a header sorts on the server, both ways, from page 1; the order is in the address and nothing else is read', async () => {
+  it('a header sorts on the server, both ways, from page 1 (a number largest first, a name A to Z); the order is in the address and nothing else is read', async () => {
     const { router } = await mount()
     sortHead('费用')
     await waitFor(() => gx('ranking').length === 2)
     await ready()
-    expect(gx('ranking')[1].params).toMatchObject({ sort_by: 'cost', sort_order: 'asc', page: 1 })
-    expect(router.currentRoute.value.query).toMatchObject({ sort_by: 'cost', sort_order: 'asc' })
+    expect(gx('ranking')[1].params).toMatchObject({ sort_by: 'cost', sort_order: 'desc', page: 1 })
+    expect(router.currentRoute.value.query).toMatchObject({ sort_by: 'cost', sort_order: 'desc' })
     expect(up('trend')).toHaveLength(1)
     sortHead('费用')
     await waitFor(() => gx('ranking').length === 3)
     await ready()
-    expect(gx('ranking')[2].params).toMatchObject({ sort_by: 'cost', sort_order: 'desc' })
+    expect(gx('ranking')[2].params).toMatchObject({ sort_by: 'cost', sort_order: 'asc' })
     // the window's own address survives the ranking's
-    expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T00:00', granularity: 'hour', sort_by: 'cost', sort_order: 'desc' })
-    sortHead('首 Token P90')
+    expect(router.currentRoute.value.query).toMatchObject({ start: '2026-11-20T00:00', granularity: 'hour', sort_by: 'cost', sort_order: 'asc' })
+    sortHead('成员')
     await waitFor(() => gx('ranking').length === 4)
     await ready()
-    expect(gx('ranking')[3].params).toMatchObject({ sort_by: 'ttft_p90', sort_order: 'asc' })
+    expect(gx('ranking')[3].params).toMatchObject({ sort_by: 'member', sort_order: 'asc' })
+    // a later change of window reads the ranking again in the same order and keeps it in the address
+    click($('[data-test=dash-presets] [data-value=yesterday]'))
+    await waitFor(() => gx('ranking').length === 5)
+    await ready()
+    expect(gx('ranking')[4].params).toMatchObject({ sort_by: 'member', sort_order: 'asc', page: 1 })
+    await waitFor(() => router.currentRoute.value.query.start !== '2026-11-20T00:00')
+    expect(router.currentRoute.value.query).toMatchObject({ sort_by: 'member', sort_order: 'asc' })
+    sortHead('首 Token P90')
+    await waitFor(() => gx('ranking').length === 6)
+    await ready()
+    expect(gx('ranking')[5].params).toMatchObject({ sort_by: 'ttft_p90', sort_order: 'desc' })
     // nulls last: the rows without a sample come after every row with one
     const p90 = rankCol('首 Token P90')
     const firstDash = p90.indexOf('—')
@@ -968,16 +985,27 @@ describe('PlatformDashboardView: what is shown', () => {
 
   it('the pages: the server\'s total, a size of 10 / 20 / 50 / 100; a new order starts at page 1', async () => {
     const real = await getPlatformRanking({ ...WIN })
-    const page1 = { ...real, total: 45, active: 45 }
-    await mount(DAY, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/ranking', status: 200, body: { code: 0, message: 'success', data: page1 }, times: 1 }))
+    const page1 = { ...real, total: 45, all: 45, active: 45 }
+    const fake = () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/ranking', status: 200, body: { code: 0, message: 'success', data: page1 }, times: 1 })
+    await mount(DAY, fake)
     await waitFor(() => !!$('[data-test=ranking-pagination]'))
+    fake()
     click(btn('2', $('[data-test=ranking-pagination]')!))
     await waitFor(() => gx('ranking').length === 2)
     expect(gx('ranking')[1].params).toMatchObject({ page: 2, page_size: 10 })
     await ready()
-    sortHead('请求数')
+    // the sizes on offer, and a new size reads page 1
+    fake()
+    click($('[data-test=ranking-pagination] button[aria-haspopup=listbox]'))
+    await waitFor(() => $$('[role=option]').length > 0)
+    expect($$('[role=option]').map((o) => o.textContent!.replace(/\D/g, ''))).toEqual(['10', '20', '50', '100'])
+    click($$('[role=option]').find((o) => o.textContent!.includes('50')))
     await waitFor(() => gx('ranking').length === 3)
-    expect(gx('ranking')[2].params).toMatchObject({ sort_by: 'requests', page: 1 })
+    expect(gx('ranking')[2].params).toMatchObject({ page: 1, page_size: 50 })
+    await ready()
+    sortHead('请求数')
+    await waitFor(() => gx('ranking').length === 4)
+    expect(gx('ranking')[3].params).toMatchObject({ sort_by: 'requests', page: 1, page_size: 50 })
   })
 
   it('the order comes from the address; the old dashboard names still read', async () => {
@@ -997,6 +1025,57 @@ describe('PlatformDashboardView: what is shown', () => {
     // a key-only order without the key view is not an order
     await mount(`${DAY}&sort_by=key_status`)
     expect(gx('ranking')[0].params).toMatchObject({ dim: 'user', sort_by: 'total_tokens' })
+  })
+
+  it('a column hidden by default is shown when the address sorts by it; each dimension keeps its own 列设置', async () => {
+    await mount(`${DAY}&rank=keys&sort_by=ttft_p90`)
+    await waitFor(() => rankRows().length > 0)
+    expect(rankHeads()).toContain('首 Token P90')
+    expect(rankHeads()).not.toContain('首 Token P50')
+    cleanup()
+    cap.stop()
+    await mount()
+    click($('[data-test=usage-ranking] [data-test=column-settings] button, [data-test=usage-ranking] [data-test=column-settings]'))
+    await waitFor(() => $$('label').some((l) => l.textContent!.trim() === 'TPOT P50'))
+    click($$('label').find((l) => l.textContent!.trim() === 'TPOT P50')!.querySelector('input'))
+    await waitFor(() => rankHeads().includes('TPOT P50'))
+    await pickSegment('ranking-dim', '按 API Key')
+    await waitFor(() => gx('ranking').length === 2)
+    await ready()
+    await pickSegment('ranking-dim', '按用户')
+    await waitFor(() => gx('ranking').length === 3)
+    await ready()
+    expect(rankHeads()).toContain('TPOT P50')
+  })
+
+  it('the summary counts the people the search picks, whatever the usage filter', async () => {
+    await mount()
+    const all = await getPlatformRanking({ ...WIN })
+    const asked = gx('ranking').length
+    await pickSegment('ranking-usage', '零用量')
+    await waitFor(() => gx('ranking').length === asked + 1)
+    await ready()
+    expect(text('[data-test=usage-ranking]')).toContain(`共 ${all.all} 人，其中 ${all.active} 人有用量`)
+    expect(rankRows()).toHaveLength(Math.min(10, all.all - all.active))
+  })
+
+  it('a deleted key: tagged, no mask, no status; a former member under their own name and team, tagged', async () => {
+    const real = await getPlatformRanking({ ...WIN, dim: 'key' })
+    const deleted = real.items.find((r) => r.key_deleted)!
+    expect(deleted).toBeTruthy()
+    expect(deleted.masked_key).toBe('')
+    const [a, b] = real.items.filter((r) => r.known)
+    const former = { ...real, items: [{ ...a, known: false, team_deleted: true }, { ...b, known: false, member_purged: true }, deleted] }
+    await mount(`${DAY}&rank=keys`, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/ranking', status: 200, body: { code: 0, message: 'success', data: former }, times: 1 }))
+    await waitFor(() => rankRows().length === 3)
+    const [r1, r2, r3] = rankRows()
+    expect(r1.querySelector('[data-test=ranking-unknown]')!.textContent).toBe('团队已删除')
+    expect(r1.textContent).toContain(a.team_code)
+    expect(r2.querySelector('[data-test=ranking-unknown]')!.textContent).toBe('已移除')
+    expect(r3.querySelector('[data-test=ranking-deleted]')!.textContent).toBe('已删除')
+    expect(r3.querySelector('[data-test=ranking-unknown]')!.textContent).toBe('上游用户')
+    expect(r3.querySelector('code.text-caption')).toBeNull()
+    expect(r3.children[rankHeads().indexOf('状态')]!.textContent!.trim()).toBe('—')
   })
 
   it('a member\'s name opens that user, a key\'s name that user narrowed to the key, with the window', async () => {

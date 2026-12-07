@@ -77,9 +77,12 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
   it('the totals are the window\'s: 15 requests in the server\'s day, the same as the model split, the cards and the ranking', async () => {
     await mount(DAY)
     expect(text('[data-test=dash-requests]')).toBe('15')
-    const col = $$('[data-test=usage-ranking] thead th').findIndex((h) => h.textContent!.trim() === '请求数')
-    const rank = $$('[data-test=usage-ranking] tbody tr.gx-tr').map((r) => Number(r.children[col]!.textContent!.replace(/,/g, '')))
+    const col = $$('[data-test=ranking-table] thead th').findIndex((h) => h.textContent!.trim() === '请求数')
+    const rank = $$('[data-test=ranking-table] tbody tr.gx-tr').map((r) => Number(r.children[col]!.textContent!.replace(/,/g, '')))
     expect(rank.reduce((s, n) => s + n, 0)).toBe(15)
+    // (page 1 holds every row with usage, so the sum over it is the whole)
+    const active = Number(/其中 (\d+) 人有用量/.exec(text('[data-test=usage-ranking]'))![1])
+    expect(rank.filter((n) => n > 0)).toHaveLength(active)
   })
 
   it('a window that starts at a half hour in the server\'s zone keeps its first hour; the chart has a column for it', async () => {

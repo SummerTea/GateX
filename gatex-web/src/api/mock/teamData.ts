@@ -163,15 +163,33 @@ const inScope = (scope: string, path: string) => path.startsWith(scope)
 const person = (id: number) => persons.find((p) => p.id === id)!
 const memberById = (id: number) => members.find((m) => m.id === id)
 
-/** Who the platform ranking lists: every live member row (live team, not purged), any status, with its keys. */
+/**
+ * Who the platform ranking lists: every live member row (live team, not purged), any status, with its keys; and the
+ * rows that are not live (purged, or of a deleted team), which name a former member's usage (store.ResolveNativeUsers).
+ */
 export function rankDirectory(): MockRankDirectory {
-  const live = members.filter((m) => !m.purged && team(m.team_id))
+  const isLive = (m: (typeof members)[number]) => !m.purged && !!team(m.team_id)
+  const live = members.filter(isLive)
+  const row = (m: (typeof members)[number]) => {
+    const t = teams.find((x) => x.id === m.team_id)!
+    const p = persons.find((x) => x.id === m.gatex_user_id)
+    return {
+      member_id: m.id,
+      native_user_id: m.native_user_id,
+      gatex_user_id: m.gatex_user_id,
+      email: p?.email ?? '',
+      display_name: p?.display_name ?? '',
+      member_status: m.status,
+      member_purged: !!m.purged,
+      team_id: t.id,
+      team_code: t.code,
+      team_name: t.name,
+      team_deleted: !!t.deleted
+    }
+  }
   return {
-    members: live.map((m) => {
-      const t = team(m.team_id)!
-      const p = person(m.gatex_user_id)
-      return { member_id: m.id, native_user_id: m.native_user_id, gatex_user_id: m.gatex_user_id, email: p.email, display_name: p.display_name, member_status: m.status, team_id: t.id, team_code: t.code, team_name: t.name }
-    }),
+    members: live.map(row),
+    former: members.filter((m) => !isLive(m)).map(row),
     keys: live.flatMap((m) =>
       keysOf(m.id).map((k) => ({
         key_id: k.id,

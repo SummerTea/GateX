@@ -59,8 +59,10 @@ const sortValue = (r: MockRankRow, by: RankSortBy): number | string | null => {
       return r.latency.tpot_p50_ms
     case 'tpot_p90':
       return r.latency.tpot_p90_ms
+    case 'total_input_tokens':
+      return r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
     case 'member':
-      return r.email.toLowerCase()
+      return (r.display_name || r.email).toLowerCase()
     case 'team':
       return r.team_code || null
     case 'key':
@@ -92,9 +94,8 @@ const add = (t: RankingTotals, r: RankingTotals): RankingTotals => ({
 /** The answer over every candidate row (searched by `searchIn`), and the unlisted sums the caller has (team only). */
 export function rankAnswer(rows: MockRankRow[], qy: MockRankQuery, unlisted: RankingTotals = zero()): UsageRanking {
   const needle = qy.q.toLowerCase()
-  const matched = rows
-    .filter((r) => !needle || [r.email, r.display_name, qy.dim === 'key' ? (r.key_name ?? '') : ''].some((v) => v.toLowerCase().includes(needle)))
-    .filter((r) => (qy.usage === 'active' ? r.requests > 0 : qy.usage === 'idle' ? r.requests === 0 : true))
+  const searched = rows.filter((r) => !needle || [r.email, r.display_name, qy.dim === 'key' ? (r.key_name ?? '') : ''].some((v) => v.toLowerCase().includes(needle)))
+  const matched = searched.filter((r) => (qy.usage === 'active' ? r.requests > 0 : qy.usage === 'idle' ? r.requests === 0 : true))
   const dir = qy.order === 'asc' ? 1 : -1
   matched.sort((a, b) => {
     const x = sortValue(a, qy.sortBy)
@@ -111,7 +112,8 @@ export function rankAnswer(rows: MockRankRow[], qy: MockRankQuery, unlisted: Ran
     dim: qy.dim,
     items: matched.slice(from, from + qy.pageSize).map(({ id: _id, ...r }, i) => ({ ...r, rank: from + i + 1 })),
     total: matched.length,
-    active: matched.filter((r) => r.requests > 0).length,
+    all: searched.length,
+    active: searched.filter((r) => r.requests > 0).length,
     page: qy.page,
     page_size: qy.pageSize,
     sort_by: qy.sortBy,
@@ -122,13 +124,18 @@ export function rankAnswer(rows: MockRankRow[], qy: MockRankQuery, unlisted: Ran
 }
 
 /** A live member row as a ranking shows it. */
-export type MockRankMember = Pick<RankingItem, 'member_id' | 'native_user_id' | 'gatex_user_id' | 'email' | 'display_name' | 'member_status' | 'team_id' | 'team_code' | 'team_name'>
+export type MockRankMember = Pick<
+  RankingItem,
+  'member_id' | 'native_user_id' | 'gatex_user_id' | 'email' | 'display_name' | 'member_status' | 'member_purged' | 'team_id' | 'team_code' | 'team_name' | 'team_deleted'
+>
 /** A key as a ranking shows it; `user` is the owner's upstream id. */
 export type MockRankKey = Required<Pick<RankingItem, 'key_id' | 'key_name' | 'masked_key' | 'key_status' | 'key_deleted' | 'group_name'>> &
   Pick<RankingItem, 'group_id' | 'key_created_at' | 'last_used_at'> & { user: number }
 /** Who the platform ranking lists (teamData.ts rankDirectory). */
 export interface MockRankDirectory {
   members: MockRankMember[]
+  /** The member rows that are not live (purged, or of a deleted team): a former member's usage is shown under them. */
+  former?: MockRankMember[]
   keys: MockRankKey[]
 }
 

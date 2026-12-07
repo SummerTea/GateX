@@ -68,7 +68,11 @@ type RankingTotals struct {
 // user.
 type RankingItem struct {
 	// Rank is the row's 1-based position in the whole sorted result.
-	Rank         int64  `json:"rank"`
+	Rank int64 `json:"rank"`
+	// Known is false for an upstream user (or a key of one) with usage that no
+	// listed member row owns (platform ranking only): the member fields are
+	// empty, Email and DisplayName are the upstream user's address and name.
+	Known        bool   `json:"known"`
 	MemberID     int64  `json:"member_id"`
 	NativeUserID int64  `json:"native_user_id"`
 	GatexUserID  int64  `json:"gatex_user_id"`
@@ -139,7 +143,7 @@ var rankColsCommon = map[string]rankCol{
 	"tpot_p50":              {expr: "tpot_p50", nullable: true},
 	"tpot_p90":              {expr: "tpot_p90", nullable: true},
 	"member":                {expr: "lower(email)"},
-	"team":                  {expr: "team_code"},
+	"team":                  {expr: "NULLIF(team_code, '')", nullable: true},
 }
 
 var rankColsKey = map[string]rankCol{
@@ -225,7 +229,7 @@ const rankRowCols = `base.*,
 // rankPageCols are the page columns of the final select. The page is LEFT
 // JOINed to the totals so an empty page still returns the totals; the columns
 // that cannot be null in a page row are COALESCEd for the empty case.
-const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0),
+const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0), COALESCE(p.known, false),
        COALESCE(p.member_id, 0), COALESCE(p.native_user_id, 0), COALESCE(p.gatex_user_id, 0),
        COALESCE(p.email, ''), COALESCE(p.display_name, ''), COALESCE(p.member_status, ''),
        COALESCE(p.team_id, 0), COALESCE(p.team_code, ''), COALESCE(p.team_name, ''),
@@ -237,7 +241,7 @@ const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0),
        COALESCE(p.ttft_samples, 0), p.ttft_p50, p.ttft_p90, COALESCE(p.tpot_samples, 0), p.tpot_p50, p.tpot_p90`
 
 func (it *RankingItem) dest() []any {
-	return []any{&it.Rank,
+	return []any{&it.Rank, &it.Known,
 		&it.MemberID, &it.NativeUserID, &it.GatexUserID,
 		&it.Email, &it.DisplayName, &it.MemberStatus,
 		&it.TeamID, &it.TeamCode, &it.TeamName,
@@ -275,14 +279,44 @@ func (a *sqlArgs) param(v any) string {
 	return "$" + strconv.Itoa(len(a.args))
 }
 
+// rankSpec is what a ranking covers.
+type rankSpec struct {
+	scope rankScope
+	// filter narrows the usage rows (model, group); the team ranking has none.
+	filter DashboardFilter
+	// wide: every upstream user (or key) with usage in the window is a row as
+	// well, known=false when no listed member row owns it (the platform view).
+	wide bool
+}
+
+// rankNoKeyCols are the key columns of a dim-user row.
+const rankNoKeyCols = `NULL::bigint AS key_id, ''::text AS key_name, ''::text AS masked_key, ''::text AS key_status,
+         false AS key_deleted, NULL::bigint AS group_id, ''::text AS group_name, NULL::timestamptz AS key_created_at`
+
+// rankKeyCols are the key columns of a dim-key row (api_keys k, groups g).
+// Upstream overwrites a deleted key's value with a tombstone: nothing to mask.
+var rankKeyCols = `k.id AS key_id, k.name AS key_name,
+         CASE WHEN k.deleted_at IS NULL THEN ` + store.MaskedKeyExpr + ` ELSE '' END AS masked_key, k.status AS key_status,
+         (k.deleted_at IS NOT NULL) AS key_deleted, k.group_id, COALESCE(g.name, '') AS group_name, k.created_at AS key_created_at,
+         k.last_used_at`
+
+// rankUnknownCols are the member columns (mem's, in order) of a row no listed
+// member row owns: the upstream user's own address and name (us).
+const rankUnknownCols = `0::bigint, us.id, 0::bigint, ''::text, COALESCE(us.email, ''), COALESCE(us.username, ''), 0::bigint, ''::text, ''::text`
+
 // rankingSQL builds the ranking statement over the scope's live member rows
-// (all statuses, live teams), each member row or each of its keys one row.
-// Every value is a parameter; the only spliced text is the scope predicate and
-// the ORDER BY, both picked from fixed lists.
-func rankingSQL(sc rankScope, q RankingQuery, order string, start, end time.Time) (string, []any) {
+// (all statuses, live teams), each member row or each of its keys one row,
+// and with sp.wide the unknown users or keys with usage. Every value is a
+// parameter; the only spliced text is the scope predicate and the ORDER BY,
+// both picked from fixed lists.
+func rankingSQL(sp rankSpec, q RankingQuery, order string, start, end time.Time) (string, []any) {
 	a := newSQLArgs(start, end)
 	param := a.param
-	cond := sc(param)
+	cond := sp.scope(param)
+	f := sp.filter
+	f.UserID, f.APIKeyID = 0, 0
+	var filter string
+	filter, a.args = f.where(a.args, "ul.model")
 	mem := `mem AS (
   SELECT m.id AS member_id, m.native_user_id, m.gatex_user_id, m.status AS member_status,
          u.email, u.display_name, t.id AS team_id, t.code AS team_code, t.name AS team_name
@@ -291,14 +325,20 @@ func rankingSQL(sc rankScope, q RankingQuery, order string, start, end time.Time
   JOIN gatex_users u ON u.id = m.gatex_user_id
   WHERE ` + cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL
 )`
-	var search string
+	var pattern string
 	if q.Q != "" {
-		p := param("%" + likeEscape(q.Q) + "%")
-		search = `(mem.email ILIKE ` + p + ` ESCAPE '\' OR mem.display_name ILIKE ` + p + ` ESCAPE '\'`
-		if q.Dim == RankDimKey {
-			search += ` OR k.name ILIKE ` + p + ` ESCAPE '\'`
+		pattern = param("%" + likeEscape(q.Q) + "%")
+	}
+	// search: the keyword over the given columns ("" without a keyword).
+	search := func(cols ...string) string {
+		if pattern == "" {
+			return ""
 		}
-		search += `)`
+		parts := make([]string, len(cols))
+		for i, c := range cols {
+			parts[i] = c + ` ILIKE ` + pattern + ` ESCAPE '\'`
+		}
+		return "(" + strings.Join(parts, " OR ") + ")"
 	}
 	where := func(conds ...string) string {
 		var keep []string
@@ -312,49 +352,80 @@ func rankingSQL(sc rankScope, q RankingQuery, order string, start, end time.Time
 		}
 		return "\n  WHERE " + strings.Join(keep, " AND ")
 	}
-	// window: the rows of [start, end) of the upstream users listed in rel.
-	window := func(rel string) string {
-		return `ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (SELECT native_user_id FROM ` + rel + `)`
+	// rows: the usage rows of [start, end) matching the filter, of the upstream
+	// users listed in rel; with sp.wide of every user.
+	rows := func(rel string) string {
+		w := `ul.created_at >= $1 AND ul.created_at < $2` + filter
+		if !sp.wide {
+			w += ` AND ul.user_id IN (SELECT native_user_id FROM ` + rel + `)`
+		}
+		return w
+	}
+	// notListed: the upstream user col owns no listed member row.
+	notListed := func(col string) string {
+		return `NOT EXISTS (SELECT 1 FROM mem WHERE mem.native_user_id = ` + col + `)`
+	}
+	lastUsed := func(col string) string {
+		return `(SELECT MAX(k.last_used_at) FROM api_keys k WHERE k.user_id = ` + col + `) AS last_used_at`
 	}
 	var base, agg, join string
 	keep := ""
 	if q.Dim == RankDimUser {
 		base = `base AS (
-  SELECT mem.member_id AS rid, mem.*,
-         NULL::bigint AS key_id, ''::text AS key_name, ''::text AS masked_key, ''::text AS key_status,
-         false AS key_deleted, NULL::bigint AS group_id, ''::text AS group_name, NULL::timestamptz AS key_created_at,
-         (SELECT MAX(k.last_used_at) FROM api_keys k WHERE k.user_id = mem.native_user_id) AS last_used_at
-  FROM mem` + where(search) + `
+  SELECT mem.native_user_id AS rid, true AS known, mem.*, ` + rankNoKeyCols + `,
+         ` + lastUsed("mem.native_user_id") + `
+  FROM mem` + where(search("mem.email", "mem.display_name"))
+		if sp.wide {
+			base += `
+  UNION ALL
+  SELECT agg.gid, false, ` + rankUnknownCols + `, ` + rankNoKeyCols + `,
+         ` + lastUsed("agg.gid") + `
+  FROM agg JOIN users us ON us.id = agg.gid` + where(notListed("agg.gid"), search("us.email", "us.username"))
+		}
+		base += `
 )`
-		// Only the searched members' usage is read.
+		// Without sp.wide only the searched members' usage is read.
 		agg = `agg AS (
   SELECT ul.user_id AS gid, ` + rankAgg + `
   FROM usage_logs ul
-  WHERE ` + window("base") + `
+  WHERE ` + rows("base") + `
   GROUP BY ul.user_id
 )`
 		join = `agg.gid = base.native_user_id`
 	} else {
 		base = `base AS (
-  SELECT k.id AS rid, mem.*,
-         k.id AS key_id, k.name AS key_name,
-         -- upstream overwrites a deleted key's value with a tombstone: nothing to mask
-         CASE WHEN k.deleted_at IS NULL THEN ` + store.MaskedKeyExpr + ` ELSE '' END AS masked_key, k.status AS key_status,
-         (k.deleted_at IS NOT NULL) AS key_deleted, k.group_id, COALESCE(g.name, '') AS group_name, k.created_at AS key_created_at,
-         k.last_used_at
+  SELECT k.id AS rid, true AS known, mem.*, ` + rankKeyCols + `
   FROM mem
   JOIN api_keys k ON k.user_id = mem.native_user_id
-  LEFT JOIN groups g ON g.id = k.group_id` + where(search) + `
+  LEFT JOIN groups g ON g.id = k.group_id` + where(search("mem.email", "mem.display_name", "k.name"))
+		if sp.wide {
+			base += `
+  UNION ALL
+  SELECT k.id, false, ` + rankUnknownCols + `, ` + rankKeyCols + `
+  FROM agg
+  JOIN api_keys k ON k.id = agg.gid
+  JOIN users us ON us.id = k.user_id
+  LEFT JOIN groups g ON g.id = k.group_id` + where(notListed("k.user_id"), search("us.email", "us.username", "k.name"))
+		}
+		base += `
 )`
 		agg = `agg AS (
   SELECT ul.api_key_id AS gid, ` + rankAgg + `
   FROM usage_logs ul
-  WHERE ` + window("mem") + ` AND ul.api_key_id IS NOT NULL
+  WHERE ` + rows("mem") + ` AND ul.api_key_id IS NOT NULL
   GROUP BY ul.api_key_id
 )`
 		join = `agg.gid = base.key_id`
 		// A deleted key is listed only while the window has its usage.
 		keep = `(NOT base.key_deleted OR agg.gid IS NOT NULL)`
+	}
+	// A CTE reads only the ones before it: the wide base reads agg, the narrow
+	// agg reads base.
+	ctes := base + `,
+` + agg
+	if sp.wide {
+		ctes = agg + `,
+` + base
 	}
 	var usage string
 	switch q.Usage {
@@ -366,8 +437,7 @@ func rankingSQL(sc rankScope, q RankingQuery, order string, start, end time.Time
 	limit := param(q.PageSize)
 	offset := param((q.Page - 1) * q.PageSize)
 	query := `WITH ` + mem + `,
-` + base + `,
-` + agg + `,
+` + ctes + `,
 r AS (
   SELECT ` + rankRowCols + `
   FROM base LEFT JOIN agg ON ` + join + where(keep, usage) + `
@@ -431,17 +501,38 @@ func (s *Service) TeamRanking(ctx context.Context, actorScopePath string, platfo
 	if !domain.InScope(actorScopePath, team.Path) {
 		return nil, domain.ErrNotFound
 	}
-	return s.ranking(ctx, teamRankScope(team, subtree, platform), q, order, start, end, true)
+	return s.ranking(ctx, rankSpec{scope: teamRankScope(team, subtree, platform)}, q, order, start, end, true)
+}
+
+// everyMember is the platform's scope: every member row.
+func everyMember(func(any) string) string { return "TRUE" }
+
+// PlatformRanking ranks every live member row (or every key of one) of the
+// platform by its usage in [start, end), upstream admins included, plus every
+// upstream user (or key) with usage in the window that no live member row owns
+// (Known false: soft-deleted members, accounts outside GateX). f narrows the
+// usage rows by model (the raw column, as UserRanking) and group; its UserID
+// and APIKeyID are ignored. Every usage row of the window is in some row, so
+// Unlisted stays zero.
+func (s *Service) PlatformRanking(ctx context.Context, start, end time.Time, f DashboardFilter, q RankingQuery) (*Ranking, error) {
+	if err := checkRange(start, end); err != nil {
+		return nil, err
+	}
+	order, err := q.normalize()
+	if err != nil {
+		return nil, err
+	}
+	return s.ranking(ctx, rankSpec{scope: everyMember, filter: f, wide: true}, q, order, start, end, false)
 }
 
 // ranking runs the ranking statement of a normalized query and, with
 // unlisted, the unlisted sums, in one snapshot.
-func (s *Service) ranking(ctx context.Context, sc rankScope, q RankingQuery, order string, start, end time.Time, unlisted bool) (*Ranking, error) {
-	query, args := rankingSQL(sc, q, order, start, end)
+func (s *Service) ranking(ctx context.Context, sp rankSpec, q RankingQuery, order string, start, end time.Time, unlisted bool) (*Ranking, error) {
+	query, args := rankingSQL(sp, q, order, start, end)
 	res := &Ranking{Dim: q.Dim, Items: []RankingItem{}, Page: q.Page, PageSize: q.PageSize, SortBy: q.SortBy, SortOrder: q.SortOrder}
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		if unlisted {
-			uq, uargs := unlistedSQL(sc, start, end)
+			uq, uargs := unlistedSQL(sp.scope, start, end)
 			u := &res.Unlisted
 			if err := tx.QueryRowContext(ctx, uq, uargs...).Scan(&u.Requests, &u.InputTokens, &u.OutputTokens,
 				&u.CacheCreationTokens, &u.CacheReadTokens, &u.Cost); err != nil {

@@ -8,8 +8,7 @@
  * 2026-11-30; it overrides the earlier AIStack alignment where 输入 was the uncached figure).
  */
 import type { PlatformModelStat, PlatformTrendPoint } from '@/api/adminDashboard'
-import type { ResolvedNativeUser } from '@/api/admin'
-import type { LatencyBucket, LatencyStats, RankedUser, ThroughputStats } from '@/api/dashboardAdmin'
+import type { LatencyBucket, LatencyStats, ThroughputStats } from '@/api/dashboardAdmin'
 import { bucketLabel, bucketLabels, type Granularity } from './dashboardRange'
 
 export interface TokenTotals {
@@ -27,9 +26,6 @@ export interface TokenTotals {
   isl?: number
   osl?: number
 }
-
-/** A ranking row with the person and team behind its upstream user (null: GateX does not know that user). */
-export type RankedRow = RankedUser & { who: ResolvedNativeUser | null }
 
 /** One row of a distribution card (a model, a plan, an API key). */
 export interface DistRow {

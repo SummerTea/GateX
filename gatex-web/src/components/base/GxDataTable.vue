@@ -43,10 +43,10 @@
         v-for="(row, index) in sortedData"
         :key="resolveRowKey(row, index)"
         class="rounded-lg border border-border bg-surface p-4"
-        :class="{
+        :class="[{
           'cursor-pointer': clickableRows,
           'border-brand-300 bg-[var(--table-row-selected-bg)]': selectable && isRowSelected(row, index)
-        }"
+        }, rowClass?.(row)]"
         @click="clickableRows && emit('rowClick', row)"
       >
         <div class="space-y-3">
@@ -250,10 +250,10 @@
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
             class="gx-tr"
-            :class="{
+            :class="[{
               'cursor-pointer': clickableRows,
               'is-selected': selectable && isRowSelected(item.row, item.index)
-            }"
+            }, rowClass?.(item.row)]"
             @click="clickableRows && emit('rowClick', item.row)"
           >
             <td v-if="selectable" :class="['h-tr px-3 text-center', selectStickyClass]"
@@ -529,6 +529,8 @@ interface Props {
    * the titled columns (kept per table instance). `false` for a table with its own column menu.
    */
   columnSettings?: boolean
+  /** Extra classes of a row (desktop row and mobile card), e.g. muted text for a row that is there to be complete. */
+  rowClass?: (row: any) => string | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -695,6 +697,21 @@ const resolveRowKey = (row: any, index: number) => resolveStableRowKey(row) ?? i
 
 // --- 列设置（AIStack DataTableColumnSettingsControl）---
 const hiddenKeys = ref<Set<string>>(new Set())
+/** A column's `defaultHidden` applies once, when the column first appears; the user's choice wins afterwards. */
+const seenColumnKeys = new Set<string>()
+watch(
+  () => props.columns.map((c) => c.key).join('\u0000'),
+  () => {
+    let next: Set<string> | null = null
+    for (const column of props.columns) {
+      if (seenColumnKeys.has(column.key)) continue
+      seenColumnKeys.add(column.key)
+      if (column.defaultHidden && column.hideable !== false) (next ??= new Set(hiddenKeys.value)).add(column.key)
+    }
+    if (next) hiddenKeys.value = next
+  },
+  { immediate: true }
+)
 /** The titled columns the settings list; the actions column (操作) always stays. */
 const settingOptions = computed(() =>
   props.columns.filter((column) => column.key !== 'actions' && column.key !== 'select' && !!column.label && column.hideable !== false)
@@ -1197,6 +1214,10 @@ tbody .sticky-col {
   font-size: var(--font-size);
   line-height: 20px;
   color: var(--color-text);
+}
+/* A row muted through `rowClass` mutes its cells too. */
+.gx-tr.text-fg-muted > .gx-td {
+  color: inherit;
 }
 .gx-tr {
   background-color: var(--surface);

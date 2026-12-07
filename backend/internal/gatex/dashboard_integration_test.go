@@ -43,6 +43,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=requests&limit=5",
 		"/admin/dashboard/models?" + rng,
 		"/admin/dashboard/usage-trend?" + rng + "&granularity=minute",
+		"/admin/dashboard/ranking?" + rng + "&dim=key",
 	}
 	for _, p := range paths {
 		require.Equal(t, 200, k.call("GET", p, k.adm, nil).Status, p)
@@ -153,6 +154,31 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	k.call("GET", "/admin/dashboard/users-ranking?"+rng+"&sort_by=cost&limit=1", k.adm, nil).into(t, &rk)
 	require.EqualValues(t, k.erin.NativeUserID, rk.Ranking[0]["user_id"], "by cost: erin spent 5")
 
+	// The ranking: every member row, zero usage included; the dashboard's model filter.
+	var rank struct {
+		Total, Active int64
+		Items         []map[string]any
+		Totals        map[string]any
+	}
+	rr := k.call("GET", "/admin/dashboard/ranking?"+rng+"&sort_by=cost", k.adm, nil)
+	require.Equal(t, 200, rr.Status, rr.raw)
+	rr.into(t, &rank)
+	require.Greater(t, rank.Total, int64(2), "members without usage are rows too")
+	require.EqualValues(t, 2, rank.Active)
+	require.EqualValues(t, k.erin.NativeUserID, rank.Items[0]["native_user_id"])
+	require.Equal(t, true, rank.Items[0]["known"])
+	require.EqualValues(t, 3, rank.Totals["requests"])
+	rr = k.call("GET", "/admin/dashboard/ranking?"+rng+"&model=m-b&usage=active", k.adm, nil)
+	rr.into(t, &rank)
+	require.Zero(t, rank.Total)
+	keyRank := k.call("GET", "/admin/dashboard/ranking?"+rng+"&dim=key&usage=active", k.adm, nil)
+	require.Equal(t, 200, keyRank.Status, keyRank.raw)
+	keyRank.into(t, &rank)
+	require.EqualValues(t, 2, rank.Total)
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+
 	bad := []string{
 		"/admin/dashboard/latency-summary",
 		"/admin/dashboard/latency-summary?start_time=2025-03-10T00:00:00Z",
@@ -171,6 +197,12 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/users-ranking?" + rng + "&limit=%2B5",
 		"/admin/dashboard/users-ranking?" + rng + "&limit=-5",
 		"/admin/dashboard/users-ranking?" + rng + "&limit=%205",
+		"/admin/dashboard/ranking",
+		"/admin/dashboard/ranking?" + rng + "&sort_by=price",
+		"/admin/dashboard/ranking?" + rng + "&dim=team",
+		"/admin/dashboard/ranking?" + rng + "&page=0",
+		"/admin/dashboard/ranking?" + rng + "&q=%00",
+		"/admin/dashboard/ranking?" + rng + "&group_id=x",
 	}
 	for _, p := range bad {
 		got := k.call("GET", p, k.adm, nil)

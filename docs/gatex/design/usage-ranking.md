@@ -163,6 +163,40 @@ Key 表：
 
 结论：远低于 15 s 的超时，暂时不采用「分两段查」的退路。用户维度带关键词时，聚合只读命中的成员。
 
+## 切片 2 实现记录（2026-12-07）
+
+后端：`usage.PlatformRanking`，接口 `GET /gatex/admin/dashboard/ranking`（`httpapi/handlers_ranking.go`），走仪表盘的 30 秒缓存。缓存键包含全部排行参数。
+
+- 列出的范围：全平台所有在册成员（任何状态，含上游管理员），所在团队未软删；再加上窗口内有用量、但不属于任何在册成员的上游用户（Key 维度则是这类 Key），这些行标 `known=false`。软删成员的用量也走这条路，显示为上游用户，所以全平台的 `unlisted` 恒为 0，`totals` 等于窗口内全部用量。
+- 筛选：`model` 按原始 `model` 列过滤，与 `UserRanking` 一致；`group_id` 按用量行的分组过滤。筛选只作用于用量；在册行即使没有匹配的用量也照常列出，未知行只在有匹配用量时出现。
+- 每行新增 `known` 字段；团队视角下恒为 `true`。
+- 用户维度并列时的 tie-break 改为按上游用户 id（native_user_id），不再用 member_id，两种维度统一。
+- 按团队排序时，没有团队的行在两个方向上都排在最后。
+
+前端：
+- `api/usageRanking.ts`：类型定义，`getPlatformRanking` 和 `getTeamRanking`。
+- 共享组件 `views/dashboard/parts/UsageRanking.vue`：
+  - 维度分段控件；
+  - 关键词搜索（防抖）、用量筛选（全部 / 有用量 / 零用量）；
+  - `GxDataTable` 服务端排序；
+  - 分页，每页 10 / 20 / 50 / 100；
+  - 零用量行用次要文字色，副标题显示「共 N 人，其中 M 人有用量」。
+- 地址栏：`rank=keys` 表示 Key 维度，`sort_by` 和 `sort_order` 记录排序，旧名 `tokens`、`ttft` 仍然认。组件只在用户改动时写地址栏，挂载时不写，避免和页面自己的写入互相覆盖。页面重写地址时会保留这三个参数。
+- `GxDataTable` 新增两个属性：
+  - `Column.defaultHidden`：列第一次出现时默认隐藏，之后以用户在「列设置」里的选择为准；
+  - `rowClass`：设置整行样式，行被设为次要色时，单元格也跟着变色。
+- `PlatformDashboardBody` 改用 `UsageRanking`，不再逐行查询成员信息。删掉了 `UserRanking.vue`、`getUsersRanking` 和相关类型。后端的旧接口 `users-ranking` 保留一个版本。
+- 跳转：点成员打开 `/platform/dashboard/users/:native_user_id`；点 Key 打开同一页面，带 `?key=`。
+- mock：`api/mock/rankingData.ts` 是通用排行引擎；`dashboardData.ts` 新增全平台排行路由；`teamData.ts` 的 `rankDirectory` 提供在册成员和 Key 的名录。
+
+验证：
+- 后端：`TestPlatformRanking`（服务层）和 `TestPlatformDashboardOverHTTP`（权限、筛选、缓存命中）都通过。
+- 前端：`pnpm typecheck` 和 eslint 都通过。全平台仪表盘的 63 项测试通过，其中排行有 8 项新测试；`GxDataTable` 的单元测试也通过。
+- 全量前端测试：2475 项中有 5 项失败。
+  - `OpsView` 的 3 项：在 main（d77a2077c）上同样失败，是原来就有的问题。
+  - `ProvidersView` 的 2 项：单独重跑时通过。
+- 用 mock 后端在浏览器里看过两种维度的显示效果。
+
 ## 交接（2026-12-07 14:10，从 newapi 会话转过来）
 
 ### 当前状态

@@ -26,7 +26,7 @@ const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').t
 const chartTitle = (box: string, label: string) => $$(`[data-test=${box}] [data-test=chart-hover]`).find((e) => e.getAttribute('title')!.startsWith(label))?.getAttribute('title') ?? ''
 
 const ready = async () => {
-  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=dash-users-table], [data-test=dash-users-empty]'))
+  await waitFor(() => !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy') && !!$('[data-test=usage-ranking]') && $('[data-test=usage-ranking]')!.getAttribute('data-state') !== 'loading')
   await flushPromises()
 }
 async function mount(url: string, zone: string | null = SERVER) {
@@ -52,7 +52,7 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
   it('the public settings name the zone; every dashboard read asks in it, and the window is the typed wall time of that zone', async () => {
     expect(offsetAt(Date.now(), SERVER)).not.toBe(offsetAt(Date.now(), browserZone()))
     await mount(DAY)
-    for (const c of [...gx('models'), ...gx('latency-summary'), ...gx('latency-trend'), ...gx('users-ranking'), ...up('trend')]) expect(c.params.timezone, c.url).toBe(SERVER)
+    for (const c of [...gx('models'), ...gx('latency-summary'), ...gx('latency-trend'), ...gx('ranking'), ...up('trend')]) expect(c.params.timezone, c.url).toBe(SERVER)
     expect(gx('models')[0].params).toMatchObject({ start_time: '2026-11-20T00:00', end_time: '2026-11-21T00:00' })
     // as sent: RFC 3339 with the server zone's offset (a half or three quarters past)
     expect(gxRaw('models')[0].params.start_time).toMatch(/^2026-11-20T00:00:00\+05:(30|45)$/)
@@ -77,7 +77,8 @@ describe('the dashboard works in the server\'s zone, whatever the browser\'s', (
   it('the totals are the window\'s: 15 requests in the server\'s day, the same as the model split, the cards and the ranking', async () => {
     await mount(DAY)
     expect(text('[data-test=dash-requests]')).toBe('15')
-    const rank = $$('[data-test=dash-user-row] td:nth-child(3)').map((e) => Number(e.textContent!.replace(/,/g, '')))
+    const col = $$('[data-test=usage-ranking] thead th').findIndex((h) => h.textContent!.trim() === '请求数')
+    const rank = $$('[data-test=usage-ranking] tbody tr.gx-tr').map((r) => Number(r.children[col]!.textContent!.replace(/,/g, '')))
     expect(rank.reduce((s, n) => s + n, 0)).toBe(15)
   })
 

@@ -1,0 +1,259 @@
+<template>
+  <section class="gx-card min-w-0 p-4" data-test="usage-ranking" :data-state="loading ? 'loading' : error ? 'error' : 'ready'">
+    <CardHeader :title="t('ranking.title')" :subtitle="summary">
+      <template #action>
+        <Segmented :model-value="dim" :options="dimOptions" :label="t('ranking.dim')" data-test="ranking-dim" @update:model-value="setDim" />
+      </template>
+    </CardHeader>
+    <div class="mb-3 flex flex-wrap items-center gap-2">
+      <div class="w-64 max-w-full">
+        <GxSearchInput v-model="keyword" :placeholder="dim === 'key' ? t('ranking.searchKey') : t('ranking.searchUser')" data-test="ranking-search" @search="onSearch" />
+      </div>
+      <Segmented :model-value="usage" :options="usageOptions" :label="t('ranking.usage')" size="sm" data-test="ranking-usage" @update:model-value="setUsage" />
+    </div>
+    <PanelError v-if="error && !data" :message="error" data-test="ranking-error" @retry="read" />
+    <template v-else>
+      <div :class="loading && data ? 'opacity-60' : ''" :aria-busy="loading">
+        <GxDataTable
+          :key="dim"
+          :columns="columns"
+          :data="data?.items ?? []"
+          :loading="loading && !data"
+          :row-key="rowKey"
+          :row-class="rowClass"
+          server-side-sort
+          :default-sort-key="sortBy"
+          :default-sort-order="sortOrder"
+          dense
+          data-test="ranking-table"
+          @sort="onSort"
+        >
+          <template #empty>
+            <GxEmpty class="h-[120px]" data-test="ranking-empty">{{ t('ranking.empty') }}</GxEmpty>
+          </template>
+          <template #cell-rank="{ row }"><span class="tabular-nums">{{ row.rank }}</span></template>
+          <template #cell-member="{ row }">
+            <span class="flex min-w-0 items-center gap-2">
+              <button type="button" class="min-w-0 max-w-[220px] truncate text-left gx-link" :class="dim === 'user' && 'font-medium'" :title="row.email" data-test="ranking-open-user" @click="emit('open', row, 'user')">{{ nameOf(row) }}</button>
+              <GxTag v-if="!row.known" tone="neutral" data-test="ranking-unknown">{{ t('usage.upstreamUser') }}</GxTag>
+            </span>
+          </template>
+          <template #cell-key="{ row }">
+            <span class="flex min-w-0 items-center gap-2">
+              <button type="button" class="min-w-0 max-w-[180px] truncate text-left font-medium gx-link" :title="decodeEntities(row.key_name ?? '')" data-test="ranking-open-key" @click="emit('open', row, 'key')">{{ decodeEntities(row.key_name ?? '') }}</button>
+              <code v-if="row.masked_key" class="shrink-0 font-mono text-caption text-fg-muted">{{ row.masked_key }}</code>
+              <GxTag v-if="row.key_deleted" tone="neutral" data-test="ranking-deleted">{{ t('ranking.deleted') }}</GxTag>
+            </span>
+          </template>
+          <template #cell-team="{ row }"><code v-if="row.team_code" class="font-mono" :title="row.team_name">{{ row.team_code }}</code><span v-else class="text-fg-muted">{{ DASH }}</span></template>
+          <template #cell-group="{ row }"><span v-if="row.group_name">{{ row.group_name }}</span><span v-else class="text-fg-muted">{{ t('ranking.noGroup') }}</span></template>
+          <template #cell-key_status="{ row }"><GxStatusBadge v-if="row.key_status" :status="badgeStatus(row.key_status)" :label="t(`keys.status.${row.key_status}`)" /></template>
+          <template #cell-requests="{ row }"><span class="tabular-nums">{{ formatNumber(row.requests) }}</span></template>
+          <template #cell-input_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.input_tokens)">{{ formatCompact(row.input_tokens) }}</span></template>
+          <template #cell-output_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.output_tokens)">{{ formatCompact(row.output_tokens) }}</span></template>
+          <template #cell-total_tokens="{ row }"><span class="tabular-nums" :title="formatNumber(row.total_tokens)" data-test="ranking-total">{{ formatCompact(row.total_tokens) }}</span></template>
+          <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
+          <template #cell-cache_hit_rate="{ row }"><span class="tabular-nums">{{ row.cache_hit_rate === null ? DASH : formatHitRate(row.cache_hit_rate * 100) }}</span></template>
+          <template #cell-last_used_at="{ row }"><span class="tabular-nums">{{ row.last_used_at ? formatDateTime(row.last_used_at) : DASH }}</span></template>
+          <template #cell-key_created_at="{ row }"><span class="tabular-nums">{{ formatDay(row.key_created_at) || DASH }}</span></template>
+          <template #cell-ttft_p50="{ row }"><span class="tabular-nums">{{ msText(row.latency.ttft_p50_ms) }}</span></template>
+          <template #cell-ttft_p90="{ row }"><span class="tabular-nums">{{ msText(row.latency.ttft_p90_ms) }}</span></template>
+          <template #cell-tpot_p50="{ row }"><span class="tabular-nums">{{ msText(row.latency.tpot_p50_ms) }}</span></template>
+        </GxDataTable>
+      </div>
+      <GxPagination
+        v-if="(data?.total ?? 0) > PAGE_SIZES[0]"
+        class="mt-3"
+        :total="data?.total ?? 0"
+        :page="page"
+        :page-size="pageSize"
+        :page-size-options="PAGE_SIZES"
+        :disabled="loading"
+        data-test="ranking-pagination"
+        @update:page="setPage"
+        @update:page-size="setPageSize"
+      />
+    </template>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
+import { RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS, type RankDim, type RankingItem, type RankingQuery, type RankOrder, type RankSortBy, type RankUsage, type UsageRanking } from '@/api/usageRanking'
+import { GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBadge, GxTag } from '@/components/base'
+import type { Column } from '@/components/base/types'
+import { CardHeader, decodeEntities, formatCompact, formatDateTime, formatDay, formatHitRate, formatMoney, formatNumber, Segmented } from '@/components/house'
+import { DASH, msText } from '../dashboardMetrics'
+import PanelError from '../PanelError.vue'
+
+/**
+ * 用量排行 (docs/gatex/design/usage-ranking.md), shared by the platform and the team dashboards: every member row, or
+ * every API key of one, of the window, zero usage included, sorted by the server on any column in both directions and
+ * paged. The dimension and the order live in the address (`rank`, `sort_by`, `sort_order`; the old `sort_by=tokens|ttft`
+ * still reads); the search, the usage filter and the page do not. `load` reads one page; a new `reloadKey` (the parent's
+ * window and filters) reads page 1 again.
+ */
+const props = withDefaults(defineProps<{ load: (q: RankingQuery, signal: AbortSignal) => Promise<UsageRanking>; reloadKey: string; showTeam?: boolean }>(), { showTeam: true })
+/** `open`: a member's name (`user`) or a key's name (`key`) was picked. */
+const emit = defineEmits<{ (e: 'open', row: RankingItem, target: 'user' | 'key'): void }>()
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+
+const PAGE_SIZES = [10, 20, 50, 100]
+const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? '')).trim()
+
+const dim = ref<RankDim>(first(route.query.rank) === 'keys' ? 'key' : 'user')
+const validSort = (s: string, d: RankDim): RankSortBy | null => {
+  const name = (RANK_SORT_ALIAS[s] ?? s) as RankSortBy
+  return RANK_SORT_KEYS.includes(name) || (d === 'key' && RANK_KEY_SORT_KEYS.includes(name)) ? name : null
+}
+const sortBy = ref<RankSortBy>(validSort(first(route.query.sort_by), dim.value) ?? 'total_tokens')
+const sortOrder = ref<RankOrder>(first(route.query.sort_order) === 'asc' ? 'asc' : 'desc')
+const usage = ref<RankUsage>('all')
+const keyword = ref('')
+const search = ref('')
+const page = ref(1)
+const pageSize = ref(PAGE_SIZES[0])
+
+// Written on a change only: the page writes its own parameters as it opens, and two writers at once would race.
+watch([dim, sortBy, sortOrder], () => {
+  const next: Record<string, unknown> = { ...route.query, rank: dim.value === 'key' ? 'keys' : 'users', sort_by: sortBy.value, sort_order: sortOrder.value }
+  if (dim.value === 'user') delete next.rank
+  if (sortBy.value === 'total_tokens' && sortOrder.value === 'desc') {
+    delete next.sort_by
+    delete next.sort_order
+  }
+  void router.replace({ query: next as Record<string, string> })
+})
+
+const data = ref<UsageRanking | null>(null)
+const loading = ref(false)
+const error = ref('')
+let controller: AbortController | null = null
+
+async function read(): Promise<void> {
+  controller?.abort()
+  const c = new AbortController()
+  controller = c
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await props.load(
+      { dim: dim.value, q: search.value || undefined, usage: usage.value === 'all' ? undefined : usage.value, sort_by: sortBy.value, sort_order: sortOrder.value, page: page.value, page_size: pageSize.value },
+      c.signal
+    )
+    if (c.signal.aborted) return
+    data.value = res
+  } catch {
+    if (c.signal.aborted) return
+    error.value = t('house.list.loadFailed')
+    data.value = null
+  } finally {
+    if (controller === c) loading.value = false
+  }
+}
+/** Reads page 1 again (a new window, filter, order or dimension). */
+function restart(): void {
+  page.value = 1
+  void read()
+}
+watch(() => props.reloadKey, restart, { immediate: true })
+onBeforeUnmount(() => controller?.abort())
+defineExpose({ reload: read })
+
+function setDim(d: RankDim): void {
+  if (d === dim.value) return
+  // A key-only order has no meaning for people.
+  if (!validSort(sortBy.value, d)) {
+    sortBy.value = 'total_tokens'
+    sortOrder.value = 'desc'
+  }
+  dim.value = d
+  data.value = null
+  restart()
+}
+function setUsage(u: RankUsage): void {
+  usage.value = u
+  restart()
+}
+function onSearch(v: string): void {
+  if (v.trim() === search.value) return
+  search.value = v.trim()
+  restart()
+}
+function onSort(key: string, order: 'asc' | 'desc'): void {
+  sortBy.value = key as RankSortBy
+  sortOrder.value = order
+  restart()
+}
+function setPage(p: number): void {
+  page.value = p
+  void read()
+}
+function setPageSize(s: number): void {
+  pageSize.value = s
+  restart()
+}
+
+const summary = computed(() => {
+  if (!data.value) return ''
+  const n = { total: formatNumber(data.value.total), active: formatNumber(data.value.active) }
+  return dim.value === 'key' ? t('ranking.summaryKey', n) : t('ranking.summaryUser', n)
+})
+const dimOptions = computed<Array<{ value: RankDim; label: string }>>(() => [
+  { value: 'user', label: t('ranking.byUser') },
+  { value: 'key', label: t('ranking.byKey') }
+])
+const usageOptions = computed<Array<{ value: RankUsage; label: string }>>(() => [
+  { value: 'all', label: t('ranking.usageAll') },
+  { value: 'active', label: t('ranking.usageActive') },
+  { value: 'idle', label: t('ranking.usageIdle') }
+])
+
+const col = (key: string, label: string, more: Partial<Column> = {}): Column => ({ key, label, sortable: true, class: 'text-right', ...more })
+const columns = computed<Column[]>(() => {
+  const team = props.showTeam ? [col('team', t('ranking.col.team'), { class: '' })] : []
+  const usageCols = [
+    col('requests', t('ranking.col.requests')),
+    col('input_tokens', t('ranking.col.input')),
+    col('output_tokens', t('ranking.col.output')),
+    col('total_tokens', t('ranking.col.total')),
+    col('cost', t('ranking.col.cost')),
+    col('last_used_at', t('ranking.col.lastUsed'))
+  ]
+  if (dim.value === 'key') {
+    return [
+      { key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 },
+      col('key', t('ranking.col.key'), { class: '', hideable: false }),
+      col('member', t('ranking.col.owner'), { class: '' }),
+      ...team,
+      col('group', t('ranking.col.group'), { class: '' }),
+      col('key_status', t('ranking.col.status'), { class: '' }),
+      ...usageCols,
+      col('ttft_p50', t('ranking.col.ttftP50'), { defaultHidden: true }),
+      col('ttft_p90', t('ranking.col.ttftP90'), { defaultHidden: true }),
+      col('key_created_at', t('ranking.col.createdAt'), { defaultHidden: true })
+    ]
+  }
+  return [
+    { key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 },
+    col('member', t('ranking.col.member'), { class: '', hideable: false }),
+    ...team,
+    ...usageCols,
+    col('ttft_p90', t('ranking.col.ttftP90')),
+    col('cache_hit_rate', t('ranking.col.hitRate'), { defaultHidden: true }),
+    col('ttft_p50', t('ranking.col.ttftP50'), { defaultHidden: true }),
+    col('tpot_p50', t('ranking.col.tpotP50'), { defaultHidden: true })
+  ]
+})
+
+/** In dim key the `member` column (the sort key the server knows) is the key's owner. */
+const rowKey = (r: RankingItem): string => (dim.value === 'key' ? `k${r.key_id}` : `u${r.native_user_id}`)
+const rowClass = (r: RankingItem): string | undefined => (r.requests === 0 ? 'text-fg-muted' : undefined)
+const nameOf = (r: RankingItem): string => r.display_name || r.email || `#${r.native_user_id}`
+const BADGE: Record<string, string> = { active: 'active', inactive: 'inactive', quota_exhausted: 'warning', expired: 'error' }
+const badgeStatus = (s: string): string => BADGE[s] ?? 'inactive'
+</script>

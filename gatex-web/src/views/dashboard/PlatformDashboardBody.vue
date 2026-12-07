@@ -25,7 +25,7 @@
       </div>
     </OpsPanels>
 
-    <UserRanking :state="ranking" :sort="sort" :unresolved="unresolved" :page="rankPage" :page-size="RANK_PAGE" :total="rankTotal" @update:sort="(s) => (sort = s)" @update:page="(p) => ((rankPage = p), loadRanking())" @retry="loadRanking" @open="openUser" />
+    <UsageRanking :load="loadRanking" :reload-key="rankKey" @open="openRanked" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>
@@ -36,12 +36,11 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { getPlatformStats, type PlatformModelStat, type PlatformStats, type PlatformTrendPoint } from '@/api/adminDashboard'
-import type { ResolvedNativeUser } from '@/api/admin'
-import { getActiveMembers, getLatencySummary, getLatencyTrend, getUsersRanking, type ActiveMembers, type LatencySummary, type LatencyTrend, type RankBy } from '@/api/dashboardAdmin'
+import { getActiveMembers, getLatencySummary, getLatencyTrend, type ActiveMembers, type LatencySummary, type LatencyTrend } from '@/api/dashboardAdmin'
+import { getPlatformRanking, type RankingItem, type RankingQuery } from '@/api/usageRanking'
 import { Page } from '@/components/house'
-import { createNativeResolver } from '@/composables/nativeUsers'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
-import { sumModels, trendRows, type RankedRow, type TokenTotals, type TrendRow } from './dashboardMetrics'
+import { sumModels, trendRows, type TokenTotals, type TrendRow } from './dashboardMetrics'
 import { bucketKeys, drillRangeQuery, fitGranularity, gatexWindow, granularityFromQuery, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
@@ -56,7 +55,7 @@ import SystemMetrics from './parts/SystemMetrics.vue'
 import TokenTrend from './parts/TokenTrend.vue'
 import TokenTtftTrend from './parts/TokenTtftTrend.vue'
 import TtftPrefillTrend from './parts/TtftPrefillTrend.vue'
-import UserRanking from './parts/UserRanking.vue'
+import UsageRanking from './parts/UsageRanking.vue'
 
 /**
  * 仪表盘 · 全平台 (platform administrator), after AIStack's admin dashboard. The window (to the minute, in the
@@ -73,13 +72,13 @@ const range = ref<DashRange>(rangeFromQuery(route.query))
 // The address's granularity where the window allows it; else the window's default (`defaultGranularity`).
 const granularity = ref<Granularity>(granularityFromQuery(route.query.granularity, range.value))
 const model = ref(first(route.query.model))
-// `sort_by` as AIStack names it; the old `sort` is still read.
-const wantedSort = first(route.query.sort_by) || first(route.query.sort)
-const sort = ref<RankBy>(wantedSort === 'tokens' || wantedSort === 'cost' || wantedSort === 'ttft' ? wantedSort : 'requests')
+/** The ranking's own address parameters (UsageRanking writes them); the page keeps them when it rewrites its own. */
+const RANK_QUERY = ['rank', 'sort_by', 'sort_order'] as const
+const rankQuery = (): Record<string, string> => Object.fromEntries(RANK_QUERY.filter((k) => first(route.query[k])).map((k) => [k, first(route.query[k])]))
 
 watch(
-  [range, granularity, model, sort],
-  () => void router.replace({ query: { ...rangeQuery(range.value), granularity: granularity.value, ...(model.value ? { model: model.value } : {}), ...(sort.value === 'requests' ? {} : { sort_by: sort.value }) } }),
+  [range, granularity, model],
+  () => void router.replace({ query: { ...rangeQuery(range.value), granularity: granularity.value, ...(model.value ? { model: model.value } : {}), ...rankQuery() } }),
   { immediate: true }
 )
 
@@ -95,12 +94,11 @@ const trend = reactive(loaded<PlatformTrendPoint[]>())
 const summary = reactive(loaded<LatencySummary>())
 const latTrend = reactive(loaded<LatencyTrend>())
 const models = reactive(loaded<PlatformModelStat[]>())
-const ranking = reactive(loaded<RankedRow[]>())
-const unresolved = ref(false)
 /** Bumped to make the ops panels (which read on their own) read again with a fixed window. */
 const opsToken = ref(0)
-const resolver = createNativeResolver()
-const panels = (): Array<Loaded<unknown>> => [stats, active, trend, summary, latTrend, models, ranking]
+/** Bumped by a refresh to make the ranking (which reads on its own) read again. */
+const rankToken = ref(0)
+const panels = (): Array<Loaded<unknown>> => [stats, active, trend, summary, latTrend, models]
 const busy = computed(() => panels().some((p) => p.loading))
 const failed = (): string => t('house.list.loadFailed')
 
@@ -135,36 +133,15 @@ const loadLatTrend = () => runPanel(latTrend, (s) => getLatencyTrend({ ...gatexW
 /** The split of every model: the window's figures, the distribution and the candidates of the model filter. */
 const loadModels = () => runPanel(models, (s) => readModels(range.value, {}, s), failed(), { cache: modelsCache, key: windowKey(range.value) })
 const loadPrevModels = () => runPanel(prevModels, (s) => readModels(prevWindow.value, {}, s), failed(), { cache: modelsCache, key: windowKey(prevWindow.value) })
-/** 用户用量 pages through every user of the window, RANK_PAGE at a time; a new window, model or order starts at page 1. */
-const RANK_PAGE = 10
-const rankPage = ref(1)
-const rankTotal = ref(0)
-const loadRanking = () =>
-  runPanel(
-    ranking,
-    async (s) => {
-      const res = await getUsersRanking({ ...gatexWindow(range.value), ...scope(), sort_by: sort.value, limit: RANK_PAGE, offset: (rankPage.value - 1) * RANK_PAGE }, s)
-      rankTotal.value = res.total_users ?? res.ranking.length
-      let people = new Map<number, ResolvedNativeUser | null>()
-      unresolved.value = false
-      try {
-        people = await resolver.resolve(res.ranking.map((r) => r.user_id), s)
-      } catch (e) {
-        if (s.aborted) throw e
-        unresolved.value = res.ranking.length > 0
-      }
-      return res.ranking.map((r) => ({ ...r, who: people.get(r.user_id) ?? null }))
-    },
-    failed()
-  )
+/** 用量排行 reads on its own (UsageRanking); the window and the model narrow it, and a change of either reads page 1 again. */
+const loadRanking = (q: RankingQuery, s: AbortSignal) => getPlatformRanking({ ...gatexWindow(range.value), ...scope(), ...q }, s)
+const rankKey = computed(() => `${windowKey(range.value)}|${model.value}|${rankToken.value}`)
 /** Everything that follows the window (the cards of the system are "now" and do not). */
 function loadWindow(): void {
-  rankPage.value = 1
   void loadTrend()
   void loadSummary()
   void loadLatTrend()
   void loadModels()
-  void loadRanking()
   void loadPrevModels()
   void loadPrevSummary()
 }
@@ -178,17 +155,11 @@ watch([range, granularity, model], ([r, g, m], [pr, pg, pm]) => {
     void loadTrend()
     void loadLatTrend()
   }
-  // The model narrows the summary and the ranking too; the model split is of every model.
+  // The model narrows the summary (and the ranking, through rankKey); the model split is of every model.
   if (m !== pm) {
     void loadSummary()
-    rankPage.value = 1
-    void loadRanking()
     void loadPrevSummary()
   }
-})
-watch(sort, () => {
-  rankPage.value = 1
-  void loadRanking()
 })
 onBeforeUnmount(() => [...panels(), prevModels, prevSummary].forEach((p) => (p as Loaded<unknown>).controller?.abort()))
 
@@ -211,6 +182,8 @@ function refresh(): void {
   clearExcept(summaryCache, summaryKey(prevWindow.value))
   void loadStats()
   void loadActive()
+  // (a rolling window moved within the same minute keeps its key: the ranking is asked again either way)
+  rankToken.value++
   const next = refreshedRange(range.value)
   // (through the path of any change of window: a window that grew past 7 days is read by day)
   if (next !== range.value) onRange(next)
@@ -241,5 +214,7 @@ const modelNames = computed(() => (models.data ?? []).map((m) => m.model))
 /** A drill-down is asked for the window the page is on: the rolling one stays rolling (`range=24h`), a fixed one is named. */
 const drillQuery = () => ({ ...drillRangeQuery(range.value), granularity: granularity.value })
 const openModel = (m: string): void => void router.push({ path: '/platform/dashboard/models', query: { ...drillQuery(), model: m } })
-const openUser = (id: number): void => void router.push({ path: `/platform/dashboard/users/${id}`, query: drillQuery() })
+/** A ranked member (or upstream user) opens their page; a ranked key opens it narrowed to that key. */
+const openRanked = (r: RankingItem, target: 'user' | 'key'): void =>
+  void router.push({ path: `/platform/dashboard/users/${r.native_user_id}`, query: { ...drillQuery(), ...(target === 'key' && r.key_id ? { key: String(r.key_id) } : {}) } })
 </script>

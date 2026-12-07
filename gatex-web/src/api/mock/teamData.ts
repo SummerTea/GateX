@@ -9,6 +9,7 @@
  *    both with a `failed[]` report.
  */
 import { GROUPS, keysOf, lockedKeys } from './userData'
+import { maskKey, type MockRankDirectory } from './rankingData'
 // Circular with rateData.ts (which reads members from here); both only call each other inside route handlers.
 import { mockRatePolicyOf } from './rateData'
 import { people, teams as seedTeams } from './seed'
@@ -161,6 +162,32 @@ const liveTeams = () => teams.filter((t) => !t.deleted)
 const inScope = (scope: string, path: string) => path.startsWith(scope)
 const person = (id: number) => persons.find((p) => p.id === id)!
 const memberById = (id: number) => members.find((m) => m.id === id)
+
+/** Who the platform ranking lists: every live member row (live team, not purged), any status, with its keys. */
+export function rankDirectory(): MockRankDirectory {
+  const live = members.filter((m) => !m.purged && team(m.team_id))
+  return {
+    members: live.map((m) => {
+      const t = team(m.team_id)!
+      const p = person(m.gatex_user_id)
+      return { member_id: m.id, native_user_id: m.native_user_id, gatex_user_id: m.gatex_user_id, email: p.email, display_name: p.display_name, member_status: m.status, team_id: t.id, team_code: t.code, team_name: t.name }
+    }),
+    keys: live.flatMap((m) =>
+      keysOf(m.id).map((k) => ({
+        key_id: k.id,
+        user: m.native_user_id,
+        key_name: k.name,
+        masked_key: maskKey(k.key),
+        key_status: k.status,
+        key_deleted: false,
+        group_id: k.group_id ?? undefined,
+        group_name: GROUPS.find((g) => g.id === k.group_id)?.name ?? '',
+        key_created_at: k.created_at,
+        last_used_at: k.last_used_at
+      }))
+    )
+  }
+}
 
 /** Every membership of a person in live teams (any status), by team path: GET /gatex/admin/users/:id/memberships. */
 export const mockMembershipsOf = (personId: number): MemberView[] =>

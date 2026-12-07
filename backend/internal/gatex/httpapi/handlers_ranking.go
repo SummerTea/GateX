@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"strings"
@@ -45,6 +46,29 @@ func rankingQuery(c *gin.Context) (usage.RankingQuery, bool) {
 		q.PageSize = int(min(v, usage.MaxRankPageSize))
 	}
 	return q, true
+}
+
+// dashboardRanking is GET /admin/dashboard/ranking: the platform ranking, with
+// the dashboard's window (start_time, end_time, timezone), its model and group
+// filters (user_id and api_key_id mean nothing for a ranking and are ignored)
+// and its 30 s cache.
+func (a *API) dashboardRanking(c *gin.Context) {
+	start, end, loc, ok := dashboardRange(c)
+	if !ok {
+		return
+	}
+	f, ok := dashboardFilter(c)
+	if !ok {
+		return
+	}
+	f.UserID, f.APIKeyID = 0, 0
+	q, ok := rankingQuery(c)
+	if !ok {
+		return
+	}
+	a.dashboardServe(c, dashboardKey("rank", start, end, loc, f, q.Dim, q.Q, q.Usage, q.SortBy, q.SortOrder, q.Page, q.PageSize), func(ctx context.Context) (any, error) {
+		return a.d.Usage.PlatformRanking(ctx, start, end, f, q)
+	})
 }
 
 // teamRanking is GET /teams/:id/usage/ranking.

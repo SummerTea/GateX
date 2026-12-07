@@ -91,6 +91,49 @@ describe('GxDataTable select column', () => {
   })
 })
 
+describe('GxDataTable defaultHidden and rowClass', () => {
+  const heads = () => $$('thead th').map((h) => h.textContent!.trim())
+  it('a defaultHidden column starts hidden, is listed in 列设置 unchecked, and shows when checked', async () => {
+    const w = mountReal(GxDataTable, {
+      props: { columns: [{ key: 'name', label: '名称' }, { key: 'extra', label: '更多', defaultHidden: true }], data: [{ id: 1, name: 'a', extra: 'x' }], rowKey: 'id' }
+    })
+    await flush()
+    expect(heads()).toEqual(['名称'])
+    $('[data-test=column-settings] button, button[data-test=column-settings]')!.click()
+    await flush()
+    const box = $$('[data-test=column-settings-panel] label').find((l) => l.textContent!.trim() === '更多')!.querySelector('input')!
+    expect(box.checked).toBe(false)
+    box.click()
+    await flush()
+    expect(heads()).toEqual(['名称', '更多'])
+    w.unmount()
+  })
+
+  it('the default applies once per column: the user\'s choice survives new columns, and a column that comes later starts hidden', async () => {
+    const w = mountReal(GxDataTable, {
+      props: { columns: [{ key: 'name', label: '名称' }, { key: 'extra', label: '更多', defaultHidden: true }], data: [{ id: 1, name: 'a' }], rowKey: 'id' }
+    })
+    await flush()
+    $('[data-test=column-settings] button, button[data-test=column-settings]')!.click()
+    await flush()
+    $$('[data-test=column-settings-panel] label').find((l) => l.textContent!.trim() === '更多')!.querySelector('input')!.click()
+    await flush()
+    await w.setProps({ columns: [{ key: 'name', label: '名称' }, { key: 'extra', label: '更多', defaultHidden: true }, { key: 'late', label: '后来', defaultHidden: true }] })
+    await flush()
+    expect(heads()).toEqual(['名称', '更多'])
+    w.unmount()
+  })
+
+  it('rowClass adds its classes to the row', async () => {
+    const w = mountReal(GxDataTable, {
+      props: { columns: [{ key: 'name', label: '名称' }], data: [{ id: 1, name: 'a' }, { id: 2, name: 'b' }], rowKey: 'id', rowClass: (r: { id: number }) => (r.id === 2 ? 'text-fg-muted' : undefined) }
+    })
+    await flush()
+    expect($$('tbody tr.gx-tr').map((r) => r.classList.contains('text-fg-muted'))).toEqual([false, true])
+    w.unmount()
+  })
+})
+
 describe('GxDataTable column settings and actions column (AIStack DataTable)', () => {
   const columns = [
     { key: 'name', label: '名称' },

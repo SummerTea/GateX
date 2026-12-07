@@ -15,4 +15,6 @@ export interface Column {
   width?: number | null
   /** `false` keeps the column out of the 列设置 popover (always shown). The actions column is never listed. */
   hideable?: boolean
+  /** Hidden until shown in 列设置 (a column that is there for those who look for it). */
+  defaultHidden?: boolean
 }

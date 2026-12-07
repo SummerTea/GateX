@@ -463,6 +463,94 @@ func TestRankingTotalsMatchTeamUsage(t *testing.T) {
 	require.EqualValues(t, 18000, gone.Unlisted.TotalTokens)
 }
 
+// TestPlatformRanking: every live member row of the platform (upstream admins
+// included) plus the upstream users with usage that no live member row owns
+// (known=false), narrowed by model and group; the totals are every usage row of
+// the window.
+func TestPlatformRanking(t *testing.T) {
+	f := newRankFixture(t)
+	ctx := context.Background()
+	svc := f.e.svc
+	_, err := f.e.db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, f.heavy.NativeUserID)
+	require.NoError(t, err)
+	var purgedEmail string
+	require.NoError(t, f.e.db.QueryRow(`SELECT email FROM users WHERE id = $1`, f.purged.NativeUserID).Scan(&purgedEmail))
+
+	r, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"other@x.co", "heavy@x.co", "light@x.co", "gone@x.co", purgedEmail, "idle@x.co"}, emails(r))
+	require.EqualValues(t, 6, r.Total)
+	require.EqualValues(t, 5, r.Active)
+	purged := r.Items[4]
+	require.False(t, purged.Known)
+	require.Equal(t, f.purged.NativeUserID, purged.NativeUserID)
+	require.Zero(t, purged.MemberID)
+	require.Empty(t, purged.TeamCode)
+	require.EqualValues(t, 7, purged.TotalTokens)
+	for _, it := range r.Items {
+		if it.Email != purgedEmail {
+			require.True(t, it.Known, it.Email)
+			require.NotZero(t, it.MemberID, it.Email)
+		}
+	}
+	require.Equal(t, "beta", r.Items[0].TeamCode)
+	require.Equal(t, usage.RankingTotals{}, r.Unlisted)
+
+	// The totals are every usage row of the window.
+	var want usage.RankingTotals
+	require.NoError(t, f.e.db.QueryRow(`SELECT COUNT(*), SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens),
+  COALESCE(SUM(actual_cost) FILTER (WHERE actual_cost > 0), 0) FROM usage_logs WHERE created_at >= $1 AND created_at < $2`, t0, t2).
+		Scan(&want.Requests, &want.TotalTokens, &want.Cost))
+	require.Equal(t, want.Requests, r.Totals.Requests)
+	require.Equal(t, want.TotalTokens, r.Totals.TotalTokens)
+	require.InDelta(t, want.Cost, r.Totals.Cost, 1e-9)
+
+	keys, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{Dim: usage.RankDimKey})
+	require.NoError(t, err)
+	require.Equal(t, []string{"elsewhere", "prod", "batch", "laptop", "old", "older", "unused"}, keyNames(keys))
+	require.False(t, keys.Items[5].Known)
+	require.Equal(t, purgedEmail, keys.Items[5].Email)
+	require.Equal(t, "sk-p****wxyz", keys.Items[5].MaskedKey)
+	require.Equal(t, r.Totals, keys.Totals)
+
+	// Search reaches the unknown rows by the upstream address.
+	s, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{Q: "native.test"})
+	require.NoError(t, err)
+	require.Equal(t, []string{purgedEmail}, emails(s))
+	// Team: the unknown rows last both ways.
+	for _, dir := range []string{"asc", "desc"} {
+		byTeam, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{SortBy: "team", SortOrder: dir})
+		require.NoError(t, err)
+		require.Equal(t, purgedEmail, byTeam.Items[5].Email, dir)
+	}
+
+	// The model filter narrows the usage: every member row stays (with zero),
+	// an unknown user only while it has matching usage.
+	f.e.use(f.idle.NativeUserID, f.idleK, [4]int{10, 5, 0, 0}, 0.1, 0, t1)
+	_, err = f.e.db.Exec(`UPDATE usage_logs SET model = 'x' WHERE api_key_id = $1 AND created_at = $2`, f.idleK, t1)
+	require.NoError(t, err)
+	m, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{Model: "x"}, usage.RankingQuery{})
+	require.NoError(t, err)
+	require.Equal(t, "idle@x.co", m.Items[0].Email)
+	require.EqualValues(t, 15, m.Items[0].TotalTokens)
+	require.EqualValues(t, 5, m.Total)
+	require.EqualValues(t, 1, m.Active)
+	require.NotContains(t, emails(m), purgedEmail)
+	require.EqualValues(t, 15, m.Totals.TotalTokens)
+
+	// Group filter.
+	var grp int64
+	require.NoError(t, f.e.db.QueryRow(`INSERT INTO groups (name) VALUES ('g-main') RETURNING id`).Scan(&grp))
+	_, err = f.e.db.Exec(`UPDATE usage_logs SET group_id = $1 WHERE api_key_id = $2`, grp, f.lightK1)
+	require.NoError(t, err)
+	g, err := svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{GroupID: grp}, usage.RankingQuery{Usage: usage.RankUsageActive})
+	require.NoError(t, err)
+	require.Equal(t, []string{"light@x.co"}, emails(g))
+
+	_, err = svc.PlatformRanking(ctx, t0, t2, usage.DashboardFilter{}, usage.RankingQuery{SortBy: "bogus"})
+	require.ErrorIs(t, err, usage.ErrInvalidRanking)
+}
+
 // TestMeasureRanking is a measurement, not a regression test: it runs only with
 // GATEX_MEASURE=1. TestMeasureLargeSubtree's shape (5,000 member rows, 400 usage
 // rows each over 100 days, 1M rows of 5,000 other users), but every member row

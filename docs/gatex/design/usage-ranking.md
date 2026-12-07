@@ -1,0 +1,192 @@
+# 用量排行（用户 / API Key）
+
+2026-12-07 设计。设计稿由 Fable 只读代码后给出，主会话抽查了引用的代码，用户确认了三项决定。
+
+## 需求
+
+仪表盘的全平台视角和团队视角都要有「用户用量排行」和「API Key 用量排行」两张表：
+
+- 每一列都能升序和降序排列，既能看出谁用得多，也能看出谁没怎么用。
+- 窗口内零用量的成员和 Key 也要列出来。
+- 具备企业控制台常见的能力：列设置、搜索、筛选、分页、跳到明细、导出。
+
+## 用户的决定（2026-12-07）
+
+1. Token 沿用仪表盘口径：总 Token = input + output + cache_creation + cache_read，和统计卡、趋势图一致。它不是 TPM 限流口径（只算 input + output），表头提示里写明含缓存。
+2. 默认按总 Token 降序，并列时依次按请求数降序、id 升序。全平台原来默认按请求数，这次改掉。
+3. CSV 导出这期做，放在最后一个切片。
+
+## 现状
+
+全平台视角：
+
+- `PlatformDashboardBody.vue` 里的 `UserRanking`，数据来自 `/gatex/admin/dashboard/users-ranking`，对应 `usage.UserRanking`。
+- 只能降序，排序项固定 4 个。
+- 数据从 `usage_logs` 出发聚合，所以零用量的人不会出现。
+- 没有 Key 维度。
+
+团队视角：
+
+- `TeamDashboardView.vue` 的成员表数据来自 `TeamUsage.by_member`，从成员表出发，零用量的人有行。
+- 列可以在前端排序，但缺这些：默认排序、分页、搜索、Key 维度、排序状态写进地址栏。
+
+## 页面
+
+- 两种视角都在原来的位置放一张「用量排行」卡片，卡片内用分段控件切换「按用户 / 按 API Key」，地址栏参数为 `rank=users|keys`。
+- 共享组件 `views/dashboard/parts/UsageRanking.vue`（新增）。表格用 `GxDataTable` 的 `server-side-sort` 模式。`Column` 新增可选字段 `defaultHidden`，用来设置默认隐藏的列。
+- 地址栏记录 `sort_by` 和 `sort_order`。旧地址里的 `sort_by=requests|tokens|cost|ttft` 继续认。
+- 零用量行：数字显示 0，延迟显示 `-`，整行用次要文字色。延迟列为空的行在升序和降序下都排在最后（`NULLS LAST`）。
+- 卡片副标题显示「共 N 人，其中 M 人有用量」。
+- 筛选：
+  - 关键词：用户表搜邮箱和姓名，Key 表搜 Key 名称、成员邮箱和成员姓名。
+  - 用量：全部 / 有用量 / 零用量。
+  - 全平台视角跟随页面已有的模型筛选；团队视角跟随已有的团队和「含下级」筛选。
+- 分页：服务端分页，默认每页 10 条，可选 10 / 20 / 50 / 100。
+- 跳到明细：
+
+  | | 全平台 | 团队 |
+  |---|---|---|
+  | 用户 | `/platform/dashboard/users/:userId` | `/usage/team?member=…` |
+  | Key | `/platform/dashboard/users/:userId?key=…` | `/usage/team?key=…` |
+
+- 导出：按当前筛选和排序逐页读取全部页，最多 5000 行，生成 CSV。
+- 本期不做：行内操作、多列组合排序、保存视图、环比、全平台视角下的团队筛选、按模型展开。
+
+### 列
+
+用户表：
+
+- 默认显示：#、成员、团队（只在全平台视角或勾选「含下级」时出现）、请求数、输入 Token、输出 Token、总 Token、费用、最近使用、TTFT P90。
+- 默认隐藏：缓存命中率、TTFT P50、TPOT P50。
+
+Key 表：
+
+- 默认显示：#、Key（名称加掩码值）、所属成员、团队、分组、状态、请求数、输入 Token、输出 Token、总 Token、费用、最近使用。
+- 默认隐藏：TTFT P50、TTFT P90、创建时间。
+- 已删除的 Key 只要窗口内有用量就照常列出，并加「已删除」标签。
+
+## API
+
+两个新增接口，返回结构相同：
+
+- 团队视角：`GET /gatex/team/teams/:id/usage/ranking`。挂在 `mgr` 组，带 `Heavy`。时间参数为 `start`、`end`、`timezone`，另有 `subtree`。窗口最长 93 天。
+- 全平台视角：`GET /gatex/admin/dashboard/ranking`。挂在 `ad` 组，带 `Heavy`，走 dashboard 30 秒缓存。时间参数为 `start_time`、`end_time`、`timezone`，另有 `model`、`group_id`。
+
+两个接口共用的参数：
+
+| 参数 | 说明 |
+|---|---|
+| `dim` | `user` 或 `key` |
+| `q` | 搜索关键词 |
+| `usage` | `all`、`active` 或 `idle` |
+| `sort_by` | 只接受白名单里的列 |
+| `sort_order` | `desc` 或 `asc` |
+| `page`、`page_size` | `page_size` 最大 100 |
+
+返回：`{ dim, items, total, active, page, page_size, sort_by, sort_order, totals }`。其中 `totals` 是所有匹配行的合计，不只是当前页。Key 只返回掩码值，明文不出库。
+
+权限：
+
+- 团队接口：先 `GetTeamByIDRaw` 取团队，再用 `domain.InScope` 判断调用者能否访问。不在作用域内的一律返回 404，和团队不存在时一样。普通成员在 `RequireTeamAdmin` 这一步就得到 403。非平台调用者看不到上游管理员。
+- 全平台接口：`AdminScope`。
+
+## 查询
+
+新增 `backend/internal/gatex/usage/ranking.go`，整个排行一条 SQL：
+
+1. `base`：先取出要列出的主体，也就是成员或 Key，按团队或团队子树和关键词过滤。
+2. `agg`：对窗口内的 `usage_logs` 按 `user_id` 或 `api_key_id` 聚合。
+3. 用 `base` 左连接 `agg`，用窗口函数算出 `total`、`active` 和合计，然后排序（列名只从白名单映射里取）、分页。
+
+全平台视角的 `base` 还要并上窗口内有用量、但没有在册成员的上游用户，这些行的 `known=false`。
+
+不新增索引，现有的 `idx_usage_logs_user_created`、`idx_usage_logs_api_key_created_at`、`idx_usage_logs_created_at` 已经够用。语句超时取 `DashboardQueryTimeout`。
+
+如果大窗口下的 EXPLAIN 不达标，退路是分两段查：先只算求和、排序和分页，再只对当前页的 id 补算延迟。
+
+## 切片
+
+1. 后端：`usage.Ranking` 加团队接口，包括单元测试和集成测试（零用量、双向排序、空值排序、筛选、越权返回 404 或 403、Key 不泄露明文、合计与 `TeamUsage` 一致）。
+2. 全平台接口，加共享组件 `UsageRanking.vue` 和 `defaultHidden`，并替换 `PlatformDashboardBody` 里的 `UserRanking`。
+3. 团队页接入：成员表换成共享组件，`teamUsageFields` 加上 `key`。
+4. CSV 导出。
+
+旧接口 `users-ranking` 先保留一个版本，等没有调用方了再删。
+
+## 切片 1 实现记录（2026-12-07）
+
+后端：`usage/ranking.go` 的 `TeamRanking`，接口 `GET /gatex/team/teams/:id/usage/ranking`（`httpapi/handlers_ranking.go`）。`store.maskedKeyExpr` 已导出为 `store.MaskedKeyExpr`。
+
+实现时定下的细节：
+
+- 列出的主体和 `TeamUsage.ByMember` 相同：在册成员的所有状态（含已移出），团队未软删。软删成员和软删团队成员的用量放在返回值的 `unlisted` 里，不受筛选影响。无筛选时 `totals + unlisted` 等于 `TeamUsage` 的合计（测试覆盖）。
+- `total` 和 `active` 都按当前全部筛选（关键词和用量）计算。`totals` 也一样。
+- 「最近使用」取上游 `api_keys.last_used_at`，不受时间窗口限制；用户行取其所有 Key 中最晚的一个。
+- 缓存命中率 = 缓存读 ÷（输入 + 缓存写 + 缓存读），没有输入时为空。
+- 每行带 `rank`，即在整个排序结果里的名次（从 1 开始），前端「#」列直接用。
+- `sort_by` 白名单：
+  - 两种维度共用：`requests`、`input_tokens`、`output_tokens`、`cache_creation_tokens`、`cache_read_tokens`、`total_tokens`、`cost`、`cache_hit_rate`、`last_used_at`、`ttft_p50`、`ttft_p90`、`tpot_p50`、`tpot_p90`、`member`、`team`。
+  - 只有 Key 维度：`key`、`group`、`key_status`、`key_created_at`。
+  - 旧名 `tokens`、`ttft`、`actual_cost` 分别映射到 `total_tokens`、`ttft_p90`、`cost`。
+  - 可为空的列在两个方向上都排在最后。并列时依次按总 Token 降序、请求数降序、id 升序。
+- 页码超出范围时，`items` 为空，但仍返回计数和合计。`page_size` 超过 100 时按 100 处理。
+- 参数不合法时返回 400，错误为 `usage.ErrInvalidRanking`。
+
+## 交接（2026-12-07 14:10，从 newapi 会话转过来）
+
+### 当前状态
+
+- 工作树 `/Users/qqz/work/ai-workspace/DIG/GateX-wt-ranking`，分支 `wip/usage-ranking`，基于 main `d77a2077c`。
+- 唯一改动是这份文档（`docs/gatex/design/usage-ranking.md`），未提交。代码一行没写。
+- 本地 main 已 fast-forward 到 `origin/main`（`d77a2077c`）。
+- 用户的三项决定见上文。按 GateX 现行做法：主会话自己实现，不开子代理；每个切片验收后本地提交，不推送。
+
+### 主会话已核对过的代码事实
+
+以下路径相对 `backend/internal/gatex/`。
+
+**现有排行和团队用量**
+- `usage/dashboard.go:386 UserRanking`：从 `usage_logs LEFT JOIN users` 出发聚合，所以没有零用量行。排序白名单 `rankOrder`（`:371`）全是 DESC。
+- 延迟列：用 `userLatencyColsNamed`（`:240`）在 CTE 里命名为 `ttft_samples, ttft_p50, ttft_p90, tpot_samples, tpot_p50, tpot_p90`，再用 `UserLatency.dest()` 扫描，新查询可以直接复用。
+- 筛选：`DashboardFilter.where(args, "ul.model")`（`:62`）按编号追加参数。
+- `usage/usage.go:145 TeamUsage`：先 `GetTeamByIDRaw`，再 `domain.InScope(actorScopePath, team.Path)`，不在作用域内返回 `domain.ErrNotFound`。新的团队排行照抄这段前置检查。
+- `usage/records.go:338 scopeIDs` 是同样的授权写法，也可以参考。
+
+**查询和事务的工具函数**
+- `usage/records.go:618 readTx(ctx, limit, fn)`：只读的 REPEATABLE READ 事务，带 `statement_timeout`，超时返回 `ErrQueryTimeout`。
+- `usage/trend.go:97 eachRow(ctx, tx, fn, query, args...)`
+- `usage/records.go likeEscape`：转义 LIKE 通配符，配合默认转义符 `\` 使用。
+- 时间窗口检查：用同包里的 `checkRange`；团队接口的窗口最长是 `MaxRange`，即 93 天。
+
+**store 包里的私有函数，usage 包用不了，要在 SQL 里自己写**
+- `store.ListOpts.cond()`（`store/members.go:327`）是私有的。它在 SQL 里的等价写法是 `AND NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin')`。`usage/records.go:741` 的 `recordScopeQuery` 用 `($n OR NOT EXISTS …)` 带了一个 platform 参数，可以照这个写。
+- `store.maskedKeyExpr`（`store/upstream_views.go:19`）也是私有的。Key 维度需要掩码，二选一：把它导出成 `store.MaskedKeyExpr`（GateX 自有文件，可以直接改）；或者在 usage 包里复制一份。复制的话要加测试，保证和 `teamsvc.MaskKey` 一致，现有的对照测试可以参考。推荐导出。
+- 团队子树的条件：`t.path LIKE $n || '%'`；单个团队：`m.team_id = $n`。成员和团队都要加 `deleted_at IS NULL`。
+
+**表结构（`backend/migrations/gatex_0001_core.sql`）**
+
+| 表 | 字段 |
+|---|---|
+| `gatex_users` | `id, email, display_name, status, deleted_at` |
+| `gatex_teams` | `id, code, name, parent_id, kind, status, path, depth, deleted_at`；`path` 形如 `/1/5/` |
+| `gatex_members` | `id, gatex_user_id, team_id, role, native_user_id, status(active/disabled/removed), deleted_at` |
+
+- 成员连 Key：`api_keys k JOIN gatex_members m ON m.native_user_id = k.user_id`，同 `store/upstream_views.go:74 scopedKeyFrom`。分组名用 `LEFT JOIN groups g ON g.id = k.group_id` 取；`api_keys` 上有 `last_used_at`。
+
+**路由（`httpapi/api.go`）**
+- 团队用量接口挂在 `mgr` 组，在 `:197` 到 `:200`，例如 `mgr.GET("/teams/:id/usage", a.d.Heavy, a.teamUsage)`。新的 `/teams/:id/usage/ranking` 加在这里。
+- 全平台的 `ad.GET("/dashboard/users-ranking", …)` 在 `:296`，新的 `/dashboard/ranking` 加在它旁边。
+
+**前端**
+- 全平台排行：`gatex-web/src/views/dashboard/PlatformDashboardBody.vue:28`（挂载）、`:78`（从地址栏读 `sort_by`）、`:139` 到 `:159`（加载与分页）；组件是 `parts/UserRanking.vue`。
+- 团队成员表：`gatex-web/src/views/team/TeamDashboardView.vue:87` 到 `:112`；列定义在 `:332` 到 `:344`，目前是前端排序。
+- `GxDataTable` 的服务端排序：参考 `views/keys/KeysView.vue:58` 到 `:61`。
+
+### 口径提醒
+
+- 费用：团队页现在用的是上游 batch stats 的口径（`actual_cost > 0`）；全平台排行用的是 `SUM(actual_cost)`。新查询统一用 `SUM(ul.actual_cost) FILTER (WHERE ul.actual_cost > 0)`，同 `usage/trend.go:74`。同时写测试，核对新接口的合计与 `TeamUsage` 的 `TotalCost` 和 `Metrics` 相等。
+- 软删除成员的用量：`TeamUsage` 把它们单独计入「未列出」行（`UnlistedCost` 和 `UnlistedUsage`），不出现在成员列表里。新排行的 `base` 只取在册成员，所以 `totals` 会比 `TeamUsage` 的总计少「未列出」这部分。两种处理都可以，但必须二选一：要么接口返回值里单独给出 `unlisted` 合计，要么测试按「在册部分」去对比。推荐单独返回 `unlisted`，团队页的「未列出」行就能直接读它。
+
+### 建议的第一步
+
+切片 1，先写 `usage/ranking.go` 和集成测试。集成测试库用本机 PG 的 `gatex_test`，超级用户是 `qqz`；夹具每个测试建一个 `gx_` 前缀的临时库。注意 DSN 必须带上库名，否则会连到用户自己的 sub2api 库并在上面跑迁移。

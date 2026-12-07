@@ -1,0 +1,468 @@
+package usage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/gatex/domain"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/store"
+)
+
+// Usage ranking (docs/gatex/design/usage-ranking.md): every member row or
+// every API key of a scope, with its usage of a window, sortable on any column
+// in both directions and paged on the server. It starts from the members (or
+// their keys), not from usage_logs, so the rows without usage are listed too.
+
+// Ranking dimensions.
+const (
+	RankDimUser = "user"
+	RankDimKey  = "key"
+)
+
+// Usage filters.
+const (
+	RankUsageAll    = "all"
+	RankUsageActive = "active"
+	RankUsageIdle   = "idle"
+)
+
+// Ranking defaults and bounds.
+const (
+	DefaultRankSortBy   = "total_tokens"
+	DefaultRankPageSize = 10
+	MaxRankPageSize     = 100
+)
+
+// ErrInvalidRanking: dim, usage, sort_by, sort_order, page or page_size is
+// outside its accepted values.
+var ErrInvalidRanking = errors.New("gatex usage: invalid ranking query")
+
+// RankingQuery is what the caller asks of a ranking. Zero values take the
+// defaults: dim user, usage all, total_tokens descending, page 1 of 10.
+type RankingQuery struct {
+	Dim string
+	// Q is a case-insensitive substring of the person's email or display name
+	// and, for keys, of the key name (never of the key value).
+	Q         string
+	Usage     string
+	SortBy    string
+	SortOrder string
+	Page      int
+	PageSize  int
+}
+
+// RankingTotals are the sums over a set of ranking rows. Cost follows
+// upstream's success filter (actual_cost > 0), like TeamUsage.
+type RankingTotals struct {
+	Metrics
+	Cost float64 `json:"cost"`
+}
+
+// RankingItem is one ranking row: a member row (dim user) or an API key with
+// the member row that owns it (dim key). The key fields are empty for dim
+// user.
+type RankingItem struct {
+	// Rank is the row's 1-based position in the whole sorted result.
+	Rank         int64  `json:"rank"`
+	MemberID     int64  `json:"member_id"`
+	NativeUserID int64  `json:"native_user_id"`
+	GatexUserID  int64  `json:"gatex_user_id"`
+	Email        string `json:"email"`
+	DisplayName  string `json:"display_name"`
+	MemberStatus string `json:"member_status"`
+	TeamID       int64  `json:"team_id"`
+	TeamCode     string `json:"team_code"`
+	TeamName     string `json:"team_name"`
+
+	KeyID        int64      `json:"key_id,omitempty"`
+	KeyName      string     `json:"key_name,omitempty"`
+	MaskedKey    string     `json:"masked_key,omitempty"`
+	KeyStatus    string     `json:"key_status,omitempty"`
+	KeyDeleted   bool       `json:"key_deleted,omitempty"`
+	GroupID      *int64     `json:"group_id,omitempty"`
+	GroupName    string     `json:"group_name,omitempty"`
+	KeyCreatedAt *time.Time `json:"key_created_at,omitempty"`
+
+	Metrics
+	Cost float64 `json:"cost"`
+	// CacheHitRate is cache reads over the whole input (input, cache writes and
+	// cache reads); null without input.
+	CacheHitRate *float64 `json:"cache_hit_rate"`
+	// LastUsedAt is upstream's api_keys.last_used_at (for a member, the latest
+	// of their keys'), not limited to the window.
+	LastUsedAt *time.Time  `json:"last_used_at"`
+	Latency    UserLatency `json:"latency"`
+}
+
+// Ranking is the answer of TeamRanking.
+type Ranking struct {
+	Dim       string        `json:"dim"`
+	Items     []RankingItem `json:"items"`
+	Total     int64         `json:"total"`
+	Active    int64         `json:"active"`
+	Page      int           `json:"page"`
+	PageSize  int           `json:"page_size"`
+	SortBy    string        `json:"sort_by"`
+	SortOrder string        `json:"sort_order"`
+	// Totals sum every row that matches the filters, not only the page.
+	Totals RankingTotals `json:"totals"`
+	// Unlisted is the usage of the scope's member rows that have no ranking
+	// row (soft-deleted members, members of soft-deleted teams): TeamUsage's
+	// UnlistedCost and UnlistedUsage. The filters do not apply to it.
+	Unlisted RankingTotals `json:"unlisted"`
+}
+
+// rankCol is one sortable column: its expression over the ranking rows and
+// whether it can be null (nulls go last in both directions).
+type rankCol struct {
+	expr     string
+	nullable bool
+}
+
+var rankColsCommon = map[string]rankCol{
+	"requests":              {expr: "requests"},
+	"input_tokens":          {expr: "input_tokens"},
+	"output_tokens":         {expr: "output_tokens"},
+	"cache_creation_tokens": {expr: "cache_creation_tokens"},
+	"cache_read_tokens":     {expr: "cache_read_tokens"},
+	"total_tokens":          {expr: "total_tokens"},
+	"cost":                  {expr: "cost"},
+	"cache_hit_rate":        {expr: "cache_hit_rate", nullable: true},
+	"last_used_at":          {expr: "last_used_at", nullable: true},
+	"ttft_p50":              {expr: "ttft_p50", nullable: true},
+	"ttft_p90":              {expr: "ttft_p90", nullable: true},
+	"tpot_p50":              {expr: "tpot_p50", nullable: true},
+	"tpot_p90":              {expr: "tpot_p90", nullable: true},
+	"member":                {expr: "lower(email)"},
+	"team":                  {expr: "team_code"},
+}
+
+var rankColsKey = map[string]rankCol{
+	"key":            {expr: "lower(key_name)"},
+	"group":          {expr: "group_name"},
+	"key_status":     {expr: "key_status"},
+	"key_created_at": {expr: "key_created_at", nullable: true},
+}
+
+// rankSortAlias keeps the old dashboard addresses (sort_by=tokens|ttft) valid.
+var rankSortAlias = map[string]string{"tokens": "total_tokens", "ttft": "ttft_p90", "actual_cost": "cost"}
+
+// normalize fills the defaults in and checks every field; it returns the
+// ORDER BY of the ranking rows.
+func (q *RankingQuery) normalize() (string, error) {
+	if q.Dim == "" {
+		q.Dim = RankDimUser
+	}
+	if q.Usage == "" {
+		q.Usage = RankUsageAll
+	}
+	if q.SortBy == "" {
+		q.SortBy = DefaultRankSortBy
+	}
+	if a, ok := rankSortAlias[q.SortBy]; ok {
+		q.SortBy = a
+	}
+	if q.SortOrder == "" {
+		q.SortOrder = "desc"
+	}
+	if q.Page == 0 {
+		q.Page = 1
+	}
+	if q.PageSize == 0 {
+		q.PageSize = DefaultRankPageSize
+	}
+	q.Q = strings.TrimSpace(q.Q)
+	switch {
+	case q.Dim != RankDimUser && q.Dim != RankDimKey,
+		q.Usage != RankUsageAll && q.Usage != RankUsageActive && q.Usage != RankUsageIdle,
+		q.SortOrder != "asc" && q.SortOrder != "desc",
+		q.Page < 1, q.PageSize < 1, q.PageSize > MaxRankPageSize:
+		return "", ErrInvalidRanking
+	}
+	col, ok := rankColsCommon[q.SortBy]
+	if !ok && q.Dim == RankDimKey {
+		col, ok = rankColsKey[q.SortBy]
+	}
+	if !ok {
+		return "", ErrInvalidRanking
+	}
+	order := col.expr + " " + strings.ToUpper(q.SortOrder)
+	if col.nullable {
+		order += " NULLS LAST"
+	}
+	return order + ", total_tokens DESC, requests DESC, rid ASC", nil
+}
+
+// rankAgg are the per-row sums and latency of the window's usage_logs rows
+// (aliased ul), named for the ranking rows.
+var rankAgg = `COUNT(*) AS requests,
+         COALESCE(SUM(ul.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(ul.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(ul.cache_creation_tokens), 0) AS cache_creation_tokens,
+         COALESCE(SUM(ul.cache_read_tokens), 0) AS cache_read_tokens,
+         COALESCE(SUM(ul.actual_cost) FILTER (WHERE ul.actual_cost > 0), 0) AS cost,
+         ` + userLatencyColsNamed
+
+// rankRowCols are the columns of the ranking rows r (base LEFT JOIN agg).
+const rankRowCols = `base.*,
+         COALESCE(agg.requests, 0) AS requests,
+         COALESCE(agg.input_tokens, 0) AS input_tokens,
+         COALESCE(agg.output_tokens, 0) AS output_tokens,
+         COALESCE(agg.cache_creation_tokens, 0) AS cache_creation_tokens,
+         COALESCE(agg.cache_read_tokens, 0) AS cache_read_tokens,
+         COALESCE(agg.input_tokens + agg.output_tokens + agg.cache_creation_tokens + agg.cache_read_tokens, 0) AS total_tokens,
+         COALESCE(agg.cost, 0) AS cost,
+         CASE WHEN agg.input_tokens + agg.cache_creation_tokens + agg.cache_read_tokens > 0
+              THEN agg.cache_read_tokens::float8 / (agg.input_tokens + agg.cache_creation_tokens + agg.cache_read_tokens) END AS cache_hit_rate,
+         COALESCE(agg.ttft_samples, 0) AS ttft_samples, agg.ttft_p50, agg.ttft_p90,
+         COALESCE(agg.tpot_samples, 0) AS tpot_samples, agg.tpot_p50, agg.tpot_p90`
+
+// rankPageCols are the page columns of the final select. The page is LEFT
+// JOINed to the totals so an empty page still returns the totals; the columns
+// that cannot be null in a page row are COALESCEd for the empty case.
+const rankPageCols = `p.rid IS NOT NULL, COALESCE(p.ord, 0),
+       COALESCE(p.member_id, 0), COALESCE(p.native_user_id, 0), COALESCE(p.gatex_user_id, 0),
+       COALESCE(p.email, ''), COALESCE(p.display_name, ''), COALESCE(p.member_status, ''),
+       COALESCE(p.team_id, 0), COALESCE(p.team_code, ''), COALESCE(p.team_name, ''),
+       COALESCE(p.key_id, 0), COALESCE(p.key_name, ''), COALESCE(p.masked_key, ''), COALESCE(p.key_status, ''),
+       COALESCE(p.key_deleted, false), p.group_id, COALESCE(p.group_name, ''), p.key_created_at,
+       COALESCE(p.requests, 0), COALESCE(p.input_tokens, 0), COALESCE(p.output_tokens, 0),
+       COALESCE(p.cache_creation_tokens, 0), COALESCE(p.cache_read_tokens, 0), COALESCE(p.total_tokens, 0),
+       COALESCE(p.cost, 0), p.cache_hit_rate, p.last_used_at,
+       COALESCE(p.ttft_samples, 0), p.ttft_p50, p.ttft_p90, COALESCE(p.tpot_samples, 0), p.tpot_p50, p.tpot_p90`
+
+func (it *RankingItem) dest() []any {
+	return []any{&it.Rank,
+		&it.MemberID, &it.NativeUserID, &it.GatexUserID,
+		&it.Email, &it.DisplayName, &it.MemberStatus,
+		&it.TeamID, &it.TeamCode, &it.TeamName,
+		&it.KeyID, &it.KeyName, &it.MaskedKey, &it.KeyStatus,
+		&it.KeyDeleted, &it.GroupID, &it.GroupName, &it.KeyCreatedAt,
+		&it.Requests, &it.InputTokens, &it.OutputTokens,
+		&it.CacheCreationTokens, &it.CacheReadTokens, &it.TotalTokens,
+		&it.Cost, &it.CacheHitRate, &it.LastUsedAt,
+		&it.Latency.TTFTSamples, &it.Latency.TTFTP50, &it.Latency.TTFTP90,
+		&it.Latency.TPOTSamples, &it.Latency.TPOTP50, &it.Latency.TPOTP90}
+}
+
+// rankTotalCols sum the ranking rows r; rankTotalsDest scans them.
+const rankTotalCols = `COUNT(*), COUNT(*) FILTER (WHERE requests > 0),
+         COALESCE(SUM(requests), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+         COALESCE(SUM(cache_creation_tokens), 0), COALESCE(SUM(cache_read_tokens), 0),
+         COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost), 0)`
+
+func (t *RankingTotals) dest() []any {
+	return []any{&t.Requests, &t.InputTokens, &t.OutputTokens, &t.CacheCreationTokens, &t.CacheReadTokens, &t.TotalTokens, &t.Cost}
+}
+
+// rankScope is the member rows a ranking lists: cond is a predicate over
+// gatex_members m and gatex_teams t whose parameters are args, numbered from
+// $3 ($1 and $2 are the window).
+type rankScope struct {
+	cond string
+	args []any
+}
+
+// rankingSQL builds the ranking statement over the scope's live member rows
+// (all statuses, live teams), each member row or each of its keys one row.
+// Every value is a parameter; the only spliced text is the scope predicate and
+// the ORDER BY, both picked from fixed lists.
+func rankingSQL(sc rankScope, q RankingQuery, order string) (string, []any) {
+	args := append([]any{}, sc.args...)
+	args = append([]any{nil, nil}, args...) // $1, $2: the window
+	param := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	mem := `mem AS (
+  SELECT m.id AS member_id, m.native_user_id, m.gatex_user_id, m.status AS member_status,
+         u.email, u.display_name, t.id AS team_id, t.code AS team_code, t.name AS team_name
+  FROM gatex_members m
+  JOIN gatex_teams t ON t.id = m.team_id
+  JOIN gatex_users u ON u.id = m.gatex_user_id
+  WHERE ` + sc.cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL
+)`
+	var search string
+	if q.Q != "" {
+		p := param("%" + likeEscape(q.Q) + "%")
+		search = `(mem.email ILIKE ` + p + ` ESCAPE '\' OR mem.display_name ILIKE ` + p + ` ESCAPE '\'`
+		if q.Dim == RankDimKey {
+			search += ` OR k.name ILIKE ` + p + ` ESCAPE '\'`
+		}
+		search += `)`
+	}
+	where := func(conds ...string) string {
+		var keep []string
+		for _, c := range conds {
+			if c != "" {
+				keep = append(keep, c)
+			}
+		}
+		if len(keep) == 0 {
+			return ""
+		}
+		return "\n  WHERE " + strings.Join(keep, " AND ")
+	}
+	window := `ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (SELECT native_user_id FROM mem)`
+	var base, agg, join string
+	keep := ""
+	if q.Dim == RankDimUser {
+		base = `base AS (
+  SELECT mem.member_id AS rid, mem.*,
+         NULL::bigint AS key_id, ''::text AS key_name, ''::text AS masked_key, ''::text AS key_status,
+         false AS key_deleted, NULL::bigint AS group_id, ''::text AS group_name, NULL::timestamptz AS key_created_at,
+         (SELECT MAX(k.last_used_at) FROM api_keys k WHERE k.user_id = mem.native_user_id) AS last_used_at
+  FROM mem` + where(search) + `
+)`
+		agg = `agg AS (
+  SELECT ul.user_id AS gid, ` + rankAgg + `
+  FROM usage_logs ul
+  WHERE ` + window + `
+  GROUP BY ul.user_id
+)`
+		join = `agg.gid = base.native_user_id`
+	} else {
+		base = `base AS (
+  SELECT k.id AS rid, mem.*,
+         k.id AS key_id, k.name AS key_name, ` + store.MaskedKeyExpr + ` AS masked_key, k.status AS key_status,
+         (k.deleted_at IS NOT NULL) AS key_deleted, k.group_id, COALESCE(g.name, '') AS group_name, k.created_at AS key_created_at,
+         k.last_used_at
+  FROM mem
+  JOIN api_keys k ON k.user_id = mem.native_user_id
+  LEFT JOIN groups g ON g.id = k.group_id` + where(search) + `
+)`
+		agg = `agg AS (
+  SELECT ul.api_key_id AS gid, ` + rankAgg + `
+  FROM usage_logs ul
+  WHERE ` + window + ` AND ul.api_key_id IS NOT NULL
+  GROUP BY ul.api_key_id
+)`
+		join = `agg.gid = base.key_id`
+		// A deleted key is listed only while the window has its usage.
+		keep = `(NOT base.key_deleted OR agg.gid IS NOT NULL)`
+	}
+	var usage string
+	switch q.Usage {
+	case RankUsageActive:
+		usage = `agg.gid IS NOT NULL`
+	case RankUsageIdle:
+		usage = `agg.gid IS NULL`
+	}
+	limit := param(q.PageSize)
+	offset := param((q.Page - 1) * q.PageSize)
+	query := `WITH ` + mem + `,
+` + base + `,
+` + agg + `,
+r AS (
+  SELECT ` + rankRowCols + `
+  FROM base LEFT JOIN agg ON ` + join + where(keep, usage) + `
+), tot AS (
+  SELECT ` + rankTotalCols + ` FROM r
+)
+SELECT tot.*, ` + rankPageCols + `
+FROM tot LEFT JOIN LATERAL (
+  SELECT r.*, row_number() OVER (ORDER BY ` + order + `) AS ord FROM r ORDER BY ord LIMIT ` + limit + ` OFFSET ` + offset + `
+) p ON true
+ORDER BY p.ord`
+	return query, args
+}
+
+// unlistedSQL sums the window's usage of the scope's member rows that have no
+// ranking row: soft-deleted members and members of soft-deleted teams.
+func unlistedSQL(sc rankScope) (string, []any) {
+	return `SELECT COUNT(*),
+       COALESCE(SUM(ul.input_tokens), 0), COALESCE(SUM(ul.output_tokens), 0),
+       COALESCE(SUM(ul.cache_creation_tokens), 0), COALESCE(SUM(ul.cache_read_tokens), 0),
+       COALESCE(SUM(ul.actual_cost) FILTER (WHERE ul.actual_cost > 0), 0)
+FROM usage_logs ul
+WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (
+  SELECT m.native_user_id FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
+  WHERE ` + sc.cond + ` AND (m.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL))`, append([]any{nil, nil}, sc.args...)
+}
+
+// teamRankScope is the member rows of a team (or its subtree) that a caller
+// sees: upstream-admin rows only for the platform ($4), as TeamUsage.
+func teamRankScope(team *domain.Team, subtree, platform bool) rankScope {
+	cond := `m.team_id = $3`
+	var arg any = team.ID
+	if subtree {
+		cond, arg = `t.path LIKE $3 || '%'`, team.Path
+	}
+	cond += ` AND ($4 OR NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin'))`
+	return rankScope{cond: cond, args: []any{arg, platform}}
+}
+
+// TeamRanking ranks the member rows (or their API keys) of teamID, and of its
+// descendants when subtree, by their usage in [start, end). The team must lie
+// inside actorScopePath, otherwise domain.ErrNotFound, exactly like TeamUsage;
+// it lists the same member rows as TeamUsage's ByMember, so with no filter its
+// Totals plus Unlisted equal TeamUsage's totals.
+func (s *Service) TeamRanking(ctx context.Context, actorScopePath string, platform bool, teamID int64, subtree bool, start, end time.Time, q RankingQuery) (*Ranking, error) {
+	if err := checkRange(start, end); err != nil {
+		return nil, err
+	}
+	order, err := q.normalize()
+	if err != nil {
+		return nil, err
+	}
+	team, err := s.st.GetTeamByIDRaw(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	if !domain.InScope(actorScopePath, team.Path) {
+		return nil, domain.ErrNotFound
+	}
+	sc := teamRankScope(team, subtree, platform)
+	res, err := s.ranking(ctx, sc, q, order, start, end)
+	if err != nil {
+		return nil, err
+	}
+	uq, uargs := unlistedSQL(sc)
+	uargs[0], uargs[1] = start, end
+	err = s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
+		u := &res.Unlisted
+		if err := tx.QueryRowContext(ctx, uq, uargs...).Scan(&u.Requests, &u.InputTokens, &u.OutputTokens,
+			&u.CacheCreationTokens, &u.CacheReadTokens, &u.Cost); err != nil {
+			return err
+		}
+		u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheCreationTokens + u.CacheReadTokens
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("gatex usage: ranking unlisted: %w", err)
+	}
+	return res, nil
+}
+
+// ranking runs the ranking statement of a normalized query.
+func (s *Service) ranking(ctx context.Context, sc rankScope, q RankingQuery, order string, start, end time.Time) (*Ranking, error) {
+	query, args := rankingSQL(sc, q, order)
+	args[0], args[1] = start, end
+	res := &Ranking{Dim: q.Dim, Items: []RankingItem{}, Page: q.Page, PageSize: q.PageSize, SortBy: q.SortBy, SortOrder: q.SortOrder}
+	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
+		return eachRow(ctx, tx, func(rows *sql.Rows) error {
+			var (
+				it  RankingItem
+				has bool
+			)
+			dest := append([]any{&res.Total, &res.Active}, res.Totals.dest()...)
+			dest = append(dest, &has)
+			if err := rows.Scan(append(dest, it.dest()...)...); err != nil {
+				return err
+			}
+			if has {
+				res.Items = append(res.Items, it)
+			}
+			return nil
+		}, query, args...)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("gatex usage: ranking: %w", err)
+	}
+	return res, nil
+}

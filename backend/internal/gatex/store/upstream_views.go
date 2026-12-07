@@ -12,11 +12,12 @@ import (
 // Read-only views of upstream tables (api_keys, users, user_platform_quotas)
 // joined to the member rows that own them. Nothing here writes upstream.
 
-// maskedKeyExpr never lets the key value leave the database. It is
+// MaskedKeyExpr never lets the key value leave the database. It is
 // teamsvc.MaskKey's rule applied in SQL, character for character (the two are
 // tested against each other): the first 4 and last 4 characters only for a key
 // of at least 24 characters, the first 4 only for a key of 12 to 23, nothing below.
-const maskedKeyExpr = `CASE WHEN length(btrim(k.key)) >= 24 THEN left(btrim(k.key), 4) || '****' || right(btrim(k.key), 4)
+// It reads api_keys aliased k.
+const MaskedKeyExpr = `CASE WHEN length(btrim(k.key)) >= 24 THEN left(btrim(k.key), 4) || '****' || right(btrim(k.key), 4)
      WHEN length(btrim(k.key)) >= 12 THEN left(btrim(k.key), 4) || '****'
      ELSE '****' END`
 
@@ -63,7 +64,7 @@ type KeyFilter struct {
 	GroupID  int64
 }
 
-const scopedKeyCols = `k.id, k.name, ` + maskedKeyExpr + `, k.group_id, COALESCE(g.name, ''), k.status,
+const scopedKeyCols = `k.id, k.name, ` + MaskedKeyExpr + `, k.group_id, COALESCE(g.name, ''), k.status,
 k.ip_whitelist, k.ip_blacklist, k.last_used_at, k.created_at, k.updated_at, k.expires_at,
 COALESCE(k.quota, 0)::double precision, COALESCE(k.quota_used, 0)::double precision,
 COALESCE(k.rate_limit_5h, 0)::double precision, COALESCE(k.rate_limit_1d, 0)::double precision, COALESCE(k.rate_limit_7d, 0)::double precision,

@@ -108,7 +108,7 @@ func (a *API) grantMembers(c *gin.Context) {
 	s := scopeOf(c)
 	var actorMember int64
 	if s.Detail != nil {
-		actorMember = s.Detail.Member.ID
+		actorMember = s.Detail.ID
 	}
 	added, err := a.d.Grants.Grant(c.Request.Context(), s.Actor, actorMember, id, req.MemberIDs)
 	if err != nil {

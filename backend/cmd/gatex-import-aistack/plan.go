@@ -144,7 +144,7 @@ func splitMint(amount float64) []float64 {
 func convertRules(in []srcRule) []Rule {
 	out := make([]Rule, 0, len(in))
 	for _, r := range in {
-		out = append(out, Rule{Limit: r.Limit, WindowSeconds: r.WindowSeconds})
+		out = append(out, Rule(r))
 	}
 	return out
 }

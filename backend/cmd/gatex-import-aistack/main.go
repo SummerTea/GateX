@@ -142,7 +142,7 @@ func run() error {
 func checkPolicies(p *plan, existing []gxPolicy) error {
 	for _, pp := range p.Policies {
 		for _, e := range existing {
-			if strings.EqualFold(e.Name, pp.Name) && !(rulesEqual(e.RequestRules, pp.RequestRules) && rulesEqual(e.TokenRules, pp.TokenRules)) {
+			if strings.EqualFold(e.Name, pp.Name) && (!rulesEqual(e.RequestRules, pp.RequestRules) || !rulesEqual(e.TokenRules, pp.TokenRules)) {
 				return fmt.Errorf("GateX already has a policy %q with other rules: rename or remove it first", e.Name)
 			}
 		}

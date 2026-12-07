@@ -570,7 +570,7 @@ func (s *Service) Reconcile(ctx context.Context) (*ReconcileResult, error) {
 	if err != nil {
 		return res, s.recordFailure(ctx, s.db, nil, nil, nil, stepErr("reconcile connection", err))
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1::int4, $2::int4)`, PublishLockNamespace, PublishLockKey); err != nil {
 		return res, s.recordFailure(ctx, s.db, nil, nil, nil, stepErr("reconcile lock", err))
 	}

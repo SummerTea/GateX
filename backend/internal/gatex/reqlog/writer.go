@@ -573,18 +573,6 @@ func (p *docPlan) fit() error {
 	return p.omitBodies(omitTooLarge)
 }
 
-// encode writes the two NDJSON lines of d, made to fit maxDocumentBytes.
-func (s *Service) encode(d *document) ([]byte, error) {
-	p, err := s.plan(d)
-	if err == nil {
-		err = p.fit()
-	}
-	if err != nil {
-		return nil, err
-	}
-	return p.appendTo(make([]byte, 0, p.size())), nil
-}
-
 // plan builds the docPlan of d. Bodies are stored verbatim: a body of
 // undeclared type that is not UTF-8 text is omitted as binary; one of a
 // declared text type is kept whatever it holds (invalid bytes are written as

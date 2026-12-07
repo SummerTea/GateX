@@ -23,7 +23,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GxSkeleton, GxTooltip } from '@/components/base'
 import { GxIcon } from '@/components/icons'
-import { LineChart } from '@/components/charts'
+import { LineChart, METRIC_COLOURS as C } from '@/components/charts'
 import type { ChartSeries } from '@/components/charts/scale'
 import { CardHeader, formatCompact } from '@/components/house'
 import { formatTokens, msText, msTick, type TrendRow } from '../dashboardMetrics'
@@ -43,8 +43,8 @@ const series = computed<ChartSeries[]>(() => {
   const rows = props.state.data ?? []
   const nonEmpty = rows.some((r) => r.totalTokens > 0 || r.avgTtft !== null)
   if (!nonEmpty) return []
-  const out: ChartSeries[] = [{ key: 'tokens', label: t('dash.trend.totalTokens'), points: rows.map((r) => ({ label: r.label, value: r.totalTokens })), formatValue: formatCompact, formatTick: formatTokens }]
-  if (!props.latencyError) out.push({ key: 'ttft', label: t('dash.trend.avgTtft'), axis: 'right', colour: 2, points: rows.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatValue: msText, formatTick: msTick })
+  const out: ChartSeries[] = [{ key: 'tokens', label: t('dash.trend.totalTokens'), colour: C.tokens, points: rows.map((r) => ({ label: r.label, value: r.totalTokens })), formatValue: formatCompact, formatTick: formatTokens }]
+  if (!props.latencyError) out.push({ key: 'ttft', label: t('dash.trend.avgTtft'), axis: 'right', colour: C.ttft, points: rows.map((r) => ({ label: r.label, value: r.avgTtft ?? Number.NaN })), formatValue: msText, formatTick: msTick })
   return out
 })
 </script>

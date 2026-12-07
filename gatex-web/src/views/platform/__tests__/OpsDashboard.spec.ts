@@ -372,7 +372,14 @@ describe('运维监控: the trend charts', () => {
     await mount()
     const chart = $('[data-test=ops-error-trend]')!
     expect([...chart.querySelectorAll('[data-test=chart-legend] li')].map((l) => l.textContent!.trim())).toEqual(['错误（SLA 范围） 7', '上游（排除 429/529） 6', '业务限制 1'])
-    expect(chart.querySelector('[data-test=chart-path-limited]')!.getAttribute('stroke-dasharray')).toBe('6 4')
+    // red is errors only: dark the SLA errors, the upstream's (a part of them, 错误分布's 上游 red) dashed; 业务限制 the grey it has in 错误分布
+    const path = (k: string) => chart.querySelector(`[data-test=chart-path-${k}]`)!
+    expect(path('sla').getAttribute('class')).toContain('stroke-danger-700')
+    expect(path('sla').getAttribute('stroke-dasharray')).toBeNull()
+    expect(path('upstream').getAttribute('class')).toContain('stroke-danger-500')
+    expect(path('upstream').getAttribute('stroke-dasharray')).toBe('6 4')
+    expect(path('limited').getAttribute('class')).toContain('stroke-ink-400')
+    expect(path('limited').getAttribute('stroke-dasharray')).toBeNull()
   })
 
   it('switch rate: switches per request of the last five hours', async () => {

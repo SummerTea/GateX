@@ -18,7 +18,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsThroughputTrend } from '@/api/ops'
 import { GxSkeleton, GxEmpty } from '@/components/base'
-import { LineChart, type ChartSeries } from '@/components/charts'
+import { LineChart, METRIC_COLOURS as C, type ChartSeries } from '@/components/charts'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { num } from './loaded'
 import { bucketLabel } from './opsFilters'
@@ -36,6 +36,8 @@ const series = computed<ChartSeries[]>(() => [
   {
     key: 'switch',
     label: t('ops.chart.switchRate'),
+    // A ratio, no count of its own: the grey of every chart (metricColours.ts).
+    colour: C.neutral,
     points: (props.trend?.points ?? []).map((p) => ({ label: bucketLabel(p.bucket_start, false), value: num(p.request_count) > 0 ? num(p.switch_count) / num(p.request_count) : 0 }))
   }
 ])

@@ -551,6 +551,10 @@ describe('私有化部署', () => {
     click($('[data-test=sh-save]'))
     await waitFor(() => cap.where('POST', '/gatex/admin/providers').length > 0)
     expect(cap.where('POST', '/gatex/admin/providers')[0].body).not.toHaveProperty('fill_missing_user')
+    // Waits for the answer, not only the request: a save still in flight when the test ends leaves the typed key
+    // on the page, and is stored after the next test's login has reset the mock, under the same name.
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(accountNamed('Qwen3 内部').extra).not.toHaveProperty('gatex_fill_missing_user')
   })
 
   it('the protocol select has the three OpenAI protocols, Anthropic and Gemini; there is no proxy', async () => {

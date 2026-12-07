@@ -134,6 +134,11 @@ describe('model page', () => {
     expect(legend('requests')).toEqual(['请求'])
     expect(legend('latency')).toEqual(['平均 TTFT', '平均响应'])
     expect($$('[data-test=drill-trend-requests] [data-test=chart-hover]')).toHaveLength(1)
+    // each metric wears the colour it has on every chart (metricColours.ts): a solid dot is filled, a dashed series' dot is a ring
+    const dot = (id: string) => $$(`[data-test=drill-trend-${id}] [data-test=chart-legend] li > span:first-child`).map((d) => [...d.classList].filter((c) => /^(bg|text)-(brand|success|warning|danger|ink)-/.test(c) || c === 'border-current').join(' '))
+    expect(dot('token')).toEqual(['text-brand-500 bg-brand-500', 'text-success-500 bg-success-500', 'text-brand-300 border-current', 'text-brand-300 bg-brand-300'])
+    expect(dot('requests')).toEqual(['text-brand-700 bg-brand-700'])
+    expect(dot('latency')).toEqual(['text-warning-600 bg-warning-600', 'text-warning-400 bg-warning-400'])
   })
 
   it('by the minute: the three trends, the south-bound bar and the drawer trend have a point per minute, `HH:mm` on the axis; the tokens are GateX\'s usage trend', async () => {

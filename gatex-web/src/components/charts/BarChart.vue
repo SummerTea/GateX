@@ -19,7 +19,7 @@
           <div v-for="(it, i) in items" :key="i" class="relative h-full min-w-0 flex-1">
             <div
               v-if="share(it.value) > 0"
-              class="absolute bottom-0 left-1/2 w-full max-w-[48px] -translate-x-1/2 rounded-t bg-brand-500 hover:bg-brand-400"
+              :class="['absolute bottom-0 left-1/2 w-full max-w-[48px] -translate-x-1/2 rounded-t', tone ? [tone.bg, 'hover:opacity-80'] : 'bg-brand-500 hover:bg-brand-400']"
               :style="{ height: `${share(it.value) * 100}%` }"
               :title="`${it.label} · ${format(it.value)}`"
               data-test="chart-bar-item"
@@ -44,7 +44,7 @@
 import GxEmpty from '../base/GxEmpty.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { dataMax, niceTicks, type ChartPoint } from './scale'
+import { dataMax, niceTicks, type ChartPoint, type SeriesClasses } from './scale'
 
 const props = withDefaults(
   defineProps<{
@@ -56,8 +56,10 @@ const props = withDefaults(
     formatTick?: (n: number) => string
     /** Few bars with short, fixed labels (buckets): every label is written whole, on two lines where it must (at the hyphen), never cut. */
     wrapLabels?: boolean
+    /** The colour of the bars (a metric's, metricColours.ts); the brand's when absent. */
+    tone?: SeriesClasses
   }>(),
-  { height: 140, ariaLabel: undefined, formatValue: undefined, formatTick: undefined, wrapLabels: false }
+  { height: 140, ariaLabel: undefined, formatValue: undefined, formatTick: undefined, wrapLabels: false, tone: undefined }
 )
 
 const { t } = useI18n()

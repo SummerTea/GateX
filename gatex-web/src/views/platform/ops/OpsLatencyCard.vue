@@ -7,7 +7,8 @@
     </template>
     <GxSkeleton v-if="loading && !latency" :height="`${height}px`" />
     <PanelError v-else-if="error && !latency" :message="error" data-test="ops-latency-error" @retry="emit('retry')" />
-    <BarChart v-else :items="bars" :height="height" wrap-labels :aria-label="t('ops.latency')" :format-value="formatNumber" :format-tick="tick" />
+    <!-- The requests by how long they took: the request duration's colour of every chart (metricColours.ts). -->
+    <BarChart v-else :items="bars" :height="height" wrap-labels :tone="C.duration" :aria-label="t('ops.latency')" :format-value="formatNumber" :format-tick="tick" />
   </OpsCard>
 </template>
 
@@ -16,7 +17,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OpsLatencyHistogram } from '@/api/ops'
 import { GxSkeleton } from '@/components/base'
-import { BarChart } from '@/components/charts'
+import { BarChart, METRIC_COLOURS as C } from '@/components/charts'
 import { formatCompact, formatNumber } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { latencyLabel } from './latency'

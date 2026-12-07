@@ -89,7 +89,7 @@
       用量排行: every member row of the team (or subtree), or every key of one; the purged rows' usage under it. It reads
       on its own, so it stays (with its search, page and columns) while the totals fail.
     -->
-    <UsageRanking v-if="query" :load="loadRanking" :reload-key="rankKey" :show-team="list.applied.value.subtree" :sort-keys="RANK_SORT_URL" @open="openRanked">
+    <UsageRanking v-if="query" :load="loadRanking" :reload-key="rankKey" :show-team="list.applied.value.subtree" :sort-keys="RANK_SORT_URL" :export-label="rankExportLabel" @open="openRanked">
       <template #footer="{ data }">
         <div v-if="data && (data.unlisted.requests > 0 || data.unlisted.cost > 0)" class="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3 text-body" data-test="usage-unlisted">
           <span class="text-fg-muted">{{ t('team.usage.unlisted') }}</span>
@@ -321,6 +321,13 @@ function loadRanking(q: RankingQuery, signal: AbortSignal): Promise<UsageRanking
   if (!at) return Promise.reject(new Error('range'))
   return getTeamRanking(at.team, { start: at.start, end: at.end, subtree: at.subtree, ...q }, signal)
 }
+/** The export's file names the team (its code once the list has it), the days and 含下级. */
+const rankExportLabel = computed(() => {
+  const at = query.value
+  if (!at) return ''
+  const team = scope.teams.value.find((x) => x.id === at.team)?.code ?? `#${at.team}`
+  return `${team}-${at.start}至${at.end}${at.subtree ? `-${t('team.members.subtreeHint')}` : ''}`
+})
 /** A member opens its calls in 调用明细 (团队), a key the calls of that key; with the same team, range and 含下级. */
 function openRanked(row: RankingItem, target: 'user' | 'key'): void {
   const f = list.applied.value

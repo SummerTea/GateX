@@ -16,7 +16,8 @@ import (
 
 // rankingQuery reads the ranking parameters shared by the team and platform
 // rankings. The values themselves are checked by the usage service; a page
-// size above usage.MaxRankPageSize is capped like parsePage caps.
+// size above usage.MaxRankPageSize (the CSV export's one page) is capped like
+// parsePage caps, and the answer's page_size says the size used.
 func rankingQuery(c *gin.Context) (usage.RankingQuery, bool) {
 	q := usage.RankingQuery{
 		Dim:       strings.TrimSpace(c.Query("dim")),
@@ -71,6 +72,19 @@ func (a *API) dashboardRanking(c *gin.Context) {
 	// one, and sort_by=tokens shares the entry of total_tokens.
 	if err := q.Normalize(); err != nil {
 		fail(c, err, nil)
+		return
+	}
+	// An export (a page bigger than the cards show) is read on the request's
+	// own context, out of the cache: a cached read runs on when the caller
+	// cancels, and an entry of thousands of rows would sit in the cache past its
+	// 30 s until the next sweep.
+	if q.PageSize > usage.MaxRankViewPageSize {
+		res, err := a.d.Usage.PlatformRanking(c.Request.Context(), start, end, f, q)
+		if err != nil {
+			fail(c, err, nil)
+			return
+		}
+		response.Success(c, res)
 		return
 	}
 	rk := fmt.Sprintf("%q|%q|%q|%q|%q|%d|%d", q.Dim, q.Q, q.Usage, q.SortBy, q.SortOrder, q.Page, q.PageSize)

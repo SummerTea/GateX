@@ -4,7 +4,7 @@
  * caller builds (dashboardData.ts for the platform, teamData.ts for a team).
  */
 import type { RankDim, RankingItem, RankingTotals, RankSortBy, UsageRanking } from '../usageRanking'
-import { RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS } from '../usageRanking'
+import { RANK_EXPORT_ROWS, RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS } from '../usageRanking'
 
 type Params = Record<string, string | number | undefined>
 type Fail = (status: number, reason: string, message: string) => never
@@ -41,7 +41,8 @@ export function rankQuery(p: Params, fail: Fail): MockRankQuery {
     return Number(v)
   }
   const page = num('page', 1)
-  const pageSize = Math.min(num('page_size', 10), 100)
+  // the server's MaxRankPageSize: the CSV export reads one page of up to 5,000 rows
+  const pageSize = Math.min(num('page_size', 10), RANK_EXPORT_ROWS)
   const sortable = RANK_SORT_KEYS.includes(sortBy) || (dim === 'key' && RANK_KEY_SORT_KEYS.includes(sortBy))
   if ((dim !== 'user' && dim !== 'key') || !['all', 'active', 'idle'].includes(usage) || (order !== 'asc' && order !== 'desc') || page < 1 || pageSize < 1 || !sortable) {
     fail(400, 'GATEX_INVALID_REQUEST', INVALID)

@@ -659,6 +659,8 @@ FROM (SELECT id FROM users ORDER BY id OFFSET 5000 LIMIT 5000) u JOIN api_keys k
 		for _, q := range []usage.RankingQuery{
 			{}, {SortBy: "ttft_p90", SortOrder: "asc"}, {Q: "g42"}, {Page: 300},
 			{Dim: usage.RankDimKey}, {Dim: usage.RankDimKey, SortBy: "last_used_at"},
+			// the CSV export's one page
+			{PageSize: usage.MaxRankPageSize}, {Dim: usage.RankDimKey, PageSize: usage.MaxRankPageSize},
 		} {
 			t1 := time.Now()
 			r, err := e.svc.TeamRanking(ctx, root.Path, true, root.ID, true, start, end, q)

@@ -10,7 +10,18 @@
         <GxSearchInput v-model="keyword" :placeholder="dim === 'key' ? t('ranking.searchKey') : t('ranking.searchUser')" data-test="ranking-search" @search="onSearch" />
       </div>
       <Segmented :model-value="usage" :options="usageOptions" :label="t('ranking.usage')" size="sm" data-test="ranking-usage" @update:model-value="setUsage" />
+      <!-- 导出 and 取消 take the same width: the row does not move while an export runs. -->
+      <template v-if="exportLabel !== undefined">
+        <GxButton v-if="exporting" class="ml-auto w-[112px]" data-test="ranking-export-cancel" @click="cancelExport">{{ t('ranking.export.cancel') }}</GxButton>
+        <GxButton v-else class="ml-auto w-[112px]" :disabled="loading || !data || data.total === 0" :title="data && data.total === 0 ? t('ranking.export.empty') : undefined" data-test="ranking-export" @click="runExport">
+          <template #icon><GxIcon name="download" /></template>
+          {{ t('ranking.export.button') }}
+        </GxButton>
+      </template>
     </div>
+    <!-- (said above the table's states: a card read refused while the export runs must not hide it) -->
+    <p v-if="exporting" class="mb-3 text-body text-fg-muted tabular-nums" role="status" data-test="ranking-export-progress">{{ waiting > 0 ? t('ranking.export.waiting', { seconds: waiting }) : t('ranking.export.reading') }}</p>
+    <p v-else-if="exportNote" class="mb-3 text-body text-fg-muted" data-test="ranking-export-note">{{ exportNote }}</p>
     <PanelError v-if="error && !data" :message="error" data-test="ranking-error" @retry="read" />
     <template v-else>
       <!-- (the old rows, dimmed while the next answer is read, are not clickable: they belong to the old filters) -->
@@ -90,11 +101,14 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS, type RankDim, type RankingItem, type RankingQuery, type RankOrder, type RankSortBy, type RankUsage, type UsageRanking } from '@/api/usageRanking'
 import { errorMessage } from '@/api/errors'
-import { GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBadge, GxTag } from '@/components/base'
+import { GxButton, GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBadge, GxTag, useToast } from '@/components/base'
 import type { Column } from '@/components/base/types'
 import { CardHeader, decodeEntities, formatCompact, formatDateTime, formatDay, formatHitRate, formatMoney, formatNumber, Segmented } from '@/components/house'
+import { GxIcon } from '@/components/icons'
+import { csvText, downloadText } from '@/utils/exportFile'
 import { DASH, msText } from '../dashboardMetrics'
 import PanelError from '../PanelError.vue'
+import { exportCut, rankingRows, readRankingExport, safeFileName } from './rankingExport'
 
 /**
  * 用量排行 (docs/gatex/design/usage-ranking.md), shared by the platform and the team dashboards: every member row, or
@@ -111,6 +125,8 @@ const props = withDefaults(
     showTeam?: boolean
     /** The address keys of the order (a page whose list owns `sort_by` names its own, e.g. `rank_sort`). */
     sortKeys?: { by: string; order: string }
+    /** What the CSV file name says of the parent's window and filters; without it the card has no 导出. */
+    exportLabel?: string
   }>(),
   { showTeam: true, sortKeys: () => ({ by: 'sort_by', order: 'sort_order' }) }
 )
@@ -183,6 +199,24 @@ const error = ref('')
 let controller: AbortController | null = null
 watch(loading, (b) => emit('busy', b))
 
+/* the CSV export's state (runExport below; declared before the first read, which resets it) */
+const toast = useToast()
+const exporting = ref(false)
+/** Seconds of the rate-limit wait in progress (0 = not waiting). */
+const waiting = ref(0)
+/** The file holds fewer rows than matched: said under the filters until the card changes. */
+const exportNote = ref('')
+let exportController: AbortController | null = null
+
+/** What the card lists (the applied search, not what is still being typed), without the page. */
+const currentQuery = (): RankingQuery => ({
+  dim: dim.value,
+  q: search.value || undefined,
+  usage: usage.value === 'all' ? undefined : usage.value,
+  sort_by: sortBy.value,
+  sort_order: sortOrder.value
+})
+
 async function read(): Promise<void> {
   controller?.abort()
   const c = new AbortController()
@@ -190,10 +224,7 @@ async function read(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const res = await props.load(
-      { dim: dim.value, q: search.value || undefined, usage: usage.value === 'all' ? undefined : usage.value, sort_by: sortBy.value, sort_order: sortOrder.value, page: page.value, page_size: pageSize.value },
-      c.signal
-    )
+    const res = await props.load({ ...currentQuery(), page: page.value, page_size: pageSize.value }, c.signal)
     if (c.signal.aborted) return
     data.value = res
   } catch (e) {
@@ -205,13 +236,58 @@ async function read(): Promise<void> {
     if (controller === c) loading.value = false
   }
 }
-/** Reads page 1 again (a new window, filter, order or dimension). */
+/**
+ * Reads page 1 again (a new window, filter, order or dimension). An export in progress belongs to what the card
+ * listed when it started, and `load` reads the parent's window as it is now: it is stopped, and its note dropped.
+ */
 function restart(): void {
+  if (exporting.value) cancelExport()
+  exportNote.value = ''
   page.value = 1
   void read()
 }
 watch(() => props.reloadKey, restart, { immediate: true })
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  controller?.abort()
+  exportController?.abort()
+})
+
+/* ---- CSV export: the card's rows in its order, one read (rankingExport.ts) ---- */
+async function runExport(): Promise<void> {
+  if (exporting.value || props.exportLabel === undefined) return
+  const mine = (exportController = new AbortController())
+  exporting.value = true
+  waiting.value = 0
+  exportNote.value = ''
+  // The name and the query as they are now: a later change cancels the export (restart).
+  const d = dim.value
+  const scoped = !search.value && usage.value === 'all'
+  const name = safeFileName(t('ranking.export.file', { dim: t(d === 'key' ? 'ranking.export.dimKey' : 'ranking.export.dimUser'), label: props.exportLabel }))
+  try {
+    const res = await readRankingExport(props.load, currentQuery(), { signal: mine.signal, onWait: (s) => (waiting.value = s) })
+    if (res.items.length === 0) {
+      toast.info(t('ranking.export.empty'))
+      return
+    }
+    downloadText(name, csvText(rankingRows(d, res, scoped)))
+    toast.success(t('ranking.export.done', { n: formatNumber(res.items.length) }))
+    if (exportCut(res)) exportNote.value = t('ranking.export.cut', { total: formatNumber(res.total), n: formatNumber(res.items.length) })
+  } catch (e) {
+    if (mine.signal.aborted || (e as { name?: string })?.name === 'AbortError') toast.info(t('ranking.export.cancelled'))
+    else toast.error(t('ranking.export.failed', { message: errorMessage(e) }))
+  } finally {
+    if (exportController === mine) {
+      exporting.value = false
+      waiting.value = 0
+      exportController = null
+    }
+  }
+}
+function cancelExport(): void {
+  exportController?.abort()
+  exporting.value = false
+  waiting.value = 0
+}
 
 function setDim(d: RankDim): void {
   if (d === dim.value) return

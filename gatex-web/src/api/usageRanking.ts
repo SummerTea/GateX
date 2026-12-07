@@ -48,6 +48,9 @@ export const RANK_KEY_SORT_KEYS: readonly RankSortBy[] = ['key', 'group', 'key_s
 /** The names the old dashboard address used (sort_by=tokens|ttft); the server reads them too. */
 export const RANK_SORT_ALIAS: Readonly<Record<string, RankSortBy>> = { tokens: 'total_tokens', ttft: 'ttft_p90', actual_cost: 'cost' }
 
+/** The rows a CSV export reads at most, in one page (the server's MaxRankPageSize; the cards page by at most 100). */
+export const RANK_EXPORT_ROWS = 5000
+
 export interface RankingQuery {
   dim?: RankDim
   q?: string

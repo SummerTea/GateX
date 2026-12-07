@@ -7,6 +7,7 @@ import { teamUsage } from '@/api/team'
 import { getTeamRanking } from '@/api/usageRanking'
 import { formatCompact } from '@/components/house'
 import { msText } from '@/views/dashboard/dashboardMetrics'
+import { readBlob } from '@/views/usage/__tests__/usageHelpers'
 import TeamDashboardView from '../TeamDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, setInput, spyConsole, waitFor } from './helpers'
 
@@ -454,5 +455,88 @@ describe('TeamDashboardView: totals, members and teams', () => {
     expect(useToast().toasts.value).toHaveLength(0)
     click(btn('重试', $('[data-test=usage-error]')!))
     await waitFor(() => memberRows().length > 0 && !$('[data-test=usage-error]'))
+  })
+})
+
+describe('TeamDashboardView: 用量排行 CSV export', () => {
+  let blobs: Blob[]
+  let names: string[]
+  beforeEach(() => {
+    blobs = []
+    names = []
+    URL.createObjectURL = vi.fn((b: Blob) => (blobs.push(b), 'blob:mock')) as never
+    URL.revokeObjectURL = vi.fn()
+    const realClick = HTMLElement.prototype.click
+    vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      if (this instanceof HTMLAnchorElement && this.download) names.push(this.download)
+      else realClick.call(this)
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  const lines = async () => (await readBlob(blobs[0])).replace(/^\u{feff}/u, '').trim().split('\r\n')
+  const range = `range_from=${dayStr(-29)}&range_to=${dayStr(0)}`
+
+  it('reads every row in one page in the card\'s order and writes them, with the removed members as a last line', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    click($$('[data-test=ranking-table] thead th').find((x) => x.textContent!.trim() === '费用'))
+    await waitFor(() => rankCalls().at(-1)!.params.sort_by === 'cost' && rankReady())
+    const asked = rankCalls().length
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => blobs.length === 1)
+    expect(rankCalls()).toHaveLength(asked + 1)
+    expect(rankCalls().at(-1)!.url).toContain('/teams/3/usage/ranking')
+    expect(rankCalls().at(-1)!.params).toMatchObject({ page: 1, page_size: 5000, sort_by: 'cost', sort_order: 'desc', start: dayStr(-29), end: dayStr(0) })
+    expect(names[0]).toBe(`用量排行-用户-platform-${dayStr(-29)}至${dayStr(0)}.csv`)
+    const rank = await getTeamRanking(3, { start: dayStr(-29), end: dayStr(0), sort_by: 'cost', page_size: 5000 })
+    const l = await lines()
+    expect(l[0].startsWith('排名,成员,邮箱,成员状态,团队,团队编码,请求数,总输入 Token')).toBe(true)
+    expect(l).toHaveLength(rank.items.length + 2)
+    expect(l.slice(1, -1).map((x) => x.split(',')[2])).toEqual(rank.items.map((r) => r.email))
+    expect(l.at(-1)!.startsWith(',已移除成员,')).toBe(true)
+    expect(useToast().toasts.value.map((x) => x.message)).toContain(`已导出 ${rank.items.length} 行`)
+  })
+
+  it('a search leaves the removed members out (their line ignores the search); the key dimension writes keys', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}&rank=keys`)
+    const asked = rankCalls().length
+    setInput($('[data-test=ranking-search] input') as HTMLInputElement, 'gatex.dev')
+    await waitFor(() => rankCalls().length === asked + 1 && rankReady())
+    expect(memberRows().length).toBeGreaterThan(0)
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => blobs.length === 1)
+    expect(rankCalls().at(-1)!.params).toMatchObject({ dim: 'key', q: 'gatex.dev', page_size: 5000 })
+    expect(names[0]).toBe(`用量排行-API Key-platform-${dayStr(-29)}至${dayStr(0)}.csv`)
+    const l = await lines()
+    expect(l[0].startsWith('排名,Key 名称,Key,Key 状态,成员,邮箱')).toBe(true)
+    expect(l.length).toBeGreaterThan(1)
+    expect(l.slice(1).every((x) => x.includes('@gatex.dev'))).toBe(true)
+    expect(l.some((x) => x.includes('已移除成员'))).toBe(false)
+  })
+
+  it('a 429 is waited out (said in the card) and the read asked again', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    const asked = rankCalls().length
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', status: 429, headers: { 'retry-after': '1' }, body: { code: 429, message: 'slow down' }, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => $('[data-test=ranking-export-progress]')?.textContent?.includes('1 秒后重试') === true)
+    expect($('[data-test=ranking-export-cancel]')).toBeTruthy()
+    await waitFor(() => blobs.length === 1, 5000)
+    expect(rankCalls()).toHaveLength(asked + 2)
+    expect($('[data-test=ranking-export-progress]')).toBeNull()
+  })
+
+  it('a change of the filters while it reads cancels it: no file of the old filters', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', delayMs: 600, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => !!$('[data-test=ranking-export-progress]'))
+    click($('[data-test=subtree]'))
+    await waitFor(() => !$('[data-test=ranking-export-progress]') && rankReady())
+    await new Promise((r) => setTimeout(r, 800))
+    expect(blobs).toHaveLength(0)
+    expect(useToast().toasts.value.map((x) => x.message)).toContain('导出已取消')
+    expect($('[data-test=ranking-export]')).toBeTruthy()
   })
 })

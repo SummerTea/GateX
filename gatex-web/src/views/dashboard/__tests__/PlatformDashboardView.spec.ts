@@ -12,6 +12,7 @@ import { mockServerZone } from '@/api/mock/zone'
 import { wallToMs } from '@/utils/zoned'
 import { localInput } from '../dashboardRange'
 import { onWall } from './wallParams'
+import { readBlob } from '@/views/usage/__tests__/usageHelpers'
 import PlatformDashboardView from '../PlatformDashboardView.vue'
 import { $, $$, btn, captureRequests, click, mountView, pickOption, pickSegment, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
@@ -865,6 +866,31 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(gx('ranking')[0].params.model).toBe('gpt-5')
   })
 
+  it('the ranking exports its rows in one read of the window and the model, the file named to the minute', async () => {
+    const blobs: Blob[] = []
+    const names: string[] = []
+    URL.createObjectURL = vi.fn((b: Blob) => (blobs.push(b), 'blob:mock')) as never
+    URL.revokeObjectURL = vi.fn()
+    const realClick = HTMLElement.prototype.click
+    const spy = vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      if (this instanceof HTMLAnchorElement && this.download) names.push(this.download)
+      else realClick.call(this)
+    })
+    try {
+      await mount(`${DAY}&model=gpt-5`)
+      click($('[data-test=ranking-export]'))
+      await waitFor(() => blobs.length === 1)
+      expect(gx('ranking')).toHaveLength(2)
+      expect(gx('ranking')[1].params).toMatchObject({ ...WIN, model: 'gpt-5', dim: 'user', sort_by: 'total_tokens', page: 1, page_size: 5000 })
+      expect(names[0]).toBe('用量排行-用户-2026-11-20 00-00至2026-11-21 00-00-gpt-5.csv')
+      const res = await getPlatformRanking({ ...WIN, model: 'gpt-5', page_size: 5000 })
+      const body = await readBlob(blobs[0])
+      expect(body.trim().split('\r\n')).toHaveLength(res.items.length + 1)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('the ranking: every member row, zero usage too, by total Token; the upstream user GateX does not know is marked; nothing to resolve', async () => {
     await mount()
     const res = await getPlatformRanking({ ...WIN })
@@ -1110,7 +1136,9 @@ describe('PlatformDashboardView: what is shown', () => {
       ['团队', '/team/dashboard', null],
       ['我的', '/dashboard', null]
     ])
-    expect($('main, body')!.textContent).not.toMatch(/场景使用|导出|GPU/)
+    // (the 用量排行 card's own CSV export is GateX's, not AIStack's page export)
+    const page = $('main, body')!.textContent!.replace($('[data-test=ranking-export]')!.textContent!, '')
+    expect(page).not.toMatch(/场景使用|导出|GPU/)
   })
 
   it('the skeleton of the range cards has as many blocks as there are cards', async () => {

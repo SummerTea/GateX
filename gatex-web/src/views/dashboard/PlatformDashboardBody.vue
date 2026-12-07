@@ -25,7 +25,7 @@
       </div>
     </OpsPanels>
 
-    <UsageRanking :load="loadRanking" :reload-key="rankKey" @open="openRanked" @busy="(b: boolean) => !b && (rankRefreshing = false)" />
+    <UsageRanking :load="loadRanking" :reload-key="rankKey" :export-label="rankExportLabel" @open="openRanked" @busy="(b: boolean) => !b && (rankRefreshing = false)" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>
@@ -41,7 +41,7 @@ import { getPlatformRanking, type RankingItem, type RankingQuery } from '@/api/u
 import { Page } from '@/components/house'
 import { loaded, type Loaded } from '@/views/platform/ops/loaded'
 import { sumModels, trendRows, type TokenTotals, type TrendRow } from './dashboardMetrics'
-import { bucketKeys, drillRangeQuery, fitGranularity, gatexWindow, granularityFromQuery, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
+import { bucketKeys, drillRangeQuery, fitGranularity, gatexWindow, granularityFromQuery, localInput, previousWindow, rangeFromQuery, rangeQuery, refreshedRange, windowTrend, type DashRange, type Granularity, type PreviousWindow } from './dashboardRange'
 import { readModels, readTrend } from './dashboardSources'
 import DashboardTabs from './DashboardTabs.vue'
 import { runPanel, type PanelView } from './panel'
@@ -138,6 +138,11 @@ const loadPrevModels = () => runPanel(prevModels, (s) => readModels(prevWindow.v
 /** 用量排行 reads on its own (UsageRanking); the window and the model narrow it, and a change of either reads page 1 again. */
 const loadRanking = (q: RankingQuery, s: AbortSignal) => getPlatformRanking({ ...gatexWindow(range.value), ...scope(), ...q }, s)
 const rankKey = computed(() => `${windowKey(range.value)}|${model.value}|${rankToken.value}`)
+/** The export's file names the window to the minute (a rolling hour is not a day) and the model that narrows it. */
+const rankExportLabel = computed(() => {
+  const at = (d: Date) => localInput(d).replace('T', ' ')
+  return `${at(range.value.start)}至${at(range.value.end)}${model.value ? `-${model.value}` : ''}`
+})
 /** Everything that follows the window (the cards of the system are "now" and do not). */
 function loadWindow(): void {
   void loadTrend()

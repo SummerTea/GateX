@@ -31,11 +31,16 @@ const (
 	RankUsageIdle   = "idle"
 )
 
-// Ranking defaults and bounds.
+// Ranking defaults and bounds. The page the cards show is at most
+// MaxRankViewPageSize rows; MaxRankPageSize is the CSV export, which reads its
+// rows in one page: every request aggregates the whole window whatever its
+// page size, so one page of 5,000 costs what one of 10 does, and is one
+// snapshot.
 const (
 	DefaultRankSortBy   = "total_tokens"
 	DefaultRankPageSize = 10
-	MaxRankPageSize     = 100
+	MaxRankViewPageSize = 100
+	MaxRankPageSize     = 5000
 )
 
 // ErrInvalidRanking: dim, usage, sort_by, sort_order, page or page_size is

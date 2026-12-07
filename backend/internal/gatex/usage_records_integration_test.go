@@ -292,6 +292,10 @@ func TestUsageRecordsOverHTTP(t *testing.T) {
 	for _, query := range []string{"", "&dim=key&sort_by=key&sort_order=asc", "&sort_by=tokens", "&usage=idle&page_size=1000", "&q=%25_"} {
 		require.Equal(t, 200, u.do("GET", rank+query, u.as.jwt, nil).Status, query)
 	}
+	// The CSV export reads one page of up to 5,000 rows; a bigger size is read at the cap, and said.
+	ex := u.do("GET", rank+"&page_size=9999", u.as.jwt, nil)
+	require.Equal(t, 200, ex.Status, ex.raw)
+	require.Contains(t, ex.raw, `"page_size":5000`)
 	// The time zone must be a known IANA name; the server's own zone is not one.
 	for _, rt := range []string{"usage-records", "usage/trend", "usage/models", "usage/ranking"} {
 		path := fmt.Sprintf("%s/team/teams/%d/%s?%s&timezone=", base, u.alpha, rt, u.rng)

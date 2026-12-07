@@ -531,10 +531,11 @@ describe('私有化部署', () => {
     click(toggle())
     await flushPromises()
     click($('[data-test=sh-save]'))
+    // The request is captured when it is sent; the mock backend stores it a moment later.
     await waitFor(() => cap.where('PUT', `/gatex/admin/providers/${a.id}`).length > 0)
-    await flushPromises()
     expect(cap.where('PUT', `/gatex/admin/providers/${a.id}`)[0].body).toMatchObject({ fill_missing_user: false })
-    expect(mockAccountRecord(a.id)!.extra).not.toHaveProperty('gatex_fill_missing_user')
+    await waitFor(() => !('gatex_fill_missing_user' in mockAccountRecord(a.id)!.extra))
+    expect(toggle()!.getAttribute('aria-checked')).toBe('false')
   })
 
   it('the missing-user switch is hidden for passthrough and Anthropic, and a hidden switch sends nothing on', async () => {

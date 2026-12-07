@@ -92,10 +92,17 @@ describe('TeamDashboardView: trend, model split and top members', () => {
     await mount('alice@gatex.dev', 0, '/team/dashboard?range_from=2026-11-18&range_to=2026-11-20')
     await waitFor(() => trendCalls().length === 1 && modelCalls().length === 1 && $$('[data-test=chart-point]').length === 3)
     const title = () => $('[data-test=trend-panel] [data-test=chart-point]')!.getAttribute('title')!
+    // the line wears the metric's colour of every chart (metricColours.ts): requests navy, tokens blue, cost dark green
+    const stroke = () => [...$('[data-test=trend-panel] [data-test=chart-line-path]')!.classList].find((c) => c.startsWith('stroke-'))
     expect(title()).toMatch(/^11-\d{2} · [\d,]+$/)
+    expect(stroke()).toBe('stroke-brand-700')
+    click($('[data-test=trend-metric] [data-value=total_tokens]'))
+    await flushPromises()
+    expect(stroke()).toBe('stroke-brand-500')
     click($('[data-test=trend-metric] [data-value=cost]'))
     await flushPromises()
     expect(title()).toMatch(/^11-\d{2} · \$\d+\.\d{4}$/)
+    expect(stroke()).toBe('stroke-success-700')
     expect(trendCalls()).toHaveLength(1)
 
     click($('[data-test=trend-granularity] [data-value=hour]'))

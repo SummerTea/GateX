@@ -520,6 +520,17 @@ describe('南向 Provider 分布: the drawer', () => {
     expect($$('[data-test=provider-chart-ttft] [data-test=chart-hover]').length).toBe(3)
     expect($('[data-test=provider-chart-ttft] [data-test=chart-path-p50]')).toBeTruthy()
     expect(text('[data-test=provider-chart-errors]')).toContain('请求与上游错误')
+    // the dashboard's colours (metricColours.ts): TTFT dark orange, output green, duration light orange, requests navy,
+    // errors red; P90 is its P50's colour, dashed
+    const path = (chart: string, key: string) => {
+      const p = $(`[data-test=provider-chart-${chart}] [data-test=chart-path-${key}]`)!
+      return `${[...p.classList].find((c) => c.startsWith('stroke-'))}${p.getAttribute('stroke-dasharray') ? ' dashed' : ''}`
+    }
+    expect([path('ttft', 'p50'), path('ttft', 'p90')]).toEqual(['stroke-warning-600', 'stroke-warning-600 dashed'])
+    expect([path('rate', 'p50'), path('rate', 'p90')]).toEqual(['stroke-success-500', 'stroke-success-500 dashed'])
+    expect(path('duration', 'avg')).toBe('stroke-warning-400')
+    expect(path('errors', 'requests')).toBe('stroke-brand-700')
+    if ($('[data-test=provider-chart-errors] [data-test=chart-path-errors]')) expect(path('errors', 'errors')).toBe('stroke-danger-500')
     // the chains of the account
     expect($$('[data-test=provider-chain]').length).toBeGreaterThan(0)
     expect(text('[data-test=provider-chains]')).toContain('claude-sonnet-4-5')

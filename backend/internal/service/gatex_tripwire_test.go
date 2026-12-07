@@ -485,10 +485,12 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		// repository/gatex_usage_model_filter.go),
 		// and the model plaza and the 可用渠道 page list the public group's models through the
 		// member's grants projection.
-		"internal/handler/usage_handler.go":             1,
-		"internal/repository/usage_log_repo.go":         2,
-		"internal/handler/model_plaza_handler.go":       1,
-		"internal/handler/available_channel_handler.go": 1,
+		"internal/handler/usage_handler.go":     1,
+		"internal/repository/usage_log_repo.go": 2,
+		// RPM / TPM (系统指标): TPM sums all four token kinds, cache included, like every other token total.
+		"internal/repository/usage_log_repo_dashboard.go": 1,
+		"internal/handler/model_plaza_handler.go":         1,
+		"internal/handler/available_channel_handler.go":   1,
 		// Pause probe (internal/gatex/pauseprobe): the GateX-owned per-kind clears and the note that
 		// tells the 429 fallback (no reset time) from an upstream rate-limit window.
 		"internal/service/gatex_pause_probe.go": 1,

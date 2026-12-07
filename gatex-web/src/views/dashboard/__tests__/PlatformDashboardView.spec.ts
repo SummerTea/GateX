@@ -653,6 +653,8 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(card('activeUsers')).toContain('9')
     expect(card('activeUsers')).toContain('共 42 个成员')
     expect(card('duration')).toContain('RPM 12 · TPM 48K')
+    // TPM is the one token definition of the dashboards: input (the cache in it) + output
+    expect($('[data-test=dash-card-duration] [data-test=stat-help-trigger]')!.getAttribute('title')).toContain('输入含缓存命中与缓存写入')
     expect($('[data-test=dash-system]')!.textContent).not.toMatch(/NaN|undefined/)
   })
 
@@ -769,10 +771,14 @@ describe('PlatformDashboardView: what is shown', () => {
     const title = chartTitle('dash-ttft-trend', '11-20 09:00')
     expect(title).toContain(`TTFT P50 ${msText(nine.ttft_p50_ms)}`)
     expect(title).toContain(`TTFT P90 ${msText(nine.ttft_p90_ms)}`)
-    expect(title).toContain(`平均 Prefill 输入 ${formatCompact(nine.prefill_input_avg!)}`)
-    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/TTFT P50 - · TTFT P90 - · 平均 Prefill 输入 -/)
-    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['TTFT P50', 'TTFT P90', '平均 Prefill 输入'])
+    expect(title).toContain(`平均 Prefill 输入（不含缓存命中） ${formatCompact(nine.prefill_input_avg!)}`)
+    expect(chartTitle('dash-ttft-trend', '11-20 11:00')).toMatch(/TTFT P50 - · TTFT P90 - · 平均 Prefill 输入（不含缓存命中） -/)
+    expect($$('[data-test=dash-ttft-trend] [data-test=chart-legend] li').map((l) => l.textContent!.trim())).toEqual(['TTFT P50', 'TTFT P90', '平均 Prefill 输入（不含缓存命中）'])
     expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toContain('Prefill 输入 = 未缓存输入 + 缓存写入')
+    // the one token figure without the cache hits says so on the card, in its legend and first in its help
+    expect(text('[data-test=prefill-exception]')).toBe('不含缓存命中')
+    expect($('[data-test=prefill-exception]')!.getAttribute('title')).toContain('唯一不含缓存命中')
+    expect($('[data-test=ttft-help-trigger]')!.getAttribute('title')).toMatch(/^注意：Prefill 输入是仪表盘上唯一不含缓存命中的 Token 数/)
     // the left axis is the first-token time, the right one the prefill input in compact tokens
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-left]')).toMatch(/^\d+ms$|^\d+(\.\d)?s$/)
     expect(text('[data-test=dash-ttft-trend] [data-test=chart-axis-right]')).toMatch(/^\d+(\.\d{2})?[KMB]?$/)

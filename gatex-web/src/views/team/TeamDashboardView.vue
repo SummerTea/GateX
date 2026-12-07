@@ -56,7 +56,7 @@
             <span class="text-fg">{{ trend.error }}</span>
             <template #action><GxButton size="sm" @click="loadTrend">{{ t('house.list.retry') }}</GxButton></template>
           </GxAlert>
-          <LineChart v-else :points="trendPoints" area :aria-label="t('team.dashboard.trend')" :format-value="metricFormat" />
+          <LineChart v-else :points="trendPoints" area :tone="METRIC_TONE[metric]" :aria-label="t('team.dashboard.trend')" :format-value="metricFormat" />
         </section>
 
         <section class="min-w-0 rounded-lg border border-border bg-surface p-4" data-test="models-panel">
@@ -81,7 +81,7 @@
 
       <section v-if="topMembers.length > 1" class="rounded-lg border border-border bg-surface p-4" data-test="top-members">
         <h3 class="gx-card-title mb-4">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
-        <BarChart :items="topMembers" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" :format-tick="topByCost ? money4 : String" />
+        <BarChart :items="topMembers" :tone="topByCost ? METRIC_TONE.cost : METRIC_TONE.requests" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" :format-tick="topByCost ? money4 : String" />
       </section>
     </template>
 
@@ -121,7 +121,7 @@ import { errorMessage } from '@/api/errors'
 import { teamUsage, teamUsageModels, teamUsageTrend, type TeamModels, type TeamTrend } from '@/api/team'
 import { getTeamRanking, type RankingItem, type RankingQuery, type UsageRanking as UsageRankingData } from '@/api/usageRanking'
 import { GxAlert, GxButton, GxDataTable, GxDateRangePicker, GxSkeleton, GxStatCard, type Column } from '@/components/base'
-import { BarChart, DonutChart, LineChart } from '@/components/charts'
+import { BarChart, DonutChart, LineChart, METRIC_COLOURS } from '@/components/charts'
 import { formatCompact, formatDate, formatMoney, Page, QueryField, QueryFilter, Segmented, TableEmpty, TeamPicker } from '@/components/house'
 import { GxIcon, type GxIconName } from '@/components/icons'
 import { boolField, dateRangeField, idField } from '@/composables/listFields'
@@ -205,6 +205,8 @@ function onReset() {
 /* ---- trend and model split: the same team, subtree flag and range as the totals ---- */
 type Metric = 'requests' | 'total_tokens' | 'cost'
 const metric = ref<Metric>('requests')
+/** The trend and the bars wear the metric's colour of every chart (metricColours.ts): requests navy, tokens blue, cost dark green. */
+const METRIC_TONE = { requests: METRIC_COLOURS.requests, total_tokens: METRIC_COLOURS.tokens, cost: METRIC_COLOURS.cost } as const satisfies Record<Metric, unknown>
 const granularity = ref<'day' | 'hour'>('day')
 const metricOptions = computed<Array<{ value: Metric; label: string }>>(() => [
   { value: 'requests', label: t('team.usage.requests') },

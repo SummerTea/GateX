@@ -21,9 +21,10 @@ type KeyImporter interface {
 // ErrKeyImportUnavailable: the module was built without a KeyImporter.
 var ErrKeyImportUnavailable = errors.New("teamsvc: key import is not available")
 
-// MaxImportKeyLen bounds an imported key value (upstream's custom keys have no
-// upper bound of their own; real keys are well below this).
-const MaxImportKeyLen = 128
+// MaxImportKeyLen bounds an imported key value: the longest credential the
+// gateway's key authentication accepts, which upstream's custom-key check
+// (service.APIKeyService.ValidateCustomKey) enforces as well.
+const MaxImportKeyLen = service.MaxAPIKeyCredentialBytes
 
 // ImportKeyInput is one key carried over from another system with its value.
 type ImportKeyInput struct {

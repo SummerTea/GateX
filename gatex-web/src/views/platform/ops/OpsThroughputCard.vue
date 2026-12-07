@@ -30,7 +30,7 @@ import { useI18n } from 'vue-i18n'
 import type { OpsSnapshot } from '@/api/ops'
 import { platformLabel } from '@/api/limits'
 import { GxSkeleton, GxEmpty } from '@/components/base'
-import { LineChart, type ChartSeries } from '@/components/charts'
+import { LineChart, METRIC_COLOURS as C, type ChartSeries } from '@/components/charts'
 import { formatCompact, formatNumber } from '@/components/house'
 import PanelError from '@/views/dashboard/PanelError.vue'
 import { num } from './loaded'
@@ -70,8 +70,9 @@ const series = computed<ChartSeries[]>(() => {
   const pts = trend.value?.points ?? []
   const label = (p: { bucket_start: string }) => props.label(p.bucket_start, props.longWindow)
   return [
-    { key: 'qps', label: t('ops.qps'), formatTick: tick, points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
-    { key: 'tps', label: t('ops.tps'), axis: 'right', colour: 1, formatValue: rate, formatTick: tick, points: pts.map((p) => ({ label: label(p), value: num(p.tps) })) }
+    // The requests' navy and the tokens' blue of every chart (metricColours.ts).
+    { key: 'qps', label: t('ops.qps'), colour: C.requests, formatTick: tick, points: pts.map((p) => ({ label: label(p), value: num(p.qps) })) },
+    { key: 'tps', label: t('ops.tps'), axis: 'right', colour: C.tokens, formatValue: rate, formatTick: tick, points: pts.map((p) => ({ label: label(p), value: num(p.tps) })) }
   ]
 })
 

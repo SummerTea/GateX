@@ -181,7 +181,10 @@ let keyController: AbortController | null = null
 async function loadKeys(member: number | null): Promise<void> {
   keyController?.abort()
   keys.rows = []
-  if (member === null) return
+  if (member === null) {
+    keys.loading = false
+    return
+  }
   const mine = (keyController = new AbortController())
   keys.loading = true
   try {

@@ -358,8 +358,11 @@ export function useListPage<F extends FieldMap, T, X = never>(opts: UseListPageO
     () => [ser(loud(route.query as LocationQueryRaw)), JSON.stringify(route.params)],
     (now, before) => {
       if (!sync || disposed || route.matched[route.matched.length - 1]?.path !== recordPath) return
-      // Only a quiet key moved: not this list's business.
-      if (quiet.length && before && now[0] === before[0] && now[1] === before[1]) return
+      // Only a quiet key moved: not this list's business (the address it now holds is the one to keep).
+      if (quiet.length && before && now[0] === before[0] && now[1] === before[1]) {
+        intended = ser(route.query as LocationQueryRaw)
+        return
+      }
       const key = ser(route.query as LocationQueryRaw)
       const own = ownWrites.indexOf(key)
       if (own !== -1) {

@@ -251,12 +251,13 @@ describe('TeamDashboardView: totals, members and teams', () => {
     expect(calls()[0].url).toContain('/teams/2/usage')
     expect(calls()[0].params).toMatchObject({ start: dayStr(-29), end: dayStr(0) })
     expect(calls()[0].params).not.toHaveProperty('subtree')
-    // the ranking: the same team and range (and, like the totals, no time zone), by total Token, page 1 of 10
+    // the ranking: the same team and range, asked the same way as the totals (the same time-zone argument), by total
+    // Token, page 1 of 10
     expect(rankCalls()).toHaveLength(1)
     expect(rankCalls()[0].url).toContain('/teams/2/usage/ranking')
     expect(rankCalls()[0].params).toMatchObject({ start: dayStr(-29), end: dayStr(0), dim: 'user', sort_by: 'total_tokens', sort_order: 'desc', page: 1, page_size: 10 })
     expect(rankCalls()[0].params).not.toHaveProperty('subtree')
-    expect(rankCalls()[0].params).not.toHaveProperty('timezone')
+    expect(rankCalls()[0].params.timezone).toBe(calls()[0].params.timezone)
     const stats = $('[data-test=usage-stats]')!.textContent!
     for (const s of ['请求数', 'Token', '费用', '成员数']) expect(stats).toContain(s)
     expect(rowOf('alice@gatex.dev')).toBeTruthy()
@@ -369,10 +370,45 @@ describe('TeamDashboardView: totals, members and teams', () => {
     expect(sub).toBeGreaterThan(own)
   })
 
-  it('搜索 reads the totals and the ranking again', async () => {
+  it('搜索 and 重置 read the totals and the ranking again, even with the filters as they were', async () => {
     await mount('alice@gatex.dev', 0)
     click(btn('搜索'))
     await waitFor(() => calls().length === 2 && rankCalls().length === 2)
+    click($('[data-test=qf-reset]'))
+    await waitFor(() => calls().length === 3 && rankCalls().length === 3)
+  })
+
+  it('the card\'s order survives the list\'s own writes (含下级, the team), and the card follows an address that drops it', async () => {
+    const { router } = await mount('admin@gatex.dev', 0, '/team/dashboard?team=3')
+    click($$('[data-test=ranking-table] thead th').find((x) => x.textContent!.trim() === '费用'))
+    await waitFor(() => router.currentRoute.value.query.rank_sort === 'cost')
+    await waitFor(() => rankReady())
+    click($('[data-test=subtree]'))
+    await waitFor(() => router.currentRoute.value.query.subtree === '1')
+    expect(router.currentRoute.value.query).toMatchObject({ team: '3', subtree: '1', rank_sort: 'cost', rank_order: 'desc' })
+    // the new filters read the ranking again, in the same order
+    await waitFor(() => rankCalls().at(-1)!.params.subtree === 1)
+    expect(rankCalls().at(-1)!.params).toMatchObject({ sort_by: 'cost', sort_order: 'desc', page: 1 })
+    await waitFor(() => rankReady())
+    // a link to the bare page (the 团队 tab): the card goes back to its default order and reads it
+    const asked = rankCalls().length
+    await router.replace({ path: '/team/dashboard', query: { team: '3', subtree: '1' } })
+    await waitFor(() => rankCalls().length === asked + 1)
+    expect(rankCalls().at(-1)!.params).toMatchObject({ sort_by: 'total_tokens', sort_order: 'desc' })
+    expect(calls().length).toBeGreaterThan(0)
+  })
+
+  it('a team picked reads the ranking of that team; the card stays while the totals fail', async () => {
+    await mount('alice@gatex.dev', 0)
+    await pickOption($$('label').find((l) => l.textContent === '团队')!.getAttribute('for')!, '平台组（platform）')
+    await waitFor(() => rankCalls().length === 2)
+    expect(rankCalls()[1].url).toContain('/teams/3/usage/ranking')
+    expect(rankCalls()[1].params).toMatchObject({ page: 1 })
+    cleanup()
+    cap.stop()
+    await mount('alice@gatex.dev', 0, '/team/dashboard', async () => setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    expect($('[data-test=usage-error]')).toBeTruthy()
+    await waitFor(() => rankReady() && memberRows().length > 0)
   })
 
   it('enforces the 93-day maximum for a deep link: inline message, no request', async () => {

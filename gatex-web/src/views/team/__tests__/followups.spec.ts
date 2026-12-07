@@ -350,7 +350,8 @@ describe('UI labels (the label rule) and result dialogs', () => {
     click($('[data-test=qf-reset]'))
     await waitFor(() => Object.keys(router.currentRoute.value.query).join() === 'team')
     expect(router.currentRoute.value.query.team).toBe('3')
+    // the ranking's empty state names no time range
     const { default: zh } = await import('@/i18n/zh-CN')
-    expect((zh as { team: { usage: { empty: string } } }).team.usage.empty).toBe('该团队下没有成员')
+    expect((zh as { ranking: { empty: string } }).ranking.empty).not.toMatch(/时间|范围/)
   })
 })

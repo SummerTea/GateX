@@ -13,7 +13,8 @@
     </div>
     <PanelError v-if="error && !data" :message="error" data-test="ranking-error" @retry="read" />
     <template v-else>
-      <div :class="loading && data ? 'opacity-60' : ''" :aria-busy="loading">
+      <!-- (the old rows, dimmed while the next answer is read, are not clickable: they belong to the old filters) -->
+      <div :class="loading && data ? 'pointer-events-none opacity-60' : ''" :aria-busy="loading">
         <!-- One table per dimension, kept while the other shows: each keeps its own 列设置. -->
         <GxDataTable
           v-for="d in DIMS"
@@ -88,6 +89,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS, type RankDim, type RankingItem, type RankingQuery, type RankOrder, type RankSortBy, type RankUsage, type UsageRanking } from '@/api/usageRanking'
+import { errorMessage } from '@/api/errors'
 import { GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBadge, GxTag } from '@/components/base'
 import type { Column } from '@/components/base/types'
 import { CardHeader, decodeEntities, formatCompact, formatDateTime, formatDay, formatHitRate, formatMoney, formatNumber, Segmented } from '@/components/house'
@@ -97,9 +99,10 @@ import PanelError from '../PanelError.vue'
 /**
  * 用量排行 (docs/gatex/design/usage-ranking.md), shared by the platform and the team dashboards: every member row, or
  * every API key of one, of the window, zero usage included, sorted by the server on any column in both directions and
- * paged. The dimension and the order live in the address (`rank`, `sort_by`, `sort_order`; the old `sort_by=tokens|ttft`
- * still reads); the search, the usage filter and the page do not. `load` reads one page; a new `reloadKey` (the parent's
- * window and filters) reads page 1 again.
+ * paged. The dimension and the order live in the address (`rank` and `sortKeys`: `sort_by` / `sort_order` on the
+ * platform, `rank_sort` / `rank_order` on the team page; the old `sort_by=tokens|ttft` still reads), and the card follows
+ * an address that changes under it; the search, the usage filter and the page do not. `load` reads one page; a new
+ * `reloadKey` (the parent's window and filters) reads page 1 again.
  */
 const props = withDefaults(
   defineProps<{
@@ -120,14 +123,22 @@ const router = useRouter()
 const PAGE_SIZES = [10, 20, 50, 100]
 const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? '')).trim()
 
-const dim = ref<RankDim>(first(route.query.rank) === 'keys' ? 'key' : 'user')
 const validSort = (s: string, d: RankDim): RankSortBy | null => {
   const name = (RANK_SORT_ALIAS[s] ?? s) as RankSortBy
   return RANK_SORT_KEYS.includes(name) || (d === 'key' && RANK_KEY_SORT_KEYS.includes(name)) ? name : null
 }
 const SK = props.sortKeys
-const sortBy = ref<RankSortBy>(validSort(first(route.query[SK.by]), dim.value) ?? 'total_tokens')
-const sortOrder = ref<RankOrder>(first(route.query[SK.order]) === 'asc' ? 'asc' : 'desc')
+/** The dimension and the order an address names (the defaults for what it leaves out or gets wrong). */
+function fromAddress(q: typeof route.query): { dim: RankDim; by: RankSortBy; order: RankOrder } {
+  const d: RankDim = first(q.rank) === 'keys' ? 'key' : 'user'
+  return { dim: d, by: validSort(first(q[SK.by]), d) ?? 'total_tokens', order: first(q[SK.order]) === 'asc' ? 'asc' : 'desc' }
+}
+const addressKey = (q: Record<string, unknown>): string => [q.rank, q[SK.by], q[SK.order]].map(first).join('|')
+const ownWrites: string[] = []
+const at = fromAddress(route.query)
+const dim = ref<RankDim>(at.dim)
+const sortBy = ref<RankSortBy>(at.by)
+const sortOrder = ref<RankOrder>(at.order)
 const usage = ref<RankUsage>('all')
 const keyword = ref('')
 const search = ref('')
@@ -142,8 +153,29 @@ watch([dim, sortBy, sortOrder], () => {
     delete next[SK.by]
     delete next[SK.order]
   }
+  if (addressKey(next) === addressKey(route.query)) return
+  // (its own writes, still on their way, are not changes under the card)
+  ownWrites.push(addressKey(next))
   void router.replace({ query: next as Record<string, string> })
 })
+// An address that changes under the card (a tab link, back and forward) is followed: the card reads it again.
+watch(
+  () => addressKey(route.query),
+  (key) => {
+    const own = ownWrites.indexOf(key)
+    if (own !== -1) {
+      ownWrites.splice(0, own + 1)
+      return
+    }
+    const a = fromAddress(route.query)
+    if (a.dim === dim.value && a.by === sortBy.value && a.order === sortOrder.value) return
+    if (a.dim !== dim.value) data.value = null
+    dim.value = a.dim
+    sortBy.value = a.by
+    sortOrder.value = a.order
+    restart()
+  }
+)
 
 const data = ref<UsageRanking | null>(null)
 const loading = ref(false)
@@ -164,9 +196,10 @@ async function read(): Promise<void> {
     )
     if (c.signal.aborted) return
     data.value = res
-  } catch {
+  } catch (e) {
     if (c.signal.aborted) return
-    error.value = t('house.list.loadFailed')
+    // the server's reason (a 429 of the Heavy limit says to wait), else the generic one
+    error.value = errorMessage(e, t('house.list.loadFailed'))
     data.value = null
   } finally {
     if (controller === c) loading.value = false

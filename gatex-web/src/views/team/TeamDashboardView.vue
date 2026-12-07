@@ -83,29 +83,32 @@
         <h3 class="gx-card-title mb-4">{{ topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests') }}</h3>
         <BarChart :items="topMembers" :aria-label="topByCost ? t('team.dashboard.topCost') : t('team.dashboard.topRequests')" :format-value="topByCost ? money4 : formatNumber" :format-tick="topByCost ? money4 : String" />
       </section>
-
-      <!-- 用量排行: every member row of the team (or subtree), or every key of one; the purged rows' usage under it. -->
-      <UsageRanking v-if="query" :load="loadRanking" :reload-key="rankKey" :show-team="list.applied.value.subtree" :sort-keys="RANK_SORT_URL" @open="openRanked">
-        <template #footer="{ data }">
-          <div v-if="data && (data.unlisted.requests > 0 || data.unlisted.cost > 0)" class="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3 text-body" data-test="usage-unlisted">
-            <span class="text-fg-muted">{{ t('team.usage.unlisted') }}</span>
-            <span class="tabular-nums text-fg">
-              {{ t('team.usage.requests') }} {{ formatNumber(data.unlisted.requests) }} · {{ t('team.usage.tokens') }} {{ formatNumber(data.unlisted.total_tokens) }} · {{ t('team.usage.cost') }} {{ formatMoney(data.unlisted.cost, 4) }}
-            </span>
-          </div>
-        </template>
-      </UsageRanking>
-
-      <section v-if="list.applied.value.subtree && (result?.by_team?.length ?? 0) > 0" class="overflow-hidden rounded-lg border border-border bg-surface" data-test="usage-teams">
-        <GxDataTable :columns="teamColumns" :data="teamRows" row-key="team_id">
-          <template #cell-name="{ row }"><span :style="{ paddingLeft: `${row.level * 16}px` }" class="font-medium text-fg">{{ row.name }}</span></template>
-          <template #cell-requests="{ row }"><span class="tabular-nums">{{ formatNumber(row.requests) }}</span></template>
-          <template #cell-total_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.total_tokens) }}</span></template>
-          <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
-          <template #cell-subtree_cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.subtree_cost, 4) }}</span></template>
-        </GxDataTable>
-      </section>
     </template>
+
+    <!--
+      用量排行: every member row of the team (or subtree), or every key of one; the purged rows' usage under it. It reads
+      on its own, so it stays (with its search, page and columns) while the totals fail.
+    -->
+    <UsageRanking v-if="query" :load="loadRanking" :reload-key="rankKey" :show-team="list.applied.value.subtree" :sort-keys="RANK_SORT_URL" @open="openRanked">
+      <template #footer="{ data }">
+        <div v-if="data && (data.unlisted.requests > 0 || data.unlisted.cost > 0)" class="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3 text-body" data-test="usage-unlisted">
+          <span class="text-fg-muted">{{ t('team.usage.unlisted') }}</span>
+          <span class="tabular-nums text-fg">
+            {{ t('team.usage.requests') }} {{ formatNumber(data.unlisted.requests) }} · {{ t('team.usage.tokens') }} {{ formatNumber(data.unlisted.total_tokens) }} · {{ t('team.usage.cost') }} {{ formatMoney(data.unlisted.cost, 4) }}
+          </span>
+        </div>
+      </template>
+    </UsageRanking>
+
+    <section v-if="!list.error.value && list.applied.value.subtree && (result?.by_team?.length ?? 0) > 0" class="overflow-hidden rounded-lg border border-border bg-surface" data-test="usage-teams">
+      <GxDataTable :columns="teamColumns" :data="teamRows" row-key="team_id">
+        <template #cell-name="{ row }"><span :style="{ paddingLeft: `${row.level * 16}px` }" class="font-medium text-fg">{{ row.name }}</span></template>
+        <template #cell-requests="{ row }"><span class="tabular-nums">{{ formatNumber(row.requests) }}</span></template>
+        <template #cell-total_tokens="{ row }"><span class="tabular-nums">{{ formatNumber(row.total_tokens) }}</span></template>
+        <template #cell-cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.cost, 4) }}</span></template>
+        <template #cell-subtree_cost="{ row }"><span class="tabular-nums">{{ formatMoney(row.subtree_cost, 4) }}</span></template>
+      </GxDataTable>
+    </section>
   </Page>
 </template>
 
@@ -130,9 +133,9 @@ import UsageRanking from '@/views/dashboard/parts/UsageRanking.vue'
 
 /**
  * 仪表盘 of a team (team administrators; the platform administrator at any team): totals, trend, split by
- * model, the members that used most, and the per-member and per-team tables, for one team (or its subtree)
- * and one date range. Three reads of the same row set, so their sums agree:
- * GET /teams/:id/usage, /usage/trend and /usage/models.
+ * model, the members that used most, the 用量排行 of the members (or their keys) and the per-team table, for one team
+ * (or its subtree) and one date range. Four reads of the same row set, so their sums agree:
+ * GET /teams/:id/usage, /usage/trend, /usage/models and /usage/ranking (paged and sorted on the server).
  */
 const { t } = useI18n()
 const router = useRouter()
@@ -157,7 +160,7 @@ function effective(r: { from: string; to: string }): { from: string; to: string 
   return { from: r.from || formatDate(start), to: r.to || formatDate(end) }
 }
 
-/** Bumped by 搜索 (which reads the totals again with the same filters), so the 用量排行 reads again too. */
+/** Bumped by 搜索 and 重置 (which read the totals again, even with the same filters), so the 用量排行 reads again too. */
 const rankToken = ref(0)
 function onSearch(): void {
   rankToken.value++
@@ -195,9 +198,9 @@ function onRange(r: { startDate: string; endDate: string }) {
 /** 重置 clears the range and 含下级 but keeps the picked team (as on the members page). */
 function onReset() {
   rangeError.value = ''
+  rankToken.value++
   void list.reset(['team'])
 }
-
 
 /* ---- trend and model split: the same team, subtree flag and range as the totals ---- */
 type Metric = 'requests' | 'total_tokens' | 'cost'
@@ -309,7 +312,10 @@ const modelColumns = computed<Column[]>(() => [
 /** The card's order in the address: `sort_by` / `sort_order` belong to the list state of this page. */
 const RANK_SORT_URL = { by: 'rank_sort', order: 'rank_order' }
 const rankKey = computed(() => `${JSON.stringify(query.value)}|${rankToken.value}`)
-/** The same team, range and 含下级 as the totals (no time zone either: both read the days in the server's). */
+/**
+ * The same team, range and 含下级 as the totals, asked the same way: neither names a time zone, so the http layer adds
+ * the browser's to both (api/http.ts) and they read the same days.
+ */
 function loadRanking(q: RankingQuery, signal: AbortSignal): Promise<UsageRankingData> {
   const at = query.value
   if (!at) return Promise.reject(new Error('range'))
@@ -349,7 +355,7 @@ const teamColumns = computed<Column[]>(() => [
   { key: 'subtree_cost', label: t('team.usage.col.subtreeCost') }
 ])
 
-/** Requests count every record, cost only billed ones: say so only when the screen shows the effect. */
+/** Requests count every record, cost only billed ones: say so only when some member of the range shows the effect. */
 const zeroCostHint = computed(() => list.items.value.some((r) => r.requests > 0 && r.cost === 0))
 
 const formatNumber = (n: number): string => (n || 0).toLocaleString('en-US')

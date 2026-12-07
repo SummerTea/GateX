@@ -1048,6 +1048,16 @@ describe('PlatformDashboardView: what is shown', () => {
     expect(rankHeads()).toContain('TPOT P50')
   })
 
+  it('a member row that is removed or disabled (still listed) carries its status', async () => {
+    await mount()
+    const asked = gx('ranking').length
+    setInput($('[data-test=ranking-search] input'), 'frank')
+    await waitFor(() => gx('ranking').length === asked + 1)
+    await ready()
+    await waitFor(() => rankRows().length === 1)
+    expect(rankRows()[0].querySelector('[data-test=member-status]')!.textContent).toBe('已移除')
+  })
+
   it('the summary counts the people the search picks, whatever the usage filter', async () => {
     await mount()
     const all = await getPlatformRanking({ ...WIN })

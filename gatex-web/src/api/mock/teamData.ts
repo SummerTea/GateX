@@ -1067,8 +1067,9 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
      * agree; in dim key a member's usage is on its first key. The purged rows' usage is `unlisted`, as there.
      */
     'GET /gatex/team/teams/:id/usage/ranking': (c) => {
-      const qy = rankQuery(q(c), fail)
+      // (the scope and the range first, as the server: a team admin's bad query is a 403 / 404 before a 400)
       const usage = routes['GET /gatex/team/teams/:id/usage'](c, undefined) as TeamUsageResult
+      const qy = rankQuery(q(c), fail)
       const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
       const none = { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0 }
       const rows: MockRankRow[] = []

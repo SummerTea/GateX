@@ -2453,12 +2453,11 @@ export default {
       tokens: 'Token',
       cost: '费用',
       members: '成员数',
-      empty: '该团队下没有成员',
       zeroCostHint: '费用只统计已计费的记录，请求数和 Token 统计全部记录。',
       unlisted: '已移除成员',
       rangeInverted: '开始日期不能晚于结束日期',
       rangeTooLarge: '时间范围不能超过 {max} 天',
-      col: { member: '成员', input: '输入 Token', cacheHitRate: '缓存命中率', output: '输出 Token', team: '团队', ownCost: '本团队费用', subtreeCost: '含下级费用' }
+      col: { team: '团队', ownCost: '本团队费用', subtreeCost: '含下级费用' }
     }
   },
   billing: {

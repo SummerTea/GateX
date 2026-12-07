@@ -86,3 +86,10 @@ VITE_GATEX_MOCK=1 pnpm --dir gatex-web dev
   `go build -tags embed`、`go test -tags embed ./internal/web/...`。
 - 路由漂移失败时按提示处理：上游新增公开路由 -> 加入 `gatex_routes.go` 转发列表，或（新前端接管）加入
   `scripts/gatex/route-drift-allowlist.json` 并写明理由。
+
+## 发版
+
+- K8s 发布包由 `.github/workflows/k8s-release.yml` 构建、测试和发布（推 `gatex-*` tag，或手动运行并勾选 publish），
+  模板和脚本在 `deploy/k8s/`。
+- **每发布一个 Release，都要写一份从上一个 Release 升到这一版的升级文档**，放在 `docs/gatex/upgrade/`，
+  并作为 `UPGRADE.md` 传到这个 Release 上。文件名、内容和核对方法见 `docs/gatex/upgrade/README.md`。

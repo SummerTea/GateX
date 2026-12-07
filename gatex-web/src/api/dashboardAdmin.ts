@@ -116,7 +116,7 @@ export async function getModelStats(p: DashboardWindow & DashboardFilter, signal
   return (await http.get<{ models: PlatformModelStat[] | null }>(`${BASE}/models`, { params: withZone(p), signal })).data.models ?? []
 }
 
-/* The user ranking is usageRanking.ts (GET /gatex/admin/dashboard/ranking); the older users-ranking is kept by the server for one release, unused here. */
+/* The user ranking is usageRanking.ts (GET /gatex/admin/dashboard/ranking). */
 
 /** Whether the failed attempts of a window can be trusted: when they cannot, every rate that needs them is null (never a 100 %). */
 export interface ErrorsInfo {

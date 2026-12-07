@@ -96,7 +96,6 @@ describe('PlatformDashboardView: what is asked, and of whom', () => {
     expect(gx('latency-trend')[0].params).toMatchObject({ ...WIN, granularity: 'hour' })
     expect(gx('ranking')).toHaveLength(1)
     expect(gx('ranking')[0].params).toMatchObject({ ...WIN, dim: 'user', sort_by: 'total_tokens', sort_order: 'desc', page: 1, page_size: 10 })
-    expect(cap.where('GET', '/gatex/admin/dashboard/users-ranking')).toHaveLength(0)
     expect(up('models')).toHaveLength(0)
     expect(cap.calls.some((c) => c.url.includes('start_date') && c.url.includes('/gatex/'))).toBe(false)
   })

@@ -548,7 +548,7 @@ func everyMember(func(any) string) string { return "TRUE" }
 // upstream user (or key) with usage in the window that no live member row owns
 // (Known false: soft-deleted members and members of soft-deleted teams, under
 // their own names, and accounts outside GateX). f narrows the
-// usage rows by model (the raw column, as UserRanking) and group; its UserID
+// usage rows by model (the raw column) and group; its UserID
 // and APIKeyID are ignored. Every usage row of the window is in some row, so
 // Unlisted stays zero.
 func (s *Service) PlatformRanking(ctx context.Context, start, end time.Time, f DashboardFilter, q RankingQuery) (*Ranking, error) {

@@ -252,80 +252,66 @@ func TestLatencyTrendBucketsMatchUpstreamTrend(t *testing.T) {
 	require.Empty(t, empty.Buckets)
 }
 
-func TestUserRankingOrders(t *testing.T) {
+// rankActive is the platform ranking of the users with usage in the dashboard
+// window (the dashboard users are upstream accounts without a member row).
+func (e *dashEnv) rankActive(t *testing.T, f usage.DashboardFilter, q usage.RankingQuery) *usage.Ranking {
+	t.Helper()
+	q.Usage = usage.RankUsageActive
+	r, err := e.svc.PlatformRanking(context.Background(), dashStart, dashEnd, f, q)
+	require.NoError(t, err)
+	return r
+}
+
+func rankIDs(r *usage.Ranking) []int64 {
+	out := []int64{}
+	for _, x := range r.Items {
+		out = append(out, x.NativeUserID)
+	}
+	return out
+}
+
+// The platform ranking over the dashboard rows: the orders, each user's token
+// split and latency over the window's rows, and the totals over every row.
+func TestPlatformRankingOnDashboardRows(t *testing.T) {
 	e := newDashEnv(t)
-	ctx := context.Background()
-	ids := func(r *usage.UserRanking) []int64 {
-		out := []int64{}
-		for _, x := range r.Ranking {
-			out = append(out, x.UserID)
-		}
-		return out
-	}
-	rank := func(by string, limit int) *usage.UserRanking {
-		r, err := e.svc.UserRanking(ctx, dashStart, dashEnd, by, limit, 0, usage.DashboardFilter{})
-		require.NoError(t, err)
-		return r
-	}
+	none := usage.DashboardFilter{}
 	// cost: u2 10, u1 2.5, u3 0.2. requests: u1 5, u3 2, u2 1. tokens: u3 1000, u1 175, u2 100.
-	require.Equal(t, []int64{e.u2, e.u1, e.u3}, ids(rank(usage.RankByCost, 12)))
-	require.Equal(t, []int64{e.u1, e.u3, e.u2}, ids(rank(usage.RankByRequests, 12)))
-	require.Equal(t, []int64{e.u3, e.u1, e.u2}, ids(rank(usage.RankByTokens, 12)))
+	require.Equal(t, []int64{e.u2, e.u1, e.u3}, rankIDs(e.rankActive(t, none, usage.RankingQuery{SortBy: "cost"})))
+	require.Equal(t, []int64{e.u1, e.u3, e.u2}, rankIDs(e.rankActive(t, none, usage.RankingQuery{SortBy: "requests"})))
+	r := e.rankActive(t, none, usage.RankingQuery{})
+	require.Equal(t, []int64{e.u3, e.u1, e.u2}, rankIDs(r))
+	// ttft: the slowest first token first; users without a sample last (by tokens).
+	require.Equal(t, []int64{e.u1, e.u3, e.u2}, rankIDs(e.rankActive(t, none, usage.RankingQuery{SortBy: "ttft"})))
 
-	r := rank(usage.RankByTokens, 2)
-	require.Equal(t, []int64{e.u3, e.u1}, ids(r))
 	// u1's TTFT over its five streamed rows (100..500), its TPOT over the three samples (50, 40, 100).
-	require.Equal(t, usage.RankedUser{UserID: e.u1, Email: "u1@x.co", ActualCost: 2.5, Requests: 5, Tokens: 175, InputTokens: 50, OutputTokens: 125,
-		Latency: usage.UserLatency{TTFTSamples: 5, TTFTP50: ptr(300), TTFTP90: ptr(460), TPOTSamples: 3, TPOTP50: ptr(50), TPOTP90: ptr(90)}}, r.Ranking[1])
+	u1 := r.Items[1]
+	require.False(t, u1.Known)
+	require.Equal(t, "u1@x.co", u1.Email)
+	require.Equal(t, usage.Metrics{Requests: 5, InputTokens: 50, OutputTokens: 125, TotalTokens: 175}, u1.Metrics)
+	require.InDelta(t, 2.5, u1.Cost, 1e-9)
+	require.Equal(t, usage.UserLatency{TTFTSamples: 5, TTFTP50: ptr(300), TTFTP90: ptr(460), TPOTSamples: 3, TPOTP50: ptr(50), TPOTP90: ptr(90)}, u1.Latency)
 	// No streamed row: no sample, null percentiles.
-	require.Equal(t, usage.UserLatency{}, r.Ranking[0].Latency)
-	require.EqualValues(t, 3, r.TotalUsers, "every user of the range, not the page")
+	require.Equal(t, usage.UserLatency{}, r.Items[0].Latency)
+	// The totals cover every row of the window.
+	require.Equal(t, usage.Metrics{Requests: 8, InputTokens: 50, OutputTokens: 1225, TotalTokens: 1275}, r.Totals.Metrics)
+	require.InDelta(t, 12.7, r.Totals.Cost, 1e-9)
 
-	// ttft: the slowest first token first; users without a sample last (by requests).
-	require.Equal(t, []int64{e.u1, e.u3, e.u2}, ids(rank(usage.RankByTTFT, 12)))
+	// The model filter narrows the rows, the latency and the totals: rows A
+	// (ttft 100, tpot 50) and B (ttft 200, tpot 40) only.
+	ma := e.rankActive(t, usage.DashboardFilter{Model: "m-a"}, usage.RankingQuery{})
+	require.Equal(t, []int64{e.u1}, rankIDs(ma))
+	require.Equal(t, usage.Metrics{Requests: 2, InputTokens: 20, OutputTokens: 70, TotalTokens: 90}, ma.Items[0].Metrics)
+	require.Equal(t, usage.UserLatency{TTFTSamples: 2, TTFTP50: ptr(150), TTFTP90: ptr(190), TPOTSamples: 2, TPOTP50: ptr(45), TPOTP90: ptr(49)}, ma.Items[0].Latency)
+	require.Equal(t, ma.Items[0].Metrics, ma.Totals.Metrics)
+	require.Empty(t, e.rankActive(t, usage.DashboardFilter{Model: "nope"}, usage.RankingQuery{}).Items)
+	// The group filter: only u2's row.
+	require.Equal(t, []int64{e.u2}, rankIDs(e.rankActive(t, usage.DashboardFilter{GroupID: e.g}, usage.RankingQuery{})))
 
-	// A page further on: the same order, offset rows skipped, the totals unchanged.
-	page, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByTokens, 2, 2, usage.DashboardFilter{})
+	// An empty window: no row.
+	empty, err := e.svc.PlatformRanking(context.Background(), dashEnd, dashEnd.Add(time.Hour), none, usage.RankingQuery{Usage: usage.RankUsageActive})
 	require.NoError(t, err)
-	require.Equal(t, []int64{e.u2}, ids(page))
-	require.EqualValues(t, 3, page.TotalUsers)
-	require.EqualValues(t, 1275, page.TotalTokens)
-	past, err := e.svc.UserRanking(ctx, dashStart, dashEnd, usage.RankByTokens, 2, 10, usage.DashboardFilter{})
-	require.NoError(t, err)
-	require.Empty(t, past.Ranking)
-	// The totals cover every user of the range, not only the listed ones.
-	require.InDelta(t, 12.7, r.TotalActualCost, 1e-9)
-	require.EqualValues(t, 8, r.TotalRequests)
-	require.EqualValues(t, 1275, r.TotalTokens)
-
-	// Same rows and numbers as upstream's cost ranking.
-	drv := entsql.OpenDB(dialect.Postgres, e.db.DB)
-	upstream := repository.NewUsageLogRepository(dbent.NewClient(dbent.Driver(drv)), e.db.DB)
-	up, err := upstream.GetUserSpendingRanking(ctx, dashStart, dashEnd, 12)
-	require.NoError(t, err)
-	mine := rank(usage.RankByCost, 12)
-	require.Len(t, up.Ranking, len(mine.Ranking))
-	for i, u := range up.Ranking {
-		require.Equal(t, u.UserID, mine.Ranking[i].UserID)
-		require.Equal(t, u.Requests, mine.Ranking[i].Requests)
-		require.Equal(t, u.Tokens, mine.Ranking[i].Tokens)
-		require.InDelta(t, u.ActualCost, mine.Ranking[i].ActualCost, 1e-9)
-	}
-	require.EqualValues(t, up.TotalRequests, mine.TotalRequests)
-	require.EqualValues(t, up.TotalTokens, mine.TotalTokens)
-
-	for _, bad := range []struct {
-		by            string
-		limit, offset int
-		err           error
-	}{{"price", 5, 0, usage.ErrInvalidSortBy}, {"", 5, 0, usage.ErrInvalidSortBy}, {"cost", 0, 0, usage.ErrInvalidLimit}, {"cost", usage.MaxRankingLimit + 1, 0, usage.ErrInvalidLimit}, {"cost", 5, -1, usage.ErrInvalidLimit}} {
-		_, err := e.svc.UserRanking(ctx, dashStart, dashEnd, bad.by, bad.limit, bad.offset, usage.DashboardFilter{})
-		require.ErrorIs(t, err, bad.err)
-	}
-	none, err := e.svc.UserRanking(ctx, dashEnd, dashEnd.Add(time.Hour), usage.RankByCost, 5, 0, usage.DashboardFilter{})
-	require.NoError(t, err)
-	require.NotNil(t, none.Ranking)
-	require.Empty(t, none.Ranking)
+	require.NotNil(t, empty.Items)
+	require.Empty(t, empty.Items)
 }
 
 // The prefill input of the trend counts what the model had to process before

@@ -111,7 +111,7 @@ Key 表：
 3. 团队页接入：成员表换成共享组件，`teamUsageFields` 加上 `key`。
 4. CSV 导出。
 
-旧接口 `users-ranking` 先保留一个版本，等没有调用方了再删。
+旧接口 `users-ranking` 先保留一个版本，等没有调用方了再删（已于 2026-12-07 删除，见下文「删除旧接口」）。
 
 ## 切片 1 实现记录（2026-12-07）
 
@@ -383,6 +383,22 @@ Key 表：
   - 等待结束后提示复位；
   - 时间按指定时区写出；
   - 文件名里的控制字符被替换、标签过长时截断。
+
+## 删除旧接口 `users-ranking`（2026-12-07）
+
+PR #28 合并后，GateX 的 `GET /gatex/admin/dashboard/users-ranking` 已没有调用方，本次删除。上游 sub2api 自带的 `/api/v1/admin/dashboard/users-ranking` 不动。
+
+- 后端删掉了：
+  - 路由和处理函数 `dashboardUserRanking`；
+  - `usage.UserRanking`、`RankedUser`、`rankOrder`、`RankBy*`、`DefaultRankingLimit`、`MaxRankingLimit`；
+  - `ErrInvalidSortBy`、`ErrInvalidLimit` 及其错误映射。
+- 前端删掉了 mock 里的这个接口和不再使用的 `desc`。
+- 原来基于 `UserRanking` 的测试改用 `PlatformRanking`：
+  - 排序、每人的 Token 拆分、延迟和合计：`TestPlatformRankingOnDashboardRows`；
+  - 模型下钻的合计一致性；
+  - 卡住的流按耗时计入 TTFT。
+- 和上游 `GetUserSpendingRanking` 逐行对比的测试随之删除：新排行的行和口径本来就与上游不同。
+- 集成测试改测 `/dashboard/ranking`，并确认旧地址返回 404。
 
 ## 交接（2026-12-07 14:10，从 newapi 会话转过来）
 

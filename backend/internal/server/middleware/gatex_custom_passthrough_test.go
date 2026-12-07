@@ -165,7 +165,7 @@ func TestGatexFixedPassthroughCaller(t *testing.T) {
 	send(nil)
 	require.Equal(t, "Bearer sk-system-1", got.Get("Authorization"), "no key: the system key, created on first need")
 	require.True(t, fallback)
-	send(map[string]string{"Authorization": "Bearer sk-m-20260430whisperasr", "x-api-key": "apikey"})
+	send(map[string]string{"Authorization": "Bearer sk-m-old-gateway-key", "x-api-key": "upstream-key"})
 	require.Equal(t, "Bearer sk-system-1", got.Get("Authorization"), "an old gateway key: the same system key")
 	require.Empty(t, got.Get("x-api-key"), "the caller's credential is dropped")
 	require.Equal(t, 1, store.created)

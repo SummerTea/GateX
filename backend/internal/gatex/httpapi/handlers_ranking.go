@@ -75,7 +75,7 @@ func (a *API) dashboardRanking(c *gin.Context) {
 		return
 	}
 	// An export (a page bigger than the cards show) is read on the request's
-	// own context, out of the cache: a cached read runs on when the caller
+	// own context, bypassing the cache: a cached read runs on when the caller
 	// cancels, and an entry of thousands of rows would sit in the cache past its
 	// 30 s until the next sweep.
 	if q.PageSize > usage.MaxRankViewPageSize {

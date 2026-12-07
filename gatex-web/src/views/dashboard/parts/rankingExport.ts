@@ -1,8 +1,8 @@
 import { RANK_EXPORT_ROWS, type RankDim, type RankingItem, type RankingQuery, type UsageRanking } from '@/api/usageRanking'
 import { decodeEntities } from '@/components/house/entities'
-import { formatDateTime } from '@/components/house/format'
 import { i18n } from '@/i18n'
 import { abortableSleep, exportCancelled, isRateLimited, RATE_LIMIT_MAX_HITS, rateLimitWait } from '@/utils/exportFile'
+import { offsetLabel, secondText } from '@/utils/zoned'
 
 /**
  * The CSV export of 用量排行 (docs/gatex/design/usage-ranking.md, 切片 4). Every ranking read aggregates the whole
@@ -24,6 +24,8 @@ export async function readRankingExport(
       const seconds = rateLimitWait(e)
       opts.onWait?.(seconds)
       await abortableSleep(seconds * 1000, opts.signal)
+      // the wait is over: the read is asked again
+      opts.onWait?.(0)
     }
   }
 }
@@ -37,7 +39,6 @@ export const exportCut = (r: UsageRanking): boolean => r.items.length < r.total
 type Cell = string | number | null
 const t = (k: string, v?: Record<string, unknown>) => (v ? i18n.global.t(k, v) : i18n.global.t(k))
 const ms = (v: number | null | undefined): Cell => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null)
-const time = (iso: string | null | undefined): string => (iso ? formatDateTime(iso) || iso : '')
 const inputOf = (r: Pick<RankingItem, 'input_tokens' | 'cache_creation_tokens' | 'cache_read_tokens'>): number => r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
 
 /** A row's member state as the table tags it: the member's status, or what a row no live member owns is. */
@@ -61,11 +62,18 @@ const USAGE_HEAD = ['requests', 'totalInput', 'input', 'cacheCreate', 'cacheRead
 
 /**
  * The rows of the file, header first: every column of the dimension (not only those shown), numbers as they are
- * (not the table's compact form), times local to the second. `unlisted` (the team's removed members, which have no row)
- * is written last, without a rank, when the caller says the listed rows are the whole scope (no search, no usage filter).
+ * (not the table's compact form), times to the second in `zone` (the zone of the window the file is named after; the
+ * time headers name it, as the file leaves the page that says it). `unlisted` (the team's removed members, which have
+ * no row) is written last, without a rank, when the caller says the listed rows are the whole scope (no search, no
+ * usage filter).
  */
-export function rankingRows(dim: RankDim, data: UsageRanking, unlisted: boolean): Cell[][] {
-  const h = (k: string) => t(`ranking.csv.${k}`)
+export function rankingRows(dim: RankDim, data: UsageRanking, unlisted: boolean, zone: string): Cell[][] {
+  const zoneLabel = offsetLabel(zone)
+  const h = (k: string) => (k === 'lastUsed' || k === 'createdAt' ? `${t(`ranking.csv.${k}`)}(${zoneLabel})` : t(`ranking.csv.${k}`))
+  const time = (iso: string | null | undefined): string => {
+    const at = iso ? Date.parse(iso) : NaN
+    return Number.isNaN(at) ? (iso ?? '') : secondText(at, zone)
+  }
   const who = (r: RankingItem): Cell[] => [r.display_name, r.email, memberState(r), r.team_name, r.team_code]
   const after = (r: RankingItem): Cell[] => [
     r.cache_hit_rate === null ? null : Math.round(r.cache_hit_rate * 10000) / 100,
@@ -98,5 +106,16 @@ export function rankingRows(dim: RankDim, data: UsageRanking, unlisted: boolean)
   return rows
 }
 
-/** A name that every file system keeps: no path separators or reserved characters. */
-export const safeFileName = (s: string): string => s.replace(/[\\/:*?"<>|\r\n\t]+/g, '-').trim()
+/** The longest label a file name takes (a model name comes from the address and can be anything). */
+const LABEL_MAX = 120
+
+/** A name that every file system keeps: no path separators, reserved or control characters. */
+export const safeFileName = (s: string): string =>
+  [...s]
+    .map((c) => (c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f ? '|' : c))
+    .join('')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .trim()
+
+/** The export's file name: the dimension and the host's label, the label cut to LABEL_MAX characters. */
+export const exportFileName = (dim: string, label: string): string => safeFileName(t('ranking.export.file', { dim, label: [...label].slice(0, LABEL_MAX).join('') }))

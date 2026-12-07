@@ -527,6 +527,45 @@ describe('TeamDashboardView: 用量排行 CSV export', () => {
     expect($('[data-test=ranking-export-progress]')).toBeNull()
   })
 
+  it('取消导出 then 导出 again: one file, of the second export', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', delayMs: 600, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => !!$('[data-test=ranking-export-cancel]'))
+    click($('[data-test=ranking-export-cancel]'))
+    await waitFor(() => !!$('[data-test=ranking-export]'))
+    expect(useToast().toasts.value.map((x) => x.message)).toContain('导出已取消')
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', delayMs: 300, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => !!$('[data-test=ranking-export-progress]'))
+    await waitFor(() => blobs.length === 1)
+    await new Promise((r) => setTimeout(r, 700))
+    expect(blobs).toHaveLength(1)
+    expect(rankCalls().at(-1)!.params).toMatchObject({ page_size: 5000 })
+  })
+
+  it('a file cut at the cap says so under the filters, until the card changes', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    const real = await getTeamRanking(3, { start: dayStr(-29), end: dayStr(0), page_size: 5000 })
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', body: { code: 0, message: 'success', data: { ...real, total: 6000 } }, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => blobs.length === 1)
+    expect($('[data-test=ranking-export-note]')!.textContent).toBe(`共 6,000 行，文件只含按当前排序的前 ${real.items.length} 行。`)
+    click($$('[data-test=ranking-table] thead th').find((x) => x.textContent!.trim() === '费用'))
+    await waitFor(() => !$('[data-test=ranking-export-note]'))
+  })
+
+  it('a failed export says why and writes no file; the card stays as it was', async () => {
+    await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
+    const shown = memberRows().length
+    setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', status: 500, body: { code: 500, message: 'boom' }, times: 1 })
+    click($('[data-test=ranking-export]'))
+    await waitFor(() => useToast().toasts.value.some((x) => x.message === '导出失败：boom'))
+    expect(blobs).toHaveLength(0)
+    expect(memberRows()).toHaveLength(shown)
+    expect($('[data-test=ranking-export]')).toBeTruthy()
+  })
+
   it('a change of the filters while it reads cancels it: no file of the old filters', async () => {
     await mount('admin@gatex.dev', 0, `/team/dashboard?team=3&${range}`)
     setMockFault({ method: 'GET', path: '/gatex/team/teams/:id/usage/ranking', delayMs: 600, times: 1 })

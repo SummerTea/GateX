@@ -105,10 +105,11 @@ import { GxButton, GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBa
 import type { Column } from '@/components/base/types'
 import { CardHeader, decodeEntities, formatCompact, formatDateTime, formatDay, formatHitRate, formatMoney, formatNumber, Segmented } from '@/components/house'
 import { GxIcon } from '@/components/icons'
-import { csvText, downloadText } from '@/utils/exportFile'
+import { csvText, downloadText, exportCancelled } from '@/utils/exportFile'
+import { browserZone } from '@/utils/zoned'
 import { DASH, msText } from '../dashboardMetrics'
 import PanelError from '../PanelError.vue'
-import { exportCut, rankingRows, readRankingExport, safeFileName } from './rankingExport'
+import { exportCut, exportFileName, rankingRows, readRankingExport } from './rankingExport'
 
 /**
  * 用量排行 (docs/gatex/design/usage-ranking.md), shared by the platform and the team dashboards: every member row, or
@@ -127,6 +128,8 @@ const props = withDefaults(
     sortKeys?: { by: string; order: string }
     /** What the CSV file name says of the parent's window and filters; without it the card has no 导出. */
     exportLabel?: string
+    /** The zone the file's times are written in: the zone of the window `exportLabel` names (the browser's by default). */
+    exportZone?: string
   }>(),
   { showTeam: true, sortKeys: () => ({ by: 'sort_by', order: 'sort_order' }) }
 )
@@ -257,19 +260,22 @@ async function runExport(): Promise<void> {
   if (exporting.value || props.exportLabel === undefined) return
   const mine = (exportController = new AbortController())
   exporting.value = true
-  waiting.value = 0
-  exportNote.value = ''
-  // The name and the query as they are now: a later change cancels the export (restart).
-  const d = dim.value
-  const scoped = !search.value && usage.value === 'all'
-  const name = safeFileName(t('ranking.export.file', { dim: t(d === 'key' ? 'ranking.export.dimKey' : 'ranking.export.dimUser'), label: props.exportLabel }))
   try {
+    waiting.value = 0
+    exportNote.value = ''
+    // The name and the query as they are now: a later change cancels the export (restart).
+    const d = dim.value
+    const scoped = !search.value && usage.value === 'all'
+    const zone = props.exportZone ?? browserZone()
+    const name = exportFileName(t(d === 'key' ? 'ranking.export.dimKey' : 'ranking.export.dimUser'), props.exportLabel)
     const res = await readRankingExport(props.load, currentQuery(), { signal: mine.signal, onWait: (s) => (waiting.value = s) })
+    // (a load that answers although it was cancelled must not write the old file)
+    if (mine.signal.aborted) throw exportCancelled()
     if (res.items.length === 0) {
       toast.info(t('ranking.export.empty'))
       return
     }
-    downloadText(name, csvText(rankingRows(d, res, scoped)))
+    downloadText(name, csvText(rankingRows(d, res, scoped, zone)))
     toast.success(t('ranking.export.done', { n: formatNumber(res.items.length) }))
     if (exportCut(res)) exportNote.value = t('ranking.export.cut', { total: formatNumber(res.total), n: formatNumber(res.items.length) })
   } catch (e) {
@@ -318,9 +324,11 @@ function setPage(p: number): void {
   page.value = p
   void read()
 }
+/** Page 1 at the new size; not a change of what is listed, so an export runs on. */
 function setPageSize(s: number): void {
   pageSize.value = s
-  restart()
+  page.value = 1
+  void read()
 }
 
 // The population the search picks; the usage filter only chooses which part of it is listed.

@@ -25,7 +25,7 @@
       </div>
     </OpsPanels>
 
-    <UsageRanking :load="loadRanking" :reload-key="rankKey" :export-label="rankExportLabel" @open="openRanked" @busy="(b: boolean) => !b && (rankRefreshing = false)" />
+    <UsageRanking :load="loadRanking" :reload-key="rankKey" :export-label="rankExportLabel" :export-zone="getZone()" @open="openRanked" @busy="(b: boolean) => !b && (rankRefreshing = false)" />
 
     <SouthSection :range="range" :granularity="granularity" :refresh-token="opsToken" :models="models.data" :models-loading="models.loading" :preferred="model" :live="live.state.data" />
   </Page>
@@ -56,6 +56,8 @@ import TokenTrend from './parts/TokenTrend.vue'
 import TokenTtftTrend from './parts/TokenTtftTrend.vue'
 import TtftPrefillTrend from './parts/TtftPrefillTrend.vue'
 import UsageRanking from './parts/UsageRanking.vue'
+// (the window, and so the export's file name and times, are in the dashboard's zone)
+import { getZone } from '@/utils/serverZone'
 
 /**
  * 仪表盘 · 全平台 (platform administrator), after AIStack's admin dashboard. The window (to the minute, in the

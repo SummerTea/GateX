@@ -191,8 +191,14 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user&sort_by=tokens&sort_order=DESC", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob+x", k.adm, nil).Header.Get("X-Dashboard-Cache"))
 	require.Equal(t, 400, k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user+x&q=bob", k.adm, nil).Status)
-	// The CSV export's one page (bigger than the cards show) is read out of the
+	// The CSV export's one page (bigger than the cards show) bypasses the
 	// cache, twice alike; a size above the cap is read at the cap, and said.
+	// The boundary: the cards' largest page (100) is cached, 101 is not.
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=100", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=100", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	for range 2 {
+		require.Empty(t, k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=101", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	}
 	for range 2 {
 		ex := k.call("GET", "/admin/dashboard/ranking?"+rng+"&sort_by=cost&page_size=9999", k.adm, nil)
 		require.Equal(t, 200, ex.Status, ex.raw)

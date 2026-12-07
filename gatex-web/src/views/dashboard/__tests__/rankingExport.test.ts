@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RANK_EXPORT_ROWS, type RankingItem, type RankingQuery, type UsageRanking } from '@/api/usageRanking'
 import { csvText, RATE_LIMIT_MAX_HITS } from '@/utils/exportFile'
-import { exportCut, rankingRows, readRankingExport, safeFileName } from '../parts/rankingExport'
+import { exportCut, exportFileName, rankingRows, readRankingExport, safeFileName } from '../parts/rankingExport'
+
+const ZONE = 'Asia/Shanghai'
 
 const zero = { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0 }
 
@@ -73,7 +75,8 @@ describe('readRankingExport', () => {
     await vi.advanceTimersByTimeAsync(200)
     await expect(p).resolves.toMatchObject({ total: 1 })
     expect(load).toHaveBeenCalledTimes(2)
-    expect(waits).toEqual([3])
+    // the wait is said, and unsaid when the read is asked again
+    expect(waits).toEqual([3, 0])
   })
 
   it(`gives up after ${RATE_LIMIT_MAX_HITS} refusals in a row; any other failure ends it at once`, async () => {
@@ -118,12 +121,15 @@ describe('rankingRows', () => {
         item({ rank: 2, known: false, member_id: 0, display_name: '', email: 'up@x.test', member_status: '', team_code: '', team_name: '' }),
         item({ rank: 3, known: false, member_purged: true, member_status: 'removed' }),
         item({ rank: 4, known: false, team_deleted: true }),
-        item({ rank: 5, member_status: 'disabled' })
+        item({ rank: 5, member_status: 'disabled', last_used_at: '2026-11-30T23:30:00Z' })
       ]),
-      true
+      true,
+      ZONE
     )
-    expect(rows[0]).toEqual(['排名', '成员', '邮箱', '成员状态', '团队', '团队编码', '请求数', '总输入 Token', '未缓存输入 Token', '缓存写入 Token', '缓存命中 Token', '输出 Token', '总 Token', '费用', '缓存命中率(%)', '最近使用', '首 Token P50(ms)', '首 Token P90(ms)', 'TPOT P50(ms)'])
+    expect(rows[0]).toEqual(['排名', '成员', '邮箱', '成员状态', '团队', '团队编码', '请求数', '总输入 Token', '未缓存输入 Token', '缓存写入 Token', '缓存命中 Token', '输出 Token', '总 Token', '费用', '缓存命中率(%)', '最近使用(UTC+8)', '首 Token P50(ms)', '首 Token P90(ms)', 'TPOT P50(ms)'])
     expect(rows[1]).toEqual([1, 'Alice', 'alice@gatex.dev', '正常', '研发中心', 'rd', 1234567, 150, 100, 20, 30, 5, 155, 0.123456, 19.35, '', 812, 1500, 33])
+    // the time in the zone the header names, whatever the browser's
+    expect(rows[5][15]).toBe('2026-12-01 07:30:00')
     expect(rows.slice(2).map((r) => r[3])).toEqual(['上游用户', '已移除', '团队已删除', '已停用'])
     // nothing unlisted: no extra line
     expect(rows).toHaveLength(6)
@@ -136,10 +142,12 @@ describe('rankingRows', () => {
         item({ key_id: 9, key_name: '=HYPERLINK(&#34;x&#34;)', masked_key: 'sk-a****wxyz', key_status: 'active', group_name: 'g1', key_created_at: '2026-11-01T02:03:04Z' }),
         item({ rank: 2, key_id: 10, key_name: 'old', masked_key: '', key_deleted: true, group_name: '' })
       ]),
-      true
+      true,
+      ZONE
     )
     expect(rows[0].slice(0, 10)).toEqual(['排名', 'Key 名称', 'Key', 'Key 状态', '成员', '邮箱', '成员状态', '团队', '团队编码', '分组'])
-    expect(rows[0].at(-1)).toBe('创建时间')
+    expect(rows[0].at(-1)).toBe('创建时间(UTC+8)')
+    expect(rows[1].at(-1)).toBe('2026-11-01 10:03:04')
     expect(rows[1].slice(0, 4)).toEqual([1, '=HYPERLINK("x")', 'sk-a****wxyz', '正常'])
     expect(rows[1][9]).toBe('g1')
     expect(rows[2][3]).toBe('已删除')
@@ -153,20 +161,22 @@ describe('rankingRows', () => {
   it('adds the team\'s removed members as a last line without a rank, only when the rows are the whole scope', () => {
     const u = { ...zero, requests: 3, input_tokens: 10, output_tokens: 2, total_tokens: 12, cost: 0.5 }
     for (const dim of ['user', 'key'] as const) {
-      const all = rankingRows(dim, ranking([item({ key_id: 1 })], { unlisted: u }), true)
+      const all = rankingRows(dim, ranking([item({ key_id: 1 })], { unlisted: u }), true, ZONE)
       expect(all).toHaveLength(3)
       expect(all[2].length).toBe(all[0].length)
       expect(all[2][0]).toBeNull()
       expect(all[2]).toContain('已移除成员')
       expect(all[2][all[0].indexOf('请求数')]).toBe(3)
       expect(all[2][all[0].indexOf('费用')]).toBe(0.5)
-      expect(rankingRows(dim, ranking([item()], { unlisted: u }), false)).toHaveLength(2)
+      expect(rankingRows(dim, ranking([item()], { unlisted: u }), false, ZONE)).toHaveLength(2)
     }
   })
 
-  it('exportCut: fewer rows than matched; safeFileName keeps a name every file system takes', () => {
+  it('exportCut: fewer rows than matched; the file name keeps to what every file system takes, the label cut short', () => {
     expect(exportCut(ranking([item()], { total: 6000 }))).toBe(true)
     expect(exportCut(ranking([item()]))).toBe(false)
     expect(safeFileName('用量排行-用户-2026-12-07 10:00至2026-12-07 16:00-a/b.csv')).toBe('用量排行-用户-2026-12-07 10-00至2026-12-07 16-00-a-b.csv')
+    expect(safeFileName('a\u0000b\u001fc\u007fd')).toBe('a-b-c-d')
+    expect(exportFileName('用户', 'x'.repeat(500))).toBe(`用量排行-用户-${'x'.repeat(120)}.csv`)
   })
 })

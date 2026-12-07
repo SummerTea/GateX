@@ -2,7 +2,7 @@ import type { UsageRecord } from '@/api/usageRecords'
 import { decodeEntities } from '@/components/house/entities'
 import { formatDateTime } from '@/components/house/format'
 import { i18n } from '@/i18n'
-import { abortableSleep, CSV_BOM, csvCell, downloadText, exportCancelled, isRateLimited, RATE_LIMIT_MAX_HITS, RATE_LIMIT_MAX_WAIT_SECONDS, rateLimitWait } from '@/utils/exportFile'
+import { abortableSleep, csvCell, csvText, downloadText, exportCancelled, isRateLimited, RATE_LIMIT_MAX_HITS, RATE_LIMIT_MAX_WAIT_SECONDS, rateLimitWait } from '@/utils/exportFile'
 import { cacheUsage } from './cacheUsage'
 import type { UsageExtraColumn, UsageSource } from './usageSource'
 import { billingLabel, kindLabel, memberLabel } from './usageLabels'
@@ -122,7 +122,6 @@ export async function collectUsageRows<V>(source: UsageSource<V>, filters: V, op
 /** The time of a record as the pages show it (to the second, local); a value that is not a time is written as it came. */
 const localTime = (iso: string): string => formatDateTime(iso) || iso
 
-const BOM = CSV_BOM
 
 /** What an extra column writes after the time: its header key and its cell(s). (`response` goes next to the request id.) */
 const EXTRA: Record<Exclude<UsageExtraColumn, 'response'>, { head: string[]; cells: (r: UsageRecord) => Array<string | number> }> = {
@@ -180,8 +179,6 @@ export function usageCsv(rows: UsageRecord[], columns: UsageExtraColumn[] = []):
       r.duration_ms,
       outputRateCsv(r)
     ]
-      .map(csvCell)
-      .join(',')
   })
-  return `${BOM}${[head.map(csvCell).join(','), ...lines].join('\r\n')}\r\n`
+  return csvText([head, ...lines])
 }

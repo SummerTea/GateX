@@ -179,8 +179,14 @@ func TestPauseProbeEndToEnd(t *testing.T) {
 	require.GreaterOrEqual(t, recovered, pauseprobe.FirstProbeAfter)
 	require.LessOrEqual(t, recovered, 40*time.Second)
 	require.Len(t, up.Hits("key-a"), 1, "one probe for A across three replicas")
-	stA, err := store.Status(ctx, a.ID)
-	require.NoError(t, err)
+	// The worker ends the pause first and writes the probe's status after it, so
+	// the status may land a moment after the row shows A recovered.
+	var stA pauseprobe.Status
+	require.Eventually(t, func() bool {
+		st, err := store.Status(ctx, a.ID)
+		stA = st
+		return err == nil && st.LastAt != nil
+	}, 5*time.Second, 20*time.Millisecond, "A's probe status is recorded")
 	require.True(t, stA.LastOK)
 	require.Equal(t, "claude-probe-a", stA.LastModel)
 	require.Nil(t, stA.NextAt)

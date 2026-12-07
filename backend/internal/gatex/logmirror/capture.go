@@ -451,7 +451,7 @@ func (w *teeWriter) WriteHeaderNow() {
 }
 
 func (w *teeWriter) markIfWritten() {
-	if !w.ResponseWriter.Written() {
+	if !w.Written() {
 		return
 	}
 	w.mu.Lock()
@@ -586,7 +586,7 @@ func (w *teeWriter) close() captured {
 	out := captured{
 		head: w.head, reserved: w.reserved, stream: w.stream, truncated: w.truncated,
 		writeFailed: w.writeFailed, overBudget: w.overBudget, firstWriteMs: w.firstWrite, lastWriteMs: w.lastWrite,
-		status: w.ResponseWriter.Status(), written: w.ResponseWriter.Written(), header: w.ResponseWriter.Header().Clone(),
+		status: w.Status(), written: w.Written(), header: w.Header().Clone(),
 	}
 	if w.tail != nil {
 		if w.tailFull {

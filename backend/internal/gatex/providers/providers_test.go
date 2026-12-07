@@ -158,7 +158,7 @@ func TestOpenAIExtra(t *testing.T) {
 	require.Equal(t, ProtocolChat, protocolOf("openai", nil, map[string]any{"openai_responses_supported": false}), "the probe said no")
 	require.Equal(t, "", protocolOf("deepseek", nil, compat))
 
-	passthrough := openAIExtra(nil, ProtocolPassthrough, "http://10.30.159.35:8001/gc_tele/asr")
+	passthrough := openAIExtra(nil, ProtocolPassthrough, "http://192.0.2.35:8001/gc_tele/asr")
 	require.Equal(t, map[string]any{extraResponsesMode: modeChatOnly, extraWSForceHTTP: true, extraWSv2Mode: wsModeOff}, passthrough,
 		"passthrough: no Responses, out of WS")
 	require.Equal(t, ProtocolPassthrough, protocolOf("openai", map[string]any{capabilitiesKey: []any{"passthrough"}}, passthrough),

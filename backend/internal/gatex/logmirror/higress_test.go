@@ -23,7 +23,7 @@ func higressTestEntry() *Entry {
 		RequestStartedAt:            start,
 		ClientRequestID:             "0703a4f3-a859-44d4-a75e-3b50c9a4eccf",
 		Method:                      "POST",
-		Host:                        "qwen3.a32b.route.cn",
+		Host:                        "qwen3.old-gateway.example.test",
 		Scheme:                      "http",
 		Path:                        "/v1/chat/completions",
 		RequestURI:                  "/v1/chat/completions",
@@ -86,7 +86,7 @@ func TestBuildDocumentNonStream(t *testing.T) {
 		t.Fatalf("requestBody not base64 of original")
 	}
 	h := doc.RequestHeader
-	if h[":authority"] != "qwen3.a32b.route.cn" || h[":method"] != "POST" || h[":path"] != "/v1/chat/completions" || h[":scheme"] != "http" {
+	if h[":authority"] != "qwen3.old-gateway.example.test" || h[":method"] != "POST" || h[":path"] != "/v1/chat/completions" || h[":scheme"] != "http" {
 		t.Fatalf("pseudo headers = %v", h)
 	}
 	if h["x-higress-llm-model"] != "Qwen3-32B" || h["x-mse-consumer"] != "qwen3-32b-a01-public" || h["x-request-id"] != "0703a4f3-a859-44d4-a75e-3b50c9a4eccf" || h["x-forwarded-for"] != "10.233.96.0" {

@@ -40,7 +40,7 @@ const bucketTitles = () => buckets().map((c) => c.getAttribute('title')!.split('
 
 /** The dashboard has answered: its own blocks and the ops panels are no longer reading. */
 const ready = async () => {
-  await waitFor(() => !!$('[data-test=dash-users-table], [data-test=dash-users-empty], [data-test=dash-users-error]') && !$('[data-test=dash-ops] .gx-skeleton') && !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy'))
+  await waitFor(() => !!$('[data-test=usage-ranking]') && $('[data-test=usage-ranking]')!.getAttribute('data-state') !== 'loading' && !$('[data-test=dash-ops] .gx-skeleton') && !!$('[data-test=dash-refresh]') && !$('[data-test=dash-refresh]')!.hasAttribute('aria-busy'))
   await flushPromises()
 }
 
@@ -76,7 +76,7 @@ describe('仪表盘 · 运维面板', () => {
     expect(after('[data-test=ops-throughput-trend]', '[data-test=ops-error-trend]')).toBe(true)
     expect(after('[data-test=ops-error-trend]', '[data-test=ops-latency]')).toBe(true)
     expect(after('[data-test=ops-latency]', '[data-test=dash-alerts]')).toBe(true)
-    expect(after('[data-test=dash-alerts]', '[data-test=dash-users]')).toBe(true)
+    expect(after('[data-test=dash-alerts]', '[data-test=usage-ranking]')).toBe(true)
     expect(text('[data-test=ops-throughput-trend]')).toContain('实时吞吐')
     expect(text('[data-test=ops-error-trend]')).toContain('错误趋势')
     expect(text('[data-test=ops-latency]')).toContain('延迟分布')
@@ -355,10 +355,10 @@ describe('仪表盘 · 运维面板: the window', () => {
     expect(counts()).toEqual([1, 1, 1, 2])
     expect(ops('error-summary')[1].params).toMatchObject({ granularity: 'day' })
     // the model: the summary, the ranking and the error summary are read again, upstream's ops panels are not
-    const before = cap.where('GET', '/gatex/admin/dashboard/users-ranking').length
+    const before = cap.where('GET', '/gatex/admin/dashboard/ranking').length
     const model = $$('[data-test=dash-model-link]')[0].textContent!.trim()
     await pickOption('dash-model', model)
-    await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/users-ranking').length === before + 1)
+    await waitFor(() => cap.where('GET', '/gatex/admin/dashboard/ranking').length === before + 1)
     await flushPromises()
     expect(counts()).toEqual([1, 1, 1, 3])
     expect(ops('error-summary')[2].params).toMatchObject({ granularity: 'day', model })
@@ -428,7 +428,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
     expect($('[data-test=ops-throughput-trend] [data-test=chart-multi]')).toBeTruthy()
     expect($$('[data-test=dash-alert]').length).toBeGreaterThan(0)
     expect(buckets().length).toBeGreaterThan(0)
-    expect($('[data-test=dash-users-table]')).toBeTruthy()
+    expect($('[data-test=usage-ranking] table')).toBeTruthy()
     click($('[data-test=ops-latency-error] button'))
     await waitFor(() => !$('[data-test=ops-latency-error]'))
     expect(ops('dashboard/latency-histogram')).toHaveLength(2)
@@ -474,7 +474,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
     await mount('/platform/dashboard?range=24h',() => setMockFlags({ ops_monitoring_enabled: false }))
     expect($('[data-test=dash-ops]')).toBeNull()
     for (const name of OPS_READS) expect(ops(name), name).toHaveLength(0)
-    expect($('[data-test=dash-users-table]')).toBeTruthy()
+    expect($('[data-test=usage-ranking] table')).toBeTruthy()
   })
 
   it('the switch answers 404 OPS_DISABLED although the flags said on: the block closes', async () => {
@@ -482,7 +482,7 @@ describe('仪表盘 · 运维面板: each panel on its own', () => {
       for (const path of ['/admin/ops/dashboard/snapshot-v2', '/admin/ops/dashboard/latency-histogram', '/admin/ops/alert-events']) setMockFault({ method: 'GET', path, status: 404, body: { code: 404, message: 'off', reason: 'OPS_DISABLED' }, times: 1 })
     })
     await waitFor(() => !$('[data-test=dash-ops]'))
-    expect($('[data-test=dash-users-table]')).toBeTruthy()
+    expect($('[data-test=usage-ranking] table')).toBeTruthy()
   })
 })
 

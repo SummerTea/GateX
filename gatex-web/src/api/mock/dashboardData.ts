@@ -21,6 +21,7 @@ import { dayText, inputText, isZone, parseWall, wallOf, wallToMs } from '@/utils
 import { mergeBuckets } from '@/views/dashboard/southMetrics'
 import { activeMembers, errorSummary, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
+import { maskKey, rankAnswer, rankMetrics, rankQuery, type MockRankDirectory, type MockRankRow } from './rankingData'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
 type Handler = (config: Req, body: unknown) => unknown
@@ -28,6 +29,8 @@ type Handler = (config: Req, body: unknown) => unknown
 export interface DashboardCtx {
   platform: (config: Req) => boolean
   fail: (status: number, reason: string, message: string) => never
+  /** The live member rows and their keys (teamData.ts), for the ranking; none when absent. */
+  directory?: () => MockRankDirectory
 }
 
 const q = (c: Req) => (c.params ?? {}) as Record<string, string | number | undefined>
@@ -57,7 +60,7 @@ export const MOCK_USERS: Record<number, { email: string; username: string }> = {
   9001: { email: 'legacy@upstream.invalid', username: '' }
 }
 /** Their API keys (name by id). */
-export const MOCK_KEYS: Record<number, { user: number; name: string; status: string }> = {
+export const MOCK_KEYS: Record<number, { user: number; name: string; status: string; deleted?: boolean }> = {
   // The statuses are upstream's (service/api_key.go: active, disabled, quota_exhausted, expired).
   11: { user: 1002, name: 'Alice 主密钥', status: 'active' },
   12: { user: 1002, name: 'Alice 脚本', status: 'disabled' },
@@ -65,7 +68,7 @@ export const MOCK_KEYS: Record<number, { user: number; name: string; status: str
   14: { user: 1002, name: 'Alice 旧版 &amp; 备份', status: 'expired' },
   21: { user: 1004, name: 'Bob 密钥', status: 'active' },
   1: { user: 1001, name: 'Admin 密钥', status: 'active' },
-  91: { user: 9001, name: '旧密钥', status: 'active' }
+  91: { user: 9001, name: '旧密钥', status: 'active', deleted: true }
 }
 
 export interface Row {
@@ -375,6 +378,54 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const gran = granularityOf(c, { start, end })
       const groupId = Number(q(c).group_id ?? 0)
       return errorSummary(start, end, zone, gran, { model: String(q(c).model ?? '').trim(), platform: String(q(c).platform ?? '').trim().toLowerCase(), groupId: groupId > 0 ? groupId : undefined })
+    },
+
+    /**
+     * 用量排行 (usage.PlatformRanking): every live member row (or every key of one) with its usage of the window, zero
+     * included, plus every upstream user (or key) with usage that no live member row owns (`known: false`). The model
+     * filter narrows the usage; the rows' keys of the request rows (MOCK_KEYS) are their owners' keys too.
+     */
+    'GET /gatex/admin/dashboard/ranking': (c) => {
+      const { start, end, zone } = gatexWindow(c)
+      const qy = rankQuery(q(c), ctx.fail)
+      const gid = q(c).group_id
+      if (gid !== undefined && gid !== '' && !/^\d+$/.test(String(gid))) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid group_id')
+      const used = rows(start, end, zone).filter((r) => matches(r, { model: filterOf(c).model }))
+      const dir = ctx.directory?.() ?? { members: [], keys: [] }
+      const byNative = new Map(dir.members.map((m) => [m.native_user_id, m]))
+      const formerOf = new Map((dir.former ?? []).map((m) => [m.native_user_id, m]))
+      const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
+      const who = (native: number) => {
+        const m = byNative.get(native)
+        if (m) return { known: true, ...m }
+        const u = MOCK_USERS[native]
+        const f = formerOf.get(native)
+        if (f) return { known: false, ...f, email: f.email || u?.email || '', display_name: f.email ? f.display_name : (u?.username ?? '') }
+        return { known: false, member_id: 0, native_user_id: native, gatex_user_id: 0, email: u?.email ?? '', display_name: u?.username ?? '', member_status: '', member_purged: false, team_id: 0, team_code: '', team_name: '', team_deleted: false }
+      }
+      const usage = (list: Row[]) => ({ ...rankMetrics(list), latency: list.length ? latencyOf(list) : noLatency })
+      let out: MockRankRow[]
+      if (qy.dim === 'user') {
+        const natives = new Set([...dir.members.map((m) => m.native_user_id), ...used.map((r) => r.user)])
+        out = [...natives].map((native) => {
+          const mine = used.filter((r) => r.user === native)
+          const lastUsed = dir.keys.filter((k) => k.user === native).map((k) => k.last_used_at).filter((v): v is string => !!v).sort().pop() ?? null
+          return { id: native, ...who(native), ...usage(mine), last_used_at: lastUsed }
+        })
+      } else {
+        const keys = [...dir.keys]
+        for (const r of used) {
+          if (keys.some((k) => k.key_id === r.key)) continue
+          const mk = MOCK_KEYS[r.key]
+          // A deleted key's value is upstream's tombstone: nothing to mask.
+          const gone = !!mk?.deleted
+          keys.push({ key_id: r.key, user: r.user, key_name: mk?.name ?? `#${r.key}`, masked_key: gone ? '' : maskKey(`sk-mock-${r.key}-abcdefghijklmnopqr`), key_status: mk?.status ?? 'active', key_deleted: gone, group_name: '', key_created_at: undefined, last_used_at: null })
+        }
+        out = keys
+          .filter((k) => byNative.has(k.user) || used.some((r) => r.key === k.key_id))
+          .map(({ user, ...k }) => ({ id: k.key_id, ...who(user), ...k, ...usage(used.filter((r) => r.key === k.key_id)) }))
+      }
+      return rankAnswer(out, qy)
     },
 
     'GET /gatex/admin/dashboard/users-ranking': (c) => {

@@ -89,43 +89,7 @@ export interface LatencyTrend {
   buckets: LatencyBucket[]
 }
 
-/** `ttft`: the slowest first token first (P90, then P50); users without a streamed request last. */
-export type RankBy = 'cost' | 'requests' | 'tokens' | 'ttft'
-
 export type { UserLatency }
-
-/** One ranking row: an UPSTREAM user (a member row's e-mail is synthetic: resolve it to the person). */
-export interface RankedUser {
-  user_id: number
-  email: string
-  username: string
-  actual_cost: number
-  requests: number
-  /** The sum of the four kinds below. */
-  tokens: number
-  input_tokens: number
-  output_tokens: number
-  cache_creation_tokens: number
-  cache_read_tokens: number
-  latency: UserLatency
-}
-
-export interface UsersRanking {
-  ranking: RankedUser[]
-  /** Every user of the window (and filter): the pages of the ranking. */
-  total_users: number
-  total_actual_cost: number
-  total_requests: number
-  total_tokens: number
-  /** The totals of the whole filtered range (not of the listed rows). */
-  total_input_tokens: number
-  total_output_tokens: number
-  total_cache_creation_tokens: number
-  total_cache_read_tokens: number
-  sort_by: RankBy
-  start_date: string
-  end_date: string
-}
 
 const BASE = '/gatex/admin/dashboard'
 
@@ -152,11 +116,7 @@ export async function getModelStats(p: DashboardWindow & DashboardFilter, signal
   return (await http.get<{ models: PlatformModelStat[] | null }>(`${BASE}/models`, { params: withZone(p), signal })).data.models ?? []
 }
 
-/** The ranking of upstream users, a page of `limit` from `offset`; `user_id` has no meaning here, the others narrow it. */
-export async function getUsersRanking(p: DashboardWindow & Omit<DashboardFilter, 'user_id'> & { sort_by: RankBy; limit: number; offset?: number }, signal?: AbortSignal): Promise<UsersRanking> {
-  const data = (await http.get<UsersRanking>(`${BASE}/users-ranking`, { params: withZone(p), signal })).data
-  return { ...data, ranking: data.ranking ?? [] }
-}
+/* The user ranking is usageRanking.ts (GET /gatex/admin/dashboard/ranking); the older users-ranking is kept by the server for one release, unused here. */
 
 /** Whether the failed attempts of a window can be trusted: when they cannot, every rate that needs them is null (never a 100 %). */
 export interface ErrorsInfo {

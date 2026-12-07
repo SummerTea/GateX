@@ -730,7 +730,7 @@ describe('南向 Provider 分布: each block on its own', () => {
   it('the providers fail: its box says so and retries; the rest of the dashboard is whole', async () => {
     await mount(WIN, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/model-providers', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
     expect($('[data-test=dash-south-error]')).toBeTruthy()
-    expect($('[data-test=dash-users-table]')).toBeTruthy()
+    expect($('[data-test=usage-ranking] table')).toBeTruthy()
     // (the ops panels read on their own: `ready` does not wait for them)
     await waitFor(() => !!$('[data-test=ops-latency] [data-test=chart-bar]'))
     expect($('[data-test=dash-models-table]')).toBeTruthy()

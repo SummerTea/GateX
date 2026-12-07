@@ -838,7 +838,7 @@ func (v *KeyView) setMember(md *domain.MemberDetail) {
 // third of it: the first 4 and last 4 characters only for a key of at least 24
 // characters, the first 4 only for a key of 12 to 23 characters (so a
 // 16-character custom key shows a quarter of itself, not half), and nothing of a
-// shorter one. store's maskedKeyExpr is the same rule in SQL; the two are tested
+// shorter one. store.MaskedKeyExpr is the same rule in SQL; the two are tested
 // against each other.
 func MaskKey(k string) string {
 	r := []rune(k)

@@ -23,7 +23,7 @@ import { modelGrantRoutes, resetModelGrantsData } from './modelGrantsData'
 import { providerOnboardRoutes, resetProviderOnboardData } from './providerOnboardData'
 import { rateRoutes, resetRateData } from './rateData'
 import { resetRoutingData, routingRoutes } from './routingData'
-import { balanceOf, frozenOfMember, MockReply, resetTeamData, teamRoutes } from './teamData'
+import { balanceOf, frozenOfMember, MockReply, rankDirectory, resetTeamData, teamRoutes } from './teamData'
 import { mockActiveSubscriptionsOf, resetSubscriptionData, subscriptionRoutes } from './subscriptionData'
 import { mockRequestLogCaps, resetTeamUsageData, teamUsageRoutes } from './teamUsageData'
 import { resetUsageRecords, usageRecordsRoutes } from './usageRecordsData'
@@ -434,7 +434,8 @@ const routes: Record<string, Handler> = {
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',
     fail: (status, reason, message) => {
       throw new MockHttpError(status, reason, message)
-    }
+    },
+    directory: rankDirectory
   }),
   ...routingRoutes({
     platform: (c) => accessMember(c as InternalAxiosRequestConfig).p.upstream_role === 'admin',

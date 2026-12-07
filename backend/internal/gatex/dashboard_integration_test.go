@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/gatex/httpapi"
+	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 )
 
 // TestPlatformDashboardOverHTTP: the three /admin/dashboard reads answer the
@@ -43,6 +44,7 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/users-ranking?" + rng + "&sort_by=requests&limit=5",
 		"/admin/dashboard/models?" + rng,
 		"/admin/dashboard/usage-trend?" + rng + "&granularity=minute",
+		"/admin/dashboard/ranking?" + rng + "&dim=key",
 	}
 	for _, p := range paths {
 		require.Equal(t, 200, k.call("GET", p, k.adm, nil).Status, p)
@@ -153,6 +155,65 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 	k.call("GET", "/admin/dashboard/users-ranking?"+rng+"&sort_by=cost&limit=1", k.adm, nil).into(t, &rk)
 	require.EqualValues(t, k.erin.NativeUserID, rk.Ranking[0]["user_id"], "by cost: erin spent 5")
 
+	// The ranking: every member row, zero usage included; the dashboard's model filter.
+	var rank struct {
+		Total, Active int64
+		Items         []map[string]any
+		Totals        map[string]any
+	}
+	rr := k.call("GET", "/admin/dashboard/ranking?"+rng+"&sort_by=cost", k.adm, nil)
+	require.Equal(t, 200, rr.Status, rr.raw)
+	rr.into(t, &rank)
+	require.Greater(t, rank.Total, int64(2), "members without usage are rows too")
+	require.EqualValues(t, 2, rank.Active)
+	require.EqualValues(t, k.erin.NativeUserID, rank.Items[0]["native_user_id"])
+	require.Equal(t, true, rank.Items[0]["known"])
+	require.EqualValues(t, 3, rank.Totals["requests"])
+	rr = k.call("GET", "/admin/dashboard/ranking?"+rng+"&model=m-b&usage=active", k.adm, nil)
+	rr.into(t, &rank)
+	require.Zero(t, rank.Total)
+	keyRank := k.call("GET", "/admin/dashboard/ranking?"+rng+"&dim=key&usage=active", k.adm, nil)
+	require.Equal(t, 200, keyRank.Status, keyRank.raw)
+	keyRank.into(t, &rank)
+	require.EqualValues(t, 2, rank.Total)
+	// Only masked keys: no key value of the listed rows is in the body.
+	for _, id := range []int64{k.bobKey, k.erinKey} {
+		var value string
+		require.NoError(t, k.db.QueryRow(`SELECT key FROM api_keys WHERE id = $1`, id).Scan(&value))
+		require.NotContains(t, keyRank.raw, value)
+	}
+	noForbidden(t, keyRank.raw, "the platform key ranking")
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	// The key is built after normalizing: the defaults and the old sort names
+	// share an entry, and the values cannot run into each other.
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user&sort_by=tokens&sort_order=DESC", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&q=bob+x", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, 400, k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=7&dim=user+x&q=bob", k.adm, nil).Status)
+	// The CSV export's one page (bigger than the cards show) bypasses the
+	// cache, twice alike; a size above the cap is read at the cap, and said.
+	// The boundary: the cards' largest page (100) is cached, 101 is not.
+	require.Equal(t, "miss", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=100", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	require.Equal(t, "hit", k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=100", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	for range 2 {
+		require.Empty(t, k.call("GET", "/admin/dashboard/ranking?"+rng+"&page_size=101", k.adm, nil).Header.Get("X-Dashboard-Cache"))
+	}
+	for range 2 {
+		ex := k.call("GET", "/admin/dashboard/ranking?"+rng+"&sort_by=cost&page_size=9999", k.adm, nil)
+		require.Equal(t, 200, ex.Status, ex.raw)
+		require.Empty(t, ex.Header.Get("X-Dashboard-Cache"))
+		var all struct {
+			Total    int64 `json:"total"`
+			PageSize int   `json:"page_size"`
+			Items    []map[string]any
+		}
+		ex.into(t, &all)
+		require.Equal(t, usage.MaxRankPageSize, all.PageSize)
+		require.Len(t, all.Items, int(all.Total))
+		require.EqualValues(t, k.erin.NativeUserID, all.Items[0]["native_user_id"])
+	}
+
 	bad := []string{
 		"/admin/dashboard/latency-summary",
 		"/admin/dashboard/latency-summary?start_time=2025-03-10T00:00:00Z",
@@ -171,6 +232,12 @@ VALUES ($1,$2,$3,$4,'m-a',10,$5,0,0,0,0,$8,$8,1,0,0,TRUE,$6,$7,$9)`,
 		"/admin/dashboard/users-ranking?" + rng + "&limit=%2B5",
 		"/admin/dashboard/users-ranking?" + rng + "&limit=-5",
 		"/admin/dashboard/users-ranking?" + rng + "&limit=%205",
+		"/admin/dashboard/ranking",
+		"/admin/dashboard/ranking?" + rng + "&sort_by=price",
+		"/admin/dashboard/ranking?" + rng + "&dim=team",
+		"/admin/dashboard/ranking?" + rng + "&page=0",
+		"/admin/dashboard/ranking?" + rng + "&q=%00",
+		"/admin/dashboard/ranking?" + rng + "&group_id=x",
 	}
 	for _, p := range bad {
 		got := k.call("GET", p, k.adm, nil)

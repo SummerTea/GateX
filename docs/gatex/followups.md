@@ -623,3 +623,17 @@ gatex:
 - 同一次合并顺带补登了 rerank（f5f1415）加的 GATEX-HOOK 标记。那次提交没有登记，`TestGatexTripwire_HookMarkerTable` 因此失败，`make test-unit` 过不了：
   - `routes/gateway.go` 新增 3 处（文本请求体上限、`/v1/rerank` 路由、合成路由入口归类）。表里写的是 5，实际是 8，加上这次的 1 处，现在登记为 9。
   - `handler/endpoint.go` 1 处、`handler/openai_embeddings.go` 1 处、`service/openai_embeddings.go` 2 处，都是新登记的。
+
+## 2026-12-07 只有 system 时补空 user 消息（供应商开关）
+
+Qwen3.5 及以后的模板拒绝没有 user 的对话（`No user query found in messages`）。供应商上新增开关，默认关，打开后对缺 user 的 Chat Completions 请求补一条空 user。语义、接口和验证见 `docs/gatex/fill-missing-user.md`。
+
+### 对上游的改动（带 `GATEX-HOOK`，已登记在 `gatex_tripwire_test.go`）
+
+- `service/openai_gateway_chat_completions.go`：`forwardAsChatCompletions` 开头调用 `gatexFillMissingUser`（GateX 自有文件 `service/gatex_fill_user.go`）。
+
+### 已知限制
+
+- 只处理 `/v1/chat/completions` 入站；`/v1/responses`、`/v1/messages` 入站的缺 user 请求不处理。
+- 只对 openai 平台的供应商提供；国产厂商原生平台（kimi、zhipu、deepseek、minimax）没有这个开关。
+- Qwen 模板也会在所有 user 消息都是 `<tool_response>` 包裹的工具结果时报同样的错，这种情况不处理（有 user 消息，开关不生效）。

@@ -38,6 +38,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/catalog"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 // Kinds.
@@ -226,37 +227,44 @@ type CreateInput struct {
 	// OpenAIProtocol (openai only): ProtocolChat or ProtocolResponses; ""
 	// picks Responses for OpenAI's own API and Chat Completions otherwise.
 	OpenAIProtocol string
-	Vendor         string
-	VendorName     string
-	BaseURL        string
-	APIKey         string
-	MetricsURL     string
-	Models         []ModelInput
-	Schedule       Schedule
+	// FillMissingUser (openai only): a Chat Completions request without a user
+	// message is sent with an empty one (service.AccountExtraFillMissingUser),
+	// for upstreams whose chat template refuses a system-only conversation
+	// (Qwen 3.5 and later). A passthrough account never takes it.
+	FillMissingUser bool
+	Vendor          string
+	VendorName      string
+	BaseURL         string
+	APIKey          string
+	MetricsURL      string
+	Models          []ModelInput
+	Schedule        Schedule
 	// CreateDrafts also creates one catalog draft per model code, with the new
 	// account as its source.
 	CreateDrafts bool
 }
 
 // UpdateInput edits a provider. APIKey empty keeps the stored key,
-// AccountMode and OpenAIProtocol empty keep the stored ones.
+// AccountMode and OpenAIProtocol empty keep the stored ones, FillMissingUser
+// nil keeps the stored switch.
 type UpdateInput struct {
 	// Credentials says the body carries the credential and model fields below
 	// (false: a scheduling-only edit).
 	Credentials bool
 	// Version is the provider's version as read (Provider.Version); a full edit
 	// needs it and fails with ErrChanged when it is not the current one.
-	Version        string
-	Name           string
-	AccountMode    string
-	OpenAIProtocol string
-	Vendor         string
-	VendorName     string
-	BaseURL        string
-	APIKey         string
-	MetricsURL     string
-	Models         []ModelInput
-	Schedule       Schedule
+	Version         string
+	Name            string
+	AccountMode     string
+	OpenAIProtocol  string
+	FillMissingUser *bool
+	Vendor          string
+	VendorName      string
+	BaseURL         string
+	APIKey          string
+	MetricsURL      string
+	Models          []ModelInput
+	Schedule        Schedule
 }
 
 // DraftResult is the outcome of one catalog draft (CreateDrafts).
@@ -401,6 +409,14 @@ func validProtocol(platform, p string) error {
 	return nil
 }
 
+// validFillMissingUser: the switch is an OpenAI account's.
+func validFillMissingUser(platform string, on bool) error {
+	if on && platform != domain.PlatformOpenAI {
+		return invalid("fill_missing_user", "only for openai")
+	}
+	return nil
+}
+
 // normalizeModels trims, lower-cases the codes and checks the list: at least
 // one model (exactly one for a private deployment), unique codes, valid fields.
 func normalizeModels(kind, platform string, in []ModelInput) ([]ModelInput, error) {
@@ -470,7 +486,7 @@ func (in *CreateInput) normalize() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := firstErr(validProtocol(in.Platform, in.OpenAIProtocol), validName(in.Name), validVendor(in.Kind, in.Vendor, in.VendorName),
+	if err := firstErr(validProtocol(in.Platform, in.OpenAIProtocol), validFillMissingUser(in.Platform, in.FillMissingUser), validName(in.Name), validVendor(in.Kind, in.Vendor, in.VendorName),
 		validURL("base_url", in.BaseURL, true), validAPIKey(in.APIKey, in.OpenAIProtocol != ProtocolPassthrough), validURL("metrics_url", in.MetricsURL, false),
 		validSchedule(in.Schedule)); err != nil {
 		return "", err
@@ -646,4 +662,21 @@ func openAIExtra(extra map[string]any, protocol, baseURL string) map[string]any 
 	out[extraWSForceHTTP] = true
 	out[extraWSv2Mode] = wsModeOff
 	return out
+}
+
+// withFillMissingUser writes the missing-user switch into an OpenAI account's
+// extra: true when on (never for passthrough, which has no Chat Completions
+// path), the key removed otherwise.
+func withFillMissingUser(extra map[string]any, protocol string, on bool) {
+	if on && protocol != ProtocolPassthrough {
+		extra[service.AccountExtraFillMissingUser] = true
+		return
+	}
+	delete(extra, service.AccountExtraFillMissingUser)
+}
+
+// fillMissingUserOf reads the switch back.
+func fillMissingUserOf(extra map[string]any) bool {
+	on, _ := extra[service.AccountExtraFillMissingUser].(bool)
+	return on
 }

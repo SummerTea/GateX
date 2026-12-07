@@ -1359,6 +1359,7 @@ export default {
         addModel: '添加模型',
         noModels: '还没有模型，点「添加模型」手动添加',
         createDrafts: '同时生成目录草稿',
+        fillMissingUser: '只有 system 时补空 user 消息',
         draftsTitle: '目录草稿',
         draftMade: '已生成草稿',
         draftFailed: '未生成：{error}',

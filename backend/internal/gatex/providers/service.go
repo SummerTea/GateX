@@ -119,6 +119,9 @@ type Provider struct {
 	Published map[string]string
 	// Protocol is the OpenAI protocol ("" off openai).
 	Protocol string
+	// FillMissingUser: Chat Completions requests without a user message are
+	// sent with an empty one (CreateInput.FillMissingUser).
+	FillMissingUser bool
 }
 
 // Version is the provider's edit version: an edit sends it back and fails
@@ -160,7 +163,8 @@ func needsRecovery(a *service.Account, now time.Time) bool {
 }
 
 func providerOf(a *service.Account, row *Row, published map[string]string) *Provider {
-	p := &Provider{Account: a, Row: row, Kind: row.Kind, Published: published, Protocol: protocolOf(a.Platform, a.Credentials, a.Extra)}
+	p := &Provider{Account: a, Row: row, Kind: row.Kind, Published: published, Protocol: protocolOf(a.Platform, a.Credentials, a.Extra),
+		FillMissingUser: fillMissingUserOf(a.Extra)}
 	if p.Published == nil {
 		p.Published = map[string]string{}
 	}
@@ -409,6 +413,7 @@ func (s *Service) Create(ctx context.Context, actorMemberID int64, in CreateInpu
 		}
 		withProtocolCreds(creds, proto)
 		extra = openAIExtra(nil, proto, in.BaseURL)
+		withFillMissingUser(extra, proto, in.FillMissingUser)
 	}
 	input := &service.CreateAccountInput{Name: in.Name, Platform: in.Platform, Type: service.AccountTypeAPIKey,
 		Credentials: creds, Extra: extra, Concurrency: defaultConcurrency, Priority: defaultPriority,
@@ -647,8 +652,12 @@ func (s *Service) edit(ctx context.Context, q catalog.Querier, acc *service.Acco
 	if mode == "" {
 		mode = acc.GetCredential("account_mode") // the stored mode stays
 	}
+	fill := fillMissingUserOf(acc.Extra) // the stored switch stays
+	if in.FillMissingUser != nil {
+		fill = *in.FillMissingUser
+	}
 	ci := CreateInput{Kind: row.Kind, Name: in.Name, Platform: acc.Platform, AccountMode: mode, OpenAIProtocol: in.OpenAIProtocol,
-		Vendor: in.Vendor, VendorName: in.VendorName, BaseURL: in.BaseURL, APIKey: in.APIKey, MetricsURL: in.MetricsURL,
+		FillMissingUser: fill, Vendor: in.Vendor, VendorName: in.VendorName, BaseURL: in.BaseURL, APIKey: in.APIKey, MetricsURL: in.MetricsURL,
 		Models: in.Models, Schedule: in.Schedule}
 	if strings.TrimSpace(ci.APIKey) == "" {
 		ci.APIKey = "kept" // validated as present; the stored key is kept below
@@ -684,7 +693,9 @@ func (s *Service) edit(ctx context.Context, q catalog.Querier, acc *service.Acco
 			proto = protocolOf(acc.Platform, acc.Credentials, acc.Extra)
 		}
 		withProtocolCreds(creds, proto)
-		if next := openAIExtra(acc.Extra, proto, ci.BaseURL); !reflect.DeepEqual(next, acc.Extra) {
+		next := openAIExtra(acc.Extra, proto, ci.BaseURL)
+		withFillMissingUser(next, proto, ci.FillMissingUser)
+		if !reflect.DeepEqual(next, acc.Extra) {
 			upd.Extra = next
 		}
 	}

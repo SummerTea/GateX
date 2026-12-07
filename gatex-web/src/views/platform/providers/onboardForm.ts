@@ -32,6 +32,8 @@ export interface SelfHostedForm extends ScheduleForm {
   platform: string
   /** openai platform only, else ''. */
   openai_protocol: OpenAIProtocol | ''
+  /** openai platform only: send requests without a user message with an empty one. */
+  fill_missing_user: boolean
   base_url: string
   api_key: string
   metrics_url: string
@@ -43,6 +45,8 @@ export interface VendorForm extends ScheduleForm {
   name: string
   /** openai platform only, else ''. */
   openai_protocol: OpenAIProtocol | ''
+  /** openai platform only: send requests without a user message with an empty one. */
+  fill_missing_user: boolean
   base_url: string
   api_key: string
   models: ModelRow[]
@@ -56,9 +60,9 @@ const schedule = (): ScheduleForm => ({ priority: '1', concurrency: '3', load_fa
 
 export const blankModel = (manual = true): ModelRow => ({ on: true, upstream: '', code: '', codeTouched: false, model_type: 'chat', context_window: '', manual, locked: false })
 
-export const blankSelfHosted = (): SelfHostedForm => ({ ...schedule(), concurrency: '8', name: '', platform: 'openai', openai_protocol: 'chat_completions', base_url: '', api_key: '', metrics_url: '', model: blankModel(false) })
+export const blankSelfHosted = (): SelfHostedForm => ({ ...schedule(), concurrency: '8', name: '', platform: 'openai', openai_protocol: 'chat_completions', fill_missing_user: false, base_url: '', api_key: '', metrics_url: '', model: blankModel(false) })
 
-export const blankVendor = (): VendorForm => ({ ...schedule(), concurrency: '10', preset: '', name: '', openai_protocol: '', base_url: '', api_key: '', models: [], create_drafts: false })
+export const blankVendor = (): VendorForm => ({ ...schedule(), concurrency: '10', preset: '', name: '', openai_protocol: '', fill_missing_user: false, base_url: '', api_key: '', models: [], create_drafts: false })
 
 /** The preset's models as rows, all picked. */
 export const presetRows = (p: VendorPreset): ModelRow[] =>
@@ -108,6 +112,7 @@ export function selfHostedFrom(p: ProviderItem): SelfHostedForm {
     name: p.name,
     platform: p.platform,
     openai_protocol: protocolOf(p),
+    fill_missing_user: !!p.provider.fill_missing_user,
     base_url: String(p.credentials?.base_url ?? ''),
     api_key: '',
     metrics_url: p.provider.metrics_url,
@@ -122,6 +127,7 @@ export function vendorFrom(p: ProviderItem): VendorForm {
     preset: p.provider.vendor,
     name: p.name,
     openai_protocol: protocolOf(p),
+    fill_missing_user: !!p.provider.fill_missing_user,
     base_url: String(p.credentials?.base_url ?? ''),
     api_key: '',
     models: p.provider.models.map((m) => rowOf(m, published)),
@@ -251,12 +257,19 @@ const scheduleBody = (f: ScheduleForm) => ({
 
 const protocolBody = (platform: string, protocol: OpenAIProtocol | ''): { openai_protocol?: OpenAIProtocol } => (platform === 'openai' && protocol ? { openai_protocol: protocol } : {})
 
+/** The missing-user switch: an openai account's, never a passthrough one's (it has no Chat Completions path). */
+export const takesFillMissingUser = (platform: string, protocol: OpenAIProtocol | ''): boolean => platform === 'openai' && protocol !== 'passthrough'
+
+const fillBody = (platform: string, protocol: OpenAIProtocol | '', on: boolean): { fill_missing_user?: boolean } =>
+  platform === 'openai' ? { fill_missing_user: on && takesFillMissingUser(platform, protocol) } : {}
+
 export function selfHostedCreate(f: SelfHostedForm): CreateProviderBody {
   return {
     kind: 'self_hosted',
     name: f.name.trim(),
     platform: f.platform,
     ...protocolBody(f.platform, f.openai_protocol),
+    ...fillBody(f.platform, f.openai_protocol, f.fill_missing_user),
     base_url: f.base_url.trim(),
     api_key: f.api_key.trim(),
     metrics_url: f.metrics_url.trim(),
@@ -271,6 +284,7 @@ export function selfHostedUpdate(f: SelfHostedForm, stored: ProviderItem): Updat
     version: stored.provider.version,
     name: f.name.trim(),
     ...protocolBody(stored.platform, f.openai_protocol),
+    ...fillBody(stored.platform, f.openai_protocol, f.fill_missing_user),
     base_url: f.base_url.trim(),
     ...(key ? { api_key: key } : {}),
     metrics_url: f.metrics_url.trim(),
@@ -299,6 +313,7 @@ export function vendorCreate(f: VendorForm): CreateProviderBody {
     name: f.name.trim(),
     ...target,
     ...protocolBody(target.platform, f.openai_protocol),
+    ...fillBody(target.platform, f.openai_protocol, f.fill_missing_user),
     base_url: f.base_url.trim(),
     api_key: f.api_key.trim(),
     models: picked(f).map(modelBody),
@@ -315,6 +330,7 @@ export function vendorUpdate(f: VendorForm, stored: ProviderItem): UpdateProvide
     name: f.name.trim(),
     ...target,
     ...protocolBody(platform, f.openai_protocol),
+    ...fillBody(platform, f.openai_protocol, f.fill_missing_user),
     base_url: f.base_url.trim(),
     ...(key ? { api_key: key } : {}),
     models: picked(f).map(modelBody),

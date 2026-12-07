@@ -196,6 +196,14 @@ function openAIExtra(extra: Record<string, unknown>, base: string, protocol: str
   return out
 }
 
+/** providers.withFillMissingUser: the switch is stored in the extra, never on a passthrough account. */
+function withFillMissingUser(extra: Record<string, unknown>, protocol: string, on: boolean): Record<string, unknown> {
+  const out = { ...extra }
+  if (on && protocol !== 'passthrough') out.gatex_fill_missing_user = true
+  else delete out.gatex_fill_missing_user
+  return out
+}
+
 /** needs_recovery: in error or in a running temporary state, and not switched off. */
 function needsRecovery(a: MockStoredAccount): boolean {
   if (disabled(a)) return false
@@ -221,6 +229,7 @@ function item(a: MockStoredAccount) {
       needs_recovery: needsRecovery(a),
       version: row.version,
       openai_protocol: protocolOf(a),
+      fill_missing_user: a.extra.gatex_fill_missing_user === true,
       published_codes: { ...row.published },
       probe: probes.has(a.id) ? { ...probes.get(a.id)! } : null
     }
@@ -301,6 +310,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
     const protocol = str(b.openai_protocol)
     if (protocol && (platform !== 'openai' || !([...OPENAI_PROTOCOLS, 'passthrough'] as readonly string[]).includes(protocol)))
       invalid('openai_protocol', 'chat_completions, responses or passthrough, openai only')
+    if (b.fill_missing_user === true && platform !== 'openai') invalid('fill_missing_user', 'only for openai')
     const sched = schedule(b)
     const raw = Array.isArray(b.models) ? b.models : []
     if (raw.length === 0) invalid('models', 'at least one model')
@@ -383,7 +393,7 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
         name: n.name,
         platform,
         credentials,
-        extra: platform === 'openai' ? openAIExtra({}, n.baseUrl, protocol) : {},
+        extra: platform === 'openai' ? withFillMissingUser(openAIExtra({}, n.baseUrl, protocol), protocol, b.fill_missing_user === true) : {},
         concurrency: n.sched.concurrency ?? 3,
         priority: n.sched.priority ?? 1,
         load_factor: n.sched.load_factor ? n.sched.load_factor : null
@@ -475,6 +485,8 @@ export function providerOnboardRoutes(ctx: ProvidersCtx): Record<string, Handler
       if (a.platform === 'openai') {
         const protocol = n.protocol || protocolOf(a)
         if (protocol !== protocolOf(a) || official(str(a.credentials.base_url)) !== official(n.baseUrl)) a.extra = openAIExtra(a.extra, n.baseUrl, protocol)
+        // fill_missing_user absent keeps the stored switch.
+        a.extra = withFillMissingUser(a.extra, protocol, typeof b.fill_missing_user === 'boolean' ? b.fill_missing_user : a.extra.gatex_fill_missing_user === true)
         withProtocolCreds(credentials, protocol)
       }
       a.credentials = credentials

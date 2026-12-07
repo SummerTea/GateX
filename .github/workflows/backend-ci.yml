@@ -101,3 +101,11 @@ jobs:
           name=$(git show --format= --name-only --diff-filter=A "$added" -- 'backend/migrations/*.sql' | head -1)
           PREV_SHA=$added^ bash deploy/k8s/ci/render.sh "$RUNNER_TEMP/some" "$RUNNER_TEMP/image.tar.gz" amd64
           grep -qxF -- "- \`${name##*/}\`" "$RUNNER_TEMP/some/$notes"
+      - name: upgrade-doc.sh reads a release's upgrade guide from main and refuses a missing one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash deploy/k8s/ci/upgrade-doc.sh bcb813c0d 9ccd079f1 "$RUNNER_TEMP/guide.md"
+          grep -q '^# GateX 升级文档：bcb813c0d → 9ccd079f1' "$RUNNER_TEMP/guide.md"
+          if bash deploy/k8s/ci/upgrade-doc.sh 000000000 000000000 "$RUNNER_TEMP/none.md"; then exit 1; fi
+          [ ! -e "$RUNNER_TEMP/none.md" ]

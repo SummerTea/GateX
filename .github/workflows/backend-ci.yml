@@ -87,4 +87,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - run: for f in deploy/k8s/*.sh deploy/k8s/ci/*.sh; do bash -n "$f" || exit 1; done
+      - name: render.sh lists the new migrations, and none is not an error
+        run: |
+          echo image | gzip > "$RUNNER_TEMP/image.tar.gz"
+          sha=$(git rev-parse HEAD); notes=gatex-k8s-${sha:0:9}/RELEASE-NOTES.md
+          export SHA=$sha REGISTRY=registry.example/gatex
+          PREV_SHA=$sha bash deploy/k8s/ci/render.sh "$RUNNER_TEMP/none" "$RUNNER_TEMP/image.tar.gz" amd64
+          grep -qx '无。' "$RUNNER_TEMP/none/$notes"
+          added=$(git log -1 --format=%H --diff-filter=A -- 'backend/migrations/*.sql')
+          name=$(git show --format= --name-only --diff-filter=A "$added" -- 'backend/migrations/*.sql' | head -1)
+          PREV_SHA=$added^ bash deploy/k8s/ci/render.sh "$RUNNER_TEMP/some" "$RUNNER_TEMP/image.tar.gz" amd64
+          grep -qxF -- "- \`${name##*/}\`" "$RUNNER_TEMP/some/$notes"

@@ -28,7 +28,7 @@ cp "$IMAGE_TAR" "$DIR/images/gatex-$TAG-linux-$ARCH.tar.gz"
 MIGRATIONS=""
 if [ -n "${PREV_SHA:-}" ]; then
   MIGRATIONS=$(git -C "$REPO" diff --name-only --diff-filter=A "$PREV_SHA" "$SHA" -- 'backend/migrations/*.sql' \
-    | xargs -n1 basename 2>/dev/null | sort | tr '\n' ' ' | sed 's/ *$//')
+    | sed 's#.*/##' | sort | tr '\n' ' ' | sed 's/ *$//')
 fi
 
 render() { # src dst

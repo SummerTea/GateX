@@ -144,7 +144,7 @@ var rankColsCommon = map[string]rankCol{
 
 var rankColsKey = map[string]rankCol{
 	"key":            {expr: "lower(key_name)"},
-	"group":          {expr: "group_name"},
+	"group":          {expr: "NULLIF(group_name, '')", nullable: true},
 	"key_status":     {expr: "key_status"},
 	"key_created_at": {expr: "key_created_at", nullable: true},
 }
@@ -260,32 +260,36 @@ func (t *RankingTotals) dest() []any {
 	return []any{&t.Requests, &t.InputTokens, &t.OutputTokens, &t.CacheCreationTokens, &t.CacheReadTokens, &t.TotalTokens, &t.Cost}
 }
 
-// rankScope is the member rows a ranking lists: cond is a predicate over
-// gatex_members m and gatex_teams t whose parameters are args, numbered from
-// $3 ($1 and $2 are the window).
-type rankScope struct {
-	cond string
-	args []any
+// rankScope returns the predicate over gatex_members m and gatex_teams t that
+// picks the member rows a ranking covers; it binds each of its values through
+// param, which appends the value and returns its placeholder.
+type rankScope func(param func(any) string) string
+
+// sqlArgs numbers the parameters of one statement: $1 and $2 are the window.
+type sqlArgs struct{ args []any }
+
+func newSQLArgs(start, end time.Time) *sqlArgs { return &sqlArgs{args: []any{start, end}} }
+
+func (a *sqlArgs) param(v any) string {
+	a.args = append(a.args, v)
+	return "$" + strconv.Itoa(len(a.args))
 }
 
 // rankingSQL builds the ranking statement over the scope's live member rows
 // (all statuses, live teams), each member row or each of its keys one row.
 // Every value is a parameter; the only spliced text is the scope predicate and
 // the ORDER BY, both picked from fixed lists.
-func rankingSQL(sc rankScope, q RankingQuery, order string) (string, []any) {
-	args := append([]any{}, sc.args...)
-	args = append([]any{nil, nil}, args...) // $1, $2: the window
-	param := func(v any) string {
-		args = append(args, v)
-		return "$" + strconv.Itoa(len(args))
-	}
+func rankingSQL(sc rankScope, q RankingQuery, order string, start, end time.Time) (string, []any) {
+	a := newSQLArgs(start, end)
+	param := a.param
+	cond := sc(param)
 	mem := `mem AS (
   SELECT m.id AS member_id, m.native_user_id, m.gatex_user_id, m.status AS member_status,
          u.email, u.display_name, t.id AS team_id, t.code AS team_code, t.name AS team_name
   FROM gatex_members m
   JOIN gatex_teams t ON t.id = m.team_id
   JOIN gatex_users u ON u.id = m.gatex_user_id
-  WHERE ` + sc.cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL
+  WHERE ` + cond + ` AND m.deleted_at IS NULL AND t.deleted_at IS NULL
 )`
 	var search string
 	if q.Q != "" {
@@ -308,7 +312,10 @@ func rankingSQL(sc rankScope, q RankingQuery, order string) (string, []any) {
 		}
 		return "\n  WHERE " + strings.Join(keep, " AND ")
 	}
-	window := `ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (SELECT native_user_id FROM mem)`
+	// window: the rows of [start, end) of the upstream users listed in rel.
+	window := func(rel string) string {
+		return `ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (SELECT native_user_id FROM ` + rel + `)`
+	}
 	var base, agg, join string
 	keep := ""
 	if q.Dim == RankDimUser {
@@ -319,17 +326,20 @@ func rankingSQL(sc rankScope, q RankingQuery, order string) (string, []any) {
          (SELECT MAX(k.last_used_at) FROM api_keys k WHERE k.user_id = mem.native_user_id) AS last_used_at
   FROM mem` + where(search) + `
 )`
+		// Only the searched members' usage is read.
 		agg = `agg AS (
   SELECT ul.user_id AS gid, ` + rankAgg + `
   FROM usage_logs ul
-  WHERE ` + window + `
+  WHERE ` + window("base") + `
   GROUP BY ul.user_id
 )`
 		join = `agg.gid = base.native_user_id`
 	} else {
 		base = `base AS (
   SELECT k.id AS rid, mem.*,
-         k.id AS key_id, k.name AS key_name, ` + store.MaskedKeyExpr + ` AS masked_key, k.status AS key_status,
+         k.id AS key_id, k.name AS key_name,
+         -- upstream overwrites a deleted key's value with a tombstone: nothing to mask
+         CASE WHEN k.deleted_at IS NULL THEN ` + store.MaskedKeyExpr + ` ELSE '' END AS masked_key, k.status AS key_status,
          (k.deleted_at IS NOT NULL) AS key_deleted, k.group_id, COALESCE(g.name, '') AS group_name, k.created_at AS key_created_at,
          k.last_used_at
   FROM mem
@@ -339,7 +349,7 @@ func rankingSQL(sc rankScope, q RankingQuery, order string) (string, []any) {
 		agg = `agg AS (
   SELECT ul.api_key_id AS gid, ` + rankAgg + `
   FROM usage_logs ul
-  WHERE ` + window + ` AND ul.api_key_id IS NOT NULL
+  WHERE ` + window("mem") + ` AND ul.api_key_id IS NOT NULL
   GROUP BY ul.api_key_id
 )`
 		join = `agg.gid = base.key_id`
@@ -369,12 +379,14 @@ FROM tot LEFT JOIN LATERAL (
   SELECT r.*, row_number() OVER (ORDER BY ` + order + `) AS ord FROM r ORDER BY ord LIMIT ` + limit + ` OFFSET ` + offset + `
 ) p ON true
 ORDER BY p.ord`
-	return query, args
+	return query, a.args
 }
 
 // unlistedSQL sums the window's usage of the scope's member rows that have no
 // ranking row: soft-deleted members and members of soft-deleted teams.
-func unlistedSQL(sc rankScope) (string, []any) {
+func unlistedSQL(sc rankScope, start, end time.Time) (string, []any) {
+	a := newSQLArgs(start, end)
+	cond := sc(a.param)
 	return `SELECT COUNT(*),
        COALESCE(SUM(ul.input_tokens), 0), COALESCE(SUM(ul.output_tokens), 0),
        COALESCE(SUM(ul.cache_creation_tokens), 0), COALESCE(SUM(ul.cache_read_tokens), 0),
@@ -382,19 +394,21 @@ func unlistedSQL(sc rankScope) (string, []any) {
 FROM usage_logs ul
 WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.user_id IN (
   SELECT m.native_user_id FROM gatex_members m JOIN gatex_teams t ON t.id = m.team_id
-  WHERE ` + sc.cond + ` AND (m.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL))`, append([]any{nil, nil}, sc.args...)
+  WHERE ` + cond + ` AND (m.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL))`, a.args
 }
 
 // teamRankScope is the member rows of a team (or its subtree) that a caller
-// sees: upstream-admin rows only for the platform ($4), as TeamUsage.
+// sees: upstream-admin rows only for the platform, as TeamUsage.
 func teamRankScope(team *domain.Team, subtree, platform bool) rankScope {
-	cond := `m.team_id = $3`
-	var arg any = team.ID
-	if subtree {
-		cond, arg = `t.path LIKE $3 || '%'`, team.Path
+	return func(param func(any) string) string {
+		var cond string
+		if subtree {
+			cond = `t.path LIKE ` + param(team.Path) + ` || '%'`
+		} else {
+			cond = `m.team_id = ` + param(team.ID)
+		}
+		return cond + ` AND (` + param(platform) + ` OR NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin'))`
 	}
-	cond += ` AND ($4 OR NOT EXISTS (SELECT 1 FROM users ua WHERE ua.id = m.native_user_id AND ua.role = 'admin'))`
-	return rankScope{cond: cond, args: []any{arg, platform}}
 }
 
 // TeamRanking ranks the member rows (or their API keys) of teamID, and of its
@@ -417,34 +431,24 @@ func (s *Service) TeamRanking(ctx context.Context, actorScopePath string, platfo
 	if !domain.InScope(actorScopePath, team.Path) {
 		return nil, domain.ErrNotFound
 	}
-	sc := teamRankScope(team, subtree, platform)
-	res, err := s.ranking(ctx, sc, q, order, start, end)
-	if err != nil {
-		return nil, err
-	}
-	uq, uargs := unlistedSQL(sc)
-	uargs[0], uargs[1] = start, end
-	err = s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
-		u := &res.Unlisted
-		if err := tx.QueryRowContext(ctx, uq, uargs...).Scan(&u.Requests, &u.InputTokens, &u.OutputTokens,
-			&u.CacheCreationTokens, &u.CacheReadTokens, &u.Cost); err != nil {
-			return err
-		}
-		u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheCreationTokens + u.CacheReadTokens
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("gatex usage: ranking unlisted: %w", err)
-	}
-	return res, nil
+	return s.ranking(ctx, teamRankScope(team, subtree, platform), q, order, start, end, true)
 }
 
-// ranking runs the ranking statement of a normalized query.
-func (s *Service) ranking(ctx context.Context, sc rankScope, q RankingQuery, order string, start, end time.Time) (*Ranking, error) {
-	query, args := rankingSQL(sc, q, order)
-	args[0], args[1] = start, end
+// ranking runs the ranking statement of a normalized query and, with
+// unlisted, the unlisted sums, in one snapshot.
+func (s *Service) ranking(ctx context.Context, sc rankScope, q RankingQuery, order string, start, end time.Time, unlisted bool) (*Ranking, error) {
+	query, args := rankingSQL(sc, q, order, start, end)
 	res := &Ranking{Dim: q.Dim, Items: []RankingItem{}, Page: q.Page, PageSize: q.PageSize, SortBy: q.SortBy, SortOrder: q.SortOrder}
 	err := s.readTx(ctx, DashboardQueryTimeout, func(ctx context.Context, tx *sql.Tx) error {
+		if unlisted {
+			uq, uargs := unlistedSQL(sc, start, end)
+			u := &res.Unlisted
+			if err := tx.QueryRowContext(ctx, uq, uargs...).Scan(&u.Requests, &u.InputTokens, &u.OutputTokens,
+				&u.CacheCreationTokens, &u.CacheReadTokens, &u.Cost); err != nil {
+				return err
+			}
+			u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheCreationTokens + u.CacheReadTokens
+		}
 		return eachRow(ctx, tx, func(rows *sql.Rows) error {
 			var (
 				it  RankingItem

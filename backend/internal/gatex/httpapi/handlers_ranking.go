@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Wei-Shaw/sub2api/internal/gatex/teamsvc"
 	"github.com/Wei-Shaw/sub2api/internal/gatex/usage"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 )
@@ -17,10 +18,15 @@ import (
 func rankingQuery(c *gin.Context) (usage.RankingQuery, bool) {
 	q := usage.RankingQuery{
 		Dim:       strings.TrimSpace(c.Query("dim")),
-		Q:         c.Query("q"),
 		Usage:     strings.TrimSpace(c.Query("usage")),
 		SortBy:    strings.TrimSpace(c.Query("sort_by")),
 		SortOrder: strings.ToLower(strings.TrimSpace(c.Query("sort_order"))),
+	}
+	var ok bool
+	// The same bound and checks as the member search (NUL or invalid UTF-8
+	// would otherwise reach the database and answer 500).
+	if q.Q, ok = queryText(c, "q", teamsvc.MaxMemberQueryLen); !ok {
+		return q, false
 	}
 	if raw := c.Query("page"); raw != "" {
 		v, ok := parseID(raw)

@@ -279,7 +279,12 @@ func TestUsageRecordsOverHTTP(t *testing.T) {
 	bad("GATEX_INVALID_RANGE", "start=2026-01-02T00:00:00Z&end=2026-01-01T00:00:00Z")
 	// The ranking's own parameters.
 	rank := fmt.Sprintf("%s/team/teams/%d/usage/ranking?%s", base, u.alpha, u.rng)
-	for _, query := range []string{"&dim=team", "&usage=some", "&sort_by=key", "&sort_by=bogus", "&sort_order=up", "&page=0", "&page=x", "&page_size=0", "&page_size=-1"} {
+	byKey := u.do("GET", rank+"&dim=key", u.as.jwt, nil)
+	require.Equal(t, 200, byKey.Status, byKey.raw)
+	require.Contains(t, byKey.raw, `"masked_key":"sk-s****"`)
+	noForbidden(t, byKey.raw, "the key ranking")
+	for _, query := range []string{"&dim=team", "&usage=some", "&sort_by=key", "&sort_by=bogus", "&sort_order=up", "&page=0", "&page=x", "&page_size=0", "&page_size=-1",
+		"&q=%00", "&q=%ff", "&q=" + strings.Repeat("q", 101)} {
 		r := u.do("GET", rank+query, u.as.jwt, nil)
 		require.Equal(t, 400, r.Status, "%s: %s", query, r.raw)
 		require.Equal(t, httpapi.ReasonInvalidRequest, r.Reason, query)

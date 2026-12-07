@@ -5,6 +5,7 @@ package usage_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -48,6 +49,14 @@ func (e *env) use(native, key int64, tok [4]int, cost float64, ttft int, at time
   cache_creation_tokens, cache_read_tokens, actual_cost, total_cost, stream, first_token_ms, duration_ms, created_at)
 VALUES ($1,$2,$3,'m',$4,$5,$6,$7,$8,$8,$9,$10,2000,$11)`,
 		native, key, e.acct, tok[0], tok[1], tok[2], tok[3], cost, ttft > 0, nullable(ttft), at)
+	require.NoError(e.t, err)
+}
+
+// deleteKey deletes a key the way upstream does (apiKeyRepository.Delete): the
+// value is replaced by a tombstone and deleted_at is set.
+func (e *env) deleteKey(id int64) {
+	e.t.Helper()
+	_, err := e.db.Exec(`UPDATE api_keys SET key = '__deleted__' || id || '__1765090000123456789', deleted_at = NOW() WHERE id = $1`, id)
 	require.NoError(e.t, err)
 }
 
@@ -132,7 +141,12 @@ func newRankFixture(t *testing.T) *rankFixture {
 	_, err = e.st.RemoveMember(ctx, f.purged.ID)
 	require.NoError(t, err)
 	require.NoError(t, e.st.MarkMemberDeleted(ctx, f.purged.ID))
-	_, err = e.db.Exec(`UPDATE api_keys SET deleted_at = NOW() WHERE id = $1`, f.deletedK)
+	e.deleteKey(f.deletedK)
+	// Upstream's last use (not limited to the window); gone's and idle's keys
+	// were never used.
+	_, err = e.db.Exec(`UPDATE api_keys SET last_used_at = $2 WHERE id = $1`, f.heavyK1, t1)
+	require.NoError(t, err)
+	_, err = e.db.Exec(`UPDATE api_keys SET last_used_at = $2 WHERE id = $1`, f.lightK1, t0)
 	require.NoError(t, err)
 	return f
 }
@@ -229,6 +243,21 @@ func TestRankingSortsBothWaysWithNullsLast(t *testing.T) {
 		require.Equal(t, "idle@x.co", hit.Items[3].Email, "no input: last %s", dir)
 	}
 
+	// TPOT: only heavy has a sample (streamed, output >= 10 tokens).
+	tpot := f.rank(t, usage.RankingQuery{SortBy: "tpot_p50", SortOrder: "asc"})
+	require.Equal(t, "heavy@x.co", tpot.Items[0].Email)
+	require.NotNil(t, tpot.Items[0].Latency.TPOTP50)
+	require.Nil(t, tpot.Items[1].Latency.TPOTP50)
+
+	// Last use: the latest of the member's keys, outside the window too; the
+	// members whose keys were never used come last both ways.
+	lastDesc := f.rank(t, usage.RankingQuery{SortBy: "last_used_at", SortOrder: "desc"})
+	require.Equal(t, []string{"heavy@x.co", "light@x.co", "gone@x.co", "idle@x.co"}, emails(lastDesc))
+	require.True(t, lastDesc.Items[0].LastUsedAt.Equal(t1))
+	require.Nil(t, lastDesc.Items[3].LastUsedAt)
+	lastAsc := f.rank(t, usage.RankingQuery{SortBy: "last_used_at", SortOrder: "asc"})
+	require.Equal(t, []string{"light@x.co", "heavy@x.co", "gone@x.co", "idle@x.co"}, emails(lastAsc))
+
 	byName := f.rank(t, usage.RankingQuery{SortBy: "member", SortOrder: "asc"})
 	require.Equal(t, []string{"gone@x.co", "heavy@x.co", "idle@x.co", "light@x.co"}, emails(byName))
 
@@ -303,12 +332,29 @@ func TestRankingByKey(t *testing.T) {
 		require.NotContains(t, it.MaskedKey, "abcdefgh", "the key value never leaves the database")
 	}
 
-	// A deleted key with usage in the window is listed and marked.
-	_, err := f.e.db.Exec(`UPDATE api_keys SET deleted_at = NOW() WHERE id = $1`, f.heavyK1)
-	require.NoError(t, err)
+	// A deleted key with usage in the window is listed and marked; its value is
+	// upstream's tombstone, so it shows no mask at all.
+	f.e.deleteKey(f.heavyK1)
 	r = f.rank(t, usage.RankingQuery{Dim: usage.RankDimKey, Usage: usage.RankUsageActive})
 	require.Equal(t, []string{"prod", "batch", "laptop", "old"}, keyNames(r))
 	require.True(t, r.Items[0].KeyDeleted)
+	require.Empty(t, r.Items[0].MaskedKey)
+	require.Equal(t, "sk-h****wxyz", r.Items[1].MaskedKey)
+
+	// Group: keys without one last in both directions.
+	var grp int64
+	require.NoError(t, f.e.db.QueryRow(`INSERT INTO groups (name) VALUES ('g-main') RETURNING id`).Scan(&grp))
+	_, err := f.e.db.Exec(`UPDATE api_keys SET group_id = $2 WHERE id = $1`, f.lightK1, grp)
+	require.NoError(t, err)
+	for _, dir := range []string{"asc", "desc"} {
+		g := f.rank(t, usage.RankingQuery{Dim: usage.RankDimKey, SortBy: "group", SortOrder: dir})
+		require.Equal(t, []string{"laptop", "prod", "batch", "old", "unused"}, keyNames(g), dir)
+		require.Equal(t, "g-main", g.Items[0].GroupName)
+		require.Equal(t, grp, *g.Items[0].GroupID)
+	}
+	// Last use: the key's own, nulls last both ways.
+	lu := f.rank(t, usage.RankingQuery{Dim: usage.RankDimKey, SortBy: "last_used_at", SortOrder: "asc"})
+	require.Equal(t, []string{"laptop", "prod", "batch", "old", "unused"}, keyNames(lu))
 
 	// Search: key name, member email or display name.
 	require.Equal(t, []string{"laptop"}, keyNames(f.rank(t, usage.RankingQuery{Dim: usage.RankDimKey, Q: "LAPTOP"})))
@@ -365,6 +411,114 @@ func TestRankingScope(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, emails(sub), "other@x.co")
 	require.EqualValues(t, 18000+7, sub.Unlisted.TotalTokens)
+}
+
+// TestRankingTotalsMatchTeamUsage: for every way of asking (single team or
+// subtree, platform or not, a live or a soft-deleted target team) the ranking
+// totals plus the unlisted part are TeamUsage's totals, cost included, and both
+// dimensions agree.
+func TestRankingTotalsMatchTeamUsage(t *testing.T) {
+	f := newRankFixture(t)
+	ctx := context.Background()
+	// heavy is an upstream admin: counted for the platform only.
+	_, err := f.e.db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, f.heavy.NativeUserID)
+	require.NoError(t, err)
+	check := func(name string, team int64, subtree, platform bool) {
+		t.Helper()
+		tu, err := f.e.svc.TeamUsage(ctx, f.root.Path, platform, team, subtree, t0, t2)
+		require.NoError(t, err)
+		for _, dim := range []string{usage.RankDimUser, usage.RankDimKey} {
+			r, err := f.e.svc.TeamRanking(ctx, f.root.Path, platform, team, subtree, t0, t2, usage.RankingQuery{Dim: dim})
+			require.NoError(t, err)
+			var sum usage.Metrics
+			sum.Requests = r.Totals.Requests + r.Unlisted.Requests
+			sum.InputTokens = r.Totals.InputTokens + r.Unlisted.InputTokens
+			sum.OutputTokens = r.Totals.OutputTokens + r.Unlisted.OutputTokens
+			sum.CacheCreationTokens = r.Totals.CacheCreationTokens + r.Unlisted.CacheCreationTokens
+			sum.CacheReadTokens = r.Totals.CacheReadTokens + r.Unlisted.CacheReadTokens
+			sum.TotalTokens = r.Totals.TotalTokens + r.Unlisted.TotalTokens
+			require.Equal(t, tu.Metrics, sum, "%s %s", name, dim)
+			require.InDelta(t, tu.TotalCost, r.Totals.Cost+r.Unlisted.Cost, 1e-9, "%s %s", name, dim)
+			require.Equal(t, tu.UnlistedUsage, r.Unlisted.Metrics, "%s %s", name, dim)
+			require.InDelta(t, tu.UnlistedCost, r.Unlisted.Cost, 1e-9, "%s %s", name, dim)
+			if dim == usage.RankDimUser {
+				require.Len(t, r.Items, len(tu.ByMember), name)
+			}
+		}
+	}
+	for _, platform := range []bool{false, true} {
+		check(fmt.Sprintf("alpha platform=%v", platform), f.alpha.ID, false, platform)
+		check(fmt.Sprintf("root subtree platform=%v", platform), f.root.ID, true, platform)
+	}
+	_, err = f.e.st.RemoveMember(ctx, f.other.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.e.st.SoftDeleteTeam(ctx, f.beta.ID))
+	for _, platform := range []bool{false, true} {
+		check(fmt.Sprintf("deleted beta platform=%v", platform), f.beta.ID, false, platform)
+		check(fmt.Sprintf("root subtree after beta platform=%v", platform), f.root.ID, true, platform)
+	}
+	gone, err := f.e.svc.TeamRanking(ctx, f.root.Path, false, f.beta.ID, false, t0, t2, usage.RankingQuery{})
+	require.NoError(t, err)
+	require.Empty(t, gone.Items)
+	require.EqualValues(t, 18000, gone.Unlisted.TotalTokens)
+}
+
+// TestMeasureRanking is a measurement, not a regression test: it runs only with
+// GATEX_MEASURE=1. TestMeasureLargeSubtree's shape (5,000 member rows, 400 usage
+// rows each over 100 days, 1M rows of 5,000 other users), but every member row
+// has its own key and every usage row is streamed with a first token, so the
+// latency percentiles have samples.
+func TestMeasureRanking(t *testing.T) {
+	if os.Getenv("GATEX_MEASURE") == "" {
+		t.Skip("set GATEX_MEASURE=1")
+	}
+	e := newEnv(t)
+	ctx := context.Background()
+	root := e.team(0, "")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := e.db.Exec(q, args...)
+		require.NoError(t, err)
+	}
+	seed := time.Now()
+	exec(`INSERT INTO users (email, password_hash) SELECT 'm'||g||'@n.test','x' FROM generate_series(1,10000) g`)
+	exec(`
+WITH gu AS (INSERT INTO gatex_users (email, password_hash) SELECT 'g'||g||'@x.test','h' FROM generate_series(1,5000) g RETURNING id, email)
+INSERT INTO gatex_members (gatex_user_id, team_id, role, native_user_id)
+SELECT gu.id, $1, 'team_member', u.id
+FROM gu JOIN users u ON u.email = 'm' || substr(gu.email, 2, length(gu.email) - 8) || '@n.test'`, root.ID)
+	exec(`INSERT INTO api_keys (user_id, key, name) SELECT id, 'sk-measure-' || id || '-abcdefghijklmnop', 'k' || id FROM users`)
+	exec(`
+INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+  actual_cost, total_cost, stream, first_token_ms, duration_ms, created_at)
+SELECT u.id, k.id, $1, 'm', 100 + (g % 900), 10 + (g % 90), g % 7, g % 300, 0.01 + (g % 50) / 1000.0, 0.01 + (g % 50) / 1000.0,
+       true, 200 + (g * 37) % 3000, 4000 + (g * 53) % 9000, NOW() - (g * 6 || ' minutes')::interval
+FROM (SELECT id FROM users ORDER BY id LIMIT 5000) u JOIN api_keys k ON k.user_id = u.id, generate_series(1, 400) g`, e.acct)
+	exec(`
+INSERT INTO usage_logs (user_id, api_key_id, account_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost, total_cost, created_at)
+SELECT u.id, k.id, $1, 'm', 100, 10, 0, 0, 0.02, 0.02, NOW() - (g * 11 || ' minutes')::interval
+FROM (SELECT id FROM users ORDER BY id OFFSET 5000 LIMIT 5000) u JOIN api_keys k ON k.user_id = u.id, generate_series(1, 200) g`, e.acct)
+	exec(`ANALYZE`)
+	t.Logf("seeded in %s", time.Since(seed).Round(time.Second))
+
+	for _, days := range []int{7, 30, 93} {
+		end := time.Now()
+		start := end.Add(-time.Duration(days) * 24 * time.Hour)
+		for _, q := range []usage.RankingQuery{
+			{}, {SortBy: "ttft_p90", SortOrder: "asc"}, {Q: "g42"}, {Page: 300},
+			{Dim: usage.RankDimKey}, {Dim: usage.RankDimKey, SortBy: "last_used_at"},
+		} {
+			t1 := time.Now()
+			r, err := e.svc.TeamRanking(ctx, root.Path, true, root.ID, true, start, end, q)
+			require.NoError(t, err)
+			t.Logf("%2d days %-5s sort=%-12s q=%-4q page=%-3d: %s (total=%d requests=%d)", days, q.Dim, r.SortBy, q.Q, r.Page,
+				time.Since(t1).Round(time.Millisecond), r.Total, r.Totals.Requests)
+		}
+		t1 := time.Now()
+		_, err := e.svc.TeamUsage(ctx, root.Path, true, root.ID, true, start, end)
+		require.NoError(t, err)
+		t.Logf("%2d days TeamUsage for comparison: %s", days, time.Since(t1).Round(time.Millisecond))
+	}
 }
 
 func TestRankingRejectsBadQueries(t *testing.T) {

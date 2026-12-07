@@ -9,7 +9,7 @@
  *    both with a `failed[]` report.
  */
 import { GROUPS, keysOf, lockedKeys } from './userData'
-import { maskKey, type MockRankDirectory } from './rankingData'
+import { maskKey, rankAnswer, rankQuery, type MockRankDirectory, type MockRankRow } from './rankingData'
 // Circular with rateData.ts (which reads members from here); both only call each other inside route handlers.
 import { mockRatePolicyOf } from './rateData'
 import { people, teams as seedTeams } from './seed'
@@ -649,7 +649,7 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     actor_native_user_id: actorNative
   })
 
-  return {
+  const routes: Record<string, Handler> = {
     'GET /gatex/team/teams': (c) => {
       const { a, scope } = admin(c)
       return liveTeams()
@@ -1062,6 +1062,63 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
       }
       return res
     },
+    /**
+     * 用量排行 of a team (usage.TeamRanking): the member rows and figures of GET /usage (its by_member), so the two
+     * agree; in dim key a member's usage is on its first key. The purged rows' usage is `unlisted`, as there.
+     */
+    'GET /gatex/team/teams/:id/usage/ranking': (c) => {
+      const qy = rankQuery(q(c), fail)
+      const usage = routes['GET /gatex/team/teams/:id/usage'](c, undefined) as TeamUsageResult
+      const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
+      const none = { requests: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, cost: 0 }
+      const rows: MockRankRow[] = []
+      for (const r of usage.by_member) {
+        const mt = teams.find((x) => x.id === r.team_id)!
+        const who = {
+          known: true,
+          member_id: r.member_id,
+          native_user_id: r.native_user_id,
+          gatex_user_id: r.gatex_user_id,
+          email: r.email,
+          display_name: r.display_name,
+          member_status: r.member_status,
+          member_purged: false,
+          team_id: mt.id,
+          team_code: mt.code,
+          team_name: mt.name,
+          team_deleted: false
+        }
+        const used = { requests: r.requests, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cache_creation_tokens: r.cache_creation_tokens, cache_read_tokens: r.cache_read_tokens, total_tokens: r.total_tokens, cost: r.cost }
+        const prompt = r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
+        const hit = prompt > 0 ? r.cache_read_tokens / prompt : null
+        const latency = r.latency ?? noLatency
+        const ks = keysOf(r.member_id)
+        if (qy.dim === 'user') {
+          const lastUsed = ks.map((k) => k.last_used_at).filter((v): v is string => !!v).sort().pop() ?? null
+          rows.push({ id: r.native_user_id, ...who, ...used, cache_hit_rate: hit, last_used_at: lastUsed, latency })
+          continue
+        }
+        ks.forEach((k, i) =>
+          rows.push({
+            id: k.id,
+            ...who,
+            key_id: k.id,
+            key_name: k.name,
+            masked_key: maskKey(k.key),
+            key_status: k.status,
+            key_deleted: false,
+            group_id: k.group_id ?? undefined,
+            group_name: GROUPS.find((g) => g.id === k.group_id)?.name ?? '',
+            key_created_at: k.created_at,
+            ...(i === 0 ? used : none),
+            cache_hit_rate: i === 0 ? hit : null,
+            last_used_at: k.last_used_at,
+            latency: i === 0 ? latency : noLatency
+          })
+        )
+      }
+      return rankAnswer(rows, qy, { ...pickMetrics(usage.unlisted_usage), cost: usage.unlisted_cost })
+    },
     /* ---- team keys (handlers_keys.go teamKeys / patchKey, teamsvc/keys.go) ---- */
     'GET /gatex/team/teams/:id/keys': (c) => {
       const { a, t } = scopedTeam(c, idOf(c, 'teams'))
@@ -1275,6 +1332,7 @@ export function teamRoutes(ctx: TeamCtx): Record<string, Handler> {
     /** Test hook: the balance of an upstream row. */
     'GET /__mock/balance': () => Object.fromEntries(balances)
   }
+  return routes
 }
 
 /* ---- for the usage-record, trend and model routes (teamUsageData.ts) ---- */

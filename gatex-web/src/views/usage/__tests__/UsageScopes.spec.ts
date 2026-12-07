@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { useToast } from '@/components/base'
 import { setMockFault } from '@/api/mock'
+import { memberKeys } from '@/api/team'
 import { formatDate } from '@/components/house'
 import { effectiveRange } from '../usageFilters'
 import { toTeamRecordParams } from '../usageSource'
@@ -143,6 +144,26 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
       stream: 0,
       billing_type: 0
     })
+  })
+
+  it('a key from the 用量排行 (key=): sent as api_key_id, named among the member\'s keys; another member drops it', async () => {
+    await open('alice@gatex.dev', '/usage/team?team=3&member=4')
+    const k = (await memberKeys(4, { page: 1, page_size: 100 })).items[0]
+    cleanup()
+    page.cap.stop()
+    await open('alice@gatex.dev', `/usage/team?team=3&member=4&key=${k.id}`)
+    expect(recordCalls()[0].params).toMatchObject({ member_id: 4, api_key_id: k.id })
+    await waitFor(() => $('[data-test=key-filter]')!.textContent!.includes(k.name))
+    // a key the member's list does not hold is named by its id
+    cleanup()
+    page.cap.stop()
+    await open('alice@gatex.dev', '/usage/team?team=3&key=987654')
+    expect(recordCalls()[0].params).toMatchObject({ api_key_id: 987654 })
+    await waitFor(() => $('[data-test=key-filter]')!.textContent!.includes('密钥 #987654'))
+    await pickOption(labelFor('成员'), 'Bob（bob@gatex.dev）')
+    await waitFor(() => recordCalls().length === 2)
+    expect(recordCalls()[1].params).toMatchObject({ member_id: 4 })
+    expect(recordCalls()[1].params).not.toHaveProperty('api_key_id')
   })
 
   it('请求 ID and 响应 ID sit in the first row; the response id is a part of it, the request id is sent as typed', async () => {
@@ -319,7 +340,7 @@ describe('调用明细 · 团队 (GET /gatex/team/teams/:id/usage-records)', () 
   })
 
   it('an inverted range is refused before any request (the same check as the dashboard)', () => {
-    const f = { team: null, subtree: false, member: null, model: '', request: '', response: '', stream: '', billing: '' } as const
+    const f = { team: null, subtree: false, member: null, key: null, model: '', request: '', response: '', stream: '', billing: '' } as const
     expect(() => toTeamRecordParams({ ...f, range: { from: '2026-11-20', to: '2026-11-01' } })).toThrow(expect.objectContaining({ message: '开始日期不能晚于结束日期' }))
     expect(() => toTeamRecordParams({ ...f, range: { from: '2026-01-01', to: '2026-11-01' } })).toThrow(expect.objectContaining({ message: '时间范围不能超过 93 天' }))
     expect(toTeamRecordParams({ ...f, range: { from: '2026-11-01', to: '2026-11-01' } })).toMatchObject({ start: '2026-11-01', end: '2026-11-01' })

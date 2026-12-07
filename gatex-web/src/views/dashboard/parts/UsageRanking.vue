@@ -39,6 +39,7 @@
             <span class="flex min-w-0 items-center gap-2">
               <button type="button" class="min-w-0 max-w-[220px] truncate text-left gx-link" :class="dim === 'user' && 'font-medium'" :title="row.email" data-test="ranking-open-user" @click="emit('open', row, 'user')">{{ nameOf(row) }}</button>
               <GxTag v-if="!row.known" tone="neutral" data-test="ranking-unknown">{{ formerTag(row) }}</GxTag>
+              <GxTag v-else-if="row.member_status && row.member_status !== 'active'" :tone="row.member_status === 'removed' ? 'danger' : 'warning'" data-test="member-status">{{ t(`team.memberStatus.${row.member_status}`) }}</GxTag>
             </span>
           </template>
           <template #cell-key="{ row }">
@@ -76,6 +77,8 @@
         @update:page="setPage"
         @update:page-size="setPageSize"
       />
+      <!-- What the page adds under the table (the team's 未列出 usage); `data` is the answer shown. -->
+      <slot name="footer" :data="data" />
     </template>
   </section>
 </template>
@@ -98,7 +101,16 @@ import PanelError from '../PanelError.vue'
  * still reads); the search, the usage filter and the page do not. `load` reads one page; a new `reloadKey` (the parent's
  * window and filters) reads page 1 again.
  */
-const props = withDefaults(defineProps<{ load: (q: RankingQuery, signal: AbortSignal) => Promise<UsageRanking>; reloadKey: string; showTeam?: boolean }>(), { showTeam: true })
+const props = withDefaults(
+  defineProps<{
+    load: (q: RankingQuery, signal: AbortSignal) => Promise<UsageRanking>
+    reloadKey: string
+    showTeam?: boolean
+    /** The address keys of the order (a page whose list owns `sort_by` names its own, e.g. `rank_sort`). */
+    sortKeys?: { by: string; order: string }
+  }>(),
+  { showTeam: true, sortKeys: () => ({ by: 'sort_by', order: 'sort_order' }) }
+)
 /** `open`: a member's name (`user`) or a key's name (`key`) was picked; `busy`: a read starts or ends. */
 const emit = defineEmits<{ (e: 'open', row: RankingItem, target: 'user' | 'key'): void; (e: 'busy', busy: boolean): void }>()
 const { t } = useI18n()
@@ -113,8 +125,9 @@ const validSort = (s: string, d: RankDim): RankSortBy | null => {
   const name = (RANK_SORT_ALIAS[s] ?? s) as RankSortBy
   return RANK_SORT_KEYS.includes(name) || (d === 'key' && RANK_KEY_SORT_KEYS.includes(name)) ? name : null
 }
-const sortBy = ref<RankSortBy>(validSort(first(route.query.sort_by), dim.value) ?? 'total_tokens')
-const sortOrder = ref<RankOrder>(first(route.query.sort_order) === 'asc' ? 'asc' : 'desc')
+const SK = props.sortKeys
+const sortBy = ref<RankSortBy>(validSort(first(route.query[SK.by]), dim.value) ?? 'total_tokens')
+const sortOrder = ref<RankOrder>(first(route.query[SK.order]) === 'asc' ? 'asc' : 'desc')
 const usage = ref<RankUsage>('all')
 const keyword = ref('')
 const search = ref('')
@@ -123,11 +136,11 @@ const pageSize = ref(PAGE_SIZES[0])
 
 // Written on a change only: the page writes its own parameters as it opens, and two writers at once would race.
 watch([dim, sortBy, sortOrder], () => {
-  const next: Record<string, unknown> = { ...route.query, rank: dim.value === 'key' ? 'keys' : 'users', sort_by: sortBy.value, sort_order: sortOrder.value }
+  const next: Record<string, unknown> = { ...route.query, rank: dim.value === 'key' ? 'keys' : 'users', [SK.by]: sortBy.value, [SK.order]: sortOrder.value }
   if (dim.value === 'user') delete next.rank
   if (sortBy.value === 'total_tokens' && sortOrder.value === 'desc') {
-    delete next.sort_by
-    delete next.sort_order
+    delete next[SK.by]
+    delete next[SK.order]
   }
   void router.replace({ query: next as Record<string, string> })
 })

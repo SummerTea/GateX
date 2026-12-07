@@ -60,13 +60,15 @@ export const RESPONSE_ID_MAX = 255
 
 /**
  * The filters of the team list (GET /gatex/team/teams/:id/usage-records). `team` unset = the actor's own
- * team. `model` and `request` are exact matches on the server, `response` a part of the response id.
+ * team. `model` and `request` are exact matches on the server, `response` a part of the response id. `key` is one
+ * API key (upstream id; the 用量排行 opens a key's calls with it).
  */
 export const teamUsageFields = {
   team: idField(),
   subtree: boolField(),
   range: dateRangeField(),
   member: idField(),
+  key: idField(),
   model: textField('', { maxLength: 200 }),
   request: textField('', { maxLength: 255 }),
   response: textField('', { maxLength: RESPONSE_ID_MAX }),

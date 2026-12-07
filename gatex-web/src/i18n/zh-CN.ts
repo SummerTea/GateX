@@ -390,12 +390,6 @@ export default {
       instance: '实例',
       gone: '客户端已断开',
       phases: { queued: '排队', waiting: '等待首 Token', streaming: '输出中', stalled: '停滞', finishing: '收尾' }
-    },
-    // Only the team dashboard's member table still reads these (it moves to the shared ranking in slice 3).
-    users: {
-      ttftP50: '首 Token P50',
-      ttftP90: '首 Token P90',
-      tpotP50: 'TPOT P50'
     }
   },
   ranking: {

@@ -152,6 +152,7 @@ export function toTeamRecordParams(f: TeamUsageFilterValues): TeamUsageRecordPar
     timezone: browserTimezone(),
     subtree: f.subtree || undefined,
     member_id: f.member ?? undefined,
+    api_key_id: f.key ?? undefined,
     model: f.model.trim() || undefined,
     // as typed: the server matches the stored id or `client:` + it (the list shows the bare id)
     request_id: f.request.trim() || undefined,

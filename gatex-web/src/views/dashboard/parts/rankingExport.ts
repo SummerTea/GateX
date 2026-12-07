@@ -39,6 +39,9 @@ export const exportCut = (r: UsageRanking): boolean => r.items.length < r.total
 type Cell = string | number | null
 const t = (k: string, v?: Record<string, unknown>) => (v ? i18n.global.t(k, v) : i18n.global.t(k))
 const ms = (v: number | null | undefined): Cell => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null)
+/** TPOT is a few milliseconds: kept to a tenth. Token means to a tenth too. */
+const tenth = (v: number | null | undefined): Cell => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : null)
+const PCTS = ['p50', 'p75', 'p90', 'p95', 'p99'] as const
 const inputOf = (r: Pick<RankingItem, 'input_tokens' | 'cache_creation_tokens' | 'cache_read_tokens'>): number => r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
 
 /** A row's member state as the table tags it: the member's status, or what a row no live member owns is. */
@@ -75,20 +78,39 @@ export function rankingRows(dim: RankDim, data: UsageRanking, unlisted: boolean,
     return Number.isNaN(at) ? (iso ?? '') : secondText(at, zone)
   }
   const who = (r: RankingItem): Cell[] => [r.display_name, r.email, memberState(r), r.team_name, r.team_code]
+  // Every percentile of both latencies (the card shows one at a time), their samples, and the request shape behind them.
   const after = (r: RankingItem): Cell[] => [
     r.cache_hit_rate === null ? null : Math.round(r.cache_hit_rate * 10000) / 100,
     time(r.last_used_at),
-    ms(r.latency?.ttft_p50_ms),
-    ms(r.latency?.ttft_p90_ms),
-    ms(r.latency?.tpot_p50_ms)
+    ...PCTS.map((p) => ms(r.latency?.[`ttft_${p}_ms`])),
+    r.latency?.ttft_samples ?? 0,
+    ...PCTS.map((p) => tenth(r.latency?.[`tpot_${p}_ms`])),
+    r.latency?.tpot_samples ?? 0,
+    r.latency?.stream_requests ?? 0,
+    r.usage_requests ?? 0,
+    tenth(r.isl),
+    tenth(r.prefill_isl),
+    tenth(r.osl)
   ]
-  const AFTER_HEAD = ['hitRate', 'lastUsed', 'ttftP50', 'ttftP90', 'tpotP50']
+  const afterHead = [
+    h('hitRate'),
+    h('lastUsed'),
+    ...PCTS.map((p) => t('ranking.csv.ttft', { p: p.toUpperCase() })),
+    h('ttftSamples'),
+    ...PCTS.map((p) => t('ranking.csv.tpot', { p: p.toUpperCase() })),
+    h('tpotSamples'),
+    h('streams'),
+    h('usageRequests'),
+    h('isl'),
+    h('prefillIsl'),
+    h('osl')
+  ]
   const WHO_HEAD = ['member', 'email', 'memberState', 'team', 'teamCode']
   const head =
     dim === 'key'
-      ? ['rank', 'keyName', 'maskedKey', 'keyStatus', ...WHO_HEAD, 'group', ...USAGE_HEAD, ...AFTER_HEAD, 'createdAt']
-      : ['rank', ...WHO_HEAD, ...USAGE_HEAD, ...AFTER_HEAD]
-  const rows: Cell[][] = [head.map(h)]
+      ? [...['rank', 'keyName', 'maskedKey', 'keyStatus', ...WHO_HEAD, 'group', ...USAGE_HEAD].map(h), ...afterHead, h('createdAt')]
+      : [...['rank', ...WHO_HEAD, ...USAGE_HEAD].map(h), ...afterHead]
+  const rows: Cell[][] = [head]
   for (const r of data.items) {
     if (dim === 'key') {
       const status = r.key_deleted ? t('ranking.deleted') : r.key_status ? t(`keys.status.${r.key_status}`) : ''
@@ -101,7 +123,8 @@ export function rankingRows(dim: RankDim, data: UsageRanking, unlisted: boolean,
   const u = data.unlisted
   if (unlisted && u && (u.requests > 0 || u.cost > 0)) {
     const lead: Cell[] = dim === 'key' ? [null, '', '', '', t('team.usage.unlisted'), '', '', '', '', ''] : [null, t('team.usage.unlisted'), '', '', '', '']
-    rows.push([...lead, ...usageCells(u), null, '', null, null, null, ...(dim === 'key' ? [''] : [])])
+    // (no hit rate, no last use, and no latency or shape: the unlisted usage has no row of its own)
+    rows.push([...lead, ...usageCells(u), null, '', ...afterHead.slice(2).map(() => null), ...(dim === 'key' ? [''] : [])])
   }
   return rows
 }

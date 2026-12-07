@@ -100,9 +100,10 @@ type OpsPolicy struct {
 func (s *Service) SetOpsPolicy(p OpsPolicy) { s.opsPolicy = p }
 
 // Dist is the distribution of one latency or rate metric. Percentiles are null
-// without samples. Units: milliseconds (ttft, tpot, duration) or tokens per
+// without samples. Units: milliseconds (ttft, tpot, duration), tokens per
 // second (rate, whose percentiles are taken faster-is-better, so P90 is the
-// rate 90% of the requests reach).
+// rate 90% of the requests reach) or tokens (the request shape of
+// UserPerformance).
 type Dist struct {
 	Samples int64    `json:"samples"`
 	Avg     *float64 `json:"avg"`
@@ -314,7 +315,13 @@ func distCols(metric, order string) string {
 // the window, with the metrics of the sample. The provider endpoints read it once
 // (windowQuery) and derive everything from that single pass.
 func sampleSelect(format string) string {
-	return `SELECT TO_CHAR(ul.created_at, '` + format + `') AS bucket, ul.account_id,
+	return `SELECT TO_CHAR(ul.created_at, '` + format + `') AS bucket, ` + sampleCols + `
+FROM usage_logs ul
+WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3`
+}
+
+// sampleCols are the per-request columns of sampleSelect but the bucket.
+var sampleCols = `ul.account_id,
        ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens, ul.cache_read_tokens,
        ul.total_cost, ul.actual_cost, COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1) AS account_cost,
        ` + censoredTTFT + ` AS ttft, ul.duration_ms::float8 AS duration,
@@ -322,10 +329,7 @@ func sampleSelect(format string) string {
        CASE WHEN ` + latencySample + ` THEN (ul.duration_ms - ul.first_token_ms)::float8 / ul.output_tokens END AS tpot,
        CASE WHEN ` + latencySample + ` THEN ul.output_tokens::float8 * 1000 / (ul.duration_ms - ul.first_token_ms) END AS tps,
        COALESCE(NULLIF(BTRIM(ul.upstream_model), ''), ul.model) AS um,
-       COALESCE(NULLIF(BTRIM(ul.model_mapping_chain), ''), '') AS chain
-FROM usage_logs ul
-WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.model = $3`
-}
+       COALESCE(NULLIF(BTRIM(ul.model_mapping_chain), ''), '') AS chain`
 
 const (
 	// nullSums fills the sums and the population counts of the non-provider kinds.
@@ -817,20 +821,7 @@ func loadAccounts(ctx context.Context, tx *sql.Tx, ps []ProviderStat) error {
 	for i := range ps {
 		ids[i] = ps[i].AccountID
 	}
-	type acc struct {
-		name, platform string
-		deleted        bool
-	}
-	byID := map[int64]acc{}
-	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
-		var id int64
-		var a acc
-		if err := rows.Scan(&id, &a.name, &a.platform, &a.deleted); err != nil {
-			return err
-		}
-		byID[id] = a
-		return nil
-	}, `SELECT id, name, platform, deleted_at IS NOT NULL FROM accounts WHERE id = ANY($1::bigint[])`, pq.Array(ids))
+	byID, err := accountInfos(ctx, tx, ids)
 	if err != nil {
 		return err
 	}
@@ -841,8 +832,30 @@ func loadAccounts(ctx context.Context, tx *sql.Tx, ps []ProviderStat) error {
 	return nil
 }
 
+// accountInfo is what a row of the provider tables says of its account.
+type accountInfo struct {
+	name, platform string
+	deleted        bool
+}
+
+// accountInfos reads the accounts of ids; an unknown id is absent.
+func accountInfos(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64]accountInfo, error) {
+	byID := map[int64]accountInfo{}
+	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
+		var id int64
+		var a accountInfo
+		if err := rows.Scan(&id, &a.name, &a.platform, &a.deleted); err != nil {
+			return err
+		}
+		byID[id] = a
+		return nil
+	}, `SELECT id, name, platform, deleted_at IS NOT NULL FROM accounts WHERE id = ANY($1::bigint[])`, pq.Array(ids))
+	return byID, err
+}
+
 // attemptErrors are the failed attempts of the window: per account and bucket
-// key, and how many earlier attempts the event queue dropped.
+// key (the model, for a user's routes: opsSQL), and how many earlier attempts
+// the event queue dropped.
 type attemptErrors struct {
 	byAccount map[int64]map[string]int64
 	dropped   int64
@@ -895,27 +908,34 @@ type opsWindow struct {
 // a provider owner counts as one attempt. Rows of the client's own making
 // (error_owner = 'client') and business-limited rows count for nothing.
 func opsQuery(format string, accountArg int, withAvailability bool) string {
+	return opsSQL("e.model = $3", "TO_CHAR(r.created_at, '"+format+"')", accountArg, withAvailability)
+}
+
+// opsSQL is opsQuery over the ops_error_logs rows of the window that meet scope
+// (a predicate over e), the failed attempts keyed by account and key (an
+// expression over r: the bucket, or the model).
+func opsSQL(scope, key string, accountArg int, withAvailability bool) string {
 	acc := ""
 	if accountArg > 0 {
 		acc = fmt.Sprintf(" AND account_id = $%d", accountArg)
 	}
 	q := `WITH r AS MATERIALIZED (
-  SELECT e.created_at, e.status_code, e.error_type, COALESCE(e.error_owner, '') AS owner, e.is_business_limited, e.account_id, e.upstream_errors
+  SELECT e.created_at, COALESCE(e.model, '') AS model, e.status_code, e.error_type, COALESCE(e.error_owner, '') AS owner, e.is_business_limited, e.account_id, e.upstream_errors
   FROM ops_error_logs e
-  WHERE e.created_at >= $1 AND e.created_at < $2 AND e.model = $3 AND NOT e.is_count_tokens
+  WHERE e.created_at >= $1 AND e.created_at < $2 AND ` + scope + ` AND NOT e.is_count_tokens
 ), ev AS (
-  SELECT r.created_at, (x->>'account_id')::bigint AS account_id, COALESCE((x->>'dropped_earlier_attempts')::int, 0) AS dropped
+  SELECT ` + key + ` AS k, (x->>'account_id')::bigint AS account_id, COALESCE((x->>'dropped_earlier_attempts')::int, 0) AS dropped
   FROM r
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.upstream_errors) = 'array' THEN r.upstream_errors ELSE '[]'::jsonb END) x
   WHERE NOT r.is_business_limited AND r.owner <> 'client' AND x->>'account_id' IS NOT NULL
   UNION ALL
-  SELECT r.created_at, r.account_id, 0
+  SELECT ` + key + `, r.account_id, 0
   FROM r
   WHERE NOT r.is_business_limited AND r.account_id > 0 AND COALESCE(r.status_code, 0) >= 400 AND r.owner = 'provider'
     AND (jsonb_typeof(r.upstream_errors) IS DISTINCT FROM 'array' OR jsonb_array_length(r.upstream_errors) = 0)
 )
-SELECT 'e', account_id, TO_CHAR(created_at, '` + format + `'), COUNT(*), COALESCE(SUM(dropped), 0)::bigint
-FROM ev WHERE account_id > 0` + acc + ` GROUP BY account_id, 3`
+SELECT 'e', account_id, k, COUNT(*), COALESCE(SUM(dropped), 0)::bigint
+FROM ev WHERE account_id > 0` + acc + ` GROUP BY account_id, k`
 	if withAvailability {
 		q += `
 UNION ALL
@@ -928,13 +948,18 @@ FROM r`
 }
 
 func loadOps(ctx context.Context, tx *sql.Tx, start, end time.Time, model, format string, accountID int64, withAvailability bool) (*opsWindow, error) {
-	out := &opsWindow{errs: &attemptErrors{byAccount: map[int64]map[string]int64{}}}
 	args := []any{start, end, model}
 	arg := 0
 	if accountID > 0 {
 		args = append(args, accountID)
 		arg = len(args)
 	}
+	return scanOps(ctx, tx, opsQuery(format, arg, withAvailability), args...)
+}
+
+// scanOps runs an opsSQL statement.
+func scanOps(ctx context.Context, tx *sql.Tx, query string, args ...any) (*opsWindow, error) {
+	out := &opsWindow{errs: &attemptErrors{byAccount: map[int64]map[string]int64{}}}
 	err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 		var kind string
 		var id sql.NullInt64
@@ -954,6 +979,6 @@ func loadOps(ctx context.Context, tx *sql.Tx, start, end time.Time, model, forma
 			out.finalFailed, out.recovered = n, extra
 		}
 		return nil
-	}, opsQuery(format, arg, withAvailability), args...)
+	}, query, args...)
 	return out, err
 }

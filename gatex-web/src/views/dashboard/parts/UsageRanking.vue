@@ -10,6 +10,8 @@
         <GxSearchInput v-model="keyword" :placeholder="dim === 'key' ? t('ranking.searchKey') : t('ranking.searchUser')" data-test="ranking-search" @search="onSearch" />
       </div>
       <Segmented :model-value="usage" :options="usageOptions" :label="t('ranking.usage')" size="sm" data-test="ranking-usage" @update:model-value="setUsage" />
+      <!-- The percentile of the 首 Token and TPOT columns (the answer holds them all: a switch reads again only to sort by it). -->
+      <Segmented :model-value="pct" :options="pctOptions" :label="t('ranking.percentile')" size="sm" data-test="ranking-percentile" @update:model-value="setPct" />
       <!-- 导出 and 取消 take the same width: the row does not move while an export runs. -->
       <template v-if="exportLabel !== undefined">
         <GxButton v-if="exporting" class="ml-auto w-[112px]" data-test="ranking-export-cancel" @click="cancelExport">{{ t('ranking.export.cancel') }}</GxButton>
@@ -37,7 +39,7 @@
           :row-key="rowKey"
           :row-class="rowClass"
           server-side-sort
-          :default-sort-key="sortBy"
+          :default-sort-key="tableSort"
           :default-sort-order="sortOrder"
           dense
           :data-test="d === dim ? 'ranking-table' : undefined"
@@ -72,9 +74,11 @@
           <template #cell-cache_hit_rate="{ row }"><span class="tabular-nums">{{ row.cache_hit_rate === null ? DASH : formatHitRate(row.cache_hit_rate * 100) }}</span></template>
           <template #cell-last_used_at="{ row }"><span class="tabular-nums">{{ row.last_used_at ? formatDateTime(row.last_used_at) : DASH }}</span></template>
           <template #cell-key_created_at="{ row }"><span class="tabular-nums">{{ formatDay(row.key_created_at) || DASH }}</span></template>
-          <template #cell-ttft_p50="{ row }"><span class="tabular-nums">{{ msText(row.latency.ttft_p50_ms) }}</span></template>
-          <template #cell-ttft_p90="{ row }"><span class="tabular-nums">{{ msText(row.latency.ttft_p90_ms) }}</span></template>
-          <template #cell-tpot_p50="{ row }"><span class="tabular-nums">{{ msText(row.latency.tpot_p50_ms) }}</span></template>
+          <template #cell-ttft="{ row }"><span class="tabular-nums" :title="t('ranking.samplesTitle', { n: formatNumber(row.latency.ttft_samples) })" data-test="ranking-ttft">{{ msText(latencyAt(row, 'ttft')) }}</span></template>
+          <template #cell-tpot="{ row }"><span class="tabular-nums" :title="tpotTitle(row)" data-test="ranking-tpot">{{ tpotMs(latencyAt(row, 'tpot')) }}</span></template>
+          <template #cell-isl="{ row }"><span class="tabular-nums" :title="shapeTitle(row)" data-test="ranking-isl">{{ tokens(row.isl) }}</span></template>
+          <template #cell-prefill_isl="{ row }"><span class="tabular-nums" :title="shapeTitle(row)" data-test="ranking-prefill-isl">{{ tokens(row.prefill_isl) }}</span></template>
+          <template #cell-osl="{ row }"><span class="tabular-nums" :title="shapeTitle(row)" data-test="ranking-osl">{{ tokens(row.osl) }}</span></template>
         </GxDataTable>
       </div>
       <GxPagination
@@ -99,6 +103,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import type { PercentileKey } from '@/api/dashboardAdmin'
 import { RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS, type RankDim, type RankingItem, type RankingQuery, type RankOrder, type RankSortBy, type RankUsage, type UsageRanking } from '@/api/usageRanking'
 import { errorMessage } from '@/api/errors'
 import { GxButton, GxDataTable, GxEmpty, GxPagination, GxSearchInput, GxStatusBadge, GxTag, useToast } from '@/components/base'
@@ -108,6 +113,7 @@ import { GxIcon } from '@/components/icons'
 import { csvText, downloadText, exportCancelled } from '@/utils/exportFile'
 import { browserZone } from '@/utils/zoned'
 import { DASH, msText } from '../dashboardMetrics'
+import { PERCENTILES, tpotMs } from '../southMetrics'
 import PanelError from '../PanelError.vue'
 import { exportCut, exportFileName, rankingRows, readRankingExport } from './rankingExport'
 
@@ -142,6 +148,11 @@ const router = useRouter()
 const PAGE_SIZES = [10, 20, 50, 100]
 const first = (v: unknown): string => String(Array.isArray(v) ? v[0] : (v ?? '')).trim()
 
+/** A latency order (`ttft_p95`): its column and percentile; null for any other order. */
+function latencySort(s: string): { metric: 'ttft' | 'tpot'; pct: PercentileKey } | null {
+  const m = /^(ttft|tpot)_(p50|p75|p90|p95|p99)$/.exec(s)
+  return m ? { metric: m[1] as 'ttft' | 'tpot', pct: m[2] as PercentileKey } : null
+}
 const validSort = (s: string, d: RankDim): RankSortBy | null => {
   const name = (RANK_SORT_ALIAS[s] ?? s) as RankSortBy
   return RANK_SORT_KEYS.includes(name) || (d === 'key' && RANK_KEY_SORT_KEYS.includes(name)) ? name : null
@@ -158,6 +169,12 @@ const at = fromAddress(route.query)
 const dim = ref<RankDim>(at.dim)
 const sortBy = ref<RankSortBy>(at.by)
 const sortOrder = ref<RankOrder>(at.order)
+/**
+ * The percentile the 首 Token and TPOT columns show (P90 to begin with, the column the card always had). The address
+ * keeps it only through the order: sorting by a latency column sorts by it at this percentile (`sort_by=ttft_p95`), and
+ * such an address sets it.
+ */
+const pct = ref<PercentileKey>(latencySort(at.by)?.pct ?? 'p90')
 const usage = ref<RankUsage>('all')
 const keyword = ref('')
 const search = ref('')
@@ -192,6 +209,7 @@ watch(
     dim.value = a.dim
     sortBy.value = a.by
     sortOrder.value = a.order
+    pct.value = latencySort(a.by)?.pct ?? pct.value
     restart()
   }
 )
@@ -316,8 +334,18 @@ function onSearch(v: string): void {
   restart()
 }
 function onSort(key: string, order: 'asc' | 'desc'): void {
-  sortBy.value = key as RankSortBy
+  // The latency columns sort at the percentile they show.
+  sortBy.value = (key === 'ttft' || key === 'tpot' ? `${key}_${pct.value}` : key) as RankSortBy
   sortOrder.value = order
+  restart()
+}
+/** Another percentile: the columns show it from the answer in hand; an order by one of them is read again at it. */
+function setPct(p: PercentileKey): void {
+  if (p === pct.value) return
+  pct.value = p
+  const s = latencySort(sortBy.value)
+  if (!s) return
+  sortBy.value = `${s.metric}_${p}` as RankSortBy
   restart()
 }
 function setPage(p: number): void {
@@ -341,6 +369,7 @@ const dimOptions = computed<Array<{ value: RankDim; label: string }>>(() => [
   { value: 'user', label: t('ranking.byUser') },
   { value: 'key', label: t('ranking.byKey') }
 ])
+const pctOptions = PERCENTILES.map((k) => ({ value: k, label: k.toUpperCase() }))
 const usageOptions = computed<Array<{ value: RankUsage; label: string }>>(() => [
   { value: 'all', label: t('ranking.usageAll') },
   { value: 'active', label: t('ranking.usageActive') },
@@ -352,8 +381,10 @@ const DIMS: readonly RankDim[] = ['user', 'key']
 const col = (key: string, label: string, more: Partial<Column> = {}): Column => ({ key, label, sortable: true, class: 'text-right', firstSort: 'desc', ...more })
 /** A text column: left-aligned, A to Z first. */
 const text = (key: string, label: string, more: Partial<Column> = {}): Column => col(key, label, { class: '', firstSort: 'asc', ...more })
+/** The column the table sorts by: a latency order (`ttft_p95`) is its column (`ttft`). */
+const tableSort = computed(() => latencySort(sortBy.value)?.metric ?? sortBy.value)
 /** Hidden until shown, unless the address sorts by it (a hidden sort column would leave no arrow to read the order by). */
-const extra = (key: string, label: string, more: Partial<Column> = {}): Column => col(key, label, { defaultHidden: key !== sortBy.value, ...more })
+const extra = (key: string, label: string, more: Partial<Column> = {}): Column => col(key, label, { defaultHidden: key !== tableSort.value, ...more })
 const rankCol = computed<Column>(() => ({ key: 'rank', label: t('ranking.col.rank'), hideable: false, width: 56 }))
 const teamCols = computed<Column[]>(() => (props.showTeam ? [text('team', t('ranking.col.team'))] : []))
 const usageCols = computed<Column[]>(() => [
@@ -365,15 +396,24 @@ const usageCols = computed<Column[]>(() => [
   col('last_used_at', t('ranking.col.lastUsed'), { help: t('ranking.lastUsedHelp') })
 ])
 const latency = (): Partial<Column> => ({ help: t('ranking.latencyHelp') })
+const P = computed(() => pct.value.toUpperCase())
+const ttftCol = (more: Partial<Column> = {}) => col('ttft', `${t('ranking.col.ttft')} ${P.value}`, { ...latency(), ...more })
+const tpotCol = (more: Partial<Column> = {}) => col('tpot', `TPOT ${P.value}`, { ...latency(), ...more })
+/** The request shape: what the first token waits on (Prefill ISL) and what the output takes (OSL), beside the latency. */
+const shapeCols = (): Column[] => [
+  extra('isl', 'ISL', { help: t('ranking.islHelp') }),
+  extra('prefill_isl', 'Prefill ISL', { help: t('ranking.prefillIslHelp') }),
+  extra('osl', 'OSL', { help: t('ranking.oslHelp') })
+]
 const userColumns = computed<Column[]>(() => [
   rankCol.value,
   text('member', t('ranking.col.member'), { hideable: false }),
   ...teamCols.value,
   ...usageCols.value,
-  col('ttft_p90', t('ranking.col.ttftP90'), latency()),
+  ttftCol(),
+  tpotCol(),
   extra('cache_hit_rate', t('ranking.col.hitRate')),
-  extra('ttft_p50', t('ranking.col.ttftP50'), latency()),
-  extra('tpot_p50', t('ranking.col.tpotP50'), latency())
+  ...shapeCols()
 ])
 const keyColumns = computed<Column[]>(() => [
   rankCol.value,
@@ -383,8 +423,9 @@ const keyColumns = computed<Column[]>(() => [
   text('group', t('ranking.col.group')),
   text('key_status', t('ranking.col.status')),
   ...usageCols.value,
-  extra('ttft_p50', t('ranking.col.ttftP50'), latency()),
-  extra('ttft_p90', t('ranking.col.ttftP90'), latency()),
+  ttftCol({ defaultHidden: tableSort.value !== 'ttft' }),
+  tpotCol({ defaultHidden: tableSort.value !== 'tpot' }),
+  ...shapeCols(),
   extra('key_created_at', t('ranking.col.createdAt'))
 ])
 
@@ -397,6 +438,11 @@ const inputOf = (r: RankingItem): number => r.input_tokens + r.cache_creation_to
 /** A row no live member row owns: a removed member, a member of a deleted team, or an account outside GateX. */
 const formerTag = (r: RankingItem): string =>
   !r.member_id ? t('usage.upstreamUser') : r.team_deleted ? t('ranking.teamDeleted') : t('ranking.removed')
+/** The latency of a row at the percentile on show. */
+const latencyAt = (r: RankingItem, m: 'ttft' | 'tpot'): number | null => r.latency[`${m}_${pct.value}_ms`] ?? null
+const tpotTitle = (r: RankingItem): string => t('ranking.tpotTitle', { n: formatNumber(r.latency.tpot_samples), streams: formatNumber(r.latency.stream_requests ?? 0) })
+const shapeTitle = (r: RankingItem): string => t('ranking.shapeTitle', { n: formatNumber(r.usage_requests ?? 0) })
+const tokens = (v: number | null | undefined): string => (v == null ? DASH : formatCompact(v))
 const BADGE: Record<string, string> = { active: 'active', inactive: 'inactive', quota_exhausted: 'warning', expired: 'error' }
 const badgeStatus = (s: string): string => BADGE[s] ?? 'inactive'
 </script>

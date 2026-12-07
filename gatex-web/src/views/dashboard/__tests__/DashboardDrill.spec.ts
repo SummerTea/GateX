@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cleanup } from '@/components/base/__tests__/real'
 import { setMockFault } from '@/api/mock'
+import { setMockProviderErrors } from '@/api/mock/providersData'
 import { routes } from '@/router/routes'
 import DashboardModelView from '../DashboardModelView.vue'
 import DashboardUserModelView from '../DashboardUserModelView.vue'
@@ -414,7 +415,135 @@ describe('user page', () => {
   })
 })
 
+describe('the user\'s experience (user page)', () => {
+  const perf = () => gx('users/1002/performance')
+  const shown = async () => {
+    await waitFor(() => !!$('[data-test=user-perf-dist]') || !!$('[data-test=user-perf-error]') || !!$('[data-test=user-perf-toolong]'))
+    await flushPromises()
+  }
+  const cells = (el: Element) => Array.from(el.querySelectorAll('td')).map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+  const row = (key: string) => cells($(`[data-test=user-perf-dist-${key}]`)!).join(' ')
+  const heads = (sel: string) => $$(`${sel} thead th`).map((e) => e.textContent!.trim())
+  const routeRows = () => $$('[data-test=user-perf-route]').map((r) => cells(r).join(' | '))
+  afterEach(() => setMockProviderErrors(null))
+
+  it('one read of the window, every percentile in it: TTFT, TPOT, rate and time with the ISL, Prefill ISL and OSL behind them, overall and per route', async () => {
+    await mountUser()
+    await shown()
+    expect(perf()).toHaveLength(1)
+    expect(perf()[0].params).toMatchObject({ start_time: '2026-11-20T09:00', end_time: '2026-11-20T10:00' })
+    expect(perf()[0].params.api_key_id).toBeUndefined()
+    expect(perf()[0].params.model).toBeUndefined()
+    // Alice 09:20: sonnet (4000 in + 6000 cache read, 1000 out, first token 300ms of 2300ms) and haiku (500 + 100, 200 out, not streamed, 900ms)
+    expect(text('[data-test=user-perf-card-requests] [data-test=stat-value]')).toBe('2')
+    // ISL (10000 + 600) / 2; Prefill ISL without the cache hits (4000 + 500) / 2; OSL (1000 + 200) / 2
+    expect(text('[data-test=user-perf-card-shape] [data-test=stat-value]')).toBe('5.3K / 2.3K / 600')
+    expect(text('[data-test=user-perf-card-shape]')).toContain('按 2 个有用量的请求平均')
+    expect(text('[data-test=user-perf-card-cache] [data-test=stat-value]')).toBe('57.5%')
+    expect(heads('[data-test=user-perf-dist]')).toEqual(['', '平均', 'P50', 'P75', 'P90', 'P95', 'P99', '样本'])
+    expect($('[data-test=user-perf-dist] th[data-selected=true]')!.textContent).toBe('P90')
+    // the haiku row has no first token: one TTFT sample; one stream of at least 10 tokens: (2300 - 300) / 1000 a token
+    expect(row('ttft')).toBe('TTFT 300ms 300ms 300ms 300ms 300ms 300ms 1')
+    expect(row('tpot')).toBe('TPOT 2.0ms 2.0ms 2.0ms 2.0ms 2.0ms 2.0ms 1')
+    expect(row('duration')).toBe('请求耗时 1.6s 1.6s 1.9s 2.2s 2.2s 2.3s 2')
+    // the lengths: interpolated between the two requests, as percentile_cont does
+    expect(row('prefill_isl')).toBe('Prefill ISL 2.3K 2.3K 3.1K 3.7K 3.8K 4K 2')
+    expect(row('isl')).toBe('ISL 5.3K 5.3K 7.7K 9.1K 9.5K 9.9K 2')
+    expect(row('osl')).toBe('OSL 600 600 800 920 960 992 2')
+    // per route: the model and the account that served it, most tokens first; an account that only failed is there too
+    expect(heads('[data-test=user-perf-routes]')).toEqual(['模型 / 上游账号', '请求数', '成功率', 'TTFT P90', 'TPOT P90', '输出速率 P90', '请求耗时 P90', 'Prefill ISL', 'ISL', 'OSL', '缓存命中率', '样本覆盖', '费用'])
+    const routes = routeRows()
+    expect(routes).toHaveLength(3)
+    expect(routes[0]).toMatch(/^claude-sonnet-4-5 ?anthropic-main/)
+    expect(routes[1]).toMatch(/^claude-haiku-4-5 ?#13/)
+    expect(routes[2]).toMatch(/^claude-sonnet-4-5 ?anthropic-eu/)
+    // requests, success, TTFT / TPOT / rate / time at P90, Prefill ISL, ISL, OSL, cache hits
+    expect(routes[0]).toContain('| 1 | 100.0% | 300ms | 2.0ms | 500 | 2.3s | 4K | 10K | 1K | 60.0% |')
+    expect(text('[data-test=user-perf-route]:nth-child(3) [data-test=user-perf-route-success]')).toBe('0.0%')
+    // two attempts on anthropic-eu, both recovered by another account
+    expect(text('[data-test=user-perf-availability-rate]')).toBe('100.00%')
+    expect(text('[data-test=user-perf-recovered]')).toBe('2')
+    expect(text('[data-test=user-perf-final-failed]')).toBe('0')
+    expect($('[data-test=user-perf]')!.textContent).not.toMatch(/NaN|undefined/)
+  })
+
+  it('the percentile switch reads nothing: the route columns and the marked column follow it', async () => {
+    await mountUser()
+    await shown()
+    await pickSegment('user-perf-percentile', 'P99')
+    await flushPromises()
+    expect(perf()).toHaveLength(1)
+    expect($('[data-test=user-perf-dist] th[data-selected=true]')!.textContent).toBe('P99')
+    expect(heads('[data-test=user-perf-routes]')).toContain('TTFT P99')
+    expect(text('[data-test=user-perf-route]:first-child [data-test=user-perf-route-ttft]')).toBe('300ms')
+  })
+
+  it('follows the API key (the figures stay the user\'s); a key in the address narrows it from the start', async () => {
+    await mountUser()
+    await shown()
+    await pickOption('drill-key', 'Alice 主密钥')
+    await waitFor(() => perf().length === 2)
+    await shown()
+    expect(perf()[1].params).toMatchObject({ api_key_id: 11 })
+    expect(gx('models')[0].params.api_key_id).toBeUndefined()
+    // key 11 is the sonnet row: its account, and the one that only failed
+    await waitFor(() => routeRows().length === 2)
+    expect(routeRows().every((r) => r.startsWith('claude-sonnet-4-5'))).toBe(true)
+    expect(text('[data-test=user-perf-card-requests] [data-test=stat-value]')).toBe('1')
+    cleanup()
+    cap.stop()
+    await mountUser(`/platform/dashboard/users/1002?${WIN}&key=12`)
+    await shown()
+    expect(perf().map((c) => c.params.api_key_id)).toEqual([12])
+  })
+
+  it('errors unavailable: the success rates and the availability are a dash, and the reason is said', async () => {
+    await mountUser(undefined, () => setMockProviderErrors({ available: false, reason: 'ops_disabled' }))
+    await shown()
+    expect(text('[data-test=user-perf-availability-rate]')).toBe('—')
+    expect(text('[data-test=user-perf-availability]')).toContain('运维监控未开启')
+    expect($$('[data-test=user-perf-route-success]').map((e) => e.textContent!.trim())).toEqual(['—', '—', '—'])
+  })
+
+  it('longer than 31 days is not asked: the block says so, the rest of the page reads', async () => {
+    await mountUser('/platform/dashboard/users/1002?start=2026-10-01T00:00&end=2026-11-20T00:00&granularity=day')
+    await shown()
+    expect(perf()).toHaveLength(0)
+    expect(text('[data-test=user-perf-toolong]')).toBe('用户体验最多看 31 天')
+    expect(gx('models')).toHaveLength(1)
+  })
+
+  it('fails on its own: its error and retry, the rest of the page is there', async () => {
+    await mountUser(undefined, () => setMockFault({ method: 'GET', path: '/gatex/admin/dashboard/users/:id/performance', status: 500, body: { code: 500, message: 'boom' }, times: 1 }))
+    await shown()
+    expect($('[data-test=user-perf-error]')).not.toBeNull()
+    expect(value('requests')).toBe('2')
+    click(btn('重试', $('[data-test=user-perf-error]')!))
+    await waitFor(() => !!$('[data-test=user-perf-dist]'))
+    expect(perf()).toHaveLength(2)
+  })
+
+  it('a user that is not an id: nothing is asked', async () => {
+    await mountUser(`/platform/dashboard/users/abc?${WIN}`)
+    expect($('[data-test=user-perf]')).toBeNull()
+    expect(cap.where('GET', '/performance')).toHaveLength(0)
+  })
+})
+
 describe('user x model page', () => {
+  it('the user\'s experience of the model: the model fixed, the accounts that served it', async () => {
+    await mountUserModel(`/platform/dashboard/users/1002/models?model=claude-sonnet-4-5&${WIN}&key=11`)
+    await waitFor(() => !!$('[data-test=user-perf-routes]'))
+    const reads = gx('users/1002/performance')
+    expect(reads).toHaveLength(1)
+    expect(reads[0].params).toMatchObject({ model: 'claude-sonnet-4-5', start_time: '2026-11-20T09:00' })
+    // the page's figures are the user's over the model (the key only travels through it)
+    expect(reads[0].params.api_key_id).toBeUndefined()
+    expect($$('[data-test=user-perf-routes] thead th')[0].textContent!.trim()).toBe('模型供应商')
+    expect($$('[data-test=user-perf-route-model]')).toHaveLength(0)
+    expect($$('[data-test=user-perf-route-account]').map((e) => e.textContent!.trim())).toEqual(['anthropic-main', 'anthropic-eu'])
+  })
+
   it('reads the user and the model together; the path leads back through the user, with the window', async () => {
     await mountUserModel()
     expect(up('trend')[0].params).toMatchObject({ user_id: 1002, model: 'claude-sonnet-4-5' })

@@ -269,7 +269,7 @@ describe('TeamDashboardView: totals, members and teams', () => {
     const stats = $('[data-test=usage-stats]')!.textContent!
     for (const s of ['请求数', 'Token', '费用', '成员数']) expect(stats).toContain(s)
     expect(rowOf('alice@gatex.dev')).toBeTruthy()
-    expect(heads()).toEqual(['#', '成员', '请求数', '输入 Token', '输出 Token', '总 Token', '费用', '最近使用', '首 Token P90'])
+    expect(heads()).toEqual(['#', '成员', '请求数', '输入 Token', '输出 Token', '总 Token', '费用', '最近使用', '首 Token P90', 'TPOT P90'])
     expect(router.currentRoute.value.query).toEqual({}) // defaults are not written to the URL
     expect($('[data-test=usage-teams]')).toBeNull()
   })

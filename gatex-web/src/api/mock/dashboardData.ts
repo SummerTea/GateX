@@ -19,9 +19,11 @@
  */
 import { dayText, inputText, isZone, parseWall, wallOf, wallToMs } from '@/utils/zoned'
 import { mergeBuckets } from '@/views/dashboard/southMetrics'
+import type { UserLatency } from '../types'
 import { activeMembers, errorSummary, liveDashboard, modelProviders, providerDetail } from './providersData'
 import { mockServerZone } from './zone'
-import { maskKey, rankAnswer, rankMetrics, rankQuery, type MockRankDirectory, type MockRankRow } from './rankingData'
+import { userPerformance } from './userPerformanceData'
+import { maskKey, NO_LATENCY, rankAnswer, rankMetrics, rankQuery, type MockRankDirectory, type MockRankRow } from './rankingData'
 
 type Req = { url?: string; headers: unknown; params?: unknown }
 type Handler = (config: Req, body: unknown) => unknown
@@ -151,11 +153,27 @@ function statsOf(values: number[], descending: boolean, unit: 'ms' | 'rate') {
 }
 const sum = (list: Row[], f: (r: Row) => number): number => list.reduce((s, r) => s + f(r), 0)
 
-/** A user's TTFT and TPOT (the server's UserLatency): the dashboard's sample rules, P50 and P90. */
-function latencyOf(list: Row[]) {
+/** A user's TTFT and TPOT (the server's UserLatency): the dashboard's sample rules, P50 to P99 and the population. */
+function latencyOf(list: Row[]): UserLatency {
   const ttft = list.filter((r) => r.ttft > 0).map((r) => r.ttft).sort((a, b) => a - b)
   const tpot = list.filter((r) => r.stream && r.ttft > 0 && r.output >= 10 && r.duration > r.ttft).map((r) => (r.duration - r.ttft) / r.output).sort((a, b) => a - b)
-  return { ttft_samples: ttft.length, ttft_p50_ms: percentile(ttft, 0.5), ttft_p90_ms: percentile(ttft, 0.9), tpot_samples: tpot.length, tpot_p50_ms: percentile(tpot, 0.5), tpot_p90_ms: percentile(tpot, 0.9) }
+  return {
+    ttft_samples: ttft.length,
+    ttft_p50_ms: percentile(ttft, 0.5),
+    ttft_p75_ms: percentile(ttft, 0.75),
+    ttft_p90_ms: percentile(ttft, 0.9),
+    ttft_p95_ms: percentile(ttft, 0.95),
+    ttft_p99_ms: percentile(ttft, 0.99),
+    tpot_samples: tpot.length,
+    tpot_p50_ms: percentile(tpot, 0.5),
+    tpot_p75_ms: percentile(tpot, 0.75),
+    tpot_p90_ms: percentile(tpot, 0.9),
+    tpot_p95_ms: percentile(tpot, 0.95),
+    tpot_p99_ms: percentile(tpot, 0.99),
+    stream_requests: list.filter((r) => r.stream).length,
+    ttft_censored: 0,
+    incomplete: 0
+  }
 }
 
 export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
@@ -350,6 +368,21 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       return { models, start_date: dayText(start, zone), end_date: dayText(end - 1, zone) }
     },
 
+    /**
+     * One user's experience (userPerformanceData.ts): the user's rows of the window, narrowed by `api_key_id` and
+     * `model`; at most 31 days, as the provider distribution.
+     */
+    'GET /gatex/admin/dashboard/users/:id/performance': (c) => {
+      const w = gatexWindow(c)
+      const id = String((c.url ?? '').match(/\/users\/([^/?]+)\/performance/)?.[1] ?? '')
+      if (!/^[1-9]\d*$/.test(id)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid user_id')
+      const key = q(c).api_key_id
+      if (key !== undefined && key !== '' && !/^\d+$/.test(String(key))) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid api_key_id')
+      if (w.end - w.start > 31 * 86400000) ctx.fail(400, 'GATEX_PROVIDERS_RANGE_TOO_LARGE', 'the provider distribution is limited to a range of 31 days')
+      const f = filterOf(c)
+      return userPerformance(Number(id), rows(w.start, w.end, w.zone).filter((r) => matches(r, { ...f, user: Number(id) })), w.start, w.end)
+    },
+
     /** The south-bound split of one model (providersData.ts): `model` required, `granularity` day (default), hour (at most 7 days) or minute (at most 24 hours). */
     'GET /gatex/admin/dashboard/model-providers': (c) => {
       const { start, end, zone, model, gran } = providersParams(c)
@@ -392,7 +425,6 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
       const dir = ctx.directory?.() ?? { members: [], keys: [] }
       const byNative = new Map(dir.members.map((m) => [m.native_user_id, m]))
       const formerOf = new Map((dir.former ?? []).map((m) => [m.native_user_id, m]))
-      const noLatency = { ttft_samples: 0, ttft_p50_ms: null, ttft_p90_ms: null, tpot_samples: 0, tpot_p50_ms: null, tpot_p90_ms: null }
       const who = (native: number) => {
         const m = byNative.get(native)
         if (m) return { known: true, ...m }
@@ -401,7 +433,7 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
         if (f) return { known: false, ...f, email: f.email || u?.email || '', display_name: f.email ? f.display_name : (u?.username ?? '') }
         return { known: false, member_id: 0, native_user_id: native, gatex_user_id: 0, email: u?.email ?? '', display_name: u?.username ?? '', member_status: '', member_purged: false, team_id: 0, team_code: '', team_name: '', team_deleted: false }
       }
-      const usage = (list: Row[]) => ({ ...rankMetrics(list), latency: list.length ? latencyOf(list) : noLatency })
+      const usage = (list: Row[]) => ({ ...rankMetrics(list), latency: list.length ? latencyOf(list) : NO_LATENCY })
       let out: MockRankRow[]
       if (qy.dim === 'user') {
         const natives = new Set([...dir.members.map((m) => m.native_user_id), ...used.map((r) => r.user)])

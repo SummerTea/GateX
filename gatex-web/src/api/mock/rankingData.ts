@@ -3,6 +3,7 @@
  * directions, nulls last, ties by total tokens desc, requests desc, id asc), the page and the totals, over rows the
  * caller builds (dashboardData.ts for the platform, teamData.ts for a team).
  */
+import type { UserLatency } from '../types'
 import type { RankDim, RankingItem, RankingTotals, RankSortBy, UsageRanking } from '../usageRanking'
 import { RANK_EXPORT_ROWS, RANK_KEY_SORT_KEYS, RANK_SORT_ALIAS, RANK_SORT_KEYS } from '../usageRanking'
 
@@ -50,16 +51,12 @@ export function rankQuery(p: Params, fail: Fail): MockRankQuery {
   return { dim, q, usage, sortBy, order, page, pageSize }
 }
 
+/** A latency sort key (`ttft_p95`) names its column of `latency` (`ttft_p95_ms`). */
+const LATENCY_KEY = /^(ttft|tpot)_p(50|75|90|95|99)$/
+
 const sortValue = (r: MockRankRow, by: RankSortBy): number | string | null => {
+  if (LATENCY_KEY.test(by)) return r.latency[`${by}_ms` as keyof UserLatency]
   switch (by) {
-    case 'ttft_p50':
-      return r.latency.ttft_p50_ms
-    case 'ttft_p90':
-      return r.latency.ttft_p90_ms
-    case 'tpot_p50':
-      return r.latency.tpot_p50_ms
-    case 'tpot_p90':
-      return r.latency.tpot_p90_ms
     case 'total_input_tokens':
       return r.input_tokens + r.cache_creation_tokens + r.cache_read_tokens
     case 'member':
@@ -77,7 +74,8 @@ const sortValue = (r: MockRankRow, by: RankSortBy): number | string | null => {
     case 'last_used_at':
       return r.last_used_at
     default:
-      return r[by]
+      // (the latency keys are read above)
+      return r[by as Exclude<typeof by, `ttft_${string}` | `tpot_${string}`>]
   }
 }
 
@@ -148,12 +146,45 @@ export function maskKey(k: string): string {
   return '****'
 }
 
+/** The latency of a row without a sample (no usage, or nothing streamed). */
+export const NO_LATENCY: UserLatency = {
+  ttft_samples: 0,
+  ttft_p50_ms: null,
+  ttft_p75_ms: null,
+  ttft_p90_ms: null,
+  ttft_p95_ms: null,
+  ttft_p99_ms: null,
+  tpot_samples: 0,
+  tpot_p50_ms: null,
+  tpot_p75_ms: null,
+  tpot_p90_ms: null,
+  tpot_p95_ms: null,
+  tpot_p99_ms: null,
+  stream_requests: 0,
+  ttft_censored: 0,
+  incomplete: 0
+}
+
+/** The request shape of a ranking row: the means over its `usage` requests with usage (null without one). */
+export function rankShape(m: Pick<RankingTotals, 'input_tokens' | 'output_tokens' | 'cache_creation_tokens' | 'cache_read_tokens'>, usage: number): Pick<RankingItem, 'usage_requests' | 'isl' | 'prefill_isl' | 'osl'> {
+  const per = (v: number): number | null => (usage > 0 ? v / usage : null)
+  return {
+    usage_requests: usage,
+    isl: per(m.input_tokens + m.cache_creation_tokens + m.cache_read_tokens),
+    prefill_isl: per(m.input_tokens + m.cache_creation_tokens),
+    osl: per(m.output_tokens)
+  }
+}
+
 /** Sums of usage rows into a ranking row's metrics. */
-export function rankMetrics(list: Array<{ input: number; output: number; cacheCreation: number; cacheRead: number; actual: number }>): RankingTotals & { cache_hit_rate: number | null } {
+export function rankMetrics(
+  list: Array<{ input: number; output: number; cacheCreation: number; cacheRead: number; actual: number }>
+): RankingTotals & Pick<RankingItem, 'cache_hit_rate' | 'usage_requests' | 'isl' | 'prefill_isl' | 'osl'> {
   const m = list.reduce<RankingTotals>(
     (t, r) => add(t, { requests: 1, input_tokens: r.input, output_tokens: r.output, cache_creation_tokens: r.cacheCreation, cache_read_tokens: r.cacheRead, total_tokens: r.input + r.output + r.cacheCreation + r.cacheRead, cost: r.actual > 0 ? r.actual : 0 }),
     zero()
   )
   const prompt = m.input_tokens + m.cache_creation_tokens + m.cache_read_tokens
-  return { ...m, cache_hit_rate: prompt > 0 ? m.cache_read_tokens / prompt : null }
+  const used = list.filter((r) => r.input + r.output + r.cacheCreation + r.cacheRead > 0).length
+  return { ...m, cache_hit_rate: prompt > 0 ? m.cache_read_tokens / prompt : null, ...rankShape(m, used) }
 }

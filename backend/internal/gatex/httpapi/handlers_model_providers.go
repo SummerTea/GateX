@@ -66,6 +66,33 @@ func (a *API) modelProviderDetail(c *gin.Context) {
 	})
 }
 
+// userPerformance: one upstream user's experience (usage.UserPerformance), the
+// provider distribution's figures over the user's requests. start_time,
+// end_time, timezone (at most 31 days), and the optional api_key_id and model
+// (the raw usage_logs.model column). Every percentile is returned.
+func (a *API) userPerformance(c *gin.Context) {
+	id, ok := pathID(c, "user_id")
+	if !ok {
+		return
+	}
+	start, end, loc, ok := dashboardRange(c)
+	if !ok {
+		return
+	}
+	var f usage.UserPerfFilter
+	if f.APIKeyID, ok = queryID(c, "api_key_id"); !ok {
+		return
+	}
+	if f.Model, ok = queryText(c, "model", 200); !ok {
+		return
+	}
+	f.Model = strings.TrimSpace(f.Model)
+	key := dashboardKey("user-performance", start, end, loc, usage.DashboardFilter{UserID: id, APIKeyID: f.APIKeyID, Model: f.Model})
+	a.dashboardServe(c, key, func(ctx context.Context) (any, error) {
+		return a.d.Usage.UserPerformance(ctx, id, start, end, f)
+	})
+}
+
 func providerParams(c *gin.Context) (model, gran string, ok bool) {
 	model, ok = queryText(c, "model", 200)
 	if !ok {

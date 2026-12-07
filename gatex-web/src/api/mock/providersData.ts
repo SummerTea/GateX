@@ -206,6 +206,10 @@ function statOf(model: string, a: Account, b: Bucket[], modelTokens: number) {
 
 const info = () => ({ ...errorsInfo })
 
+/** The accounts that serve a model and whether failures can be trusted, for the user performance mock (userPerformanceData.ts). */
+export const mockServingAccounts = (model: string): Array<Pick<Account, 'id' | 'name' | 'platform' | 'deleted' | 'upstream' | 'other' | 'fail' | 'onlyFails'>> => accountsOf(model)
+export const mockErrorsInfo = info
+
 /** The accounts of the model with their buckets (those with nothing at all are left out, as the server does). */
 function listed(model: string, keys: string[], gran: Gran) {
   const accounts = accountsOf(model)

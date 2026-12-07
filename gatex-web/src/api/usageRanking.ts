@@ -28,9 +28,19 @@ export type RankSortBy =
   | 'cache_hit_rate'
   | 'last_used_at'
   | 'ttft_p50'
+  | 'ttft_p75'
   | 'ttft_p90'
+  | 'ttft_p95'
+  | 'ttft_p99'
   | 'tpot_p50'
+  | 'tpot_p75'
   | 'tpot_p90'
+  | 'tpot_p95'
+  | 'tpot_p99'
+  /** The mean input (cache included), prefill input (uncached input + cache writes) and output tokens per request. */
+  | 'isl'
+  | 'prefill_isl'
+  | 'osl'
   | 'member'
   | 'team'
   // dim key only
@@ -42,7 +52,8 @@ export type RankOrder = 'asc' | 'desc'
 
 export const RANK_SORT_KEYS: readonly RankSortBy[] = [
   'requests', 'input_tokens', 'total_input_tokens', 'output_tokens', 'cache_creation_tokens', 'cache_read_tokens', 'total_tokens', 'cost',
-  'cache_hit_rate', 'last_used_at', 'ttft_p50', 'ttft_p90', 'tpot_p50', 'tpot_p90', 'member', 'team'
+  'cache_hit_rate', 'last_used_at', 'ttft_p50', 'ttft_p75', 'ttft_p90', 'ttft_p95', 'ttft_p99', 'tpot_p50', 'tpot_p75', 'tpot_p90', 'tpot_p95', 'tpot_p99',
+  'isl', 'prefill_isl', 'osl', 'member', 'team'
 ]
 export const RANK_KEY_SORT_KEYS: readonly RankSortBy[] = ['key', 'group', 'key_status', 'key_created_at']
 /** The names the old dashboard address used (sort_by=tokens|ttft); the server reads them too. */
@@ -108,6 +119,14 @@ export interface RankingItem extends RankingTotals {
   /** Upstream's last use (not limited to the window); a member's: the latest of their keys'. */
   last_used_at: string | null
   latency: UserLatency
+  /** The requests that reported usage (a stream cut before its final chunk has none): what the three means below are over. */
+  usage_requests: number
+  /** Mean input tokens per request, cache hits and writes included (the provider distribution's ISL); null without one. */
+  isl: number | null
+  /** Mean prefill input per request: uncached input + cache writes, what the model processes before its first token. */
+  prefill_isl: number | null
+  /** Mean output tokens per request. */
+  osl: number | null
 }
 
 export interface UsageRanking {

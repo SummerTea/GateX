@@ -71,6 +71,11 @@ export interface ProviderInfo {
   version: string
   /** '' unless the platform is openai. */
   openai_protocol: OpenAIProtocol | ''
+  /**
+   * openai only: a Chat Completions request without a user message is sent with an empty one (Qwen 3.5+ chat
+   * templates refuse a system-only conversation). Absent from older servers.
+   */
+  fill_missing_user?: boolean
   /** Code → upstream model of the catalog models published (or being published) with this account as a source. */
   published_codes: Record<string, string>
   /** The pause probe on this account; null when it never probed it and plans no probe. Absent from older servers. */
@@ -132,6 +137,8 @@ export interface CreateProviderBody extends ProviderSchedule {
   account_mode?: string
   /** openai platform only; absent = responses for api.openai.com, chat_completions otherwise. */
   openai_protocol?: OpenAIProtocol
+  /** openai platform only (not passthrough): send requests without a user message with an empty one. */
+  fill_missing_user?: boolean
   vendor?: string
   vendor_name?: string
   base_url: string
@@ -145,13 +152,14 @@ export interface CreateProviderBody extends ProviderSchedule {
 /**
  * The scheduling fields alone (proxy_id included) are a scheduling edit; any other field makes it a full edit,
  * which then carries all of them and the `version` it was loaded with; api_key or
- * account_mode empty or absent keeps the stored one, openai_protocol absent keeps the current one.
+ * account_mode empty or absent keeps the stored one, openai_protocol and fill_missing_user absent keep the current ones.
  */
 export interface UpdateProviderBody extends ProviderSchedule {
   version?: string
   name?: string
   account_mode?: string
   openai_protocol?: OpenAIProtocol
+  fill_missing_user?: boolean
   vendor?: string
   vendor_name?: string
   base_url?: string

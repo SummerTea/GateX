@@ -75,6 +75,9 @@ type providerInfoDTO struct {
 	Version string `json:"version"`
 	// OpenAIProtocol: chat_completions or responses ("" off openai).
 	OpenAIProtocol string `json:"openai_protocol"`
+	// FillMissingUser: Chat Completions requests without a user message are
+	// sent with an empty one.
+	FillMissingUser bool `json:"fill_missing_user"`
 	// PublishedCodes: code -> upstream model of the catalog codes published
 	// from the account; an edit cannot remove them or change their upstream.
 	PublishedCodes map[string]string `json:"published_codes"`
@@ -121,7 +124,7 @@ type providerCreatedDTO struct {
 func toProvider(p *providers.Provider, load map[int64]int) providerDTO {
 	out := providerDTO{Account: dto.AccountFromService(p.Account), CurrentConcurrency: load[p.Account.ID],
 		Provider: providerInfoDTO{Kind: p.Kind, Models: make([]providerModelDTO, 0, len(p.Models)), NeedsRecovery: p.NeedsRecovery(),
-			Version: p.Version(), OpenAIProtocol: p.Protocol, PublishedCodes: p.Published}}
+			Version: p.Version(), OpenAIProtocol: p.Protocol, FillMissingUser: p.FillMissingUser, PublishedCodes: p.Published}}
 	if out.Provider.PublishedCodes == nil {
 		out.Provider.PublishedCodes = map[string]string{}
 	}
@@ -213,13 +216,16 @@ type providerCreateReq struct {
 	AccountMode string `json:"account_mode"`
 	// OpenAIProtocol (openai only): chat_completions or responses; absent picks
 	// responses for api.openai.com and chat_completions otherwise.
-	OpenAIProtocol string             `json:"openai_protocol"`
-	Vendor         string             `json:"vendor"`
-	VendorName     string             `json:"vendor_name"`
-	BaseURL        string             `json:"base_url"`
-	APIKey         string             `json:"api_key"`
-	MetricsURL     string             `json:"metrics_url"`
-	Models         []providerModelReq `json:"models"`
+	OpenAIProtocol string `json:"openai_protocol"`
+	// FillMissingUser (openai only): send Chat Completions requests without a
+	// user message with an empty one (Qwen 3.5+ templates refuse them).
+	FillMissingUser bool               `json:"fill_missing_user"`
+	Vendor          string             `json:"vendor"`
+	VendorName      string             `json:"vendor_name"`
+	BaseURL         string             `json:"base_url"`
+	APIKey          string             `json:"api_key"`
+	MetricsURL      string             `json:"metrics_url"`
+	Models          []providerModelReq `json:"models"`
 	providerScheduleReq
 	CreateDrafts bool `json:"create_drafts"`
 }
@@ -227,18 +233,20 @@ type providerCreateReq struct {
 // providerUpdateReq: the scheduling fields alone are a scheduling edit; any of
 // the other fields makes it a full edit, which then needs
 // version and all of them except api_key (absent or empty keeps the stored
-// key), account_mode and openai_protocol (absent or empty keep the stored ones).
+// key), account_mode and openai_protocol (absent or empty keep the stored ones)
+// and fill_missing_user (absent keeps the stored switch).
 type providerUpdateReq struct {
-	Version        *string             `json:"version"`
-	Name           *string             `json:"name"`
-	AccountMode    *string             `json:"account_mode"`
-	OpenAIProtocol *string             `json:"openai_protocol"`
-	Vendor         *string             `json:"vendor"`
-	VendorName     *string             `json:"vendor_name"`
-	BaseURL        *string             `json:"base_url"`
-	APIKey         *string             `json:"api_key"`
-	MetricsURL     *string             `json:"metrics_url"`
-	Models         *[]providerModelReq `json:"models"`
+	Version         *string             `json:"version"`
+	Name            *string             `json:"name"`
+	AccountMode     *string             `json:"account_mode"`
+	OpenAIProtocol  *string             `json:"openai_protocol"`
+	FillMissingUser *bool               `json:"fill_missing_user"`
+	Vendor          *string             `json:"vendor"`
+	VendorName      *string             `json:"vendor_name"`
+	BaseURL         *string             `json:"base_url"`
+	APIKey          *string             `json:"api_key"`
+	MetricsURL      *string             `json:"metrics_url"`
+	Models          *[]providerModelReq `json:"models"`
 	providerScheduleReq
 }
 
@@ -251,9 +259,9 @@ func str(p *string) string {
 
 func (r providerUpdateReq) input() providers.UpdateInput {
 	in := providers.UpdateInput{Schedule: r.providerScheduleReq.input(),
-		Credentials: r.Name != nil || r.AccountMode != nil || r.OpenAIProtocol != nil || r.Vendor != nil || r.VendorName != nil ||
+		Credentials: r.Name != nil || r.AccountMode != nil || r.OpenAIProtocol != nil || r.FillMissingUser != nil || r.Vendor != nil || r.VendorName != nil ||
 			r.BaseURL != nil || r.APIKey != nil || r.MetricsURL != nil || r.Models != nil,
-		Version: str(r.Version), Name: str(r.Name), AccountMode: str(r.AccountMode), OpenAIProtocol: str(r.OpenAIProtocol),
+		Version: str(r.Version), Name: str(r.Name), AccountMode: str(r.AccountMode), OpenAIProtocol: str(r.OpenAIProtocol), FillMissingUser: r.FillMissingUser,
 		Vendor: str(r.Vendor), VendorName: str(r.VendorName), BaseURL: str(r.BaseURL), APIKey: str(r.APIKey), MetricsURL: str(r.MetricsURL)}
 	if r.Models != nil {
 		in.Models = modelInputs(*r.Models)
@@ -342,7 +350,7 @@ func (a *API) createProvider(c *gin.Context) {
 		return
 	}
 	p, drafts, err := a.d.Providers.Create(c.Request.Context(), actorMemberID(c), providers.CreateInput{Kind: req.Kind, Name: req.Name,
-		Platform: req.Platform, AccountMode: req.AccountMode, OpenAIProtocol: req.OpenAIProtocol, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
+		Platform: req.Platform, AccountMode: req.AccountMode, OpenAIProtocol: req.OpenAIProtocol, FillMissingUser: req.FillMissingUser, Vendor: req.Vendor, VendorName: req.VendorName, BaseURL: req.BaseURL,
 		APIKey: req.APIKey, MetricsURL: req.MetricsURL, Models: modelInputs(req.Models), Schedule: req.providerScheduleReq.input(),
 		CreateDrafts: req.CreateDrafts})
 	if err != nil {

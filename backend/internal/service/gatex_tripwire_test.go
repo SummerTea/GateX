@@ -493,6 +493,9 @@ func TestGatexTripwire_HookMarkerTable(t *testing.T) {
 		// tells the 429 fallback (no reset time) from an upstream rate-limit window.
 		"internal/service/gatex_pause_probe.go": 1,
 		"internal/service/ratelimit_service.go": 1,
+		// Missing user message (gatex_fill_user.go): an account that asks for it gets an empty user
+		// message on a Chat Completions request that has none, before any protocol routing.
+		"internal/service/openai_gateway_chat_completions.go": 1,
 	}
 	got := map[string]int{}
 	for rel, f := range repoFiles(t) {

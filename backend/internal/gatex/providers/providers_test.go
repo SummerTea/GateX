@@ -199,6 +199,32 @@ func TestPassthroughAPIKeyOptional(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidInput, "passthrough is an openai-platform protocol")
 }
 
+func TestFillMissingUser(t *testing.T) {
+	in := selfHosted()
+	in.FillMissingUser = true
+	_, err := in.normalize()
+	require.NoError(t, err)
+	v := vendor()
+	v.FillMissingUser = true
+	_, err = v.normalize()
+	require.Equal(t, "fill_missing_user", field(t, err), "only on openai")
+	v.FillMissingUser = false
+	_, err = v.normalize()
+	require.NoError(t, err)
+
+	extra := openAIExtra(nil, ProtocolChat, "http://10.0.0.5:8000/v1")
+	withFillMissingUser(extra, ProtocolChat, true)
+	require.Equal(t, true, extra[service.AccountExtraFillMissingUser])
+	require.True(t, fillMissingUserOf(extra))
+	withFillMissingUser(extra, ProtocolResponses, false)
+	require.NotContains(t, extra, service.AccountExtraFillMissingUser, "off removes the key")
+	require.False(t, fillMissingUserOf(extra))
+	withFillMissingUser(extra, ProtocolPassthrough, true)
+	require.NotContains(t, extra, service.AccountExtraFillMissingUser, "passthrough has no Chat Completions path")
+	require.False(t, fillMissingUserOf(nil))
+	require.False(t, fillMissingUserOf(map[string]any{service.AccountExtraFillMissingUser: "true"}))
+}
+
 func TestProtocolAndVersionInput(t *testing.T) {
 	in := selfHosted()
 	in.OpenAIProtocol = "grpc"

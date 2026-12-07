@@ -8,7 +8,7 @@ import { addMockDefaultGroup, mockAccountRecord, mockAccountsSnapshot, mockAccou
 import { bumpMockProvider, mockProviderRow, setMockProbe, setMockPublishedCodes } from '@/api/mock/providerOnboardData'
 import { formatDateTime } from '@/components/house'
 import ProvidersView from '../ProvidersView.vue'
-import { $, $$, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
+import { $, $$, answered, btn, captureRequests, click, menuItem, mountView, pickOption, setInput, spyConsole, waitFor } from '../../team/__tests__/helpers'
 
 vi.setConfig({ testTimeout: 15000 })
 
@@ -448,6 +448,7 @@ describe('私有化部署', () => {
       name: 'Qwen3 内部',
       platform: 'openai',
       openai_protocol: 'chat_completions',
+      fill_missing_user: false,
       base_url: 'http://10.0.0.5:8000/v1',
       api_key: 'sk-created-key-000',
       metrics_url: 'http://10.0.0.5:8000/metrics',
@@ -502,13 +503,54 @@ describe('私有化部署', () => {
     expect($('[data-test=sh-save]')!.textContent!.trim()).toBe('保存')
     click($('[data-test=sh-save]'))
     await waitFor(() => cap.where('POST', '/gatex/admin/providers').length > 0)
-    await flushPromises()
+    // The request is captured when it is sent; the mock answers on a timer. Read the store and the page after the answer.
+    await answered()
     const body = cap.where('POST', '/gatex/admin/providers')[0].body!
     expect(body).toMatchObject({ platform: 'openai', openai_protocol: 'passthrough', api_key: '' })
     const a = accountNamed('Qwen3 内部')
     expect(a.credentials).toMatchObject({ openai_capabilities: ['passthrough'] })
     expect(a.credentials).not.toHaveProperty('api_key')
     expect($('[data-test=connection-test]')).toBeNull()
+  })
+
+  it('只有 system 时补空 user 消息: an OpenAI switch, sent on create and edit, stored in the extra; not for passthrough or Anthropic', async () => {
+    await mount()
+    await fill()
+    const toggle = () => $('[data-test=sh-fill-user]') as HTMLButtonElement | null
+    expect(toggle()!.getAttribute('aria-checked')).toBe('false')
+    expect(toggle()!.closest('label')!.textContent).toContain('只有 system 时补空 user 消息')
+    click(toggle())
+    await flushPromises()
+    expect(toggle()!.getAttribute('aria-checked')).toBe('true')
+    click($('[data-test=sh-save]'))
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ openai_protocol: 'chat_completions', fill_missing_user: true })
+    const a = accountNamed('Qwen3 内部')
+    expect(a.extra).toMatchObject({ gatex_fill_missing_user: true })
+    // The drawer now edits what was saved: the switch reads back on, and switching it off is sent.
+    expect(toggle()!.getAttribute('aria-checked')).toBe('true')
+    click(toggle())
+    await flushPromises()
+    click($('[data-test=sh-save]'))
+    // The request is captured when it is sent; the mock backend stores it a moment later.
+    await waitFor(() => cap.where('PUT', `/gatex/admin/providers/${a.id}`).length > 0)
+    expect(cap.where('PUT', `/gatex/admin/providers/${a.id}`)[0].body).toMatchObject({ fill_missing_user: false })
+    await waitFor(() => !('gatex_fill_missing_user' in mockAccountRecord(a.id)!.extra))
+    expect(toggle()!.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('the missing-user switch is hidden for passthrough and Anthropic, and a hidden switch sends nothing on', async () => {
+    await mount()
+    await fill()
+    click($('[data-test=sh-fill-user]'))
+    await flushPromises()
+    await pickOption('sh-platform', '私有协议透传')
+    expect($('[data-test=sh-fill-user]')).toBeNull()
+    await pickOption('sh-platform', 'Anthropic')
+    expect($('[data-test=sh-fill-user]')).toBeNull()
+    click($('[data-test=sh-save]'))
+    await waitFor(() => cap.where('POST', '/gatex/admin/providers').length > 0)
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).not.toHaveProperty('fill_missing_user')
   })
 
   it('the protocol select has the three OpenAI protocols, Anthropic and Gemini; there is no proxy', async () => {
@@ -963,6 +1005,23 @@ describe('接供应商', () => {
     await mount()
     await start('DeepSeek')
     expect($('#vd-protocol')).toBeNull()
+    expect($('[data-test=vd-fill-user]')).toBeNull()
+  })
+
+  it('an OpenAI-platform preset offers 只有 system 时补空 user 消息; it is sent and stored', async () => {
+    await mount()
+    await start('阿里云百炼（通义千问）')
+    expect($('[data-test=vd-fill-user]')!.getAttribute('aria-checked')).toBe('false')
+    click($('[data-test=vd-fill-user]'))
+    setInput(input('#vd-api-key'), 'sk-created-key-005')
+    await flushPromises()
+    next()
+    await waitFor(() => shown('[data-test=vd-step-2]'))
+    next()
+    await waitFor(() => !!$('[data-test=connection-test]'))
+    expect(cap.where('POST', '/gatex/admin/providers')[0].body).toMatchObject({ platform: 'openai', vendor: 'qwen', fill_missing_user: true })
+    expect(accountNamed('阿里云百炼（通义千问）').extra).toMatchObject({ gatex_fill_missing_user: true })
+    expect($('[data-test=vd-fill-user]')!.getAttribute('aria-checked')).toBe('true')
   })
 
   describe('从上游获取', () => {

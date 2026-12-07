@@ -49,6 +49,10 @@
           <GxInput id="sh-concurrency" v-model="form.concurrency" :label="t('platform.providers.form.concurrency')" :error="msg('concurrency')" inputmode="numeric" required data-test="sh-concurrency" />
         </div>
         <GxInput id="sh-metrics" v-model="form.metrics_url" class="sm:col-span-2" :label="t('platform.providers.onboard.metricsUrl')" :error="msg('metrics_url')" placeholder="http://10.0.0.5:8000/metrics" maxlength="500" data-test="sh-metrics" />
+        <label v-if="takesFillMissingUser(form.platform, form.openai_protocol)" class="gx-check-label sm:col-span-2">
+          <GxToggle v-model="form.fill_missing_user" data-test="sh-fill-user" />
+          {{ t('platform.providers.onboard.fillMissingUser') }}
+        </label>
       </div>
 
       <ConnectionTest v-if="current && !storedPassthrough" :key="current.id" :autorun="created" :account-id="current.id" :models="current.provider.models.map((m) => m.code)" :needs-recovery="current.provider.needs_recovery" @changed="onChanged" />
@@ -87,10 +91,10 @@ import { useI18n } from 'vue-i18n'
 import { errorKey, errorMessage } from '@/api/errors'
 import { createProvider, getProvider, MODEL_TYPES, updateProvider, type ProviderItem } from '@/api/providers'
 import type { ApiError } from '@/api/types'
-import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, useToast } from '@/components/base'
+import { GxButton, GxConfirmDialog, GxDrawer, GxInput, GxSelect, GxToggle, useToast } from '@/components/base'
 import { GxIcon } from '@/components/icons'
 import ConnectionTest from './ConnectionTest.vue'
-import { blankSelfHosted, changesCredentials, groupCount, selfHostedCreate, selfHostedFrom, selfHostedUpdate, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
+import { blankSelfHosted, changesCredentials, groupCount, selfHostedCreate, selfHostedFrom, selfHostedUpdate, takesFillMissingUser, validateSelfHosted, type FormErrors, type SelfHostedForm } from './onboardForm'
 import { codeOf } from './presets'
 
 /**

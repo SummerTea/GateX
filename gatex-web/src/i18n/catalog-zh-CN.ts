@@ -11,7 +11,7 @@ export const catalogApiErrors = {
   GATEX_MODEL_ACCOUNT_NOT_FOUND: '来源账号不存在',
   GATEX_MODEL_ACCOUNT_UNSUPPORTED: '只有 API Key 账号可以作为来源',
   GATEX_MODEL_PLATFORM_MISMATCH: '来源账号的平台与模型不一致',
-  GATEX_MODEL_NOT_DELETABLE: '只有从未发布过的草稿可以删除',
+  GATEX_MODEL_NOT_DELETABLE: '只有从未发布过的草稿和已下架的模型可以删除，且发布或下架要先完成',
   GATEX_MODEL_INVALID_STATE: '当前状态下不能这样操作',
   GATEX_MODEL_VERSION_FROZEN: '这个版本刚被发布，请刷新后重试',
   GATEX_MODEL_PUBLISH_FAILED: '网关更新失败，改动已保留，重新对账即可完成',
@@ -116,6 +116,9 @@ export default {
   billing: { token: '按 Token', per_request: '按次', image: '按图片', video: '按视频' },
   deleteMessage: '草稿「{code}」将被永久删除。确定继续吗？',
   deleteWithAliasesMessage: '草稿「{code}」和它的 {n} 个映射将被永久删除。确定继续吗？',
+  // A delisted model goes with every version it had, its 映射 and the member grants it kept (joined with 、).
+  deleteDelistedMessage: '已下架的「{code}」将被永久删除，{what}一并删除，无法恢复。确定继续吗？',
+  deleteParts: { versions: '它的全部版本记录', aliases: '{n} 个映射', grants: '{n} 条成员授权' },
   delistMessage: '「{code}」将从公共网关移除，之后调用它的请求会失败。确定继续吗？',
   toast: {
     created: '已创建',

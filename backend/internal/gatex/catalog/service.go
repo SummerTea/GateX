@@ -135,6 +135,15 @@ func PendingDraft(m *Model) bool {
 	return m.DraftVersionID != nil && m.PublishedVersionID != nil && *m.DraftVersionID != *m.PublishedVersionID
 }
 
+// Deletable reports a model Delete accepts: one that is not served and has no
+// intent left to apply, i.e. a never-published draft or a delisted model.
+func Deletable(m *Model) bool {
+	if m.PendingAction != "" {
+		return false
+	}
+	return (m.Status == StatusDraft && m.PublishedVersionID == nil) || m.Status == StatusDelisted
+}
+
 // List returns one page of catalog rows (standard models and aliases, or one
 // kind), newest change first, and the total.
 func (s *Service) List(ctx context.Context, f ListFilter, pg Page) ([]ListItem, int, error) {
@@ -844,18 +853,21 @@ func (s *Service) RemoveSource(ctx context.Context, actorMemberID, id, rowVersio
 	return s.Get(ctx, id)
 }
 
-// Delete removes a model that was never published, with its versions,
-// sources and aliases (a hard delete; a published model is delisted instead).
-// A model with a publication in progress is delisted (cancelled) first. Its
-// aliases go with it rather than block the delete: they were never served
-// (the model never was), and an alias means nothing without its model.
+// Delete removes a model that is not served: a draft that was never
+// published, or a delisted model (a hard delete, migration gatex_0025). Its
+// versions, sources, aliases and member grants go with it, and its code is
+// free again. A published model is delisted first; a model whose publication
+// or delist is still to be applied (a queued intent, 下架未完成) waits for
+// the reconciliation, or has its publication cancelled. The aliases go with it
+// rather than block the delete: they are not served while the model is not,
+// and an alias means nothing without its model.
 func (s *Service) Delete(ctx context.Context, id, rowVersion int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		m, err := lockModel(ctx, tx, id, rowVersion)
 		if err != nil {
 			return err
 		}
-		if m.PublishedVersionID != nil || m.Status != StatusDraft || m.PendingAction != "" {
+		if !Deletable(m) {
 			return ErrNotDeletable
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM gatex_models WHERE id = $1`, id)

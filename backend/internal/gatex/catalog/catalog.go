@@ -109,8 +109,10 @@ var (
 	// ErrAccountNotProvider: only a model provider account (one onboarded
 	// through 模型供应商, with a gatex_providers row) can be a source.
 	ErrAccountNotProvider = errors.New("gatex catalog: only model provider accounts can be sources")
-	// ErrNotDeletable: only a model that was never published can be deleted.
-	ErrNotDeletable = errors.New("gatex catalog: only a never-published draft can be deleted")
+	// ErrNotDeletable: only a model that is not served (a never-published
+	// draft or a delisted model) with no publication or delist in progress
+	// can be deleted.
+	ErrNotDeletable = errors.New("gatex catalog: only a never-published draft or a delisted model can be deleted")
 	// ErrInvalidTransition: the status change is not allowed from the current status.
 	ErrInvalidTransition = errors.New("gatex catalog: invalid status change")
 	// ErrVersionFrozen: the write reached a frozen version (a publication came

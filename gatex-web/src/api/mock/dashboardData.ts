@@ -1,6 +1,6 @@
 /**
  * Mock of the platform dashboard reads: upstream's (GET /admin/dashboard/trend) and GateX's
- * (GET /gatex/admin/dashboard/latency-summary, latency-trend, models, users-ranking), and upstream's
+ * (GET /gatex/admin/dashboard/latency-summary, latency-trend, models, ranking), and upstream's
  * GET /admin/users/:id/api-keys.
  *
  * All are computed from ONE set of request rows (a few requests at :20 past 09, 10 and 15 o'clock of every day), laid
@@ -157,8 +157,6 @@ function latencyOf(list: Row[]) {
   const tpot = list.filter((r) => r.stream && r.ttft > 0 && r.output >= 10 && r.duration > r.ttft).map((r) => (r.duration - r.ttft) / r.output).sort((a, b) => a - b)
   return { ttft_samples: ttft.length, ttft_p50_ms: percentile(ttft, 0.5), ttft_p90_ms: percentile(ttft, 0.9), tpot_samples: tpot.length, tpot_p50_ms: percentile(tpot, 0.5), tpot_p90_ms: percentile(tpot, 0.9) }
 }
-/** Descending with null last. */
-const desc = (a: number | null, b: number | null): number => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : b - a)
 
 export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
   const admin = (c: Req) => {
@@ -426,61 +424,6 @@ export function dashboardRoutes(ctx: DashboardCtx): Record<string, Handler> {
           .map(({ user, ...k }) => ({ id: k.key_id, ...who(user), ...k, ...usage(used.filter((r) => r.key === k.key_id)) }))
       }
       return rankAnswer(out, qy)
-    },
-
-    'GET /gatex/admin/dashboard/users-ranking': (c) => {
-      const { start, end, zone } = gatexWindow(c)
-      const sortBy = String(q(c).sort_by ?? '') || 'cost'
-      if (!['cost', 'requests', 'tokens', 'ttft'].includes(sortBy)) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'sort_by must be cost, requests, tokens or ttft')
-      let limit = 12
-      if (q(c).limit !== undefined) {
-        if (!/^\d+$/.test(String(q(c).limit)) || Number(q(c).limit) < 1 || Number(q(c).limit) > 50) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'limit must be between 1 and 50')
-        limit = Number(q(c).limit)
-      }
-      let offset = 0
-      if (q(c).offset !== undefined) {
-        if (!/^\d+$/.test(String(q(c).offset)) || Number(q(c).offset) > 1000000) ctx.fail(400, 'GATEX_INVALID_REQUEST', 'invalid offset')
-        offset = Number(q(c).offset)
-      }
-      // user_id has no meaning for a per-user ranking and is ignored; model and api_key_id narrow it.
-      const f = { ...filterOf(c), user: undefined }
-      const byUser = new Map<number, Row[]>()
-      for (const r of rows(start, end, zone).filter((x) => matches(x, f))) byUser.set(r.user, [...(byUser.get(r.user) ?? []), r])
-      const all = [...byUser.entries()].map(([user_id, rs]) => ({
-        user_id,
-        email: MOCK_USERS[user_id]?.email ?? '',
-        username: MOCK_USERS[user_id]?.username ?? '',
-        actual_cost: round2(sum(rs, (r) => r.actual)),
-        requests: rs.length,
-        tokens: sum(rs, tokensOf),
-        input_tokens: sum(rs, (r) => r.input),
-        output_tokens: sum(rs, (r) => r.output),
-        cache_creation_tokens: sum(rs, (r) => r.cacheCreation),
-        cache_read_tokens: sum(rs, (r) => r.cacheRead),
-        latency: latencyOf(rs)
-      }))
-      // The measure first, then upstream's own order (cost, tokens), then the id.
-      const order: Record<string, (a: (typeof all)[number], b: (typeof all)[number]) => number> = {
-        cost: (a, b) => b.actual_cost - a.actual_cost || b.tokens - a.tokens || a.user_id - b.user_id,
-        requests: (a, b) => b.requests - a.requests || b.actual_cost - a.actual_cost || b.tokens - a.tokens || a.user_id - b.user_id,
-        tokens: (a, b) => b.tokens - a.tokens || b.actual_cost - a.actual_cost || a.user_id - b.user_id,
-        // NULLS LAST: a user without a streamed request sorts after every one with
-        ttft: (a, b) => desc(a.latency.ttft_p90_ms, b.latency.ttft_p90_ms) || desc(a.latency.ttft_p50_ms, b.latency.ttft_p50_ms) || b.requests - a.requests || a.user_id - b.user_id
-      }
-      return {
-        ranking: all.sort(order[sortBy]).slice(offset, offset + limit),
-        total_users: all.length,
-        total_actual_cost: round2(all.reduce((s, u) => s + u.actual_cost, 0)),
-        total_requests: all.reduce((s, u) => s + u.requests, 0),
-        total_tokens: all.reduce((s, u) => s + u.tokens, 0),
-        total_input_tokens: all.reduce((s, u) => s + u.input_tokens, 0),
-        total_output_tokens: all.reduce((s, u) => s + u.output_tokens, 0),
-        total_cache_creation_tokens: all.reduce((s, u) => s + u.cache_creation_tokens, 0),
-        total_cache_read_tokens: all.reduce((s, u) => s + u.cache_read_tokens, 0),
-        sort_by: sortBy,
-        start_date: dayText(start, zone),
-        end_date: dayText(end - 1, zone)
-      }
     }
   }
 }

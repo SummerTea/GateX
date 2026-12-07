@@ -111,7 +111,7 @@ Key 表：
 3. 团队页接入：成员表换成共享组件，`teamUsageFields` 加上 `key`。
 4. CSV 导出。
 
-旧接口 `users-ranking` 先保留一个版本，等没有调用方了再删。
+旧接口 `users-ranking` 先保留一个版本，等没有调用方了再删（已于 2026-12-07 删除，见下文「删除旧接口」）。
 
 ## 切片 1 实现记录（2026-12-07）
 
@@ -168,7 +168,7 @@ Key 表：
 后端：`usage.PlatformRanking`，接口 `GET /gatex/admin/dashboard/ranking`（`httpapi/handlers_ranking.go`），走仪表盘的 30 秒缓存。缓存键包含全部排行参数。
 
 - 列出的范围：全平台所有在册成员（任何状态，含上游管理员），所在团队未软删；再加上窗口内有用量、但不属于任何在册成员的上游用户（Key 维度则是这类 Key），这些行标 `known=false`。软删成员的用量也走这条路，显示为上游用户，所以全平台的 `unlisted` 恒为 0，`totals` 等于窗口内全部用量。
-- 筛选：`model` 按原始 `model` 列过滤，与 `UserRanking` 一致；`group_id` 按用量行的分组过滤。筛选只作用于用量；在册行即使没有匹配的用量也照常列出，未知行只在有匹配用量时出现。
+- 筛选：`model` 按原始 `model` 列过滤，与当时的 `UserRanking`（已删除）一致；`group_id` 按用量行的分组过滤。筛选只作用于用量；在册行即使没有匹配的用量也照常列出，未知行只在有匹配用量时出现。
 - 每行新增 `known` 字段；团队视角下恒为 `true`。
 - 用户维度并列时的 tie-break 改为按上游用户 id（native_user_id），不再用 member_id，两种维度统一。
 - 按团队排序时，没有团队的行在两个方向上都排在最后。
@@ -384,6 +384,29 @@ Key 表：
   - 时间按指定时区写出；
   - 文件名里的控制字符被替换、标签过长时截断。
 
+## 删除旧接口 `users-ranking`（2026-12-07）
+
+PR #28 合并后，GateX 的 `GET /gatex/admin/dashboard/users-ranking` 已没有调用方，本次删除。上游 sub2api 自带的 `/api/v1/admin/dashboard/users-ranking` 不动。
+
+- 后端删掉了：
+  - 路由和处理函数 `dashboardUserRanking`；
+  - `usage.UserRanking`、`RankedUser`、`rankOrder`、`RankBy*`、`DefaultRankingLimit`、`MaxRankingLimit`；
+  - `ErrInvalidSortBy`、`ErrInvalidLimit` 及其错误映射。
+- 前端删掉了 mock 里的这个接口和不再使用的 `desc`。
+- 原来基于 `UserRanking` 的测试改用 `PlatformRanking`：
+  - 排序、每人的 Token 拆分、延迟和合计：`TestPlatformRankingOnDashboardRows`；
+  - 模型下钻的合计一致性；
+  - 卡住的流按耗时计入 TTFT。
+- 和上游 `GetUserSpendingRanking` 逐行对比的测试随之删除：新查询不再照抄上游，合计改由原始 SQL 核对（`ranking_test.go`）。
+- 集成测试改测 `/dashboard/ranking`，并确认旧地址返回 404。
+
+Fable 评审后补的测试：
+- 集成测试固定排行响应的字段名：行、顶层、`totals`、`unlisted`，`dim=key` 的 Key 字段；
+- 服务层忽略筛选里的 `UserID`、`APIKeyID`；
+- 行数，以及模型和分组的组合筛选。
+
+发布顺序：截至删除时，没有任何发布 tag 包含 PR #28；DMZ 在跑的 `gatex-9ccd079f1` 和最新的 `gatex-d77a2077c` 的前端都还在调旧接口。如果本次删除和新前端在同一个版本里发布，滚动升级期间旧页面的排行卡片会得到 404，刷新后恢复。
+
 ## 交接（2026-12-07 14:10，从 newapi 会话转过来）
 
 ### 当前状态
@@ -395,7 +418,7 @@ Key 表：
 
 ### 主会话已核对过的代码事实
 
-以下路径相对 `backend/internal/gatex/`。
+以下路径相对 `backend/internal/gatex/`。行号和符号是 12-07 14:10 的状态；其中 `UserRanking`、`rankOrder`、`users-ranking` 和 `parts/UserRanking.vue` 都已删除。
 
 **现有排行和团队用量**
 - `usage/dashboard.go:386 UserRanking`：从 `usage_logs LEFT JOIN users` 出发聚合，所以没有零用量行。排序白名单 `rankOrder`（`:371`）全是 DESC。

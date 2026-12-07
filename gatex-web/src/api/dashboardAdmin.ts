@@ -1,7 +1,7 @@
 /**
  * GateX's platform dashboard reads (GET /gatex/admin/dashboard/*, platform administrator only;
  * backend/internal/gatex/httpapi/handlers_dashboard.go). They answer what upstream's dashboard cannot:
- * latency percentiles over a range, the latency per trend bucket, and a user ranking by cost, requests or tokens.
+ * latency percentiles over a range, the latency per trend bucket and the model split (the ranking is usageRanking.ts).
  *
  * `start_time` and `end_time` are a half-open range [start, end), read in the `timezone` of the request: RFC 3339,
  * or `YYYY-MM-DDTHH:mm` / `YYYY-MM-DD HH:mm` / `YYYY-MM-DD`. Every read here names the SERVER's zone (utils/serverZone.ts,
@@ -116,7 +116,7 @@ export async function getModelStats(p: DashboardWindow & DashboardFilter, signal
   return (await http.get<{ models: PlatformModelStat[] | null }>(`${BASE}/models`, { params: withZone(p), signal })).data.models ?? []
 }
 
-/* The user ranking is usageRanking.ts (GET /gatex/admin/dashboard/ranking); the older users-ranking is kept by the server for one release, unused here. */
+/* The user ranking is usageRanking.ts (GET /gatex/admin/dashboard/ranking). */
 
 /** Whether the failed attempts of a window can be trusted: when they cannot, every rate that needs them is null (never a 100 %). */
 export interface ErrorsInfo {

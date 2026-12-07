@@ -145,7 +145,9 @@ func TestGatexFixedPassthroughRoutesConflictStopsStart(t *testing.T) {
 	defer func() {
 		rec := recover()
 		require.NotNil(t, rec, "a path taken by a gateway route must stop the start")
-		require.Contains(t, rec.(string), `"/v1/chat/completions" cannot be registered`)
+		msg, ok := rec.(string)
+		require.True(t, ok, "the start stops with a message: %v", rec)
+		require.Contains(t, msg, `"/v1/chat/completions" cannot be registered`)
 	}()
 	newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformOpenAI, false))
 }

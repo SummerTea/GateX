@@ -185,11 +185,11 @@ func parseAnswer(body, tail string) answer {
 		for _, c := range j.Choices {
 			switch {
 			case c.Delta.Content != "":
-				text.WriteString(c.Delta.Content)
+				_, _ = text.WriteString(c.Delta.Content)
 			case c.Message.Content != "":
-				text.WriteString(c.Message.Content)
+				_, _ = text.WriteString(c.Message.Content)
 			default:
-				text.WriteString(c.Text)
+				_, _ = text.WriteString(c.Text)
 			}
 			if c.FinishReason != "" {
 				a.stop = c.FinishReason
@@ -201,7 +201,7 @@ func parseAnswer(body, tail string) answer {
 				Text string `json:"text"`
 			}
 			if json.Unmarshal(j.Delta, &d) == nil {
-				text.WriteString(d.Text)
+				_, _ = text.WriteString(d.Text)
 			}
 		case "message_delta":
 			var d struct {
@@ -213,7 +213,7 @@ func parseAnswer(body, tail string) answer {
 		case "response.output_text.delta":
 			var d string
 			if json.Unmarshal(j.Delta, &d) == nil {
-				text.WriteString(d)
+				_, _ = text.WriteString(d)
 			}
 		case "response.completed", "response.incomplete":
 			// A Responses stream cut by max_output_tokens ends with response.incomplete.
@@ -222,7 +222,7 @@ func parseAnswer(body, tail string) answer {
 			}
 		}
 		if j.Role == "assistant" && len(j.Content) > 0 {
-			text.WriteString(textOf(j.Content))
+			_, _ = text.WriteString(textOf(j.Content))
 		}
 		if j.StopReason != "" {
 			a.stop = j.StopReason
@@ -231,7 +231,7 @@ func parseAnswer(body, tail string) answer {
 		if j.Object == "response" {
 			for _, item := range j.Output {
 				if item.Type == "message" {
-					text.WriteString(textOf(item.Content))
+					_, _ = text.WriteString(textOf(item.Content))
 				}
 			}
 		}

@@ -198,7 +198,7 @@ func errorSummaryQuery(format string, start, end time.Time, f ErrorSummaryFilter
 	var cond strings.Builder
 	add := func(expr string, v any) {
 		args = append(args, v)
-		cond.WriteString(" AND " + expr + " = $" + strconv.Itoa(len(args)))
+		_, _ = cond.WriteString(" AND " + expr + " = $" + strconv.Itoa(len(args)))
 	}
 	if f.GroupID > 0 {
 		add("e.group_id", f.GroupID)

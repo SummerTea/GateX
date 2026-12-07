@@ -268,10 +268,10 @@ func (w *esWriter) appendEntry(buf *bytes.Buffer, entry *Entry) error {
 	if err != nil {
 		return err
 	}
-	buf.Write(action)
-	buf.WriteByte('\n')
-	buf.Write(source)
-	buf.WriteByte('\n')
+	_, _ = buf.Write(action)
+	_ = buf.WriteByte('\n')
+	_, _ = buf.Write(source)
+	_ = buf.WriteByte('\n')
 	return nil
 }
 

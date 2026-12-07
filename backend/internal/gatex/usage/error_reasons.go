@@ -176,16 +176,16 @@ func markerSQL(args []any) (from, expr string, _ []any) {
 	from = `CROSS JOIN LATERAL (SELECT CASE WHEN ` + markerUnusedSQL + ` THEN NULL
     ELSE LOWER(LEFT(COALESCE(e.error_message, ''), ` + n + `) || ' ' || LEFT(COALESCE(e.upstream_error_message, ''), ` + n + `)) END AS text OFFSET 0) mk`
 	var b strings.Builder
-	b.WriteString("CASE")
+	_, _ = b.WriteString("CASE")
 	for _, m := range errorMarkers {
 		patterns := make([]string, len(m.words))
 		for i, w := range m.words {
 			patterns[i] = "%" + likeEscaper.Replace(w) + "%"
 		}
 		args = append(args, pq.Array(patterns))
-		b.WriteString(" WHEN mk.text LIKE ANY ($" + strconv.Itoa(len(args)) + "::text[]) THEN '" + m.key + "'")
+		_, _ = b.WriteString(" WHEN mk.text LIKE ANY ($" + strconv.Itoa(len(args)) + "::text[]) THEN '" + m.key + "'")
 	}
-	b.WriteString(" ELSE '' END")
+	_, _ = b.WriteString(" ELSE '' END")
 	return from, b.String(), args
 }
 
@@ -222,7 +222,7 @@ func classOf(s errorSignature) string {
 		switch {
 		case provider && !s.Limited && s.Recovered:
 			return classRecovered
-		case s.Type == "cyber_policy" && !(provider && !s.Limited):
+		case s.Type == "cyber_policy" && (!provider || s.Limited):
 			// (a provider-owned cyber row that is not business-limited is not
 			// written; were it, upstream's upstream counts would hold it)
 			return ClassStreamBlocked

@@ -260,14 +260,29 @@ function menuItems(row: CatalogRow): RowMenuItem[] {
   if (gateway.value?.available && (row.status === 'draft' || row.status === 'delisted') && row.pending_action === 'publish') {
     items.push({ key: 'cancel', label: t('catalogAdmin.cancelPublish'), icon: 'closeCircle', confirm: { title: t('catalogAdmin.cancelPublish'), message: t('catalogAdmin.cancelPublishMessage', { code: row.code }) } })
   }
-  if (row.status === 'draft' && !row.code_locked && !row.pending_action) {
-    // Its 映射 go with it (the server deletes them in the same transaction).
-    const deleteMessage = row.aliases.length > 0
-      ? t('catalogAdmin.deleteWithAliasesMessage', { code: row.code, n: row.aliases.length })
-      : t('catalogAdmin.deleteMessage', { code: row.code })
-    items.push({ key: 'delete', label: t('catalogAdmin.delete'), icon: 'trash', danger: true, confirm: { title: t('catalogAdmin.delete'), message: deleteMessage } })
+  if (deletable(row)) {
+    items.push({ key: 'delete', label: t('catalogAdmin.delete'), icon: 'trash', danger: true, confirm: { title: t('catalogAdmin.delete'), message: deleteMessage(row) } })
   }
   return items
+}
+
+/** catalog.Deletable: a never-published draft or a delisted model, with no publication or delist left to apply. */
+function deletable(row: CatalogListItem): boolean {
+  if (row.pending_action) return false
+  return (row.status === 'draft' && !row.code_locked) || row.status === 'delisted'
+}
+
+/** What goes with the model (the server deletes it in the same transaction): its 映射, and for a delisted one its versions and kept grants. */
+function deleteMessage(row: CatalogListItem): string {
+  if (row.status === 'delisted') {
+    const what = [t('catalogAdmin.deleteParts.versions')]
+    if (row.aliases.length > 0) what.push(t('catalogAdmin.deleteParts.aliases', { n: row.aliases.length }))
+    if (row.grant_count > 0) what.push(t('catalogAdmin.deleteParts.grants', { n: row.grant_count }))
+    return t('catalogAdmin.deleteDelistedMessage', { code: row.code, what: what.join('、') })
+  }
+  return row.aliases.length > 0
+    ? t('catalogAdmin.deleteWithAliasesMessage', { code: row.code, n: row.aliases.length })
+    : t('catalogAdmin.deleteMessage', { code: row.code })
 }
 
 /* ---------------- the public gateway ---------------- */

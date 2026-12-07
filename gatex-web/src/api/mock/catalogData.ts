@@ -13,7 +13,8 @@
  *
  * 映射 (catalog/alias.go): an alias names a standard model and is served while it is (state from the model's status);
  * names are checked like the server does, without regard to case, except the server's allowlist-variant check
- * (reason `variant`), which the mock does not imitate. Deleting a draft deletes its aliases.
+ * (reason `variant`), which the mock does not imitate. Deleting a model (a never-published draft, or a delisted one,
+ * with no intent left to apply) deletes its aliases and its member grants.
  */
 import { PLATFORMS } from '@/views/platform/providers/labels'
 import type {
@@ -285,6 +286,13 @@ let grantCounter: (modelId: number) => number = () => 0
 /** modelGrantsData.ts tells the catalogue how many grants a model keeps (grant_count). */
 export function setMockGrantCounter(fn: (modelId: number) => number): void {
   grantCounter = fn
+}
+
+let grantDropper: (modelId: number) => void = () => {}
+
+/** modelGrantsData.ts drops a deleted model's grants (ON DELETE CASCADE). */
+export function setMockGrantDropper(fn: (modelId: number) => void): void {
+  grantDropper = fn
 }
 
 function base(m: StoredModel) {
@@ -691,9 +699,11 @@ export function catalogRoutes(ctx: CatalogCtx): Record<string, Handler> {
       guard(c)
       const m = modelOf(c)
       checkRowVersion(m, q(c).row_version)
-      if (m.published || m.status !== 'draft' || m.pending_action) ctx.fail(409, 'GATEX_MODEL_NOT_DELETABLE', 'only a draft that was never published, with no publication in progress, can be deleted')
+      const deletable = !m.pending_action && ((m.status === 'draft' && !m.published) || m.status === 'delisted')
+      if (!deletable) ctx.fail(409, 'GATEX_MODEL_NOT_DELETABLE', 'only a draft that was never published or a delisted model, with no publication or delist in progress, can be deleted')
       models = models.filter((x) => x.id !== m.id)
-      aliases = aliases.filter((x) => x.model_id !== m.id) // its aliases go with it
+      aliases = aliases.filter((x) => x.model_id !== m.id) // its aliases and grants go with it
+      grantDropper(m.id)
       return {}
     },
     'POST /gatex/admin/catalog/models/:id/sources': (c, body) => {

@@ -206,22 +206,22 @@ func stripSQLNoise(q string) string {
 				}
 				j++
 			}
-			b.WriteByte(' ')
+			_ = b.WriteByte(' ')
 			i = j
 		case c == '-' && i+1 < len(q) && q[i+1] == '-', c == '#':
 			for i < len(q) && q[i] != '\n' {
 				i++
 			}
-			b.WriteByte('\n')
+			_ = b.WriteByte('\n')
 		case c == '/' && i+1 < len(q) && q[i+1] == '*':
 			end := strings.Index(q[i+2:], "*/")
 			if end < 0 {
 				return b.String()
 			}
 			i += end + 3
-			b.WriteByte(' ')
+			_ = b.WriteByte(' ')
 		default:
-			b.WriteByte(c)
+			_ = b.WriteByte(c)
 		}
 	}
 	return b.String()

@@ -1,6 +1,8 @@
 package higressimport
 
 import (
+	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -166,7 +168,11 @@ func (r *fakeRows) Next() bool                 { r.i++; return r.i <= len(r.data
 func (r *fakeRows) Err() error                 { return nil }
 func (r *fakeRows) Scan(dest ...any) error {
 	for i, d := range dest {
-		if err := d.(interface{ Scan(any) error }).Scan(r.data[r.i-1][i]); err != nil {
+		sc, ok := d.(sql.Scanner)
+		if !ok {
+			return fmt.Errorf("column %d: not a scanner", i)
+		}
+		if err := sc.Scan(r.data[r.i-1][i]); err != nil {
 			return err
 		}
 	}
